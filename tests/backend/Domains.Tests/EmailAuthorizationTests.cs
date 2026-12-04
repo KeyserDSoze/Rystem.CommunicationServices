@@ -1,0 +1,80 @@
+using Rystem.CommunicationServices.Domains;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class EmailAuthorizationTests
+{
+    private static readonly Guid Tenant = Guid.NewGuid(), OtherTenant = Guid.NewGuid();
+    private static readonly Guid DomainId = Guid.NewGuid(), SenderId = Guid.NewGuid(), GroupId = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
+    private static readonly EmailDomain Domain = new(Tenant, DomainId, true, true);
+    private static readonly EmailSender Sender = new(Tenant, SenderId, DomainId, true);
+    private static readonly SenderGroup Group = new(Tenant, GroupId, new[] { SenderId });
+    private static ApiKeyAccess Key(params SendGrant[] grants) => new(Tenant, false, Now.AddHours(1), grants);
+    private static SendGrant Direct => new("email.send", GrantTarget.Sender, SenderId);
+    private static SendGrant ByGroup => new("email.send", GrantTarget.Group, GroupId);
+
+    [Fact] public void Explicit_sender_grant_allows_send() =>
+        Assert.True(EmailAuthorization.CanSend(Key(Direct), Domain, Sender, [], Now));
+
+    [Fact] public void Group_grant_allows_member() =>
+        Assert.True(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group], Now));
+
+    [Fact] public void Group_can_span_verified_domains_in_same_tenant() =>
+        Assert.True(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group with { SenderIds = [SenderId, Guid.NewGuid()] }], Now));
+
+    [Fact] public void No_grants_deny() =>
+        Assert.False(EmailAuthorization.CanSend(Key(), Domain, Sender, [], Now));
+
+    [Fact] public void Different_action_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct with { Action = "email.read" }), Domain, Sender, [], Now));
+
+    [Fact] public void Unknown_sender_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct with { TargetId = Guid.NewGuid() }), Domain, Sender, [], Now));
+
+    [Fact] public void Unknown_group_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [], Now));
+
+    [Fact] public void Nonmember_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group with { SenderIds = [] }], Now));
+
+    [Fact] public void Foreign_group_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group with { TenantId = OtherTenant }], Now));
+
+    [Fact] public void Foreign_key_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct) with { TenantId = OtherTenant }, Domain, Sender, [], Now));
+
+    [Fact] public void Foreign_sender_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain, Sender with { TenantId = OtherTenant }, [], Now));
+
+    [Fact] public void Foreign_domain_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain with { TenantId = OtherTenant }, Sender, [], Now));
+
+    [Fact] public void Wrong_domain_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain with { Id = Guid.NewGuid() }, Sender, [], Now));
+
+    [Fact] public void Unverified_domain_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain with { Verified = false }, Sender, [], Now));
+
+    [Fact] public void Disabled_domain_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain with { Enabled = false }, Sender, [], Now));
+
+    [Fact] public void Disabled_sender_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct), Domain, Sender with { Enabled = false }, [], Now));
+
+    [Fact] public void Revoked_key_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct) with { Revoked = true }, Domain, Sender, [], Now));
+
+    [Fact] public void Expired_key_denies_at_boundary() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct) with { ExpiresAt = Now }, Domain, Sender, [], Now));
+
+    [Fact] public void Empty_tenant_denies_even_if_all_match() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct) with { TenantId = Guid.Empty }, Domain with { TenantId = Guid.Empty }, Sender with { TenantId = Guid.Empty }, [], Now));
+
+    [Fact] public void Unknown_target_kind_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct with { Target = (GrantTarget)99 }), Domain, Sender, [], Now));
+
+    [Fact] public void Duplicate_group_identity_denies() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group, Group with { SenderIds = [] }], Now));
+}
