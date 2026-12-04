@@ -19,7 +19,10 @@ Username/password admin/admin on fresh database; replace immediately. Use a dedi
 | GET | /api/admin/profile | 200 after password replacement; 401 anonymous, 403 first access |
 | POST | /api/admin/organizations | Platform admin only; creates organization and first admin |
 | GET | /api/admin/organizations/current | Current tenant only, after password replacement |
+| GET | /api/admin/organizations/current/administrators | List own tenant administrators |
+| POST | /api/admin/organizations/current/administrators | Create administrator with mandatory password change |
+| POST | /api/admin/organizations/current/administrators/{id}/enabled | Set enabled state, revoke prior sessions |
 
 Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (five attempts per minute; 429 with Retry-After). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
-Limitations: only organization provisioning and creation audit are implemented; full membership/lifecycle, broader audit and database isolation remain #15. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.
+See [administrator membership](administrators.md) for payloads and status codes. Organization provisioning, membership and their audit events are implemented; broader audit, tenant lifecycle and database isolation remain #17. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.

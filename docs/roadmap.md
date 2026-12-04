@@ -5,7 +5,7 @@ Epic #1. All issues remain open until applicable test suites and GitHub Actions 
 | Issue | Scope |
 |---|---|
 | #2 | Domain policy and CI |
-| #3 | PostgreSQL, tenant/admin bootstrap (children #11 persistence and #12 HTTP authentication; #13 organization lifecycle/audit/isolation, children #14 provisioning/tenant login and #15 membership/roles/audit) |
+| #3 | PostgreSQL, tenant/admin bootstrap (children #11 persistence and #12 HTTP authentication; #13 organization lifecycle/audit/isolation, children #14 provisioning/tenant login and #15 membership/roles/audit, children #16 membership and #17 remaining roles/isolation/audit) |
 | #4 | Domain verification, identities, groups and keys |
 | #5 | Outbox, outbound transport, retry, abuse prevention |
 | #6 | Expo/Tamagui PWA, EN/IT, themes, Playwright |
