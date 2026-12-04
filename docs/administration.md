@@ -2,6 +2,8 @@
 
 The initial administrator persistence use case is implemented in Business/Administration, using a PostgreSQL adapter in Infrastructures/Administration. Issue #11 tracks persistence; #12 adds [HTTP authentication](admin-api.md).
 
+Organization provisioning and tenant-aware login are described in [organizations.md](organizations.md).
+
 Current behavior: explicit bootstrap creates one default tenant and its administrator, hashes the supplied password, requires a password change and never resets an existing account. The application service may replace a password with the old password and correct tenant/admin IDs. Its versioned update rejects stale writes.
 
 ## Run tests locally

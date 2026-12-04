@@ -4,7 +4,7 @@ Multi-tenant, self-hosted communication platform. First bounded context: outboun
 
 ## Current state
 
-Initial domain authorization policy, four backend layer projects, minimal ASP.NET Core HTTP host and xUnit unit/integration test suites. PostgreSQL administration persistence and bootstrap use cases are implemented and covered by real-database tests. Admin HTTP authentication, database startup, CSRF and persistent sessions are implemented. No live mail transport, organization lifecycle, portal or production deployment yet.
+Initial domain authorization policy, four backend layer projects, minimal ASP.NET Core HTTP host and xUnit unit/integration test suites. PostgreSQL administration persistence and bootstrap use cases are implemented and covered by real-database tests. Admin HTTP authentication, database startup, CSRF and persistent sessions are implemented. Organization provisioning, tenant-aware login and creation audit are implemented; [organization API](docs/organizations.md). No live mail transport, full organization lifecycle, portal or production deployment yet.
 
 ```sh
 docker run --rm -d --name rystem-test-db -p 127.0.0.1:5432:5432 -e POSTGRES_DB=rystem_test -e POSTGRES_USER=rystem -e POSTGRES_PASSWORD=rystem_test postgres:17
