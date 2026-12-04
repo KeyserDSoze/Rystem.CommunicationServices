@@ -423,4 +423,102 @@ public sealed class AdminHttpTests : IAsyncLifetime
         command.Parameters.AddWithValue("tenant", tenantId);
         Assert.Equal(1L, (long)(await command.ExecuteScalarAsync())!);
     }
+
+    [Fact]
+    public async Task Non_owner_role_enforces_tenant_scope_and_http_membership_uses_it()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        var firstId = await ReadyTenant(platform, tenant);
+        var secondId = await Provision(platform, "Other tenant");
+        var role = "runtime_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        await using var owner = new NpgsqlConnection(ScopedConnection);
+        await owner.OpenAsync();
+        try
+        {
+            await using (var setup = new NpgsqlCommand($"""
+                CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {role};
+                GRANT SELECT, UPDATE(name) ON tenants TO {role};
+                GRANT SELECT, INSERT, UPDATE(enabled, version, password_hash, must_change_password) ON administrators TO {role};
+                GRANT SELECT, DELETE ON admin_sessions TO {role};
+                GRANT SELECT, INSERT ON administrator_audit TO {role};
+                GRANT SELECT ON organization_audit TO {role};
+                CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER check_runtime_insert BEFORE INSERT ON administrators
+                FOR EACH ROW WHEN (NEW.username = 'second') EXECUTE FUNCTION check_runtime_insert();
+                """, owner))
+                await setup.ExecuteNonQueryAsync();
+
+            var runtimeConnection = new NpgsqlConnectionStringBuilder(ScopedConnection)
+            {
+                Username = role, Password = password, MaxPoolSize = 1
+            }.ConnectionString;
+            await using (var source = NpgsqlDataSource.Create(runtimeConnection))
+            {
+                await using (var db = await source.OpenConnectionAsync())
+                {
+                    await using var missing = new NpgsqlCommand("SELECT count(*) FROM administrators", db);
+                    Assert.Equal(0L, (long)(await missing.ExecuteScalarAsync())!);
+                    await using var tx = await db.BeginTransactionAsync();
+                    await using var context = new NpgsqlCommand("SELECT set_config('rystem.tenant_id', @tenant, true)", db, tx);
+                    context.Parameters.AddWithValue("tenant", firstId.ToString());
+                    await context.ExecuteNonQueryAsync();
+                    await using var count = new NpgsqlCommand("SELECT count(*) FROM administrators", db, tx);
+                    Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
+                    await using var cross = new NpgsqlCommand("UPDATE administrators SET enabled = false WHERE tenant_id = @tenant", db, tx);
+                    cross.Parameters.AddWithValue("tenant", secondId);
+                    Assert.Equal(0, await cross.ExecuteNonQueryAsync());
+                    await using var foreign = new NpgsqlCommand("SELECT count(*) FROM tenants WHERE id = @tenant", db, tx);
+                    foreign.Parameters.AddWithValue("tenant", secondId);
+                    Assert.Equal(0L, (long)(await foreign.ExecuteScalarAsync())!);
+                    await tx.CommitAsync();
+                    await using var reset = new NpgsqlCommand("SELECT count(*) FROM administrators", db);
+                    Assert.Equal(0L, (long)(await reset.ExecuteScalarAsync())!);
+                }
+                await using var reused = await source.OpenConnectionAsync();
+                await using var reusedCount = new NpgsqlCommand("SELECT count(*) FROM tenants", reused);
+                Assert.Equal(0L, (long)(await reusedCount.ExecuteScalarAsync())!);
+            }
+
+            await using var scopedHost = MakeFactory(null).WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:PostgresTenant"] = runtimeConnection
+                })));
+            using var scopedClient = Client(scopedHost);
+            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(scopedClient, firstId, TenantReplacement)).StatusCode);
+            var memberId = await AddMember(scopedClient);
+            var list = await scopedClient.GetFromJsonAsync<JsonElement>(MembersPath);
+            Assert.Equal(2, list.GetArrayLength());
+            Assert.All(list.EnumerateArray(), item => Assert.Equal(firstId, item.GetProperty("tenantId").GetGuid()));
+            Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(scopedClient, memberId, false)).StatusCode);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlCommand($"""
+                DROP TRIGGER IF EXISTS check_runtime_insert ON administrators;
+                DROP FUNCTION IF EXISTS check_runtime_insert();
+                DROP OWNED BY {role};
+                DROP ROLE {role};
+                """, owner);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Configured_tenant_connection_rejects_table_owner()
+    {
+        await using var invalid = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:PostgresTenant"] = ScopedConnection
+            })));
+        Assert.ThrowsAny<Exception>(() => invalid.CreateClient());
+    }
 }
