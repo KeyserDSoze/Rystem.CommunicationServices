@@ -10,6 +10,22 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: rystem_test
+          POSTGRES_USER: rystem
+          POSTGRES_PASSWORD: rystem_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rystem -d rystem_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES: Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
