@@ -4,13 +4,116 @@ using Rystem.CommunicationServices.Domains.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Administration;
 
-public sealed class PostgresAdministratorStore : IAdministratorStore
+public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IAdministratorStore
 {
-    public PostgresAdministratorStore(NpgsqlDataSource dataSource) { }
-    public Task MigrateAsync(CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<Administrator?> FindBootstrapAsync(CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<bool> TryBootstrapAsync(Administrator administrator, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<Administrator?> FindAsync(Guid tenantId, Guid administratorId, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<bool> TryReplacePasswordAsync(Guid tenantId, Guid administratorId, long expectedVersion,
-        string newHash, CancellationToken ct = default) => throw new NotImplementedException();
+    private const long MigrationLock = 73102011001;
+    private const long BootstrapLock = 73102011002;
+    private const string Columns = "tenant_id, id, username, password_hash, must_change_password, version";
+
+    public async Task MigrateAsync(CancellationToken ct = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await LockAsync(connection, transaction, MigrationLock, ct);
+        await using (var history = new NpgsqlCommand("""
+            CREATE TABLE IF NOT EXISTS rystem_schema_migrations (
+                version integer PRIMARY KEY,
+                applied_at timestamptz NOT NULL DEFAULT now()
+            )
+            """, connection, transaction))
+            await history.ExecuteNonQueryAsync(ct);
+
+        await using var current = new NpgsqlCommand(
+            "SELECT COALESCE(max(version), 0) FROM rystem_schema_migrations", connection, transaction);
+        var version = (int)(await current.ExecuteScalarAsync(ct))!;
+        if (version > 1)
+            throw new InvalidOperationException("The database schema is newer than this application.");
+        if (version == 0)
+        {
+            await using var migration = new NpgsqlCommand(AdministrationMigration001.Sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (1)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+    }
+
+    public async Task<Administrator?> FindBootstrapAsync(CancellationToken ct = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"SELECT {Columns} FROM administrators WHERE is_bootstrap");
+        return await ReadAsync(command, ct);
+    }
+
+    public async Task<bool> TryBootstrapAsync(Administrator administrator, CancellationToken ct = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await LockAsync(connection, transaction, BootstrapLock, ct);
+        await using var exists = new NpgsqlCommand(
+            "SELECT EXISTS(SELECT 1 FROM administrators WHERE is_bootstrap)", connection, transaction);
+        if ((bool)(await exists.ExecuteScalarAsync(ct))!)
+        {
+            await transaction.CommitAsync(ct);
+            return false;
+        }
+
+        await using var tenant = new NpgsqlCommand(
+            "INSERT INTO tenants(id, name) VALUES (@tenant, 'Default')", connection, transaction);
+        tenant.Parameters.AddWithValue("tenant", administrator.TenantId);
+        await tenant.ExecuteNonQueryAsync(ct);
+
+        await using var insert = new NpgsqlCommand("""
+            INSERT INTO administrators(tenant_id, id, username, password_hash, must_change_password, version, is_bootstrap)
+            VALUES (@tenant, @id, @username, @hash, true, 0, true)
+            """, connection, transaction);
+        insert.Parameters.AddWithValue("tenant", administrator.TenantId);
+        insert.Parameters.AddWithValue("id", administrator.Id);
+        insert.Parameters.AddWithValue("username", administrator.Username);
+        insert.Parameters.AddWithValue("hash", administrator.PasswordHash);
+        await insert.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task<Administrator?> FindAsync(Guid tenantId, Guid administratorId, CancellationToken ct = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"SELECT {Columns} FROM administrators WHERE tenant_id = @tenant AND id = @id");
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("id", administratorId);
+        return await ReadAsync(command, ct);
+    }
+
+    public async Task<bool> TryReplacePasswordAsync(Guid tenantId, Guid administratorId, long expectedVersion,
+        string newHash, CancellationToken ct = default)
+    {
+        await using var command = dataSource.CreateCommand("""
+            UPDATE administrators
+            SET password_hash = @hash, must_change_password = false, version = version + 1
+            WHERE tenant_id = @tenant AND id = @id AND version = @version
+            """);
+        command.Parameters.AddWithValue("hash", newHash);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("id", administratorId);
+        command.Parameters.AddWithValue("version", expectedVersion);
+        return await command.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    private static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long key, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key)", connection, transaction);
+        command.Parameters.AddWithValue("key", key);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<Administrator?> ReadAsync(NpgsqlCommand command, CancellationToken ct)
+    {
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new Administrator(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
+                reader.GetString(3), reader.GetBoolean(4), reader.GetInt64(5))
+            : null;
+    }
 }
