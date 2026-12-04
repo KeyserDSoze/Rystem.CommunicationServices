@@ -1,0 +1,26 @@
+# Tenant database isolation (#18)
+
+Migration 005 enables PostgreSQL Row-Level Security on the five tenant-scoped administration tables. The current-organization endpoint and membership endpoints use a dedicated connection if configured.
+
+## Configure a restricted role
+
+Run migrations with the existing schema owner first (for example by starting the application once in an isolated setup). As a database administrator, create a unique LOGIN role with NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOBYPASSRLS, without membership of the schema/table owner. Set its password through your secret-management process, not in source control. Example grants for a dedicated schema named rystem and role rystem_tenant (replace both identifiers for your environment):
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_tenant;
+GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(enabled, version) ON rystem.administrators TO rystem_tenant;
+GRANT SELECT, DELETE ON rystem.admin_sessions TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.administrator_audit TO rystem_tenant;
+GRANT SELECT ON rystem.organization_audit TO rystem_tenant;
+```
+
+Row locks require UPDATE privilege on at least one column of the locked table. Do not grant CREATE on the schema, ownership, role membership, TRUNCATE, or audit UPDATE/DELETE. Review inherited/public privileges; do not use a privileged role. Grant CONNECT to the database if required.
+
+Set ConnectionStrings__PostgresTenant to the restricted role's connection string, with the same database/schema Search Path as ConnectionStrings__Postgres. Store both strings securely. Startup validates the restricted role and RLS tables; it rejects a configured owner/superuser. In a scoped operation the tenant setting is transaction-local and comes from the authenticated identity. Without a tenant context, restricted queries see no tenant rows.
+
+## Limitations
+
+This increment deliberately retains the original privileged connection for migration, bootstrap, login, sessions, password changes and platform provisioning. Omitting PostgresTenant retains the original single-role behavior for development/backward compatibility; it does not provide an RLS boundary. Do not deploy this transitional setup in production. #19 tracks complete role separation, audit/lifecycle and enforcement. RLS does not protect against a compromised application or a role allowed to select arbitrary tenant context.
+
+CI tests use a genuine non-owner login and verify cross-tenant isolation, transaction/pool reset and HTTP membership operations.

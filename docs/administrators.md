@@ -25,3 +25,5 @@ Set status with JSON `{"enabled":false}` or `{"enabled":true}`. Disabling revoke
 Responses include id, tenantId, username, enabled, mustChangePassword and isPlatformAdministrator, not hashes or temporary credentials. 400 indicates invalid input or CSRF, 401 missing/invalid session, 403 insufficient privilege, 404 target outside the current tenant or absent, 409 duplicate username or forbidden last/bootstrap disable. A same-state update returns 204 without adding another audit event.
 
 Creation and status-change audit events are stored transactionally in PostgreSQL (administrator_audit). No audit retrieval endpoint or physical deletion exists yet. Database roles/RLS, broader audit and lifecycle are tracked in #17. See ADR 0006.
+
+Membership operations use the scoped PostgreSQL role when configured; see [database isolation](database-isolation.md). Complete role separation remains #19.

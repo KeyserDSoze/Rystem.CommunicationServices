@@ -26,3 +26,5 @@ Username/password admin/admin on fresh database; replace immediately. Use a dedi
 Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (five attempts per minute; 429 with Retry-After). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
 See [administrator membership](administrators.md) for payloads and status codes. Organization provisioning, membership and their audit events are implemented; broader audit, tenant lifecycle and database isolation remain #17. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.
+
+See [database isolation](database-isolation.md) for the optional restricted membership/current-organization connection. The remaining privileged paths are tracked in #19.
