@@ -20,13 +20,26 @@ public sealed record AdminLoginResult(LoginStatus Status, Administrator? Adminis
 public sealed class AdminSessionService(IAdministratorStore administrators, IAdminSessionStore sessions,
     IAdministratorPasswordHasher hasher)
 {
-    public async Task<AdminLoginResult> LoginAsync(string? username, string? password, CancellationToken ct)
+    private readonly Lazy<string> dummyHash = new(() => hasher.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
+
+    public async Task<AdminLoginResult> LoginAsync(string? username, string? password, CancellationToken ct, Guid? tenantId = null)
     {
-        if (!await sessions.ReserveAttemptAsync("bootstrap-login", ct))
+        // Explicit tenant login is scoped to an existing account; unknown IDs share one bucket.
+        // The bootstrap account keeps the same bucket even when its tenant ID is supplied.
+        var admin = tenantId is null ? await administrators.FindBootstrapAsync(ct) :
+            username is { Length: >= 1 and <= 64 } ? await administrators.FindByUsernameAsync(tenantId.Value, username, ct) : null;
+        var bucket = tenantId is null || admin?.IsBootstrap == true ? "bootstrap-login" :
+            admin is null ? "unknown-tenant-login" : "tenant-login:" + admin.TenantId.ToString("N") + ":" + admin.Id.ToString("N");
+        if (!await sessions.ReserveAttemptAsync(bucket, ct))
             return new(LoginStatus.Throttled);
-        var admin = await administrators.FindBootstrapAsync(ct);
-        if (admin is null || password is null || password.Length is < 1 or > 128)
+        if (password is null || password.Length is < 1 or > 128)
             return new(LoginStatus.Invalid);
+        if (admin is null)
+        {
+            // Avoid a cheap credential-enumeration path for unknown tenant accounts.
+            _ = hasher.Verify(dummyHash.Value, password);
+            return new(LoginStatus.Invalid);
+        }
         var valid = hasher.Verify(admin.PasswordHash, password);
         if (!valid || !string.Equals(username, admin.Username, StringComparison.Ordinal))
             return new(LoginStatus.Invalid);

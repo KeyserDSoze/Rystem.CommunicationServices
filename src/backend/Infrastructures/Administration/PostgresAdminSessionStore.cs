@@ -45,7 +45,7 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
     public async Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct)
     {
         await using var command = dataSource.CreateCommand("""
-            SELECT a.tenant_id, a.id, a.username, a.password_hash, a.must_change_password, a.version
+            SELECT a.tenant_id, a.id, a.username, a.password_hash, a.must_change_password, a.version, a.is_bootstrap
             FROM admin_sessions s JOIN administrators a
                 ON a.tenant_id = s.tenant_id AND a.id = s.administrator_id AND a.version = s.credential_version
             WHERE s.token_digest = @digest AND s.expires_at > now()
@@ -53,7 +53,7 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
         command.Parameters.AddWithValue("digest", digest);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new Administrator(reader.GetGuid(0), reader.GetGuid(1),
-            reader.GetString(2), reader.GetString(3), reader.GetBoolean(4), reader.GetInt64(5)) : null;
+            reader.GetString(2), reader.GetString(3), reader.GetBoolean(4), reader.GetInt64(5), reader.GetBoolean(6)) : null;
     }
 
     public async Task RevokeAsync(byte[] digest, CancellationToken ct)

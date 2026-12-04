@@ -24,6 +24,8 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
     public const string SchemeName = "AdminSession";
     public const string TenantClaim = "tenant";
     public const string ChangedClaim = "password_changed";
+    public const string PlatformClaim = "platform_admin";
+    public const string VersionClaim = "credential_version";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -38,11 +40,13 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
             new Claim(ClaimTypes.NameIdentifier, admin.Id.ToString()),
             new Claim(ClaimTypes.Name, admin.Username),
             new Claim(TenantClaim, admin.TenantId.ToString()),
-            new Claim(ChangedClaim, admin.MustChangePassword ? "false" : "true")
+            new Claim(ChangedClaim, admin.MustChangePassword ? "false" : "true"),
+            new Claim(PlatformClaim, admin.IsBootstrap ? "true" : "false"),
+            new Claim(VersionClaim, admin.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
         }, SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 
     public static object PublicState(Administrator admin) =>
-        new { admin.TenantId, admin.Id, admin.Username, admin.MustChangePassword };
+        new { admin.TenantId, admin.Id, admin.Username, admin.MustChangePassword, isPlatformAdministrator = admin.IsBootstrap };
 }

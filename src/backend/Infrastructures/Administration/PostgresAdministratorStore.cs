@@ -8,7 +8,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
 {
     private const long MigrationLock = 73102011001;
     private const long BootstrapLock = 73102011002;
-    private const string Columns = "tenant_id, id, username, password_hash, must_change_password, version";
+    private const string Columns = "tenant_id, id, username, password_hash, must_change_password, version, is_bootstrap";
 
     public async Task MigrateAsync(CancellationToken ct = default)
     {
@@ -26,7 +26,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         await using var current = new NpgsqlCommand(
             "SELECT COALESCE(max(version), 0) FROM rystem_schema_migrations", connection, transaction);
         var version = (int)(await current.ExecuteScalarAsync(ct))!;
-        if (version > 2)
+        if (version > 3)
             throw new InvalidOperationException("The database schema is newer than this application.");
         if (version == 0)
         {
@@ -42,6 +42,14 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
             await migration.ExecuteNonQueryAsync(ct);
             await using var record = new NpgsqlCommand(
                 "INSERT INTO rystem_schema_migrations(version) VALUES (2)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 3)
+        {
+            await using var migration = new NpgsqlCommand(AdministrationMigration003.Sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (3)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
@@ -85,6 +93,15 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         return true;
     }
 
+    public async Task<Administrator?> FindByUsernameAsync(Guid tenantId, string username, CancellationToken ct = default)
+    {
+        await using var command = dataSource.CreateCommand(
+            $"SELECT {Columns} FROM administrators WHERE tenant_id = @tenant AND username = @username");
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("username", username);
+        return await ReadAsync(command, ct);
+    }
+
     public async Task<Administrator?> FindAsync(Guid tenantId, Guid administratorId, CancellationToken ct = default)
     {
         await using var command = dataSource.CreateCommand(
@@ -121,7 +138,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
             ? new Administrator(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
-                reader.GetString(3), reader.GetBoolean(4), reader.GetInt64(5))
+                reader.GetString(3), reader.GetBoolean(4), reader.GetInt64(5), reader.GetBoolean(6))
             : null;
     }
 }

@@ -23,10 +23,18 @@ builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHash
 builder.Services.AddSingleton<IAdminSessionStore, PostgresAdminSessionStore>();
 builder.Services.AddSingleton<AdministratorService>();
 builder.Services.AddSingleton<AdminSessionService>();
+builder.Services.AddSingleton<IOrganizationStore, PostgresOrganizationStore>();
+builder.Services.AddSingleton<OrganizationService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
-builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
-    policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")));
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
+        policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true"));
+    options.AddPolicy(AdminEndpoints.PlatformPolicy, policy =>
+        policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")
+            .RequireClaim(AdminAuthentication.PlatformClaim, "true"));
+});
 builder.Services.AddAntiforgery();
 builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((options, settings) =>
 {

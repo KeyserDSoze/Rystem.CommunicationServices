@@ -7,6 +7,7 @@ namespace Rystem.CommunicationServices.Applications.Administration;
 public static class AdminEndpoints
 {
     public const string ReadyPolicy = "AdministratorPasswordChanged";
+    public const string PlatformPolicy = "PlatformAdministrator";
 
     public static void MapAdminEndpoints(this WebApplication app)
     {
@@ -19,6 +20,8 @@ public static class AdminEndpoints
         auth.MapPost("/logout", Logout).RequireAuthorization().AddEndpointFilter(ValidateCsrf);
         app.MapGet("/api/admin/profile", (HttpContext http) => Results.Ok(State(http.User)))
             .RequireAuthorization(ReadyPolicy);
+        app.MapGet("/api/admin/organizations/current", CurrentOrganization).RequireAuthorization(ReadyPolicy);
+        app.MapPost("/api/admin/organizations", CreateOrganization).RequireAuthorization(PlatformPolicy).AddEndpointFilter(ValidateCsrf);
     }
 
     private static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -33,7 +36,7 @@ public static class AdminEndpoints
     private static async Task<IResult> Login(LoginRequest request, HttpContext http, AdminSessionService sessions,
         AdminHttpOptions settings, CancellationToken ct)
     {
-        var result = await sessions.LoginAsync(request.Username, request.Password, ct);
+        var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId);
         if (result.Status == LoginStatus.Throttled) return Throttled(http);
         if (result.Status != LoginStatus.Success) return Results.Unauthorized();
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
@@ -61,6 +64,28 @@ public static class AdminEndpoints
         return Results.NoContent();
     }
 
+    private static async Task<IResult> CurrentOrganization(HttpContext http, OrganizationService organizations, CancellationToken ct)
+    {
+        var tenant = Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!);
+        var organization = await organizations.FindAsync(tenant, ct);
+        return organization is null ? Results.NotFound() : Results.Ok(organization);
+    }
+
+    private static async Task<IResult> CreateOrganization(CreateOrganizationRequest request, HttpContext http,
+        OrganizationService organizations, CancellationToken ct)
+    {
+        var tenant = Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!);
+        var actor = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var version = long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, System.Globalization.CultureInfo.InvariantCulture);
+        var result = await organizations.CreateAsync(tenant, actor, version, request.Name, request.Username, request.InitialPassword, ct);
+        return result.Status switch
+        {
+            OrganizationCreationStatus.Success => Results.Json(result.Organization, statusCode: StatusCodes.Status201Created),
+            OrganizationCreationStatus.Forbidden => Results.Forbid(),
+            _ => Results.BadRequest()
+        };
+    }
+
     private static IResult Throttled(HttpContext http)
     {
         http.Response.Headers.RetryAfter = "60";
@@ -72,10 +97,15 @@ public static class AdminEndpoints
         tenantId = user.FindFirstValue(AdminAuthentication.TenantClaim),
         id = user.FindFirstValue(ClaimTypes.NameIdentifier),
         username = user.Identity!.Name,
-        mustChangePassword = user.FindFirstValue(AdminAuthentication.ChangedClaim) != "true"
+        mustChangePassword = user.FindFirstValue(AdminAuthentication.ChangedClaim) != "true",
+        isPlatformAdministrator = user.FindFirstValue(AdminAuthentication.PlatformClaim) == "true"
     };
 
-    public sealed record LoginRequest(string? Username, string? Password)
+    public sealed record CreateOrganizationRequest(string? Name, string? Username, string? InitialPassword)
+    {
+        public override string ToString() => "CreateOrganizationRequest";
+    }
+    public sealed record LoginRequest(string? Username, string? Password, Guid? TenantId = null)
     {
         public override string ToString() => "LoginRequest";
     }
