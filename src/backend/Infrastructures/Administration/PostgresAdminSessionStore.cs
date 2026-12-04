@@ -48,7 +48,7 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
             SELECT a.tenant_id, a.id, a.username, a.password_hash, a.must_change_password, a.version, a.is_bootstrap
             FROM admin_sessions s JOIN administrators a
                 ON a.tenant_id = s.tenant_id AND a.id = s.administrator_id AND a.version = s.credential_version
-            WHERE s.token_digest = @digest AND s.expires_at > now()
+            WHERE s.token_digest = @digest AND s.expires_at > now() AND a.enabled
             """);
         command.Parameters.AddWithValue("digest", digest);
         await using var reader = await command.ExecuteReaderAsync(ct);

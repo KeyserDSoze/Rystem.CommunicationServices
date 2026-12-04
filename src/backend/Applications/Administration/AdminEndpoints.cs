@@ -22,9 +22,10 @@ public static class AdminEndpoints
             .RequireAuthorization(ReadyPolicy);
         app.MapGet("/api/admin/organizations/current", CurrentOrganization).RequireAuthorization(ReadyPolicy);
         app.MapPost("/api/admin/organizations", CreateOrganization).RequireAuthorization(PlatformPolicy).AddEndpointFilter(ValidateCsrf);
+        app.MapMembershipEndpoints();
     }
 
-    private static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
         if (!http.Request.Headers.ContainsKey("X-CSRF-TOKEN")) return Results.BadRequest();
