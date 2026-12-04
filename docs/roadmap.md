@@ -1,0 +1,17 @@
+# MVP delivery order
+
+Epic #1. All issues remain open until applicable test suites and GitHub Actions succeed.
+
+| Issue | Scope |
+|---|---|
+| #2 | Domain policy and CI |
+| #3 | PostgreSQL, tenant/admin bootstrap |
+| #4 | Domain verification, identities, groups and keys |
+| #5 | Outbox, outbound transport, retry, abuse prevention |
+| #6 | Expo/Tamagui PWA, EN/IT, themes, Playwright |
+| #7 | Single-container NGINX/API/UI; Docker Compose with PostgreSQL, storage, Mailpit and telemetry |
+| #8 | ACME certificate lifecycle and DNS |
+| #9 | Terraform Azure App Service and Container Apps |
+| #10 | Storage, telemetry, backups and threat model |
+
+Development: test first, implement minimal behavior, refactor, synchronize docs and ADRs. Use main; no production image or automatic issue closure until CI success.
