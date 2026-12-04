@@ -8,49 +8,51 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHealthChecks();
-var connection = builder.Configuration.GetConnectionString("Postgres");
-var enabled = builder.Configuration.GetValue("Administration:Enabled", true);
-var developmentDefaults = builder.Configuration.GetValue<bool>("Administration:AllowDevelopmentDefaults");
-if (enabled)
+builder.Services.AddSingleton(sp => new AdminHttpOptions(
+    sp.GetRequiredService<IConfiguration>().GetValue<bool>("Administration:AllowDevelopmentDefaults")));
+builder.Services.AddSingleton(sp =>
 {
+    var connection = sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres");
     if (string.IsNullOrWhiteSpace(connection))
         throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
-    if (developmentDefaults && (!builder.Environment.IsDevelopment() ||
-        builder.Configuration["urls"] != "http://127.0.0.1:8081" ||
-        builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any()))
-        throw new InvalidOperationException("Development defaults require Development and explicit loopback URL http://127.0.0.1:8081.");
-
-    builder.Services.AddSingleton(new AdminHttpOptions(developmentDefaults));
-    builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
-    builder.Services.AddSingleton<PostgresAdministratorStore>();
-    builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<PostgresAdministratorStore>());
-    builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
-    builder.Services.AddSingleton<IAdminSessionStore, PostgresAdminSessionStore>();
-    builder.Services.AddSingleton<AdministratorService>();
-    builder.Services.AddSingleton<AdminSessionService>();
-    builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
-        .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
-    builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
-        policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")));
-    builder.Services.AddAntiforgery(options =>
-    {
-        options.HeaderName = "X-CSRF-TOKEN";
-        options.Cookie.Name = developmentDefaults ? "rystem-dev-csrf" : "__Host-rystem-csrf";
-        options.Cookie.Path = "/";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        options.Cookie.SecurePolicy = developmentDefaults ? CookieSecurePolicy.None : CookieSecurePolicy.Always;
-    });
-    builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
-}
+    return NpgsqlDataSource.Create(connection);
+});
+builder.Services.AddSingleton<PostgresAdministratorStore>();
+builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<PostgresAdministratorStore>());
+builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
+builder.Services.AddSingleton<IAdminSessionStore, PostgresAdminSessionStore>();
+builder.Services.AddSingleton<AdministratorService>();
+builder.Services.AddSingleton<AdminSessionService>();
+builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
+builder.Services.AddAuthorization(options => options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
+    policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")));
+builder.Services.AddAntiforgery();
+builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((options, settings) =>
+{
+    options.HeaderName = "X-CSRF-TOKEN";
+    options.Cookie.Name = settings.Development ? "rystem-dev-csrf" : "__Host-rystem-csrf";
+    options.Cookie.Path = "/";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = settings.Development ? CookieSecurePolicy.None : CookieSecurePolicy.Always;
+});
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
 var app = builder.Build();
+var enabled = app.Configuration.GetValue("Administration:Enabled", true);
+var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
 if (enabled)
 {
+    if (developmentDefaults && (!app.Environment.IsDevelopment() ||
+        app.Configuration["urls"] != "http://127.0.0.1:8081" ||
+        app.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any()))
+        throw new InvalidOperationException("Development defaults require Development and explicit loopback URL http://127.0.0.1:8081.");
+
     await app.Services.GetRequiredService<PostgresAdministratorStore>().MigrateAsync();
     await app.Services.GetRequiredService<AdministratorService>().BootstrapAsync(
-        builder.Configuration["Administration:InitialPassword"], developmentDefaults);
+        app.Configuration["Administration:InitialPassword"], developmentDefaults);
 
     app.Use(async (http, next) =>
     {
@@ -70,6 +72,11 @@ if (enabled)
     app.UseAuthentication();
     app.UseAuthorization();
     app.MapAdminEndpoints();
+}
+else
+{
+    // Explicitly prevent implicit authentication middleware from resolving the database in health-only mode.
+    app.UseAuthentication();
 }
 app.Run();
 

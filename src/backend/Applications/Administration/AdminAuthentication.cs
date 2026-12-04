@@ -18,7 +18,7 @@ public sealed record AdminHttpOptions(bool Development)
 }
 
 public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
-    UrlEncoder encoder, AdminSessionService sessions, AdminHttpOptions settings)
+    UrlEncoder encoder, AdminHttpOptions settings)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "AdminSession";
@@ -27,7 +27,11 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var admin = await sessions.FindAsync(Request.Cookies[settings.CookieName], Context.RequestAborted);
+        if (!Request.Cookies.TryGetValue(settings.CookieName, out var token) || token is not { Length: 64 })
+            return AuthenticateResult.NoResult();
+        if (!Context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Administration:Enabled", true))
+            return AuthenticateResult.NoResult();
+        var admin = await Context.RequestServices.GetRequiredService<AdminSessionService>().FindAsync(token, Context.RequestAborted);
         if (admin is null) return AuthenticateResult.NoResult();
         var identity = new ClaimsIdentity(new[]
         {
