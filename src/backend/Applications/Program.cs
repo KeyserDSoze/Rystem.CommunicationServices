@@ -17,6 +17,8 @@ builder.Services.AddSingleton(sp =>
         throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
     return NpgsqlDataSource.Create(connection);
 });
+builder.Services.AddSingleton(sp => new TenantDatabase(sp.GetRequiredService<NpgsqlDataSource>(),
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresTenant")));
 builder.Services.AddSingleton<PostgresAdministratorStore>();
 builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<PostgresAdministratorStore>());
 builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
@@ -61,6 +63,7 @@ if (enabled)
         throw new InvalidOperationException("Development defaults require Development and explicit loopback URL http://127.0.0.1:8081.");
 
     await app.Services.GetRequiredService<PostgresAdministratorStore>().MigrateAsync();
+    await app.Services.GetRequiredService<TenantDatabase>().ValidateAsync();
     await app.Services.GetRequiredService<AdministratorService>().BootstrapAsync(
         app.Configuration["Administration:InitialPassword"], developmentDefaults);
 

@@ -4,14 +4,15 @@ using Rystem.CommunicationServices.Domains.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Administration;
 
-public sealed class PostgresMembershipStore(NpgsqlDataSource dataSource) : IMembershipStore
+public sealed class PostgresMembershipStore(TenantDatabase database) : IMembershipStore
 {
     private const string Columns = "tenant_id, id, username, enabled, must_change_password, is_bootstrap";
 
     public async Task<IReadOnlyList<AdministratorMembership>> ListAsync(Guid tenantId, CancellationToken ct)
     {
-        await using var command = dataSource.CreateCommand(
-            $"SELECT {Columns} FROM administrators WHERE tenant_id = @tenant ORDER BY username, id");
+        await using var scope = await database.OpenAsync(tenantId, ct);
+        await using var command = new NpgsqlCommand(
+            $"SELECT {Columns} FROM administrators WHERE tenant_id = @tenant ORDER BY username, id", scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("tenant", tenantId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var members = new List<AdministratorMembership>();
@@ -24,8 +25,9 @@ public sealed class PostgresMembershipStore(NpgsqlDataSource dataSource) : IMemb
         if (administrator.TenantId != actor.TenantId || administrator.IsBootstrap)
             return new(MembershipStatus.Forbidden);
 
-        await using var connection = await dataSource.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        var connection = scope.Connection;
+        var transaction = scope.Transaction;
         if (!await LockAndCheckActorAsync(connection, transaction, actor, ct))
             return new(MembershipStatus.Forbidden);
 
@@ -48,8 +50,9 @@ public sealed class PostgresMembershipStore(NpgsqlDataSource dataSource) : IMemb
 
     public async Task<MembershipStatus> SetEnabledAsync(MembershipActor actor, Guid targetId, bool enabled, CancellationToken ct)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        var connection = scope.Connection;
+        var transaction = scope.Transaction;
         if (!await LockAndCheckActorAsync(connection, transaction, actor, ct)) return MembershipStatus.Forbidden;
 
         AdministratorMembership target;

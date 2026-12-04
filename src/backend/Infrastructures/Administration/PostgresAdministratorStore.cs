@@ -26,7 +26,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         await using var current = new NpgsqlCommand(
             "SELECT COALESCE(max(version), 0) FROM rystem_schema_migrations", connection, transaction);
         var version = (int)(await current.ExecuteScalarAsync(ct))!;
-        if (version > 4)
+        if (version > 5)
             throw new InvalidOperationException("The database schema is newer than this application.");
         if (version == 0)
         {
@@ -58,6 +58,14 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
             await migration.ExecuteNonQueryAsync(ct);
             await using var record = new NpgsqlCommand(
                 "INSERT INTO rystem_schema_migrations(version) VALUES (4)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 5)
+        {
+            await using var migration = new NpgsqlCommand(AdministrationMigration005.Sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (5)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
