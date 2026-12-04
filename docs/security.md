@@ -1,6 +1,6 @@
 # Email security requirements
 
-Implemented: pure authorization rules for explicit sender/group grants, tenant boundaries, active verified domain/sender, key expiry/revocation. Initial administration persistence and hashed bootstrap/password replacement are also implemented (ADR 0003). No actual key issuance, public authentication or send endpoint yet.
+Implemented: pure authorization rules for explicit sender/group grants, tenant boundaries, active verified domain/sender, key expiry/revocation. Initial administration persistence and hashed bootstrap/password replacement are also implemented (ADR 0003). Bootstrap administrator authentication with persistent session digests, credential-version invalidation, CSRF and throttling is implemented (ADR 0004). No actual key issuance or send endpoint yet.
 
 Before real delivery:
 - DNS ownership challenge with random tenant-bound TXT token; validate SPF, DKIM selector and DMARC alignment; verify again periodically. Use unique domain ownership policy; prevent domain takeover. DKIM signing and rotation; protect private keys at rest. PTR/EHLO alignment and reputation checks for direct delivery.

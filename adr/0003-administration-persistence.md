@@ -12,3 +12,5 @@ References:
 - https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity-configuration
 - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 - https://www.npgsql.org/doc/basic-usage.html
+
+Update (#12): startup, HTTP authentication, session revocation and antiforgery are implemented in ADR 0004. Organization and audit remain #13.
