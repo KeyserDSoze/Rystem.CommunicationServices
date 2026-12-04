@@ -273,4 +273,154 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal("organization.created", reader.GetString(6));
         Assert.False(await reader.ReadAsync());
     }
+
+    private const string MemberInitial = "member-initial-secret-123";
+    private const string MemberReplacement = "member-replacement-secret-123";
+    private const string MembersPath = "/api/admin/organizations/current/administrators";
+
+    private async Task<Guid> ReadyTenant(HttpClient platform, HttpClient tenant)
+    {
+        Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
+        await CompleteFirstAccess(platform, Initial, Replacement);
+        Assert.Equal(HttpStatusCode.OK, (await Login(platform, Replacement)).StatusCode);
+        var id = await Provision(platform);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, id, TenantInitial)).StatusCode);
+        await CompleteFirstAccess(tenant, TenantInitial, TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, id, TenantReplacement)).StatusCode);
+        return id;
+    }
+
+    private static async Task<HttpResponseMessage> MemberPost(HttpClient client, string path, object payload, string? csrf)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, MembersPath + path)
+            { Content = JsonContent.Create(payload) };
+        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<Guid> AddMember(HttpClient client, string username = "second")
+    {
+        using var response = await MemberPost(client, "", new { username, initialPassword = MemberInitial }, await Csrf(client));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var state = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(state.TryGetProperty("passwordHash", out _));
+        Assert.False(state.TryGetProperty("initialPassword", out _));
+        Assert.True(state.GetProperty("enabled").GetBoolean());
+        Assert.True(state.GetProperty("mustChangePassword").GetBoolean());
+        return state.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<HttpResponseMessage> SetMemberEnabled(HttpClient client, Guid id, bool enabled) =>
+        await MemberPost(client, "/" + id + "/enabled", new { enabled }, await Csrf(client));
+
+    private static async Task<HttpResponseMessage> MemberLogin(HttpClient client, Guid tenantId, string password) =>
+        await Post(client, "login", new { tenantId, username = "second", password }, await Csrf(client));
+
+    private static async Task<Guid> CurrentAdminId(HttpClient client) =>
+        (await client.GetFromJsonAsync<JsonElement>("/api/admin/auth/me")).GetProperty("id").GetGuid();
+
+    [Fact]
+    public async Task Membership_requires_authentication_csrf_and_unique_username()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync(MembersPath)).StatusCode);
+        var tenantId = await ReadyTenant(platform, tenant);
+        using var missing = await MemberPost(tenant, "", new { username = "second", initialPassword = MemberInitial }, null);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        using var invalid = await MemberPost(tenant, "", new { username = "invalid user", initialPassword = MemberInitial }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var weak = await MemberPost(tenant, "", new { username = "second", initialPassword = "admin" }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.BadRequest, weak.StatusCode);
+        var memberId = await AddMember(tenant);
+        using var duplicate = await MemberPost(tenant, "", new { username = "second", initialPassword = MemberInitial }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        var list = await tenant.GetFromJsonAsync<JsonElement>(MembersPath);
+        Assert.Equal(2, list.GetArrayLength());
+        Assert.Contains(list.EnumerateArray(), x => x.GetProperty("id").GetGuid() == memberId);
+        Assert.All(list.EnumerateArray(), x => Assert.False(x.TryGetProperty("passwordHash", out _)));
+        using var member = Client();
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(member, tenantId, MemberInitial)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(MembersPath)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Disable_revokes_sessions_and_reenable_does_not_restore_them()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        var tenantId = await ReadyTenant(platform, tenant);
+        var owner = await CurrentAdminId(tenant);
+        Assert.Equal(HttpStatusCode.Conflict, (await SetMemberEnabled(tenant, owner, false)).StatusCode);
+        var memberId = await AddMember(tenant);
+        using var member = Client();
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(member, tenantId, MemberInitial)).StatusCode);
+        await CompleteFirstAccess(member, MemberInitial, MemberReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(member, tenantId, MemberReplacement)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, memberId, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/admin/auth/me")).StatusCode);
+        using var fresh = Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await MemberLogin(fresh, tenantId, MemberReplacement)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, memberId, true)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/admin/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(fresh, tenantId, MemberReplacement)).StatusCode);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT action FROM administrator_audit
+            WHERE tenant_id = @tenant AND target_administrator_id = @target AND actor_administrator_id = @actor
+            ORDER BY action
+            """, db);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("target", memberId);
+        command.Parameters.AddWithValue("actor", owner);
+        await using var reader = await command.ExecuteReaderAsync();
+        var actions = new List<string>();
+        while (await reader.ReadAsync()) actions.Add(reader.GetString(0));
+        Assert.Equal(new[] { "administrator.created", "administrator.disabled", "administrator.enabled" }, actions);
+    }
+
+    [Fact]
+    public async Task Membership_cannot_cross_tenants_or_disable_platform_bootstrap()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        var tenantId = await ReadyTenant(platform, tenant);
+        var secondId = await Provision(platform, "Other");
+        using var other = Client();
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(other, secondId, TenantInitial)).StatusCode);
+        await CompleteFirstAccess(other, TenantInitial, TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(other, secondId, TenantReplacement)).StatusCode);
+        var foreignId = await CurrentAdminId(other);
+        tenant.DefaultRequestHeaders.Add("X-Tenant-Id", secondId.ToString());
+        Assert.Equal(HttpStatusCode.NotFound, (await SetMemberEnabled(tenant, foreignId, false)).StatusCode);
+        var list = await tenant.GetFromJsonAsync<JsonElement>(MembersPath + "?tenantId=" + secondId);
+        Assert.Single(list.EnumerateArray());
+        Assert.Equal(tenantId, list[0].GetProperty("tenantId").GetGuid());
+        var bootstrapId = await CurrentAdminId(platform);
+        Assert.Equal(HttpStatusCode.Conflict, (await SetMemberEnabled(platform, bootstrapId, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("/api/admin/profile")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Concurrent_self_disable_keeps_one_active_administrator()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        var tenantId = await ReadyTenant(platform, tenant);
+        var ownerId = await CurrentAdminId(tenant);
+        var memberId = await AddMember(tenant);
+        using var member = Client();
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(member, tenantId, MemberInitial)).StatusCode);
+        await CompleteFirstAccess(member, MemberInitial, MemberReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await MemberLogin(member, tenantId, MemberReplacement)).StatusCode);
+        var results = await Task.WhenAll(SetMemberEnabled(tenant, ownerId, false), SetMemberEnabled(member, memberId, false));
+        Assert.Single(results, x => x.StatusCode == HttpStatusCode.NoContent);
+        Assert.Single(results, x => x.StatusCode == HttpStatusCode.Conflict);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM administrators WHERE tenant_id = @tenant AND enabled", db);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        Assert.Equal(1L, (long)(await command.ExecuteScalarAsync())!);
+    }
 }
