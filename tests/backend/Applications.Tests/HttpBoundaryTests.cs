@@ -10,7 +10,7 @@ public sealed class HttpBoundaryTests(WebApplicationFactory<Program> factory) : 
     public async Task Health_is_available_under_api_without_disclosing_details()
     {
         using var client = factory.CreateClient();
-        using var response = await client.GetAsync("/api/health", TestContextCancellation());
+        using var response = await client.GetAsync("/api/health");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
     }
@@ -34,5 +34,4 @@ public sealed class HttpBoundaryTests(WebApplicationFactory<Program> factory) : 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    private static CancellationToken TestContextCancellation() => CancellationToken.None;
 }

@@ -12,4 +12,4 @@ Use transport adapter: MailKit with authenticated relay (TLS required), optional
 
 Tradeoff: single app container simplifies deployment but couples UI/API releases. Keep storage, SMTP, telemetry and certificate providers behind ports. No inbound mailbox/IMAP in first release.
 
-Only the domain authorization policy and CI definition exist initially; all remaining components tracked in #3–#10.
+The initial implementation contains the domain authorization policy, four backend projects, an ASP.NET Core host exposing only /api/health liveness, and CI. Business and Infrastructures are empty layer projects awaiting use cases and adapters. Remaining components tracked in #3–#10.

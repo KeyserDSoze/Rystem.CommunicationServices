@@ -21,8 +21,16 @@ public sealed class EmailAuthorizationTests
     [Fact] public void Group_grant_allows_member() =>
         Assert.True(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group], Now));
 
-    [Fact] public void Group_can_span_verified_domains_in_same_tenant() =>
-        Assert.True(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group with { SenderIds = [SenderId, Guid.NewGuid()] }], Now));
+    [Fact]
+    public void Group_can_span_verified_domains_in_same_tenant()
+    {
+        var secondDomain = new EmailDomain(Tenant, Guid.NewGuid(), true, true);
+        var secondSender = new EmailSender(Tenant, Guid.NewGuid(), secondDomain.Id, true);
+        var group = Group with { SenderIds = [SenderId, secondSender.Id] };
+        Assert.True(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [group], Now));
+        Assert.True(EmailAuthorization.CanSend(Key(ByGroup), secondDomain, secondSender, [group], Now));
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), secondDomain with { Verified = false }, secondSender, [group], Now));
+    }
 
     [Fact] public void No_grants_deny() =>
         Assert.False(EmailAuthorization.CanSend(Key(), Domain, Sender, [], Now));
