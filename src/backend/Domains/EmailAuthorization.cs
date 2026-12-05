@@ -14,7 +14,7 @@ public static class EmailAuthorization
         IReadOnlyCollection<SenderGroup> groups, DateTimeOffset now)
     {
         if (key is null || domain is null || sender is null || groups is null ||
-            key.Grants is null || key.TenantId == Guid.Empty || sender.Id == Guid.Empty ||
+            key.Grants is null || !key.TenantActive || key.TenantId == Guid.Empty || sender.Id == Guid.Empty ||
             domain.Id == Guid.Empty || key.Revoked || key.ExpiresAt <= now ||
             !domain.Verified || !domain.Enabled || !sender.Enabled ||
             key.TenantId != sender.TenantId || key.TenantId != domain.TenantId ||

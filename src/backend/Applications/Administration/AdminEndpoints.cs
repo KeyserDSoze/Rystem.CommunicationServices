@@ -24,6 +24,7 @@ public static class AdminEndpoints
         app.MapPost("/api/admin/organizations", CreateOrganization).RequireAuthorization(PlatformPolicy).AddEndpointFilter(ValidateCsrf);
         app.MapMembershipEndpoints();
         app.MapOrganizationAdministrationEndpoints();
+        app.MapOrganizationLifecycleEndpoints();
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

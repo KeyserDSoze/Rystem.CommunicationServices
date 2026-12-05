@@ -13,15 +13,14 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
         return await command.ExecuteScalarAsync(ct) is true;
     }
 
-    public async Task CreateAsync(byte[] digest, Administrator admin, CancellationToken ct)
+    public async Task<bool> CreateAsync(byte[] digest, Administrator admin, CancellationToken ct)
     {
         await using var command = dataSource.CreateCommand("SELECT rystem_create_session(@digest, @tenant, @admin, @version)");
         command.Parameters.AddWithValue("digest", digest);
         command.Parameters.AddWithValue("tenant", admin.TenantId);
         command.Parameters.AddWithValue("admin", admin.Id);
         command.Parameters.AddWithValue("version", admin.Version);
-        // A concurrent credential change can make the new token unusable; the next request fails closed.
-        await command.ExecuteScalarAsync(ct);
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 
     public async Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct)

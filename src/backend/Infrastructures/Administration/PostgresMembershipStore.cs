@@ -102,7 +102,7 @@ public sealed class PostgresMembershipStore(TenantDatabase database) : IMembersh
         MembershipActor actor, CancellationToken ct)
     {
         // Serialize all membership changes on the tenant row, before reading actor or target.
-        await using var tenant = new NpgsqlCommand("SELECT id FROM tenants WHERE id = @tenant FOR UPDATE", connection, transaction);
+        await using var tenant = new NpgsqlCommand("SELECT id FROM tenants WHERE id = @tenant AND active FOR UPDATE", connection, transaction);
         tenant.Parameters.AddWithValue("tenant", actor.TenantId);
         if (await tenant.ExecuteScalarAsync(ct) is null) return false;
 

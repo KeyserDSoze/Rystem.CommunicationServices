@@ -36,7 +36,7 @@ public sealed class PostgresOrganizationAdministrationStore(TenantDatabase datab
         var connection = scope.Connection;
         var transaction = scope.Transaction;
         // Match membership's tenant-first lock order and recheck the authenticated actor.
-        await using var tenant = new NpgsqlCommand("SELECT name FROM tenants WHERE id = @tenant FOR UPDATE", connection, transaction);
+        await using var tenant = new NpgsqlCommand("SELECT name FROM tenants WHERE id = @tenant AND active FOR UPDATE", connection, transaction);
         tenant.Parameters.AddWithValue("tenant", actor.TenantId);
         if (await tenant.ExecuteScalarAsync(ct) is not string existingName) return false;
         await using var check = new NpgsqlCommand("""

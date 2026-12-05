@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Administration;
 public interface IAdminSessionStore
 {
     Task<bool> ReserveAttemptAsync(string bucket, CancellationToken ct);
-    Task CreateAsync(byte[] digest, Administrator admin, CancellationToken ct);
+    Task<bool> CreateAsync(byte[] digest, Administrator admin, CancellationToken ct);
     Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct);
     Task RevokeAsync(byte[] digest, CancellationToken ct);
 }
@@ -45,7 +45,8 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
             return new(LoginStatus.Invalid);
 
         var random = RandomNumberGenerator.GetBytes(32);
-        await sessions.CreateAsync(SHA256.HashData(random), admin, ct);
+        if (!await sessions.CreateAsync(SHA256.HashData(random), admin, ct))
+            return new(LoginStatus.Invalid);
         return new(LoginStatus.Success, admin, Convert.ToHexString(random));
     }
 

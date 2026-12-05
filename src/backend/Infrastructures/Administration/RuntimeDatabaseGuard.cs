@@ -35,14 +35,14 @@ public static class RuntimeDatabaseGuard
                             'organization_audit','admin_attempt_windows','rystem_schema_migrations')
                 )
                 AND (
-                    SELECT count(*) = 10 AND COALESCE(bool_and(p.prosecdef
+                    SELECT count(*) = 12 AND COALESCE(bool_and(p.prosecdef
                         AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname IN (
                         'rystem_schema_version','rystem_find_bootstrap','rystem_find_username','rystem_find_administrator',
                         'rystem_replace_password','rystem_reserve_attempt','rystem_create_session','rystem_find_session',
-                        'rystem_revoke_session','rystem_provision')
+                        'rystem_revoke_session','rystem_provision','rystem_list_organizations','rystem_set_organization_active')
                 )
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
