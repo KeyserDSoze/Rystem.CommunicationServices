@@ -7,3 +7,5 @@ An API key belongs to exactly one tenant and has an explicit expiration. A grant
 The pure domain policy is not authentication: it receives trusted server-side data only. Raw API keys never enter this policy. Persistence and authentication, atomic authorization/enqueue, and worker-side revalidation are required before public sending is enabled. Use test-first development and record actual results.
 
 Update (#23): ApiKeyAccess requires the current trusted TenantActive value; EmailAuthorization denies inactive tenants. Persistent API authentication and dispatch must revalidate current tenant state (ADR 0010, #4/#5).
+
+Update (#25): registered domain ownership and verified_until are persisted in email_domains (ADR 0011). All future authorization snapshots must derive Verified from current proof freshness and lifecycle state, not client input.

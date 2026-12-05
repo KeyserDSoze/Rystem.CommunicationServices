@@ -23,3 +23,5 @@ Production database startup now uses [offline initialization and two restricted 
 Administration now includes [credential audit, recent tenant audit feed, organization rename and source throttling](docs/administration-audit.md) (#22). Tenant suspension/reactivation and deployment verification remain open.
 
 Platform-only organization listing, suspension and reactivation are implemented; [lifecycle API](docs/organization-lifecycle.md) (#23). Audit retention and deployment verification remain #24.
+
+Email domain registration and DNS TXT ownership verification are implemented (#25); see [email domains](docs/email-domains.md). Diagnostics, revalidation, senders and API keys remain #26–#28.

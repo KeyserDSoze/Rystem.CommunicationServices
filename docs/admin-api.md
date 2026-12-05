@@ -36,3 +36,5 @@ See [database isolation](database-isolation.md) for the optional restricted memb
 See [audit and organization settings](administration-audit.md). Login also limits direct peer attempts to 20 per minute. Forwarded headers are not trusted.
 
 See [organization lifecycle](organization-lifecycle.md) for active status and session revocation. Suspended organizations cannot authenticate.
+
+Email domain routes: see [domain registration and DNS verification](email-domains.md). All writes require CSRF and use the authenticated tenant.

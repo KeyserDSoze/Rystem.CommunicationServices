@@ -580,9 +580,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 var denied = await Assert.ThrowsAsync<PostgresException>(() => call.ExecuteScalarAsync());
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
             }
+            var dns = new TestDns();
             await using var production = MakeFactory(null).WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Production");
+                builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:Postgres"] = RoleConnection(runtime),
@@ -613,7 +615,24 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
             var registered = await RegisterDomain(tenant, "production.example");
             Assert.False(registered.GetProperty("verified").GetBoolean());
+            var domainId = registered.GetProperty("id").GetGuid();
+            dns.Records[registered.GetProperty("txtName").GetString()!] = [registered.GetProperty("txtValue").GetString()!];
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/verify", new { }, await Csrf(tenant))).StatusCode);
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
+            await using (var scopedDb = new NpgsqlConnection(RoleConnection(scoped)))
+            {
+                await scopedDb.OpenAsync();
+                await using var missingScope = new NpgsqlCommand("SELECT count(*) FROM email_domains", scopedDb);
+                Assert.Equal(0L, (long)(await missingScope.ExecuteScalarAsync())!);
+                await using var tx = await scopedDb.BeginTransactionAsync();
+                await using var context = new NpgsqlCommand("SELECT set_config('rystem.tenant_id', @tenant, true)", scopedDb, tx);
+                context.Parameters.AddWithValue("tenant", (await platform.GetFromJsonAsync<JsonElement>("/api/admin/auth/me")).GetProperty("tenantId").GetGuid().ToString());
+                await context.ExecuteNonQueryAsync();
+                await using var cross = new NpgsqlCommand("UPDATE email_domains SET verified_until = NULL WHERE tenant_id = @target", scopedDb, tx);
+                cross.Parameters.AddWithValue("target", tenantId);
+                Assert.Equal(0, await cross.ExecuteNonQueryAsync());
+                await tx.CommitAsync();
+            }
             using var logout = await Post(tenant, "logout", new { }, await Csrf(tenant));
             Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
@@ -767,8 +786,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
     private sealed class TestDns : Rystem.CommunicationServices.Business.Email.IDomainDns
     {
         public Dictionary<string, string[]> Records { get; } = new(StringComparer.Ordinal);
+        public bool Unavailable { get; set; }
         public Task<IReadOnlyList<string>?> ReadTxtAsync(string name, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>?>(Records.TryGetValue(name, out var values) ? values : []);
+            Task.FromResult<IReadOnlyList<string>?>(Unavailable ? null : Records.TryGetValue(name, out var values) ? values : []);
     }
 
     private static async Task<HttpResponseMessage> DomainPost(HttpClient client, string path, object payload, string? csrf)
@@ -824,7 +844,24 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Single(list.EnumerateArray());
         Assert.Equal(firstTenant, list[0].GetProperty("tenantId").GetGuid());
         Assert.True(list[0].GetProperty("verified").GetBoolean());
-        Assert.True(list[0].GetProperty("verifiedUntil").GetDateTimeOffset() > DateTimeOffset.UtcNow);
+        var until = list[0].GetProperty("verifiedUntil").GetDateTimeOffset();
+        Assert.True(until > DateTimeOffset.UtcNow);
+        dns.Unavailable = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
+        list = await first.GetFromJsonAsync<JsonElement>(DomainsPath);
+        Assert.Equal(until, list[0].GetProperty("verifiedUntil").GetDateTimeOffset());
+        dns.Unavailable = false;
+        await using (var db = new NpgsqlConnection(ScopedConnection))
+        {
+            await db.OpenAsync();
+            await using var expire = new NpgsqlCommand("UPDATE email_domains SET verified_until = now() - interval '1 second' WHERE tenant_id = @tenant AND id = @id", db);
+            expire.Parameters.AddWithValue("tenant", firstTenant);
+            expire.Parameters.AddWithValue("id", id);
+            Assert.Equal(1, await expire.ExecuteNonQueryAsync());
+        }
+        list = await first.GetFromJsonAsync<JsonElement>(DomainsPath);
+        Assert.False(list[0].GetProperty("verified").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
         dns.Records[record] = [];
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
         list = await first.GetFromJsonAsync<JsonElement>(DomainsPath);

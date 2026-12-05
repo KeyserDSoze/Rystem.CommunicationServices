@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 8, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 9, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -35,6 +35,8 @@ GRANT SELECT, INSERT, UPDATE(enabled, version) ON rystem.administrators TO ryste
 GRANT SELECT, DELETE ON rystem.admin_sessions TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.administrator_audit TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.organization_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version) ON rystem.email_domains TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 ```
 
 Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
@@ -48,3 +50,5 @@ CI exercises login, password replacement, tenant provisioning, membership, logou
 Schema 7 preserves the existing runtime function signatures and grants. On upgrade grant INSERT on organization_audit to the tenant role for transactional rename audit. See docs/administration-audit.md.
 
 Schema 8 adds two platform lifecycle functions; explicitly grant both only to the auth role. See [organization lifecycle](organization-lifecycle.md).
+
+Schema 9 adds email_domains and email_domain_audit with RLS. Grant only the documented tenant permissions, not auth-role table grants. See docs/email-domains.md.
