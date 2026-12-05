@@ -27,3 +27,5 @@ Platform-only organization listing, suspension and reactivation are implemented;
 Email domain registration and DNS TXT ownership verification are implemented (#25); see [email domains](docs/email-domains.md). Diagnostics, revalidation, senders and API keys remain #26–#28.
 
 Domain lifecycle (#29): enable/disable, irreversible identity retirement and fresh registration are documented in [email domains](docs/email-domains.md). DNS revalidation and signing diagnostics remain #30/#31.
+
+Manual DNS verification now has persistent tenant budgets and controlled DNS protocol tests (#32, ADR 0013). Automatic refresh remains #33.

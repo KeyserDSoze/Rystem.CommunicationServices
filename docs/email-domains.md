@@ -31,3 +31,9 @@ POST to /{id}/enabled with JSON `{"enabled":false}` to disable or `{"enabled":tr
 POST to /{id}/release to permanently retire that registration (204). This clears its claim, enabled state and proof, and invalidates outstanding DNS lookups. The retired ID is no longer listed or usable; subsequent operations on it return 404. To register the name again use POST with the name: the API issues a new ID and TXT challenge. Old sender/key relationships must never follow the name. Another tenant still needs its own DNS proof to claim the name. No physical deletion or implicit transfer.
 
 Current registrations are limited to 100 and retained identities to 1000 per tenant. The total cap includes retired identities until a retention policy is implemented. All lifecycle operations require authenticated tenant administrator and CSRF. Audit is transactional. See ADR 0012. DNS diagnostics and automated refresh are #30/#31.
+
+## Manual verification limits (#32)
+
+The verify endpoint allows ten DNS attempts per tenant per fixed one-minute window, across all its domains and administrators. A separate process-wide limit allows eight concurrent manual verification operations without queuing. Exceeding either returns HTTP 429 with Retry-After: 60. Missing proof and DNS outages consume a reserved attempt. Restarting or switching API replicas does not reset the tenant budget. The concurrency cap is per process, not distributed.
+
+The real DNS adapter is exercised against a deterministic loopback UDP responder in CI, including multisegment TXT, unrelated owner names, aliases, NXDOMAIN, NODATA and SERVFAIL. System resolver configuration remains operator-controlled; no client-supplied resolver. This does not yet verify public DNS, DNSSEC, TCP fallback or deployed resolver trust. Automatic refresh and public-zone policy remain #33. Upgrade offline to schema 11 and apply the new tenant grants.

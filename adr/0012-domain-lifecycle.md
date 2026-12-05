@@ -13,3 +13,5 @@ Cap current domain registrations at 100 and total retained identities at 1000 pe
 Future sender and key persistence (#27/#28) must refer to the immutable domain ID and require current enabled, claimed, not retired, fresh verification and active tenant. Never reassociate old sender identities or grants by DNS name after release/re-registration. Disabled domains cannot authorize dispatch. #5 must revalidate at dispatch, coordinate with lifecycle, and not revive old queued messages under a replacement identity.
 
 Periodic DNS revalidation, abuse controls and controlled resolver tests remain #30; SPF/DKIM/DMARC and signing keys remain #31. Audit retention and deployment verification remain #24. No real send endpoint or production release.
+
+Update (#32): ADR 0013 adds persistent manual DNS budgets and controlled DNS resolver tests. Periodic refresh and resolver/public-zone policy remain #33.

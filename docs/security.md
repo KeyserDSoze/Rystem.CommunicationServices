@@ -16,3 +16,5 @@ References:
 - https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity
 
 Domain lifecycle (#29, ADR 0012): disable clears proof freshness while retaining claim; release irreversibly retires the ID. Future sender/key/outbox relations must use immutable IDs and current active/claimed/enabled/non-retired/fresh state. Never follow a replacement domain by name. #30/#31 remain required for production DNS revalidation and signing.
+
+Manual DNS verification (#32, ADR 0013): persistent tenant limit 10/minute and process-local cap 8 concurrent operations, actual loopback UDP resolver tests. Public-zone policy, periodic refresh and deployment DNS trust remain #33; no production release.

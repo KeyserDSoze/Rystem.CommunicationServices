@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 10, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 11, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -37,6 +37,7 @@ GRANT SELECT, INSERT ON rystem.administrator_audit TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.organization_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired) ON rystem.email_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
 ```
 
 Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
@@ -54,3 +55,5 @@ Schema 8 adds two platform lifecycle functions; explicitly grant both only to th
 Schema 9 adds email_domains and email_domain_audit with RLS. Grant only the documented tenant permissions, not auth-role table grants. See docs/email-domains.md.
 
 Schema 10 adds domain lifecycle columns and a restrictive UPDATE policy for retired identities. Grant UPDATE on enabled and retired to the tenant role; do not grant DELETE. See ADR 0012.
+
+Schema 11 adds one RLS-protected DNS verification window per tenant. Grant the documented SELECT/INSERT/column UPDATE permissions only to the tenant role. See ADR 0013.
