@@ -29,14 +29,18 @@ public sealed class DnsDomainResolverTests
         else Assert.Equal(new[] { expected }, result);
     }
 
-    private static async Task ReplyAsync(UdpClient server, int rcode, string kind, CancellationToken ct)
+    private static async Task ReplyAsync(UdpClient server, int rcode, string kind, CancellationToken ct, bool ad = false)
     {
         var request = await server.ReceiveAsync(ct);
-        var q = request.Buffer;
+        await server.SendAsync(BuildResponse(request.Buffer, rcode, kind, ad), request.RemoteEndPoint, ct);
+    }
+
+    private static byte[] BuildResponse(byte[] q, int rcode, string kind, bool ad)
+    {
         var end = 12;
         while (q[end] != 0) end += q[end] + 1;
         end += 5; // root byte, QTYPE, QCLASS
-        var packet = new List<byte> { q[0], q[1], 0x81, (byte)(0x80 | rcode), 0, 1, 0,
+        var packet = new List<byte> { q[0], q[1], 0x81, (byte)(0x80 | rcode | (ad ? 0x20 : 0)), 0, 1, 0,
             (byte)(kind == "alias" ? 2 : kind == "empty" ? 0 : 1), 0, 0, 0, 0 };
         packet.AddRange(q[12..end]);
         if (kind == "alias")
@@ -46,7 +50,7 @@ public sealed class DnsDomainResolverTests
         }
         else if (kind == "txt") Record(packet, [0xc0, 0x0c], 16, Txt("proof-", "value"));
         else if (kind == "other") Record(packet, Name("other.example.test"), 16, Txt("proof-", "value"));
-        await server.SendAsync(packet.ToArray(), request.RemoteEndPoint, ct);
+        return packet.ToArray();
     }
 
     private static byte[] Name(string value)
@@ -77,5 +81,53 @@ public sealed class DnsDomainResolverTests
         packet.AddRange(name);
         packet.AddRange([0, type, 0, 1, 0, 0, 0, 30, (byte)(data.Length >> 8), (byte)data.Length]);
         packet.AddRange(data);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Required_authenticated_data_is_enforced_for_positive_answers(bool ad, bool accepted)
+    {
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var constructor = typeof(DnsDomainResolver).GetConstructor([typeof(IPEndPoint), typeof(bool)]);
+        Assert.NotNull(constructor);
+        var resolver = (DnsDomainResolver)constructor!.Invoke([(IPEndPoint)server.Client.LocalEndPoint!, true]);
+        var reply = ReplyAsync(server, 0, "txt", timeout.Token, ad);
+        var result = await resolver.ReadTxtAsync("_rystem-verification.example.test", timeout.Token);
+        await reply;
+        if (accepted) Assert.Equal(new[] { "proof-value" }, result);
+        else Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task Truncated_udp_response_falls_back_to_tcp()
+    {
+        using var tcp = new TcpListener(IPAddress.Loopback, 0);
+        tcp.Start();
+        var endpoint = (IPEndPoint)tcp.LocalEndpoint;
+        using var udp = new UdpClient(endpoint);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var reply = ReplyTcpAsync(udp, tcp, timeout.Token);
+        var result = await new DnsDomainResolver(endpoint).ReadTxtAsync("_rystem-verification.example.test", timeout.Token);
+        await reply;
+        Assert.Equal(new[] { "proof-value" }, result);
+    }
+
+    private static async Task ReplyTcpAsync(UdpClient udp, TcpListener tcp, CancellationToken ct)
+    {
+        var request = await udp.ReceiveAsync(ct);
+        var truncated = BuildResponse(request.Buffer, 0, "empty", false);
+        truncated[2] |= 0x02;
+        await udp.SendAsync(truncated, request.RemoteEndPoint, ct);
+        using var peer = await tcp.AcceptTcpClientAsync(ct);
+        using var stream = peer.GetStream();
+        var prefix = new byte[2];
+        await stream.ReadExactlyAsync(prefix, ct);
+        var query = new byte[(prefix[0] << 8) | prefix[1]];
+        await stream.ReadExactlyAsync(query, ct);
+        var response = BuildResponse(query, 0, "txt", false);
+        await stream.WriteAsync(new byte[] { (byte)(response.Length >> 8), (byte)response.Length }, ct);
+        await stream.WriteAsync(response, ct);
     }
 }
