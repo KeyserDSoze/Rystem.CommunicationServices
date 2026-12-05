@@ -29,6 +29,8 @@ builder.Services.AddSingleton<IOrganizationStore, PostgresOrganizationStore>();
 builder.Services.AddSingleton<OrganizationService>();
 builder.Services.AddSingleton<IMembershipStore, PostgresMembershipStore>();
 builder.Services.AddSingleton<MembershipService>();
+builder.Services.AddSingleton<IOrganizationAdministrationStore, PostgresOrganizationAdministrationStore>();
+builder.Services.AddSingleton<OrganizationAdministrationService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>

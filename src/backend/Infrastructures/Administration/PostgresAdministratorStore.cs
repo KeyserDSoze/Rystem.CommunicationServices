@@ -8,7 +8,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
 {
     private const long MigrationLock = 73102011001;
     private const long BootstrapLock = 73102011002;
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
 
     public async Task MigrateAsync(CancellationToken ct = default)
     {
@@ -80,6 +80,18 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
                 "INSERT INTO rystem_schema_migrations(version) VALUES (6)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
+        if (version < 7)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration007.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (7)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
         await transaction.CommitAsync(ct);
     }
 
@@ -117,6 +129,14 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         insert.Parameters.AddWithValue("username", administrator.Username);
         insert.Parameters.AddWithValue("hash", administrator.PasswordHash);
         await insert.ExecuteNonQueryAsync(ct);
+        await using var audit = new NpgsqlCommand("""
+            INSERT INTO administrator_audit(id, tenant_id, actor_administrator_id, target_administrator_id, action)
+            VALUES (@event, @tenant, @id, @id, 'administrator.bootstrapped')
+            """, connection, transaction);
+        audit.Parameters.AddWithValue("event", Guid.NewGuid());
+        audit.Parameters.AddWithValue("tenant", administrator.TenantId);
+        audit.Parameters.AddWithValue("id", administrator.Id);
+        await audit.ExecuteNonQueryAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
     }

@@ -55,6 +55,10 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
     public Task RevokeAsync(string? token, CancellationToken ct) =>
         Digest(token) is { } digest ? sessions.RevokeAsync(digest, ct) : Task.CompletedTask;
 
+    public Task<bool> ReserveSourceAttemptAsync(string source, CancellationToken ct) =>
+        sessions.ReserveAttemptAsync("source-login:" +
+            Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source))), ct);
+
     public Task<bool> ReservePasswordAttemptAsync(Guid adminId, CancellationToken ct) =>
         sessions.ReserveAttemptAsync("password:" + adminId.ToString("N"), ct);
 

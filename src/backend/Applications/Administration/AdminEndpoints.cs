@@ -23,6 +23,7 @@ public static class AdminEndpoints
         app.MapGet("/api/admin/organizations/current", CurrentOrganization).RequireAuthorization(ReadyPolicy);
         app.MapPost("/api/admin/organizations", CreateOrganization).RequireAuthorization(PlatformPolicy).AddEndpointFilter(ValidateCsrf);
         app.MapMembershipEndpoints();
+        app.MapOrganizationAdministrationEndpoints();
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -37,6 +38,9 @@ public static class AdminEndpoints
     private static async Task<IResult> Login(LoginRequest request, HttpContext http, AdminSessionService sessions,
         AdminHttpOptions settings, CancellationToken ct)
     {
+        var peer = http.Connection.RemoteIpAddress;
+        if (peer?.IsIPv4MappedToIPv6 == true) peer = peer.MapToIPv4();
+        if (!await sessions.ReserveSourceAttemptAsync(peer?.ToString() ?? "unknown", ct)) return Throttled(http);
         var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId);
         if (result.Status == LoginStatus.Throttled) return Throttled(http);
         if (result.Status != LoginStatus.Success) return Results.Unauthorized();
