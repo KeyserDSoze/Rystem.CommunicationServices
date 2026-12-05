@@ -552,13 +552,13 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 CREATE ROLE {runtime} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
-                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean) TO {runtime};
+                GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
                 GRANT SELECT, INSERT ON administrator_audit TO {scoped};
                 GRANT SELECT, INSERT ON organization_audit TO {scoped};
-                GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until) ON email_domains TO {scoped};
+                GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired) ON email_domains TO {scoped};
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 """, owner))
@@ -1057,7 +1057,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Null(await Claim(first));
             await ForceDue();
             var claims = await Task.WhenAll(Claim(first), Claim(second));
-            var original = Assert.Single(claims.Where(x => x.HasValue))!.Value;
+            var original = Assert.Single(claims, x => x.HasValue)!.Value;
             await ForceDue(true);
             var recovered = (await Claim(second))!.Value;
             Assert.NotEqual(original.Lease, recovered.Lease);

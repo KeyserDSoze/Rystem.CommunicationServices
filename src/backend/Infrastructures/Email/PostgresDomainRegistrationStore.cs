@@ -76,7 +76,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         reserve.Parameters.AddWithValue("tenant", actor.TenantId);
         if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null);
         await using var command = new NpgsqlCommand(
-            $"UPDATE email_domains SET verification_version = verification_version + 1, lease_id = NULL, lease_until = NULL, next_check_at = statement_timestamp() + interval '15 minutes' WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
+            $"UPDATE email_domains SET verification_version = verification_version + 1 WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
             scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("tenant", actor.TenantId);
         command.Parameters.AddWithValue("id", id);
@@ -96,8 +96,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         if (!await LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         await using var command = new NpgsqlCommand($"""
             UPDATE email_domains SET claimed = claimed OR @matched,
-                verified_until = CASE WHEN @matched THEN statement_timestamp() + interval '24 hours' ELSE NULL END,
-                next_check_at = statement_timestamp() + CASE WHEN @matched THEN interval '12 hours' ELSE interval '1 hour' END
+                verified_until = CASE WHEN @matched THEN statement_timestamp() + interval '24 hours' ELSE NULL END
             WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired AND verification_version = @version
             RETURNING {Columns}
             """, scope.Connection, scope.Transaction);
@@ -131,7 +130,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         if (state.Value.Enabled == enabled) return DomainStatus.Success;
         await using var update = new NpgsqlCommand("""
             UPDATE email_domains SET enabled = @enabled, verified_until = NULL,
-                verification_version = verification_version + 1, lease_id = NULL, lease_until = NULL, next_check_at = statement_timestamp()
+                verification_version = verification_version + 1
             WHERE tenant_id = @tenant AND id = @id AND NOT retired
             """, scope.Connection, scope.Transaction);
         update.Parameters.AddWithValue("tenant", actor.TenantId);
@@ -151,7 +150,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         if (state is null) return DomainStatus.NotFound;
         await using var update = new NpgsqlCommand("""
             UPDATE email_domains SET enabled = false, claimed = false, verified_until = NULL,
-                retired = true, verification_version = verification_version + 1, lease_id = NULL, lease_until = NULL, next_check_at = statement_timestamp()
+                retired = true, verification_version = verification_version + 1
             WHERE tenant_id = @tenant AND id = @id AND NOT retired
             """, scope.Connection, scope.Transaction);
         update.Parameters.AddWithValue("tenant", actor.TenantId);

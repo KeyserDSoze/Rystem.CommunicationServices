@@ -44,9 +44,6 @@ public static class RuntimeDatabaseGuard
                         'rystem_replace_password','rystem_reserve_attempt','rystem_create_session','rystem_find_session',
                         'rystem_revoke_session','rystem_provision','rystem_list_organizations','rystem_set_organization_active')
                 )
-                AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_dns_%'
-                        AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

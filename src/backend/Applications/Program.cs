@@ -38,10 +38,6 @@ builder.Services.AddSingleton<OrganizationLifecycleService>();
 builder.Services.AddSingleton<IDomainDns, DnsDomainResolver>();
 builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrationStore>();
 builder.Services.AddSingleton<DomainRegistrationService>();
-builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDnsWorker")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresDnsWorker is required for periodic DNS refresh.")));
-builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DnsRefreshHostedService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>
