@@ -18,7 +18,7 @@ public sealed class DnsDomainResolver : IDomainDns
         try
         {
             var response = await client.QueryAsync(name + ".", QueryType.TXT, cancellationToken: timeout.Token);
-            if (response.Header.ResponseCode == DnsResponseCode.NotExistentDomain) return [];
+            if (response.Header.ResponseCode == DnsHeaderResponseCode.NotExistentDomain) return [];
             if (response.HasError) return null;
             // Accept only TXT records at the requested owner name, not unrelated records or aliases.
             return response.Answers.OfType<TxtRecord>()
