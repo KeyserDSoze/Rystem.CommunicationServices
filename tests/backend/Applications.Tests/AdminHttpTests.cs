@@ -1161,4 +1161,80 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(true, await query.ExecuteScalarAsync());
         Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(client, "/" + id + "/release", new { }, await Csrf(client))).StatusCode);
     }
+
+    [Fact]
+    public async Task Global_dns_budget_is_shared_by_manual_and_worker_and_survives_restart()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "global.example");
+        var id = domain.GetProperty("id").GetGuid();
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        await using var owner = new NpgsqlConnection(ScopedConnection);
+        await owner.OpenAsync();
+        async Task Seed(int manual, int worker, bool expired = false)
+        {
+            await using var cmd = new NpgsqlCommand("""
+                UPDATE email_dns_global_budget SET manual_attempts = @manual, worker_attempts = @worker,
+                    started_at = clock_timestamp() - CASE WHEN @expired THEN interval '61 seconds' ELSE interval '0 seconds' END
+                WHERE singleton
+                """, owner);
+            cmd.Parameters.AddWithValue("manual", manual);
+            cmd.Parameters.AddWithValue("worker", worker);
+            cmd.Parameters.AddWithValue("expired", expired);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+        async Task ForceDue()
+        {
+            await using var cmd = new NpgsqlCommand("UPDATE email_domains SET next_check_at = now() - interval '1 minute' WHERE tenant_id = @tenant AND id = @id", owner);
+            cmd.Parameters.AddWithValue("tenant", tenantId);
+            cmd.Parameters.AddWithValue("id", id);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+        async Task<long> Version()
+        {
+            await using var cmd = new NpgsqlCommand("SELECT verification_version FROM email_domains WHERE tenant_id = @tenant AND id = @id", owner);
+            cmd.Parameters.AddWithValue("tenant", tenantId);
+            cmd.Parameters.AddWithValue("id", id);
+            return (long)(await cmd.ExecuteScalarAsync())!;
+        }
+        var pending = await RegisterDomain(tenant, "other-global.example");
+        var pendingId = pending.GetProperty("id").GetGuid();
+        await Seed(60, 59);
+        await ForceDue();
+        var version = await Version();
+        await using (var claim = new NpgsqlCommand("SELECT count(*) FROM rystem_dns_claim()", owner))
+            Assert.Equal(1L, (long)(await claim.ExecuteScalarAsync())!);
+        Assert.Equal(version + 1, await Version());
+        var calls = dns.Calls;
+        await using var restart = MakeFactory(null).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var fresh = Client(restart);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, tenantId, TenantReplacement)).StatusCode);
+        var blocked = await DomainPost(fresh, "/" + pendingId + "/verify", new { }, await Csrf(fresh));
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(60), blocked.Headers.RetryAfter?.Delta);
+        Assert.Equal(calls, dns.Calls);
+        await Seed(90, 0);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await DomainPost(fresh, "/" + pendingId + "/verify", new { }, await Csrf(fresh))).StatusCode);
+        await Seed(90, 30, true);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(fresh, "/" + pendingId + "/verify", new { }, await Csrf(fresh))).StatusCode);
+        Assert.Equal(calls + 1, dns.Calls);
+        await Seed(59, 60);
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        {
+            await using var connection = new NpgsqlConnection(ScopedConnection);
+            await connection.OpenAsync();
+            await using var cmd = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", connection);
+            return (bool)(await cmd.ExecuteScalarAsync())!;
+        }));
+        Assert.Single(results, x => x);
+        await using var count = new NpgsqlCommand("SELECT manual_attempts + worker_attempts FROM email_dns_global_budget WHERE singleton", owner);
+        Assert.Equal(120, (int)(await count.ExecuteScalarAsync())!);
+    }
 }
