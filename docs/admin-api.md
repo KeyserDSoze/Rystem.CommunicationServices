@@ -1,6 +1,6 @@
 # Administrator HTTP API
 
-All paths use the same origin as the future portal. Production requires HTTPS. Startup runs PostgreSQL migrations and bootstrap. Set ConnectionStrings__Postgres and Administration__InitialPassword via secret configuration on first startup (20–128 characters); remove initial password afterwards. No default production password. Login accepts optional tenantId; omit it for the bootstrap administrator. See [organization provisioning](organizations.md).
+All paths use the same origin as the future portal. Production requires HTTPS. Production initialization is offline; see [restricted database runtime](database-runtime.md) for role grants and configuration. Development/Testing can still initialize at startup. No default production password. Login accepts optional tenantId; omit it for the bootstrap administrator. See [organization provisioning](organizations.md).
 
 Local development only, with a disposable PostgreSQL database:
 ```sh
@@ -27,4 +27,4 @@ Send X-CSRF-TOKEN from csrf response with every POST, including login and logout
 
 See [administrator membership](administrators.md) for payloads and status codes. Organization provisioning, membership and their audit events are implemented; broader audit, tenant lifecycle and database isolation remain #17. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.
 
-See [database isolation](database-isolation.md) for the optional restricted membership/current-organization connection. The remaining privileged paths are tracked in #19.
+See [database isolation](database-isolation.md) for the optional restricted membership/current-organization connection. Production requires separate auth and tenant roles (#20); remaining audit/lifecycle/abuse controls are #21.

@@ -1,0 +1,44 @@
+# Restricted database runtime (#20)
+
+## 1. Initialize offline
+
+Use a dedicated application database/schema and its non-superuser schema owner. Supply these values via secret configuration for an isolated initialization process (not the serving host):
+
+- ConnectionStrings__Postgres: migration/owner connection with explicit Search Path.
+- Administration__InitializeOnly=true
+- Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
+
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 6, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+
+## 2. Grant the runtime roles
+
+Create two distinct LOGIN roles without SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB, ownership or owner membership, with separate generated secrets. Example names below assume a dedicated schema rystem. Substitute your actual identifiers. The EXECUTE-only role must have no direct table/column grants. Use explicit function signatures rather than granting execution of arbitrary future functions.
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_auth, rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
+    rystem.rystem_find_bootstrap(),
+    rystem.rystem_find_username(uuid, text),
+    rystem.rystem_find_administrator(uuid, uuid),
+    rystem.rystem_replace_password(uuid, uuid, bigint, text),
+    rystem.rystem_reserve_attempt(text),
+    rystem.rystem_create_session(bytea, uuid, uuid, bigint),
+    rystem.rystem_find_session(bytea),
+    rystem.rystem_revoke_session(bytea),
+    rystem.rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text)
+TO rystem_auth;
+
+GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(enabled, version) ON rystem.administrators TO rystem_tenant;
+GRANT SELECT, DELETE ON rystem.admin_sessions TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.administrator_audit TO rystem_tenant;
+GRANT SELECT ON rystem.organization_audit TO rystem_tenant;
+```
+
+Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its ten functions.
+
+## 3. Start the HTTP host
+
+Set the environment to Production (not Development/Testing). Set ConnectionStrings__Postgres to the auth role and ConnectionStrings__PostgresTenant to the tenant role, both pointing to the same actual database and trusted schema. Remove Administration__InitialPassword and Administration__InitializeOnly from runtime configuration. HTTPS is required. Startup validates the database configuration and existing bootstrap account; it does not migrate or create accounts.
+
+CI exercises login, password replacement, tenant provisioning, membership, logout, denied direct table access and denied function execution by the tenant role with actual non-owner PostgreSQL logins. The functions rely on the trusted backend for authentication and authorization inputs; this is not protection against arbitrary calls with stolen runtime credentials. Full production release still requires #21 and deployment hardening (#7/#9/#10).

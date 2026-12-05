@@ -24,3 +24,5 @@ Set ConnectionStrings__PostgresTenant to the restricted role's connection string
 This increment deliberately retains the original privileged connection for migration, bootstrap, login, sessions, password changes and platform provisioning. Omitting PostgresTenant retains the original single-role behavior for development/backward compatibility; it does not provide an RLS boundary. Do not deploy this transitional setup in production. #19 tracks complete role separation, audit/lifecycle and enforcement. RLS does not protect against a compromised application or a role allowed to select arbitrary tenant context.
 
 CI tests use a genuine non-owner login and verify cross-tenant isolation, transaction/pool reset and HTTP membership operations.
+
+Update (#20): the dedicated role is now mandatory outside Development/Testing; authentication/provisioning uses an EXECUTE-only role and migrations run offline. Follow the current [restricted runtime guide](database-runtime.md) rather than the transitional startup procedure above.

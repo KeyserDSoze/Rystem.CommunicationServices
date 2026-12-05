@@ -17,3 +17,5 @@ docker stop rystem-test-db
 See [administrator API and local startup](docs/admin-api.md). The host requires PostgreSQL by default; explicitly set Administration__Enabled=false for health-only mode. This is liveness only; readiness checks for dependencies will come with persistence. Requires .NET 11. See [administration persistence](docs/administration.md) for TEST_POSTGRES and test setup. See [development rules](AGENTS.md), [architecture](adr/0001-architecture.md), [security model](docs/security.md), [roadmap](docs/roadmap.md) and [GitHub epic #1](https://github.com/KeyserDSoze/Rystem.CommunicationServices/issues/1). Development on main; close work only after passing CI.
 
 Database isolation: [scoped PostgreSQL role and RLS](docs/database-isolation.md) (#18). This is an incremental security boundary, not a production-ready role separation; #19 tracks privileged runtime paths.
+
+Production database startup now uses [offline initialization and two restricted runtime roles](docs/database-runtime.md) (#20). The production HTTP host must not receive migration/owner credentials. Remaining administration hardening is tracked in #21.
