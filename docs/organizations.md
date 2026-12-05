@@ -18,4 +18,4 @@ Tenant administrators sign in via POST /api/admin/auth/login with a fresh CSRF t
 
 The initial organization admin cannot create other organizations. The platform administrator may provision multiple organizations but cannot impersonate them. Creation events contain actor tenant ID, actor administrator ID, target tenant ID, action and timestamp. Additional administrators and status changes are implemented in [administrator membership](administrators.md) (#16). Organization lifecycle, audit access, database roles/RLS and stronger abuse protection are tracked in #17. See ADR 0005.
 
-Organization rename and recent tenant audit feed are described in [administration audit](administration-audit.md) (#22). Suspension/reactivation remains open.
+Organization rename and recent tenant audit feed are described in [administration audit](administration-audit.md) (#22). See [organization lifecycle](organization-lifecycle.md) for platform-only suspension/reactivation (#23).

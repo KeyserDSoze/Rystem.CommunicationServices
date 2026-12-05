@@ -21,3 +21,5 @@ Database isolation: [scoped PostgreSQL role and RLS](docs/database-isolation.md)
 Production database startup now uses [offline initialization and two restricted runtime roles](docs/database-runtime.md) (#20). The production HTTP host must not receive migration/owner credentials. Remaining administration hardening is tracked in #21.
 
 Administration now includes [credential audit, recent tenant audit feed, organization rename and source throttling](docs/administration-audit.md) (#22). Tenant suspension/reactivation and deployment verification remain open.
+
+Platform-only organization listing, suspension and reactivation are implemented; [lifecycle API](docs/organization-lifecycle.md) (#23). Audit retention and deployment verification remain #24.

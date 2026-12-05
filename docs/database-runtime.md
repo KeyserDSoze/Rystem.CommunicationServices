@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 7, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 8, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -25,7 +25,9 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_create_session(bytea, uuid, uuid, bigint),
     rystem.rystem_find_session(bytea),
     rystem.rystem_revoke_session(bytea),
-    rystem.rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text)
+    rystem.rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text),
+    rystem.rystem_list_organizations(uuid, uuid, bigint, uuid, integer),
+    rystem.rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean)
 TO rystem_auth;
 
 GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
@@ -35,7 +37,7 @@ GRANT SELECT, INSERT ON rystem.administrator_audit TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.organization_audit TO rystem_tenant;
 ```
 
-Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its ten functions.
+Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
 ## 3. Start the HTTP host
 
@@ -44,3 +46,5 @@ Set the environment to Production (not Development/Testing). Set ConnectionStrin
 CI exercises login, password replacement, tenant provisioning, membership, logout, denied direct table access and denied function execution by the tenant role with actual non-owner PostgreSQL logins. The functions rely on the trusted backend for authentication and authorization inputs; this is not protection against arbitrary calls with stolen runtime credentials. Full production release still requires #21 and deployment hardening (#7/#9/#10).
 
 Schema 7 preserves the existing runtime function signatures and grants. On upgrade grant INSERT on organization_audit to the tenant role for transactional rename audit. See docs/administration-audit.md.
+
+Schema 8 adds two platform lifecycle functions; explicitly grant both only to the auth role. See [organization lifecycle](organization-lifecycle.md).

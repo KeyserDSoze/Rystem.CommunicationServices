@@ -13,4 +13,4 @@ For rename send JSON `{"name":"New organization name"}` and a valid X-CSRF-TOKEN
 
 Login uses both per-account throttling (five attempts per minute) and direct peer throttling (20 attempts per minute). Requests with no peer share a bucket. Headers such as X-Forwarded-For do not select a bucket. 429 includes Retry-After: 60. Behind a reverse proxy the peer may be shared; trusted ingress configuration must be tested before production (#7/#9/#10).
 
-Upgrade offline to schema 7 and grant INSERT on organization_audit to the scoped role; see [database runtime](database-runtime.md). Tenant suspension/reactivation and audit retention/export remain outside this increment.
+Upgrade offline to schema 7 and grant INSERT on organization_audit to the scoped role; see [database runtime](database-runtime.md). Tenant suspension/reactivation events are now implemented by #23; audit retention/export remains #24.

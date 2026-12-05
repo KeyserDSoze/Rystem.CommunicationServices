@@ -11,3 +11,5 @@ An administrator after first access can rename their current organization. The o
 Before account lookup and password hashing, login reserves a persistent source bucket: 20 attempts per fixed minute per direct connection peer, in addition to the existing five attempts per minute per account/unknown bucket. IPv4-mapped addresses are normalized and hashed into bucket keys; this is pseudonymization, not anonymity. Missing peer addresses share an unknown bucket. Client-supplied forwarding headers are ignored. Cleanup removes up to 100 buckets older than one day per reservation. Fixed windows permit bursts around boundaries; shared NATs and reverse proxies share a limit until trusted proxy configuration is implemented. Distributed attacks, rate-limit denial of service and ingress protection remain operational concerns.
 
 Tenant suspension/reactivation (including future API key and outbound delivery semantics), audit retention and deployment verification remain #21. No production release yet.
+
+Update (#23): ADR 0010 implements suspension/reactivation and its audit events. Retention and deployment verification remain #24.
