@@ -991,4 +991,112 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(fresh, "/" + otherId + "/verify", new { }, await Csrf(fresh))).StatusCode);
         Assert.Equal(12, dns.Calls);
     }
+
+    [Fact]
+    public async Task Periodic_dns_leases_are_exclusive_recoverable_and_invalidated_by_lifecycle()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var registration = await RegisterDomain(tenant, "refresh.example");
+        var id = registration.GetProperty("id").GetGuid();
+        dns.Records[registration.GetProperty("txtName").GetString()!] = [registration.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        await RegisterDomain(tenant, "pending.example");
+        await using var owner = new NpgsqlConnection(ScopedConnection);
+        await owner.OpenAsync();
+        var role = "dns_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var setup = new NpgsqlCommand($"""
+                CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer) TO {role};
+                """, owner))
+                await setup.ExecuteNonQueryAsync();
+            var workerConnection = new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password }.ConnectionString;
+            await using var first = new NpgsqlConnection(workerConnection);
+            await using var second = new NpgsqlConnection(workerConnection);
+            await first.OpenAsync();
+            await second.OpenAsync();
+            await using (var denied = new NpgsqlCommand("SELECT * FROM email_domains", first))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            await using (var denied = new NpgsqlCommand("SELECT * FROM rystem_find_bootstrap()", first))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+
+            async Task ForceDue(bool expireLease = false)
+            {
+                await using var command = new NpgsqlCommand(
+                    "UPDATE email_domains SET next_check_at = now() - interval '1 minute'" +
+                    (expireLease ? ", lease_until = now() - interval '1 second'" : "") +
+                    " WHERE tenant_id = @tenant AND id = @id", owner);
+                command.Parameters.AddWithValue("tenant", tenantId);
+                command.Parameters.AddWithValue("id", id);
+                Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            }
+            static async Task<(Guid Lease, long Version)?> Claim(NpgsqlConnection db)
+            {
+                await using var command = new NpgsqlCommand("SELECT * FROM rystem_dns_claim()", db);
+                await using var reader = await command.ExecuteReaderAsync();
+                return await reader.ReadAsync() ? (reader.GetGuid(4), reader.GetInt64(5)) : null;
+            }
+            async Task<bool> Complete(NpgsqlConnection db, (Guid Lease, long Version) lease, int outcome)
+            {
+                await using var command = new NpgsqlCommand("SELECT rystem_dns_complete(@tenant,@id,@lease,@version,@outcome)", db);
+                command.Parameters.AddWithValue("tenant", tenantId);
+                command.Parameters.AddWithValue("id", id);
+                command.Parameters.AddWithValue("lease", lease.Lease);
+                command.Parameters.AddWithValue("version", lease.Version);
+                command.Parameters.AddWithValue("outcome", outcome);
+                return (bool)(await command.ExecuteScalarAsync())!;
+            }
+            Assert.Null(await Claim(first));
+            await ForceDue();
+            var claims = await Task.WhenAll(Claim(first), Claim(second));
+            var original = Assert.Single(claims.Where(x => x.HasValue))!.Value;
+            await ForceDue(true);
+            var recovered = (await Claim(second))!.Value;
+            Assert.NotEqual(original.Lease, recovered.Lease);
+            Assert.False(await Complete(first, original, 1));
+            Assert.True(await Complete(second, recovered, 1));
+            Assert.False(await Complete(second, recovered, 1));
+            Assert.Null(await Claim(first));
+
+            await ForceDue();
+            var missing = (await Claim(first))!.Value;
+            Assert.True(await Complete(first, missing, 0));
+            var list = await tenant.GetFromJsonAsync<JsonElement>(DomainsPath);
+            Assert.False(list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id).GetProperty("verified").GetBoolean());
+            await ForceDue();
+            var unavailable = (await Claim(first))!.Value;
+            Assert.True(await Complete(first, unavailable, 2));
+            Assert.Null(await Claim(second));
+            await ForceDue();
+            var stale = (await Claim(first))!.Value;
+            Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, false, await Csrf(platform))).StatusCode);
+            Assert.Null(await Claim(second));
+            Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, true, await Csrf(platform))).StatusCode);
+            Assert.False(await Complete(first, stale, 1));
+            using var fresh = Client(host);
+            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, tenantId, TenantReplacement)).StatusCode);
+            await ForceDue();
+            var retired = (await Claim(first))!.Value;
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(fresh, "/" + id + "/release", new { }, await Csrf(fresh))).StatusCode);
+            Assert.False(await Complete(first, retired, 1));
+            Assert.Null(await Claim(second));
+            await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_domain_audit WHERE tenant_id = @tenant AND domain_id = @id AND actor_administrator_id IS NULL", owner);
+            audit.Parameters.AddWithValue("tenant", tenantId);
+            audit.Parameters.AddWithValue("id", id);
+            Assert.Equal(3L, (long)(await audit.ExecuteScalarAsync())!);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlCommand($"DROP OWNED BY {role}; DROP ROLE {role};", owner);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
 }
