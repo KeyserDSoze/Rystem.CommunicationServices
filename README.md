@@ -29,3 +29,5 @@ Email domain registration and DNS TXT ownership verification are implemented (#2
 Domain lifecycle (#29): enable/disable, irreversible identity retirement and fresh registration are documented in [email domains](docs/email-domains.md). DNS revalidation and signing diagnostics remain #30/#31.
 
 Manual DNS verification now has persistent tenant budgets and controlled DNS protocol tests (#32, ADR 0013). Automatic refresh remains #33.
+
+Opt-in durable periodic domain refresh with restricted worker credentials is implemented (#34, ADR 0014). Public-zone/resolver deployment policy remains #35.

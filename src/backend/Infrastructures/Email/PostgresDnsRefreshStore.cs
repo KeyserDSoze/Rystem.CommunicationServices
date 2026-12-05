@@ -22,6 +22,7 @@ public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRe
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
+                AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m','f')

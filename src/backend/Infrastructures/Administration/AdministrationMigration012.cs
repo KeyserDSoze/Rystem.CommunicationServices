@@ -16,6 +16,9 @@ internal static class AdministrationMigration012
             (actor_administrator_id IS NOT NULL AND action IN ('domain.registered','domain.verified','domain.proof_missing','domain.disabled','domain.enabled','domain.released'))
             OR (actor_administrator_id IS NULL AND action IN ('domain.refresh_verified','domain.refresh_missing','domain.refresh_unavailable')));
         
+        CREATE POLICY administrator_domain_audit_insert ON __SCHEMA__.email_domain_audit AS RESTRICTIVE FOR INSERT
+            WITH CHECK (actor_administrator_id IS NOT NULL);
+
         CREATE FUNCTION __SCHEMA__.rystem_dns_claim()
         RETURNS TABLE (tenant_id uuid, id uuid, name text, txt_value text, lease_id uuid, verification_version bigint)
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $function$
@@ -54,7 +57,7 @@ internal static class AdministrationMigration012
                     WHEN 0 THEN interval '1 hour' ELSE interval '15 minutes' END,
                 lease_id = NULL, lease_until = NULL
             WHERE d.tenant_id = $1 AND d.id = $2 AND d.lease_id = $3 AND d.verification_version = $4
-                AND d.lease_until > statement_timestamp() AND d.claimed AND d.enabled AND NOT d.retired;
+                AND d.lease_until > clock_timestamp() AND d.claimed AND d.enabled AND NOT d.retired;
             IF NOT FOUND THEN RETURN false; END IF;
             INSERT INTO __SCHEMA__.email_domain_audit(id, tenant_id, domain_id, actor_administrator_id, action)
             VALUES (gen_random_uuid(), $1, $2, NULL, CASE $5 WHEN 1 THEN 'domain.refresh_verified'

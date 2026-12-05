@@ -22,7 +22,7 @@ The example is a placeholder, not a valid token. Some DNS providers require only
 
 The challenge is public DNS data. Each registration has its own token. Pending domains do not reserve ownership globally; after verification the first owner keeps the claim even when proof expires or is removed. Explicit release is now supported; no automatic transfer. Keep the TXT record in place. The system uses the configured system resolver; real DNS validation and periodic rechecks are pending #26. SPF/DKIM/DMARC, senders and API keys are not implemented by this increment. 
 
-Upgrade to schema 10 offline and update role grants per [database runtime](database-runtime.md). Domain audit events are stored in email_domain_audit. See ADR 0011.
+Upgrade to schema 12 offline and update role grants per [database runtime](database-runtime.md). Domain audit events are stored in email_domain_audit. See ADR 0011.
 
 ## Lifecycle (#29)
 
@@ -36,4 +36,16 @@ Current registrations are limited to 100 and retained identities to 1000 per ten
 
 The verify endpoint allows ten DNS attempts per tenant per fixed one-minute window, across all its domains and administrators. A separate process-wide limit allows eight concurrent manual verification operations without queuing. Exceeding either returns HTTP 429 with Retry-After: 60. Missing proof and DNS outages consume a reserved attempt. Restarting or switching API replicas does not reset the tenant budget. The concurrency cap is per process, not distributed.
 
-The real DNS adapter is exercised against a deterministic loopback UDP responder in CI, including multisegment TXT, unrelated owner names, aliases, NXDOMAIN, NODATA and SERVFAIL. System resolver configuration remains operator-controlled; no client-supplied resolver. This does not yet verify public DNS, DNSSEC, TCP fallback or deployed resolver trust. Automatic refresh and public-zone policy remain #33. Upgrade offline to schema 11 and apply the new tenant grants.
+The real DNS adapter is exercised against a deterministic loopback UDP responder in CI, including multisegment TXT, unrelated owner names, aliases, NXDOMAIN, NODATA and SERVFAIL. System resolver configuration remains operator-controlled; no client-supplied resolver. This does not yet verify public DNS, DNSSEC, TCP fallback or deployed resolver trust. Automatic refresh is now implemented (#34); public-zone/deployment policy remains #35. Upgrade offline to schema 12 and apply the new tenant grants.
+
+## Periodic refresh (#34)
+
+Opt in only with a trusted resolver: set EmailDns__RefreshEnabled=true and ConnectionStrings__PostgresDnsWorker to the dedicated EXECUTE-only role described in [database runtime](database-runtime.md). The default is disabled. The hosted worker processes previously claimed, enabled domains in active organizations, never initial claims. Each job is persisted with a 60-second lease and verification version; replicas cannot hold the same live lease. Expired work can be recovered after restart.
+
+| DNS result | Proof | Next attempt |
+|---|---|---|
+| Exact TXT | Valid 24h | 12h |
+| Missing/mismatch | Cleared | 1h |
+| Unavailable | Not extended | 15m |
+
+Manual verification, domain state transitions and tenant suspension/reactivation invalidate outstanding work. System audit identifies refresh outcomes without an administrator actor. The worker handles one job per process at a time and is not a distributed global request limiter. Public-zone policy, deployment resolver trust, DNSSEC and TCP fallback still require #35. Do not treat this as production readiness.
