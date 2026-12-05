@@ -1,4 +1,4 @@
-using System.Net;
+using IPEndPoint = System.Net.IPEndPoint;
 using DnsClient;
 using DnsClient.Protocol;
 using Rystem.CommunicationServices.Business.Email;
