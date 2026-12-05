@@ -14,3 +14,5 @@ References:
 - https://support.google.com/mail/answer/81126
 - https://letsencrypt.org/docs/challenge-types/
 - https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity
+
+Domain lifecycle (#29, ADR 0012): disable clears proof freshness while retaining claim; release irreversibly retires the ID. Future sender/key/outbox relations must use immutable IDs and current active/claimed/enabled/non-retired/fresh state. Never follow a replacement domain by name. #30/#31 remain required for production DNS revalidation and signing.

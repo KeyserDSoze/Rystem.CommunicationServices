@@ -25,3 +25,5 @@ Administration now includes [credential audit, recent tenant audit feed, organiz
 Platform-only organization listing, suspension and reactivation are implemented; [lifecycle API](docs/organization-lifecycle.md) (#23). Audit retention and deployment verification remain #24.
 
 Email domain registration and DNS TXT ownership verification are implemented (#25); see [email domains](docs/email-domains.md). Diagnostics, revalidation, senders and API keys remain #26–#28.
+
+Domain lifecycle (#29): enable/disable, irreversible identity retirement and fresh registration are documented in [email domains](docs/email-domains.md). DNS revalidation and signing diagnostics remain #30/#31.
