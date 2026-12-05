@@ -552,13 +552,13 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 CREATE ROLE {runtime} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
-                GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean) TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
                 GRANT SELECT, INSERT ON administrator_audit TO {scoped};
                 GRANT SELECT, INSERT ON organization_audit TO {scoped};
-                GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired) ON email_domains TO {scoped};
+                GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until) ON email_domains TO {scoped};
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 """, owner))
@@ -1067,6 +1067,17 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.False(await Complete(second, recovered, 1));
             Assert.Null(await Claim(first));
 
+            await using var authSource = NpgsqlDataSource.Create(ScopedConnection);
+            await using var scopedDatabase = new Rystem.CommunicationServices.Infrastructures.Administration.TenantDatabase(authSource, null);
+            await using var store = new Rystem.CommunicationServices.Infrastructures.Email.PostgresDnsRefreshStore(workerConnection);
+            await store.ValidateAsync(authSource, scopedDatabase, CancellationToken.None);
+            await using var privilegedStore = new Rystem.CommunicationServices.Infrastructures.Email.PostgresDnsRefreshStore(ScopedConnection);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => privilegedStore.ValidateAsync(authSource, scopedDatabase, CancellationToken.None));
+            var service = new Rystem.CommunicationServices.Business.Email.DomainRefreshService(store, dns);
+            await ForceDue();
+            Assert.True(await service.RunOnceAsync(CancellationToken.None));
+            Assert.False(await service.RunOnceAsync(CancellationToken.None));
+
             await ForceDue();
             var missing = (await Claim(first))!.Value;
             Assert.True(await Complete(first, missing, 0));
@@ -1092,7 +1103,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_domain_audit WHERE tenant_id = @tenant AND domain_id = @id AND actor_administrator_id IS NULL", owner);
             audit.Parameters.AddWithValue("tenant", tenantId);
             audit.Parameters.AddWithValue("id", id);
-            Assert.Equal(3L, (long)(await audit.ExecuteScalarAsync())!);
+            Assert.Equal(4L, (long)(await audit.ExecuteScalarAsync())!);
         }
         finally
         {
