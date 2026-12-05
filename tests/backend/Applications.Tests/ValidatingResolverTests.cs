@@ -22,6 +22,8 @@ public sealed class ValidatingResolverTests
     public async Task Valid_signatures_and_authenticated_denial_are_accepted()
     {
         var strict = new DnsDomainResolver(Endpoint, true);
+        var normal = new DnsDomainResolver(Endpoint, false);
+        Assert.Equal(new[] { "signed-proof" }, await normal.ReadTxtAsync("good.rystem-dnssec.test", CancellationToken.None));
         Assert.Equal(new[] { "signed-proof" }, await strict.ReadTxtAsync("good.rystem-dnssec.test", CancellationToken.None));
         Assert.Empty((await strict.ReadTxtAsync("absent.rystem-dnssec.test", CancellationToken.None))!);
     }

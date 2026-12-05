@@ -66,7 +66,8 @@ server:
     local-zone: "test." nodefault
     module-config: "validator iterator"
     trust-anchor-file: "$dir/$ksk.key"
-    val-permissive-mode: yes
+    val-permissive-mode: no
+    harden-dnssec-stripped: yes
 stub-zone:
     name: "$zone"
     stub-addr: 127.0.0.1@15353
@@ -90,5 +91,8 @@ done
 test "$ready" = 1
 # Prove the authoritative server really serves the altered record (not NXDOMAIN).
 dig @127.0.0.1 -p 15353 bogus.rystem-dnssec.test. TXT +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
+# A checking-disabled query exposes the deliberately bogus record; ordinary
+# validating clients must never receive it as successful proof.
+dig @127.0.0.1 -p 15354 bogus.rystem-dnssec.test. TXT +cdflag +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
 cd "$root"
 DNSSEC_LAB_PORT=15354 dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --configuration Release --filter FullyQualifiedName~ValidatingResolverTests --logger 'console;verbosity=normal'
