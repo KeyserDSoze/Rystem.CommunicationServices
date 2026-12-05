@@ -20,3 +20,5 @@ Domain lifecycle (#29, ADR 0012): disable clears proof freshness while retaining
 Manual DNS verification (#32, ADR 0013): persistent tenant limit 10/minute and process-local cap 8 concurrent operations, actual loopback UDP resolver tests. Public-zone policy, periodic refresh and deployment DNS trust remain #33; no production release.
 
 Periodic DNS proof refresh (#34, ADR 0014): schema 12, persisted leases and dedicated EXECUTE-only role, system audit and lifecycle invalidation. Worker opt-in; public-zone policy and resolver deployment trust remain #35. No production release.
+
+Trusted DNS configuration (#36, ADR 0015): explicit numeric resolver required for production administration; optional strict AD policy, bounded UDP/TCP fallback. No client resolver selection. DNSSEC chain validation relies on trusted recursive infrastructure; private/public domain policy and deployment tests remain #37.

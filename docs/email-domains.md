@@ -49,3 +49,9 @@ Opt in only with a trusted resolver: set EmailDns__RefreshEnabled=true and Conne
 | Unavailable | Not extended | 15m |
 
 Manual verification, domain state transitions and tenant suspension/reactivation invalidate outstanding work. System audit identifies refresh outcomes without an administrator actor. The worker handles one job per process at a time and is not a distributed global request limiter. Public-zone policy, deployment resolver trust, DNSSEC and TCP fallback still require #35. Do not treat this as production readiness.
+
+## Trusted resolver configuration (#36)
+
+Set EmailDns__ResolverAddress to the numeric IPv4/IPv6 address of an operator-controlled recursive resolver. EmailDns__ResolverPort defaults to 53. Production administration refuses startup without a valid explicit endpoint; Development/Testing can fall back to system DNS when no endpoint or strict policy is configured. The HTTP client never chooses the resolver. Manual verification and periodic refresh share the same configured adapter.
+
+Set EmailDns__RequireAuthenticatedData=true to require the AD flag from the trusted DNSSEC-validating resolver; unsigned or unauthenticated responses are then treated as unavailable, without renewing freshness. This is optional and false by default. It is not local DNSSEC validation. Keep the resolver/network path trusted, allow UDP and TCP to its configured port, and validate bogus-signature rejection in deployment. TCP fallback after a truncated UDP response is covered by loopback tests. Public suffix/private-zone policy and real deployment DNSSEC/egress validation remain #37.

@@ -14,7 +14,10 @@ public static class DnsResolverConfiguration
                 return new DnsDomainResolver();
             throw new InvalidOperationException("An explicit trusted EmailDns:ResolverAddress is required.");
         }
-        if (!IPAddress.TryParse(address, out var ip) || port is < 1 or > 65535 ||
+        if (!IPAddress.TryParse(address, out var ip) || port is < 1 or > 65535)
+            throw new InvalidOperationException("DNS resolver must be a numeric unicast address and valid port.");
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (
             ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) ||
             ip.Equals(IPAddress.Broadcast) || ip.IsIPv6Multicast ||
             (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&

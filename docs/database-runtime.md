@@ -70,3 +70,5 @@ TO rystem_dns_worker;
 ```
 
 Do not grant either function or the lifecycle trigger function to auth or tenant roles. Grant the additional next_check_at, lease_id, lease_until column UPDATE permissions on email_domains to the tenant role for manual invalidation. Do not use blanket EXECUTE grants. Set EmailDns__RefreshEnabled=true and ConnectionStrings__PostgresDnsWorker in the serving process only if the optional worker is enabled. Startup validates the worker role; disabled by default. No owner credential fallback. Public-zone policy and deployment DNS trust remain #35.
+
+Production HTTP startup also requires EmailDns__ResolverAddress (operator-selected numeric resolver; EmailDns__ResolverPort defaults to 53). Optional EmailDns__RequireAuthenticatedData=true requires AD from the trusted recursive resolver. Offline initialization and health-only mode do not require DNS. See ADR 0015 and docs/email-domains.md.

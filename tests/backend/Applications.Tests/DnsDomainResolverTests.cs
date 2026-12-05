@@ -29,18 +29,18 @@ public sealed class DnsDomainResolverTests
         else Assert.Equal(new[] { expected }, result);
     }
 
-    private static async Task ReplyAsync(UdpClient server, int rcode, string kind, CancellationToken ct, bool ad = false)
+    private static async Task ReplyAsync(UdpClient server, int rcode, string kind, CancellationToken ct, bool ad = false, bool cd = false)
     {
         var request = await server.ReceiveAsync(ct);
-        await server.SendAsync(BuildResponse(request.Buffer, rcode, kind, ad), request.RemoteEndPoint, ct);
+        await server.SendAsync(BuildResponse(request.Buffer, rcode, kind, ad, cd), request.RemoteEndPoint, ct);
     }
 
-    private static byte[] BuildResponse(byte[] q, int rcode, string kind, bool ad)
+    private static byte[] BuildResponse(byte[] q, int rcode, string kind, bool ad, bool cd = false)
     {
         var end = 12;
         while (q[end] != 0) end += q[end] + 1;
         end += 5; // root byte, QTYPE, QCLASS
-        var packet = new List<byte> { q[0], q[1], 0x81, (byte)(0x80 | rcode | (ad ? 0x20 : 0)), 0, 1, 0,
+        var packet = new List<byte> { q[0], q[1], 0x81, (byte)(0x80 | rcode | (ad ? 0x20 : 0) | (cd ? 0x10 : 0)), 0, 1, 0,
             (byte)(kind == "alias" ? 2 : kind == "empty" ? 0 : 1), 0, 0, 0, 0 };
         packet.AddRange(q[12..end]);
         if (kind == "alias")
@@ -84,18 +84,23 @@ public sealed class DnsDomainResolverTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task Required_authenticated_data_is_enforced_for_positive_answers(bool ad, bool accepted)
+    [InlineData(true, false, 0, true)]
+    [InlineData(false, false, 0, false)]
+    [InlineData(true, true, 0, false)]
+    [InlineData(true, false, 3, true)]
+    [InlineData(false, false, 3, false)]
+    [InlineData(true, false, 2, false)]
+    public async Task Required_authenticated_data_is_enforced_for_positive_and_negative_answers(bool ad, bool cd, int rcode, bool accepted)
     {
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var resolver = new DnsDomainResolver((IPEndPoint)server.Client.LocalEndPoint!, true);
-        var reply = ReplyAsync(server, 0, "txt", timeout.Token, ad);
+        var reply = ReplyAsync(server, rcode, rcode == 0 ? "txt" : "empty", timeout.Token, ad, cd);
         var result = await resolver.ReadTxtAsync("_rystem-verification.example.test", timeout.Token);
         await reply;
-        if (accepted) Assert.Equal(new[] { "proof-value" }, result);
-        else Assert.Null(result);
+        if (!accepted) Assert.Null(result);
+        else if (rcode == 3) Assert.Empty(result!);
+        else Assert.Equal(new[] { "proof-value" }, result);
     }
 
     [Theory]
