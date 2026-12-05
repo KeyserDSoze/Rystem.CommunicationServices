@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Rystem.CommunicationServices.Applications.Email;
 using Microsoft.AspNetCore.Antiforgery;
 using Rystem.CommunicationServices.Business.Administration;
 
@@ -25,6 +26,7 @@ public static class AdminEndpoints
         app.MapMembershipEndpoints();
         app.MapOrganizationAdministrationEndpoints();
         app.MapOrganizationLifecycleEndpoints();
+        app.MapDomainEndpoints();
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

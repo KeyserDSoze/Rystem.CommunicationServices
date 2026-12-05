@@ -29,11 +29,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 5 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 7 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit')
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

@@ -1,4 +1,6 @@
 using System.Net;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Npgsql;
@@ -33,6 +35,9 @@ builder.Services.AddSingleton<IOrganizationAdministrationStore, PostgresOrganiza
 builder.Services.AddSingleton<OrganizationAdministrationService>();
 builder.Services.AddSingleton<IOrganizationLifecycleStore, PostgresOrganizationLifecycleStore>();
 builder.Services.AddSingleton<OrganizationLifecycleService>();
+builder.Services.AddSingleton<IDomainDns, DnsDomainResolver>();
+builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrationStore>();
+builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>

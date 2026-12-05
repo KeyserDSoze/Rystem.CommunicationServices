@@ -1,0 +1,49 @@
+using System.Globalization;
+using System.Security.Claims;
+using Rystem.CommunicationServices.Applications.Administration;
+using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
+
+namespace Rystem.CommunicationServices.Applications.Email;
+
+public static class DomainEndpoints
+{
+    public static void MapDomainEndpoints(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/admin/email/domains").RequireAuthorization(AdminEndpoints.ReadyPolicy);
+        group.MapGet("", List);
+        group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+    }
+
+    private static MembershipActor Actor(HttpContext http) => new(
+        Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!),
+        Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+        long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
+
+    private static async Task<IResult> List(Guid? after, int? limit, HttpContext http, DomainRegistrationService service, CancellationToken ct)
+    {
+        var count = limit ?? 50;
+        if (count is < 1 or > 100) return Results.BadRequest();
+        return Results.Ok(await service.ListAsync(Actor(http).TenantId, after, count, ct));
+    }
+
+    private static async Task<IResult> Register(RegisterRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
+        Result(await service.RegisterAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
+
+    private static async Task<IResult> Verify(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
+        Result(await service.VerifyAsync(Actor(http), id, ct), StatusCodes.Status200OK);
+
+    private static IResult Result(DomainResult result, int successCode) => result.Status switch
+    {
+        DomainStatus.Success => Results.Json(result.Domain, statusCode: successCode),
+        DomainStatus.Forbidden => Results.Forbid(),
+        DomainStatus.NotFound => Results.NotFound(),
+        DomainStatus.Conflict => Results.Conflict(),
+        DomainStatus.ProofMissing => Results.UnprocessableEntity(),
+        DomainStatus.DnsUnavailable => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+        _ => Results.BadRequest()
+    };
+
+    public sealed record RegisterRequest(string? Name);
+}

@@ -3,5 +3,6 @@
     <ProjectReference Include="../Business/Business.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="DnsClient" Version="1.8.0" />
   </ItemGroup>
 </Project>
