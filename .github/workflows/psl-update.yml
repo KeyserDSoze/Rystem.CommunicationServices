@@ -1,0 +1,24 @@
+name: PSL update candidate
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: psl-update-candidate
+  cancel-in-progress: false
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/psl/psl_snapshot.py prepare --output "${RUNNER_TEMP}/psl-candidate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psl-update-candidate
+          path: ${{ runner.temp }}/psl-candidate/
+          if-no-files-found: error
+          retention-days: 14
+      - run: python3 tools/psl/psl_snapshot.py check

@@ -1,0 +1,7 @@
+{
+  "source": "https://publicsuffix.org/list/public_suffix_list.dat",
+  "checked_on": "2026-12-05",
+  "git_blob_sha1": "915a2bb2fa801c93a6a9b6e10b9402a74e879b85",
+  "acquisition": "upstream-git",
+  "upstream_commit": "e371ced15b1b762f8665f8c7e966cf57f8eb9819"
+}
