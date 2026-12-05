@@ -1111,4 +1111,46 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await cleanup.ExecuteNonQueryAsync();
         }
     }
+
+    [Fact]
+    public async Task Public_suffix_policy_blocks_private_zones_and_legacy_proof_without_dns()
+    {
+        var dns = new TestDns();
+        await using var oldHost = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(oldHost);
+        using var tenant = Client(oldHost);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var legacy = await RegisterDomain(tenant, "legacy.example");
+        var id = legacy.GetProperty("id").GetGuid();
+        dns.Records[legacy.GetProperty("txtName").GetString()!] = [legacy.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        var calls = dns.Calls;
+        await using var strict = MakeFactory(null).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDns:AllowTestDomains"] = "false"
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        using var client = Client(strict);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(client, tenantId, TenantReplacement)).StatusCode);
+        var list = await client.GetFromJsonAsync<JsonElement>(DomainsPath);
+        Assert.False(list[0].GetProperty("verified").GetBoolean());
+        Assert.True(list[0].GetProperty("claimed").GetBoolean());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(client, "/" + id + "/verify", new { }, await Csrf(client))).StatusCode);
+        Assert.Equal(calls, dns.Calls);
+        foreach (var name in new[] { "co.uk", "blogspot.com", "a.ck", "office.local", "host.internal", "test.invalid", "host.example", "a.unknownsuffix" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(client, "", new { name }, await Csrf(client))).StatusCode);
+        foreach (var name in new[] { "example.co.uk", "myblog.blogspot.com", "b.a.ck", "www.ck", "bücher.de" })
+            await RegisterDomain(client, name);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var query = new NpgsqlCommand("SELECT claimed AND verified_until IS NULL FROM email_domains WHERE tenant_id = @tenant AND id = @id", db);
+        query.Parameters.AddWithValue("tenant", tenantId);
+        query.Parameters.AddWithValue("id", id);
+        Assert.Equal(true, await query.ExecuteScalarAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(client, "/" + id + "/release", new { }, await Csrf(client))).StatusCode);
+    }
 }
