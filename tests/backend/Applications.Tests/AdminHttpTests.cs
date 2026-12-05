@@ -1010,10 +1010,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await owner.OpenAsync();
         var role = "dns_" + Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
+        await using (var create = new NpgsqlCommand($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS", owner))
+            await create.ExecuteNonQueryAsync();
         try
         {
             await using (var setup = new NpgsqlCommand($"""
-                CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer) TO {role};
                 """, owner))
