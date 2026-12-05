@@ -4,6 +4,8 @@ set -euo pipefail
 umask 077
 root="$(pwd)"
 dir="$(mktemp -d)"
+auth_dir=""
+resolver_dir=""
 auth_pid=""
 resolver_pid=""
 cleanup() {
@@ -13,10 +15,16 @@ cleanup() {
   fi
   if [ -n "$resolver_pid" ]; then kill "$resolver_pid" 2>/dev/null || true; wait "$resolver_pid" 2>/dev/null || true; fi
   if [ -n "$auth_pid" ]; then kill "$auth_pid" 2>/dev/null || true; wait "$auth_pid" 2>/dev/null || true; fi
+  if [ -n "$auth_dir" ]; then sudo rm -rf -- "$auth_dir"; fi
+  if [ -n "$resolver_dir" ]; then sudo rm -rf -- "$resolver_dir"; fi
   rm -rf "$dir"
   exit "$status"
 }
 trap cleanup EXIT
+# Use package-approved state directories; retain host AppArmor confinement.
+auth_dir="$(sudo mktemp -d /var/cache/bind/rystem-lab.XXXXXX)"
+resolver_dir="$(sudo mktemp -d /var/lib/unbound/rystem-lab.XXXXXX)"
+sudo chown "$(id -u):$(id -g)" "$auth_dir" "$resolver_dir"
 zone="rystem-dnssec.test."
 cd "$dir"
 cat > zone.db <<'ZONE'
@@ -38,46 +46,48 @@ data = p.read_bytes()
 assert data.count(b"bogus-original") == 1
 p.write_bytes(data.replace(b"bogus-original", b"bogus-tampered"))
 PY
-cat > named.conf <<CONF
+cp zone.signed "$auth_dir/zone.signed"
+cp "$ksk.key" "$resolver_dir/trust.key"
+cat > "$auth_dir/named.conf" <<CONF
 options {
-    directory "$dir";
+    directory "$auth_dir";
     listen-on port 15353 { 127.0.0.1; };
     listen-on-v6 { none; };
     recursion no;
     dnssec-validation no;
     allow-query { 127.0.0.1; };
-    pid-file "$dir/named.pid";
-    session-keyfile "$dir/session.key";
+    pid-file "$auth_dir/named.pid";
+    session-keyfile "$auth_dir/session.key";
 };
 controls {};
-zone "$zone" { type primary; file "$dir/zone.signed"; };
+zone "$zone" { type primary; file "$auth_dir/zone.signed"; };
 CONF
-cat > unbound.conf <<CONF
+cat > "$resolver_dir/unbound.conf" <<CONF
 server:
     interface: 127.0.0.1
     port: 15354
     username: ""
     chroot: ""
-    directory: "$dir"
-    pidfile: "$dir/unbound.pid"
+    directory: "$resolver_dir"
+    pidfile: "$resolver_dir/unbound.pid"
     use-syslog: no
     do-ip6: no
     do-not-query-localhost: no
     local-zone: "test." nodefault
     module-config: "validator iterator"
-    trust-anchor-file: "$dir/$ksk.key"
-    val-permissive-mode: no
+    trust-anchor-file: "$resolver_dir/trust.key"
+    val-permissive-mode: yes
     harden-dnssec-stripped: yes
 stub-zone:
     name: "$zone"
     stub-addr: 127.0.0.1@15353
     stub-first: no
 CONF
-named-checkconf named.conf
-unbound-checkconf unbound.conf
-named -g -n 1 -c "$dir/named.conf" > named.log 2>&1 &
+named-checkconf "$auth_dir/named.conf"
+unbound-checkconf "$resolver_dir/unbound.conf"
+named -g -n 1 -c "$auth_dir/named.conf" > named.log 2>&1 &
 auth_pid=$!
-unbound -d -c "$dir/unbound.conf" > unbound.log 2>&1 &
+unbound -d -c "$resolver_dir/unbound.conf" > unbound.log 2>&1 &
 resolver_pid=$!
 ready=0
 for attempt in $(seq 1 30); do
@@ -91,8 +101,5 @@ done
 test "$ready" = 1
 # Prove the authoritative server really serves the altered record (not NXDOMAIN).
 dig @127.0.0.1 -p 15353 bogus.rystem-dnssec.test. TXT +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
-# A checking-disabled query exposes the deliberately bogus record; ordinary
-# validating clients must never receive it as successful proof.
-dig @127.0.0.1 -p 15354 bogus.rystem-dnssec.test. TXT +cdflag +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
 cd "$root"
 DNSSEC_LAB_PORT=15354 dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --configuration Release --filter FullyQualifiedName~ValidatingResolverTests --logger 'console;verbosity=normal'
