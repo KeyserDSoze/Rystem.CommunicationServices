@@ -446,6 +446,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, DELETE ON admin_sessions TO {role};
                 GRANT SELECT, INSERT ON administrator_audit TO {role};
                 GRANT SELECT ON organization_audit TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
                 CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
@@ -561,6 +562,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until) ON email_domains TO {scoped};
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
 
@@ -1220,6 +1222,17 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
         Assert.Equal(TimeSpan.FromSeconds(60), blocked.Headers.RetryAfter?.Delta);
         Assert.Equal(calls, dns.Calls);
+        await using (var clear = new NpgsqlCommand("UPDATE email_domains SET lease_id = NULL, lease_until = NULL WHERE tenant_id = @tenant AND id = @id", owner))
+        {
+            clear.Parameters.AddWithValue("tenant", tenantId);
+            clear.Parameters.AddWithValue("id", id);
+            await clear.ExecuteNonQueryAsync();
+        }
+        await Seed(30, 90);
+        var beforeDenied = await Version();
+        await using (var claim = new NpgsqlCommand("SELECT count(*) FROM rystem_dns_claim()", owner))
+            Assert.Equal(0L, (long)(await claim.ExecuteScalarAsync())!);
+        Assert.Equal(beforeDenied, await Version());
         await Seed(90, 0);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await DomainPost(fresh, "/" + pendingId + "/verify", new { }, await Csrf(fresh))).StatusCode);
         await Seed(90, 30, true);

@@ -75,6 +75,8 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
             """, scope.Connection, scope.Transaction);
         reserve.Parameters.AddWithValue("tenant", actor.TenantId);
         if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null);
+        await using var global = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", scope.Connection, scope.Transaction);
+        if (await global.ExecuteScalarAsync(ct) is not true) return (DomainStatus.Throttled, null);
         await using var command = new NpgsqlCommand(
             $"UPDATE email_domains SET verification_version = verification_version + 1, lease_id = NULL, lease_until = NULL, next_check_at = statement_timestamp() + interval '15 minutes' WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
             scope.Connection, scope.Transaction);

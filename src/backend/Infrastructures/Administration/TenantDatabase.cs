@@ -37,8 +37,19 @@ public sealed class TenantDatabase : IAsyncDisposable
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%'
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname <> 'rystem_dns_reserve_manual'
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
+                AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
+                    AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
+                    AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema() AND p.proname = 'rystem_dns_reserve_manual')
+                AND (SELECT count(*) = 1 AND COALESCE(bool_and(
+                    NOT pg_has_role(current_user, c.relowner, 'MEMBER')
+                    AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                    AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = current_schema() AND c.relname = 'email_dns_global_budget')
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)
