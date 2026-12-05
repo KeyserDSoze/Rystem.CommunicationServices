@@ -14,6 +14,14 @@ public sealed class TenantDatabase : IAsyncDisposable
         source = ownsSource ? NpgsqlDataSource.Create(scopedConnection!) : fallback;
     }
 
+    public bool IsDedicated => ownsSource;
+
+    public async Task<(string Role, string Database, string Schema)> IdentityAsync(CancellationToken ct = default)
+    {
+        await using var connection = await source.OpenConnectionAsync(ct);
+        return await RuntimeDatabaseGuard.IdentityAsync(connection, ct);
+    }
+
     public async Task ValidateAsync(CancellationToken ct = default)
     {
         if (!ownsSource) return; // Transitional single-role setup, not a production security boundary.
@@ -28,6 +36,9 @@ public sealed class TenantDatabase : IAsyncDisposable
                         AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit')
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
+                AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%'
+                        AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

@@ -8,48 +8,25 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
 {
     public async Task<bool> ReserveAttemptAsync(string bucket, CancellationToken ct)
     {
-        await using var command = dataSource.CreateCommand("""
-            INSERT INTO admin_attempt_windows(bucket, started_at, attempts)
-            VALUES (@bucket, statement_timestamp(), 1)
-            ON CONFLICT (bucket) DO UPDATE SET
-                started_at = CASE WHEN admin_attempt_windows.started_at <= statement_timestamp() - interval '1 minute'
-                                  THEN statement_timestamp() ELSE admin_attempt_windows.started_at END,
-                attempts = CASE WHEN admin_attempt_windows.started_at <= statement_timestamp() - interval '1 minute'
-                                THEN 1 ELSE admin_attempt_windows.attempts + 1 END
-            WHERE admin_attempt_windows.started_at <= statement_timestamp() - interval '1 minute'
-                OR admin_attempt_windows.attempts < 5
-            RETURNING attempts
-            """);
+        await using var command = dataSource.CreateCommand("SELECT rystem_reserve_attempt(@bucket)");
         command.Parameters.AddWithValue("bucket", bucket);
-        return await command.ExecuteScalarAsync(ct) is int;
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 
     public async Task CreateAsync(byte[] digest, Administrator admin, CancellationToken ct)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var cleanup = new NpgsqlCommand("DELETE FROM admin_sessions WHERE expires_at <= now()", connection, transaction))
-            await cleanup.ExecuteNonQueryAsync(ct);
-        await using var command = new NpgsqlCommand("""
-            INSERT INTO admin_sessions(token_digest, tenant_id, administrator_id, credential_version, expires_at)
-            VALUES (@digest, @tenant, @admin, @version, now() + interval '8 hours')
-            """, connection, transaction);
+        await using var command = dataSource.CreateCommand("SELECT rystem_create_session(@digest, @tenant, @admin, @version)");
         command.Parameters.AddWithValue("digest", digest);
         command.Parameters.AddWithValue("tenant", admin.TenantId);
         command.Parameters.AddWithValue("admin", admin.Id);
         command.Parameters.AddWithValue("version", admin.Version);
-        await command.ExecuteNonQueryAsync(ct);
-        await transaction.CommitAsync(ct);
+        // A concurrent credential change can make the new token unusable; the next request fails closed.
+        await command.ExecuteScalarAsync(ct);
     }
 
     public async Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct)
     {
-        await using var command = dataSource.CreateCommand("""
-            SELECT a.tenant_id, a.id, a.username, a.password_hash, a.must_change_password, a.version, a.is_bootstrap
-            FROM admin_sessions s JOIN administrators a
-                ON a.tenant_id = s.tenant_id AND a.id = s.administrator_id AND a.version = s.credential_version
-            WHERE s.token_digest = @digest AND s.expires_at > now() AND a.enabled
-            """);
+        await using var command = dataSource.CreateCommand("SELECT * FROM rystem_find_session(@digest)");
         command.Parameters.AddWithValue("digest", digest);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new Administrator(reader.GetGuid(0), reader.GetGuid(1),
@@ -58,7 +35,7 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
 
     public async Task RevokeAsync(byte[] digest, CancellationToken ct)
     {
-        await using var command = dataSource.CreateCommand("DELETE FROM admin_sessions WHERE token_digest = @digest");
+        await using var command = dataSource.CreateCommand("SELECT rystem_revoke_session(@digest)");
         command.Parameters.AddWithValue("digest", digest);
         await command.ExecuteNonQueryAsync(ct);
     }

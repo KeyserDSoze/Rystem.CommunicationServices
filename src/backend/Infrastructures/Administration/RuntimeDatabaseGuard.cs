@@ -1,0 +1,55 @@
+using Npgsql;
+
+namespace Rystem.CommunicationServices.Infrastructures.Administration;
+
+public static class RuntimeDatabaseGuard
+{
+    public static async Task<(string Role, string Database, string Schema)> IdentityAsync(NpgsqlConnection connection, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("SELECT current_user::text, current_database(), current_schema()", connection);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("Database identity unavailable.");
+        return (reader.GetString(0), reader.GetString(1), reader.GetString(2));
+    }
+
+    public static async Task ValidateAsync(NpgsqlDataSource runtime, TenantDatabase tenant, CancellationToken ct = default)
+    {
+        if (!tenant.IsDedicated) throw new InvalidOperationException("PostgresTenant is required outside development and testing.");
+        await tenant.ValidateAsync(ct);
+        await using var connection = await runtime.OpenConnectionAsync(ct);
+        var auth = await IdentityAsync(connection, ct);
+        var scoped = await tenant.IdentityAsync(ct);
+        if (auth.Role == scoped.Role || auth.Database != scoped.Database || auth.Schema != scoped.Schema)
+            throw new InvalidOperationException("Runtime and tenant roles must be distinct and use the same database/schema.");
+        await using var command = new NpgsqlCommand("""
+            SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
+                AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
+                AND (
+                    SELECT count(*) = 7 AND COALESCE(bool_and(
+                        NOT pg_has_role(current_user, c.relowner, 'MEMBER')
+                        AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = current_schema()
+                        AND c.relname IN ('tenants','administrators','admin_sessions','administrator_audit',
+                            'organization_audit','admin_attempt_windows','rystem_schema_migrations')
+                )
+                AND (
+                    SELECT count(*) = 10 AND COALESCE(bool_and(p.prosecdef
+                        AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
+                        AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema() AND p.proname IN (
+                        'rystem_schema_version','rystem_find_bootstrap','rystem_find_username','rystem_find_administrator',
+                        'rystem_replace_password','rystem_reserve_attempt','rystem_create_session','rystem_find_session',
+                        'rystem_revoke_session','rystem_provision')
+                )
+            FROM pg_roles r WHERE r.rolname = current_user
+            """, connection);
+        if (await command.ExecuteScalarAsync(ct) is not true)
+            throw new InvalidOperationException("Postgres must use the restricted runtime function role, without table grants or ownership.");
+        await using var version = new NpgsqlCommand("SELECT rystem_schema_version()", connection);
+        if (await version.ExecuteScalarAsync(ct) is not int value || value != PostgresAdministratorStore.SchemaVersion)
+            throw new InvalidOperationException("Database schema version is not supported. Run offline initialization.");
+    }
+}

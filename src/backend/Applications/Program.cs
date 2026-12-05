@@ -52,6 +52,18 @@ builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((o
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
 var app = builder.Build();
+if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
+{
+    try
+    {
+        await app.Services.GetRequiredService<PostgresAdministratorStore>().MigrateAsync();
+        await app.Services.GetRequiredService<AdministratorService>().BootstrapAsync(
+            app.Configuration["Administration:InitialPassword"], false);
+    }
+    finally { await app.DisposeAsync(); }
+    return;
+}
+
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
@@ -62,10 +74,22 @@ if (enabled)
         app.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any()))
         throw new InvalidOperationException("Development defaults require Development and explicit loopback URL http://127.0.0.1:8081.");
 
-    await app.Services.GetRequiredService<PostgresAdministratorStore>().MigrateAsync();
-    await app.Services.GetRequiredService<TenantDatabase>().ValidateAsync();
-    await app.Services.GetRequiredService<AdministratorService>().BootstrapAsync(
-        app.Configuration["Administration:InitialPassword"], developmentDefaults);
+    if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+    {
+        await app.Services.GetRequiredService<PostgresAdministratorStore>().MigrateAsync();
+        await app.Services.GetRequiredService<TenantDatabase>().ValidateAsync();
+        await app.Services.GetRequiredService<AdministratorService>().BootstrapAsync(
+            app.Configuration["Administration:InitialPassword"], developmentDefaults);
+    }
+    else
+    {
+        if (!string.IsNullOrEmpty(app.Configuration["Administration:InitialPassword"]))
+            throw new InvalidOperationException("Initial password belongs to offline initialization only.");
+        await RuntimeDatabaseGuard.ValidateAsync(app.Services.GetRequiredService<NpgsqlDataSource>(),
+            app.Services.GetRequiredService<TenantDatabase>());
+        if (await app.Services.GetRequiredService<IAdministratorStore>().FindBootstrapAsync() is null)
+            throw new InvalidOperationException("Database not initialized. Run offline initialization.");
+    }
 
     app.Use(async (http, next) =>
     {
