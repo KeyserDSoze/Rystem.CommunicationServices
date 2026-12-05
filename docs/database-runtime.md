@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 12, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 13, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -38,9 +38,10 @@ GRANT SELECT, INSERT ON rystem.organization_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until) ON rystem.email_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_dns_reserve_manual() TO rystem_tenant;
 ```
 
-Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
+Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13). Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
 ## 3. Start the HTTP host
 
@@ -72,3 +73,7 @@ TO rystem_dns_worker;
 Do not grant either function or the lifecycle trigger function to auth or tenant roles. Grant the additional next_check_at, lease_id, lease_until column UPDATE permissions on email_domains to the tenant role for manual invalidation. Do not use blanket EXECUTE grants. Set EmailDns__RefreshEnabled=true and ConnectionStrings__PostgresDnsWorker in the serving process only if the optional worker is enabled. Startup validates the worker role; disabled by default. No owner credential fallback. Public-zone policy and deployment DNS trust remain #35.
 
 Production HTTP startup also requires EmailDns__ResolverAddress (operator-selected numeric resolver; EmailDns__ResolverPort defaults to 53). Optional EmailDns__RequireAuthenticatedData=true requires AD from the trusted recursive resolver. Offline initialization and health-only mode do not require DNS. See ADR 0015 and docs/email-domains.md.
+
+## 5. Shared DNS budget (schema 13)
+
+Upgrade offline before serving. Grant EXECUTE on rystem.rystem_dns_reserve_manual() only to the scoped tenant role as shown above. Do not grant the internal rystem_dns_reserve_budget(boolean) function to any runtime role, and do not grant any direct permissions on email_dns_global_budget. The existing worker function signatures and grants are unchanged. The auth role continues to have no DNS function privileges. Startup validates the new restrictions. See ADR 0017.

@@ -13,3 +13,5 @@ The optional hosted worker is disabled by default (EmailDns:RefreshEnabled=false
 Do not enable on an untrusted resolver. Public-zone policy, public suffixes, DNSSEC, TCP fallback and real recursive resolver validation remain #35; SPF/DKIM/DMARC and signing #31; no production release yet.
 
 Update (#36): ADR 0015 adds explicit production resolver selection, optional AD policy and actual TCP fallback tests. Public-zone and deployment DNS trust remain #37.
+
+Update (#40): claim now reserves shared global capacity before issuing a lease (ADR 0017); denied work remains due. Global packet/concurrency limits and deployment trust remain #42.

@@ -22,7 +22,7 @@ The example is a placeholder, not a valid token. Some DNS providers require only
 
 The challenge is public DNS data. Each registration has its own token. Pending domains do not reserve ownership globally; after verification the first owner keeps the claim even when proof expires or is removed. Explicit release is now supported; no automatic transfer. Keep the TXT record in place. The system uses the configured system resolver; real DNS validation and periodic rechecks are pending #26. SPF/DKIM/DMARC, senders and API keys are not implemented by this increment. 
 
-Upgrade to schema 12 offline and update role grants per [database runtime](database-runtime.md). Domain audit events are stored in email_domain_audit. See ADR 0011.
+Upgrade to schema 13 offline and update role grants per [database runtime](database-runtime.md). Domain audit events are stored in email_domain_audit. See ADR 0011.
 
 ## Lifecycle (#29)
 
@@ -36,7 +36,7 @@ Current registrations are limited to 100 and retained identities to 1000 per ten
 
 The verify endpoint allows ten DNS attempts per tenant per fixed one-minute window, across all its domains and administrators. A separate process-wide limit allows eight concurrent manual verification operations without queuing. Exceeding either returns HTTP 429 with Retry-After: 60. Missing proof and DNS outages consume a reserved attempt. Restarting or switching API replicas does not reset the tenant budget. The concurrency cap is per process, not distributed.
 
-The real DNS adapter is exercised against a deterministic loopback UDP responder in CI, including multisegment TXT, unrelated owner names, aliases, NXDOMAIN, NODATA and SERVFAIL. System resolver configuration remains operator-controlled; no client-supplied resolver. This does not yet verify public DNS, DNSSEC, TCP fallback or deployed resolver trust. Automatic refresh is now implemented (#34); public-zone/deployment policy remains #35. Upgrade offline to schema 12 and apply the new tenant grants.
+The real DNS adapter is exercised against a deterministic loopback UDP responder in CI, including multisegment TXT, unrelated owner names, aliases, NXDOMAIN, NODATA and SERVFAIL. System resolver configuration remains operator-controlled; no client-supplied resolver. This does not yet verify public DNS, DNSSEC, TCP fallback or deployed resolver trust. Automatic refresh is now implemented (#34); public-zone/deployment policy remains #35. Upgrade offline to schema 13 and apply the new tenant grants.
 
 ## Periodic refresh (#34)
 
@@ -65,3 +65,7 @@ Production cannot allow test domains. Testing allows .test/.example fixtures by 
 A previously claimed but now disallowed name is returned with policyAllowed=false, verified=false and verifiedUntil=null, even before its stored proof is cleared. Manual verification returns 422 without a DNS query; the periodic worker likewise clears freshness without a DNS query on its next due attempt. The existing claim remains until explicit release. These outcomes use the existing missing-proof audit actions (meaning no acceptable proof). Pending and disabled names are still subject to admission; release remains available. Future authorization and dispatch must re-evaluate policy as well as current DB state.
 
 The pinned PSL snapshot and MPL-2.0 license are in src/backend/Domains/Email/PublicSuffix. The snapshot is not fetched at runtime. Reviewed refresh and real public resolver/deployment gates remain #39. See ADR 0016.
+
+## Distributed DNS budget (#40)
+
+All HTTP replicas and periodic workers share a PostgreSQL fixed-window budget per application schema: 120 logical verification attempts/minute total, at most 90 from either manual or automatic lane. This reserves 30 slots for the other lane, in addition to the existing manual 10/minute per tenant and eight concurrent manual operations per process. A denied manual attempt returns 429 with Retry-After: 60; a denied worker claim leaves the domain due and retries on the normal idle cadence. Restarting a replica does not reset counters. Budget denial does not consume tenant quota or advance verification versions. Reserved operations may consume capacity even if no DNS packet is sent (policy rejection/cancellation); the budget is not a DNS packet limiter. Schema 13 requires the new restricted function grant. See ADR 0017.

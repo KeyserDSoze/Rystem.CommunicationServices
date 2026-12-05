@@ -11,3 +11,5 @@ DnsDomainResolver uses the system resolver by default. An explicit endpoint cons
 Schema 11 introduces email_domain_query_windows and updates runtime privilege checks. Grant only SELECT, INSERT, UPDATE(started_at, attempts) to the tenant role. No auth-role table grants. The periodic refresh worker, durable schedule/leases, dedicated role, system audit and public-zone policy remain #33. SPF/DKIM/DMARC and signing remain #31. No production release or actual sending.
 
 Update (#34): ADR 0014 implements opt-in periodic refresh with durable leases, dedicated worker role and system audit. #35 remains for public-zone policy and deployment DNS verification.
+
+Update (#40): ADR 0017 adds a shared distributed logical-attempt budget in schema 13. Manual per-tenant and per-process limits remain.

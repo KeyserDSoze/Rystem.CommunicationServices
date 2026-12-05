@@ -35,3 +35,5 @@ Opt-in durable periodic domain refresh with restricted worker credentials is imp
 Production DNS ownership checks require an explicit operator-selected resolver (#36, ADR 0015). Public-zone admission and deployment trust remain #37.
 
 Public Suffix List admission is enforced for domain registration and proof refresh (#38, ADR 0016). Deployment resolver trust and ongoing list maintenance remain #39.
+
+Manual and periodic DNS verification share a persistent distributed admission budget (#40, ADR 0017). PSL maintenance and deployed DNS trust remain #41/#42.

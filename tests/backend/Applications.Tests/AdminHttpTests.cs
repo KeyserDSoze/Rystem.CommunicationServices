@@ -575,6 +575,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 await using var direct = new NpgsqlCommand("SELECT password_hash FROM administrators", db);
                 var denied = await Assert.ThrowsAsync<PostgresException>(() => direct.ExecuteScalarAsync());
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                await using var budget = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(() => budget.ExecuteScalarAsync())).SqlState);
             }
             await using (var db = new NpgsqlConnection(RoleConnection(scoped)))
             {
@@ -582,6 +585,15 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 await using var call = new NpgsqlCommand("SELECT * FROM rystem_find_bootstrap()", db);
                 var denied = await Assert.ThrowsAsync<PostgresException>(() => call.ExecuteScalarAsync());
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                await using var budget = new NpgsqlCommand("SELECT * FROM email_dns_global_budget", db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(() => budget.ExecuteScalarAsync())).SqlState);
+                await using var internalCall = new NpgsqlCommand("SELECT rystem_dns_reserve_budget(false)", db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(() => internalCall.ExecuteScalarAsync())).SqlState);
+                await using var workerCall = new NpgsqlCommand("SELECT * FROM rystem_dns_claim()", db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(() => workerCall.ExecuteScalarAsync())).SqlState);
             }
             var dns = new TestDns();
             await using var production = MakeFactory(null).WithWebHostBuilder(builder =>
@@ -1029,6 +1041,12 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using (var denied = new NpgsqlCommand("SELECT * FROM email_domains", first))
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
             await using (var denied = new NpgsqlCommand("SELECT * FROM rystem_find_bootstrap()", first))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            await using (var denied = new NpgsqlCommand("SELECT * FROM email_dns_global_budget", first))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            await using (var denied = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", first))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            await using (var denied = new NpgsqlCommand("SELECT rystem_dns_reserve_budget(false)", first))
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
 
             async Task ForceDue(bool expireLease = false)
