@@ -90,15 +90,32 @@ public sealed class DnsDomainResolverTests
     {
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var constructor = typeof(DnsDomainResolver).GetConstructor([typeof(IPEndPoint), typeof(bool)]);
-        Assert.NotNull(constructor);
-        var resolver = (DnsDomainResolver)constructor!.Invoke([(IPEndPoint)server.Client.LocalEndPoint!, true]);
+        var resolver = new DnsDomainResolver((IPEndPoint)server.Client.LocalEndPoint!, true);
         var reply = ReplyAsync(server, 0, "txt", timeout.Token, ad);
         var result = await resolver.ReadTxtAsync("_rystem-verification.example.test", timeout.Token);
         await reply;
         if (accepted) Assert.Equal(new[] { "proof-value" }, result);
         else Assert.Null(result);
     }
+
+    [Theory]
+    [InlineData(null, 53, false, false)]
+    [InlineData("resolver.example", 53, false, true)]
+    [InlineData("0.0.0.0", 53, false, true)]
+    [InlineData("::", 53, false, true)]
+    [InlineData("224.0.0.1", 53, false, true)]
+    [InlineData("127.0.0.1", 0, false, true)]
+    [InlineData(null, 53, true, true)]
+    public void Invalid_resolver_configuration_is_rejected(string? address, int port, bool ad, bool development) =>
+        Assert.Throws<InvalidOperationException>(() =>
+            Rystem.CommunicationServices.Applications.Email.DnsResolverConfiguration.Create(address, port, ad, development));
+
+    [Theory]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("::1", true)]
+    public void Explicit_resolver_is_accepted(string address, bool ad) =>
+        Assert.IsType<DnsDomainResolver>(
+            Rystem.CommunicationServices.Applications.Email.DnsResolverConfiguration.Create(address, 53, ad, false));
 
     [Fact]
     public async Task Truncated_udp_response_falls_back_to_tcp()

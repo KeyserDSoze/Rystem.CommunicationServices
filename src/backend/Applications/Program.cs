@@ -35,7 +35,16 @@ builder.Services.AddSingleton<IOrganizationAdministrationStore, PostgresOrganiza
 builder.Services.AddSingleton<OrganizationAdministrationService>();
 builder.Services.AddSingleton<IOrganizationLifecycleStore, PostgresOrganizationLifecycleStore>();
 builder.Services.AddSingleton<OrganizationLifecycleService>();
-builder.Services.AddSingleton<IDomainDns, DnsDomainResolver>();
+builder.Services.AddSingleton<IDomainDns>(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var environment = sp.GetRequiredService<IHostEnvironment>();
+    return Rystem.CommunicationServices.Applications.Email.DnsResolverConfiguration.Create(
+        config["EmailDns:ResolverAddress"],
+        config.GetValue("EmailDns:ResolverPort", 53),
+        config.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
+        environment.IsDevelopment() || environment.IsEnvironment("Testing"));
+});
 builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrationStore>();
 builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
@@ -98,6 +107,8 @@ if (enabled)
     {
         if (!string.IsNullOrEmpty(app.Configuration["Administration:InitialPassword"]))
             throw new InvalidOperationException("Initial password belongs to offline initialization only.");
+        // Validate resolver configuration before serving requests or starting periodic refresh.
+        _ = app.Services.GetRequiredService<IDomainDns>();
         await RuntimeDatabaseGuard.ValidateAsync(app.Services.GetRequiredService<NpgsqlDataSource>(),
             app.Services.GetRequiredService<TenantDatabase>());
         if (await app.Services.GetRequiredService<IAdministratorStore>().FindBootstrapAsync() is null)

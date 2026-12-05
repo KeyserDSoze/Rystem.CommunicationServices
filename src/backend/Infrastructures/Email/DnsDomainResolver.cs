@@ -8,15 +8,22 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public sealed class DnsDomainResolver : IDomainDns
 {
     private readonly LookupClient client;
+    private readonly bool requireAuthenticatedData;
 
-    public DnsDomainResolver() : this(new LookupClientOptions()) { }
+    public DnsDomainResolver() : this(new LookupClientOptions(), false) { }
 
     // Only application composition/tests choose a resolver, never an HTTP caller.
-    public DnsDomainResolver(IPEndPoint resolver) : this(new LookupClientOptions(resolver)) { }
+    public DnsDomainResolver(IPEndPoint resolver) : this(resolver, false) { }
 
-    private DnsDomainResolver(LookupClientOptions options)
+    public DnsDomainResolver(IPEndPoint resolver, bool requireAuthenticatedData)
+        : this(new LookupClientOptions(resolver), requireAuthenticatedData) { }
+
+    private DnsDomainResolver(LookupClientOptions options, bool requireAuthenticatedData)
     {
+        this.requireAuthenticatedData = requireAuthenticatedData;
         options.UseCache = false;
+        options.UseTcpFallback = true;
+        options.RequestDnsSecRecords = requireAuthenticatedData;
         options.Timeout = TimeSpan.FromSeconds(3);
         options.Retries = 0;
         options.ThrowDnsErrors = false;
@@ -30,6 +37,8 @@ public sealed class DnsDomainResolver : IDomainDns
         try
         {
             var response = await client.QueryAsync(name + ".", QueryType.TXT, cancellationToken: timeout.Token);
+            if (response.Header.ResultTruncated || (requireAuthenticatedData &&
+                (!response.Header.IsAuthenticData || response.Header.IsCheckingDisabled))) return null;
             if (response.Header.ResponseCode == DnsHeaderResponseCode.NotExistentDomain) return [];
             if (response.HasError) return null;
             // Accept only TXT records at the requested owner name, not unrelated records or aliases.
