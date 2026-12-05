@@ -9,14 +9,14 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : IDomainRegistrationStore
 {
-    private const string Columns = "tenant_id, id, name, txt_value, COALESCE(verified_until > statement_timestamp(), false), verified_until";
+    private const string Columns = "tenant_id, id, name, txt_value, COALESCE(verified_until > statement_timestamp(), false) AND enabled AND NOT retired, verified_until, enabled, claimed";
 
     public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct)
     {
         if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         await using var scope = await database.OpenAsync(tenantId, ct);
         await using var command = new NpgsqlCommand(
-            $"SELECT {Columns} FROM email_domains WHERE tenant_id = @tenant AND (@after IS NULL OR id > @after) ORDER BY id LIMIT @limit",
+            $"SELECT {Columns} FROM email_domains WHERE tenant_id = @tenant AND NOT retired AND (@after IS NULL OR id > @after) ORDER BY id LIMIT @limit",
             scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("tenant", tenantId);
         command.Parameters.AddWithValue("after", NpgsqlDbType.Uuid, (object?)after ?? DBNull.Value);
@@ -31,13 +31,17 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
-        await using var count = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant", scope.Connection, scope.Transaction);
+        await using var count = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant AND NOT retired", scope.Connection, scope.Transaction);
         count.Parameters.AddWithValue("tenant", actor.TenantId);
         if ((long)(await count.ExecuteScalarAsync(ct))! >= 100) return new(DomainStatus.Conflict);
+        // Bound retained identities as well as current registrations until retention is implemented.
+        await using var total = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant", scope.Connection, scope.Transaction);
+        total.Parameters.AddWithValue("tenant", actor.TenantId);
+        if ((long)(await total.ExecuteScalarAsync(ct))! >= 1000) return new(DomainStatus.Conflict);
         await using var insert = new NpgsqlCommand("""
             INSERT INTO email_domains(tenant_id, id, name, txt_value)
             VALUES (@tenant, @id, @name, @token)
-            ON CONFLICT (tenant_id, name) DO NOTHING
+            ON CONFLICT (tenant_id, name) WHERE NOT retired DO NOTHING
             """, scope.Connection, scope.Transaction);
         insert.Parameters.AddWithValue("tenant", actor.TenantId);
         insert.Parameters.AddWithValue("id", id);
@@ -46,15 +50,18 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
         await AuditAsync(scope, actor, id, "domain.registered", ct);
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(actor.TenantId, id, name, token, false, null));
+        return new(DomainStatus.Success, new(actor.TenantId, id, name, token, false, null, true, false));
     }
 
     public async Task<(DomainStatus Status, DomainVerification? Attempt)> BeginVerificationAsync(MembershipActor actor, Guid id, CancellationToken ct)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await LockActorAsync(scope, actor, ct)) return (DomainStatus.Forbidden, null);
+        var state = await StateAsync(scope, actor.TenantId, id, ct);
+        if (state is null) return (DomainStatus.NotFound, null);
+        if (!state.Value.Enabled) return (DomainStatus.Conflict, null);
         await using var command = new NpgsqlCommand(
-            $"UPDATE email_domains SET verification_version = verification_version + 1 WHERE tenant_id = @tenant AND id = @id RETURNING {Columns}, verification_version",
+            $"UPDATE email_domains SET verification_version = verification_version + 1 WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
             scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("tenant", actor.TenantId);
         command.Parameters.AddWithValue("id", id);
@@ -62,7 +69,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             if (!await reader.ReadAsync(ct)) return (DomainStatus.NotFound, null);
-            attempt = new(Read(reader), reader.GetInt64(6));
+            attempt = new(Read(reader), reader.GetInt64(8));
         }
         await scope.Transaction.CommitAsync(ct);
         return (DomainStatus.Success, attempt);
@@ -75,7 +82,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         await using var command = new NpgsqlCommand($"""
             UPDATE email_domains SET claimed = claimed OR @matched,
                 verified_until = CASE WHEN @matched THEN statement_timestamp() + interval '24 hours' ELSE NULL END
-            WHERE tenant_id = @tenant AND id = @id AND verification_version = @version
+            WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired AND verification_version = @version
             RETURNING {Columns}
             """, scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("matched", matched);
@@ -97,6 +104,57 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         await AuditAsync(scope, actor, attempt.Domain.Id, matched ? "domain.verified" : "domain.proof_missing", ct);
         await scope.Transaction.CommitAsync(ct);
         return new(matched ? DomainStatus.Success : DomainStatus.ProofMissing, result);
+    }
+
+    public async Task<DomainStatus> SetEnabledAsync(MembershipActor actor, Guid id, bool enabled, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await LockActorAsync(scope, actor, ct)) return DomainStatus.Forbidden;
+        var state = await StateAsync(scope, actor.TenantId, id, ct);
+        if (state is null) return DomainStatus.NotFound;
+        if (state.Value.Enabled == enabled) return DomainStatus.Success;
+        await using var update = new NpgsqlCommand("""
+            UPDATE email_domains SET enabled = @enabled, verified_until = NULL,
+                verification_version = verification_version + 1
+            WHERE tenant_id = @tenant AND id = @id AND NOT retired
+            """, scope.Connection, scope.Transaction);
+        update.Parameters.AddWithValue("tenant", actor.TenantId);
+        update.Parameters.AddWithValue("id", id);
+        update.Parameters.AddWithValue("enabled", enabled);
+        await update.ExecuteNonQueryAsync(ct);
+        await AuditAsync(scope, actor, id, enabled ? "domain.enabled" : "domain.disabled", ct);
+        await scope.Transaction.CommitAsync(ct);
+        return DomainStatus.Success;
+    }
+
+    public async Task<DomainStatus> ReleaseAsync(MembershipActor actor, Guid id, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await LockActorAsync(scope, actor, ct)) return DomainStatus.Forbidden;
+        var state = await StateAsync(scope, actor.TenantId, id, ct);
+        if (state is null) return DomainStatus.NotFound;
+        await using var update = new NpgsqlCommand("""
+            UPDATE email_domains SET enabled = false, claimed = false, verified_until = NULL,
+                retired = true, verification_version = verification_version + 1
+            WHERE tenant_id = @tenant AND id = @id AND NOT retired
+            """, scope.Connection, scope.Transaction);
+        update.Parameters.AddWithValue("tenant", actor.TenantId);
+        update.Parameters.AddWithValue("id", id);
+        await update.ExecuteNonQueryAsync(ct);
+        await AuditAsync(scope, actor, id, "domain.released", ct);
+        await scope.Transaction.CommitAsync(ct);
+        return DomainStatus.Success;
+    }
+
+    private static async Task<(bool Enabled, bool Claimed)?> StateAsync(TenantTransaction scope, Guid tenantId, Guid id, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT enabled, claimed FROM email_domains WHERE tenant_id = @tenant AND id = @id AND NOT retired FOR UPDATE",
+            scope.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? (reader.GetBoolean(0), reader.GetBoolean(1)) : null;
     }
 
     private static async Task<bool> LockActorAsync(TenantTransaction scope, MembershipActor actor, CancellationToken ct)
@@ -130,5 +188,5 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
 
     private static DomainRegistration Read(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1),
         reader.GetString(2), reader.GetString(3), reader.GetBoolean(4),
-        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5));
+        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5), reader.GetBoolean(6), reader.GetBoolean(7));
 }

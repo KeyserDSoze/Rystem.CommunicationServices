@@ -13,6 +13,8 @@ public interface IDomainRegistrationStore
     Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct);
     Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct);
     Task<(DomainStatus Status, DomainVerification? Attempt)> BeginVerificationAsync(MembershipActor actor, Guid id, CancellationToken ct);
+    Task<DomainStatus> SetEnabledAsync(MembershipActor actor, Guid id, bool enabled, CancellationToken ct);
+    Task<DomainStatus> ReleaseAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<DomainResult> CompleteVerificationAsync(MembershipActor actor, DomainVerification attempt, bool matched, CancellationToken ct);
 }
 
@@ -28,6 +30,12 @@ public sealed class DomainRegistrationService(IDomainRegistrationStore store, ID
             store.RegisterAsync(actor, Guid.NewGuid(), normalized,
                 "rystem-verification=" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(), ct);
     }
+
+    public Task<DomainStatus> SetEnabledAsync(MembershipActor actor, Guid id, bool enabled, CancellationToken ct) =>
+        store.SetEnabledAsync(actor, id, enabled, ct);
+
+    public Task<DomainStatus> ReleaseAsync(MembershipActor actor, Guid id, CancellationToken ct) =>
+        store.ReleaseAsync(actor, id, ct);
 
     public async Task<DomainResult> VerifyAsync(MembershipActor actor, Guid id, CancellationToken ct)
     {

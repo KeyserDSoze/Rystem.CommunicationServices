@@ -14,6 +14,8 @@ public static class DomainEndpoints
         group.MapGet("", List);
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/{id:guid}/enabled", SetEnabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/{id:guid}/release", Release).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static MembershipActor Actor(HttpContext http) => new(
@@ -34,6 +36,21 @@ public static class DomainEndpoints
     private static async Task<IResult> Verify(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
         Result(await service.VerifyAsync(Actor(http), id, ct), StatusCodes.Status200OK);
 
+    private static async Task<IResult> SetEnabled(Guid id, EnabledRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
+        request.Enabled is bool enabled ? LifecycleResult(await service.SetEnabledAsync(Actor(http), id, enabled, ct)) : Results.BadRequest();
+
+    private static async Task<IResult> Release(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
+        LifecycleResult(await service.ReleaseAsync(Actor(http), id, ct));
+
+    private static IResult LifecycleResult(DomainStatus status) => status switch
+    {
+        DomainStatus.Success => Results.NoContent(),
+        DomainStatus.Forbidden => Results.Forbid(),
+        DomainStatus.NotFound => Results.NotFound(),
+        DomainStatus.Conflict => Results.Conflict(),
+        _ => Results.BadRequest()
+    };
+
     private static IResult Result(DomainResult result, int successCode) => result.Status switch
     {
         DomainStatus.Success => Results.Json(result.Domain, statusCode: successCode),
@@ -45,5 +62,6 @@ public static class DomainEndpoints
         _ => Results.BadRequest()
     };
 
+    public sealed record EnabledRequest(bool? Enabled);
     public sealed record RegisterRequest(string? Name);
 }
