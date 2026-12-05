@@ -19,6 +19,8 @@ Username/password admin/admin on fresh database; replace immediately. Use a dedi
 | GET | /api/admin/profile | 200 after password replacement; 401 anonymous, 403 first access |
 | POST | /api/admin/organizations | Platform admin only; creates organization and first admin |
 | GET | /api/admin/organizations/current | Current tenant only, after password replacement |
+| GET | /api/admin/organizations/current/audit | Recent own-tenant audit events, limit 1–100 |
+| POST | /api/admin/organizations/current/name | Rename own organization with CSRF |
 | GET | /api/admin/organizations/current/administrators | List own tenant administrators |
 | POST | /api/admin/organizations/current/administrators | Create administrator with mandatory password change |
 | POST | /api/admin/organizations/current/administrators/{id}/enabled | Set enabled state, revoke prior sessions |
@@ -28,3 +30,5 @@ Send X-CSRF-TOKEN from csrf response with every POST, including login and logout
 See [administrator membership](administrators.md) for payloads and status codes. Organization provisioning, membership and their audit events are implemented; broader audit, tenant lifecycle and database isolation remain #17. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.
 
 See [database isolation](database-isolation.md) for the optional restricted membership/current-organization connection. Production requires separate auth and tenant roles (#20); remaining audit/lifecycle/abuse controls are #21.
+
+See [audit and organization settings](administration-audit.md). Login also limits direct peer attempts to 20 per minute. Forwarded headers are not trusted.

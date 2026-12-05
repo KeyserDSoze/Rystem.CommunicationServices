@@ -19,3 +19,5 @@ See [administrator API and local startup](docs/admin-api.md). The host requires 
 Database isolation: [scoped PostgreSQL role and RLS](docs/database-isolation.md) (#18). This is an incremental security boundary, not a production-ready role separation; #19 tracks privileged runtime paths.
 
 Production database startup now uses [offline initialization and two restricted runtime roles](docs/database-runtime.md) (#20). The production HTTP host must not receive migration/owner credentials. Remaining administration hardening is tracked in #21.
+
+Administration now includes [credential audit, recent tenant audit feed, organization rename and source throttling](docs/administration-audit.md) (#22). Tenant suspension/reactivation and deployment verification remain open.
