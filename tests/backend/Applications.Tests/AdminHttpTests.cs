@@ -31,7 +31,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
     private WebApplicationFactory<Program> MakeFactory(string? secret) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.UseEnvironment("Production");
+            builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Postgres"] = ScopedConnection,
@@ -520,5 +520,92 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 ["ConnectionStrings:PostgresTenant"] = ScopedConnection
             })));
         Assert.ThrowsAny<Exception>(() => invalid.CreateClient());
+    }
+
+    [Fact]
+    public async Task Production_requires_separate_runtime_roles_and_no_owner_credentials()
+    {
+        await using var invalid = MakeFactory(Initial).WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        Assert.ThrowsAny<Exception>(() => invalid.CreateClient());
+    }
+
+    [Fact]
+    public async Task Production_runtime_executes_authentication_and_provisioning_without_table_grants()
+    {
+        // Initialize using the owner outside the serving host.
+        await using (var source = NpgsqlDataSource.Create(ScopedConnection))
+        {
+            var store = new Rystem.CommunicationServices.Infrastructures.Administration.PostgresAdministratorStore(source);
+            await store.MigrateAsync();
+            await new Rystem.CommunicationServices.Business.Administration.AdministratorService(store,
+                new Rystem.CommunicationServices.Infrastructures.Administration.IdentityPasswordHasher()).BootstrapAsync(Initial, false);
+        }
+        var runtime = "auth_" + Guid.NewGuid().ToString("N");
+        var scoped = "tenant_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        await using var owner = new NpgsqlConnection(ScopedConnection);
+        await owner.OpenAsync();
+        try
+        {
+            await using (var setup = new NpgsqlCommand($"""
+                CREATE ROLE {runtime} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
+                GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {runtime};
+                GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
+                GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
+                GRANT SELECT, DELETE ON admin_sessions TO {scoped};
+                GRANT SELECT, INSERT ON administrator_audit TO {scoped};
+                GRANT SELECT ON organization_audit TO {scoped};
+                """, owner))
+                await setup.ExecuteNonQueryAsync();
+
+            string RoleConnection(string role) => new NpgsqlConnectionStringBuilder(ScopedConnection)
+                { Username = role, Password = password }.ConnectionString;
+
+            await using (var db = new NpgsqlConnection(RoleConnection(runtime)))
+            {
+                await db.OpenAsync();
+                await using var direct = new NpgsqlCommand("SELECT password_hash FROM administrators", db);
+                var denied = await Assert.ThrowsAsync<PostgresException>(() => direct.ExecuteScalarAsync());
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+            }
+            await using (var db = new NpgsqlConnection(RoleConnection(scoped)))
+            {
+                await db.OpenAsync();
+                await using var call = new NpgsqlCommand("SELECT * FROM rystem_find_bootstrap()", db);
+                var denied = await Assert.ThrowsAsync<PostgresException>(() => call.ExecuteScalarAsync());
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+            }
+            await using var production = MakeFactory(null).WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Postgres"] = RoleConnection(runtime),
+                    ["ConnectionStrings:PostgresTenant"] = RoleConnection(scoped)
+                }));
+            });
+            using var platform = Client(production);
+            using var tenant = Client(production);
+            Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
+            await CompleteFirstAccess(platform, Initial, Replacement);
+            Assert.Equal(HttpStatusCode.OK, (await Login(platform, Replacement)).StatusCode);
+            var tenantId = await Provision(platform);
+            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantInitial)).StatusCode);
+            await CompleteFirstAccess(tenant, TenantInitial, TenantReplacement);
+            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await tenant.GetAsync("/api/admin/organizations/current")).StatusCode);
+            var member = await AddMember(tenant);
+            Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, member, false)).StatusCode);
+            using var logout = await Post(tenant, "logout", new { }, await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlCommand($"DROP OWNED BY {runtime}, {scoped}; DROP ROLE {runtime}, {scoped};", owner);
+            await cleanup.ExecuteNonQueryAsync();
+        }
     }
 }
