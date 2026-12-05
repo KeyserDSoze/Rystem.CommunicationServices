@@ -556,7 +556,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
                 GRANT SELECT, INSERT ON administrator_audit TO {scoped};
-                GRANT SELECT ON organization_audit TO {scoped};
+                GRANT SELECT, INSERT ON organization_audit TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
 
@@ -598,6 +598,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await tenant.GetAsync("/api/admin/organizations/current")).StatusCode);
             var member = await AddMember(tenant);
             Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, member, false)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await Rename(tenant, "Renamed in production", await Csrf(tenant))).StatusCode);
+            var events = await tenant.GetFromJsonAsync<JsonElement>(AuditPath);
+            Assert.Contains(events.EnumerateArray(), e => e.GetProperty("action").GetString() == "administrator.password_changed");
+            Assert.Contains(events.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.renamed");
             using var logout = await Post(tenant, "logout", new { }, await Csrf(tenant));
             Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
@@ -607,5 +611,79 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using var cleanup = new NpgsqlCommand($"DROP OWNED BY {runtime}, {scoped}; DROP ROLE {runtime}, {scoped};", owner);
             await cleanup.ExecuteNonQueryAsync();
         }
+    }
+
+    private const string AuditPath = "/api/admin/organizations/current/audit";
+    private const string RenamePath = "/api/admin/organizations/current/name";
+
+    private static async Task<HttpResponseMessage> Rename(HttpClient client, string name, string? csrf)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, RenamePath)
+            { Content = JsonContent.Create(new { name }) };
+        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Audit_and_rename_are_tenant_scoped_and_exclude_credentials()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync(AuditPath)).StatusCode);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var otherId = await Provision(platform, "Other tenant");
+        var memberId = await AddMember(tenant);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, memberId, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Rename(tenant, "New name", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Rename(tenant, "   ", await Csrf(tenant))).StatusCode);
+        tenant.DefaultRequestHeaders.Add("X-Tenant-Id", otherId.ToString());
+        Assert.Equal(HttpStatusCode.NoContent, (await Rename(tenant, " New name ", await Csrf(tenant))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Rename(tenant, "New name", await Csrf(tenant))).StatusCode);
+        var organization = await tenant.GetFromJsonAsync<JsonElement>("/api/admin/organizations/current");
+        Assert.Equal("New name", organization.GetProperty("name").GetString());
+        var audit = await tenant.GetFromJsonAsync<JsonElement>(AuditPath + "?tenantId=" + otherId);
+        Assert.All(audit.EnumerateArray(), e => Assert.Equal(tenantId, e.GetProperty("tenantId").GetGuid()));
+        var actions = audit.EnumerateArray().Select(e => e.GetProperty("action").GetString()).ToArray();
+        Assert.Contains("organization.created", actions);
+        Assert.Contains("administrator.password_changed", actions);
+        Assert.Contains("administrator.created", actions);
+        Assert.Contains("administrator.disabled", actions);
+        Assert.Single(actions, action => action == "organization.renamed");
+        Assert.DoesNotContain("administrator.bootstrapped", actions);
+        Assert.DoesNotContain(TenantInitial, audit.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(TenantReplacement, audit.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("passwordHash", audit.GetRawText(), StringComparison.Ordinal);
+        var platformAudit = await platform.GetFromJsonAsync<JsonElement>(AuditPath);
+        Assert.Contains(platformAudit.EnumerateArray(), e => e.GetProperty("action").GetString() == "administrator.bootstrapped");
+        Assert.DoesNotContain(platformAudit.EnumerateArray(), e => e.GetProperty("tenantId").GetGuid() == tenantId);
+        var limited = await tenant.GetFromJsonAsync<JsonElement>(AuditPath + "?limit=2");
+        Assert.Equal(2, limited.GetArrayLength());
+        Assert.Equal(HttpStatusCode.BadRequest, (await tenant.GetAsync(AuditPath + "?limit=101")).StatusCode);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var query = new NpgsqlCommand("SELECT name FROM tenants WHERE id = @id", db);
+        query.Parameters.AddWithValue("id", otherId);
+        Assert.Equal("Other tenant", await query.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task Source_login_limit_is_persistent_and_ignores_forwarded_headers()
+    {
+        using var client = Client();
+        for (var i = 0; i < 20; i++)
+        {
+            client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+            client.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2." + (i + 1));
+            using var response = await TenantLogin(client, Guid.NewGuid(), "invalid-password");
+            Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.TooManyRequests);
+        }
+        await using var restarted = MakeFactory(null);
+        using var fresh = Client(restarted);
+        fresh.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.1");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Login(fresh, Initial)).StatusCode);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var query = new NpgsqlCommand("SELECT count(*) FROM admin_attempt_windows WHERE bucket LIKE 'source-login:%' AND attempts = 20", db);
+        Assert.Equal(1L, (long)(await query.ExecuteScalarAsync())!);
     }
 }
