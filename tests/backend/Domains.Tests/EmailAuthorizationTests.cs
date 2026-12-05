@@ -11,7 +11,7 @@ public sealed class EmailAuthorizationTests
     private static readonly EmailDomain Domain = new(Tenant, DomainId, true, true);
     private static readonly EmailSender Sender = new(Tenant, SenderId, DomainId, true);
     private static readonly SenderGroup Group = new(Tenant, GroupId, new[] { SenderId });
-    private static ApiKeyAccess Key(params SendGrant[] grants) => new(Tenant, false, Now.AddHours(1), grants);
+    private static ApiKeyAccess Key(params SendGrant[] grants) => new(Tenant, false, Now.AddHours(1), grants, true);
     private static SendGrant Direct => new("email.send", GrantTarget.Sender, SenderId);
     private static SendGrant ByGroup => new("email.send", GrantTarget.Group, GroupId);
 
@@ -85,4 +85,7 @@ public sealed class EmailAuthorizationTests
 
     [Fact] public void Duplicate_group_identity_denies() =>
         Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group, Group with { SenderIds = [] }], Now));
+
+    [Fact] public void Suspended_tenant_denies_even_valid_key() =>
+        Assert.False(EmailAuthorization.CanSend(Key(Direct) with { TenantActive = false }, Domain, Sender, [], Now));
 }

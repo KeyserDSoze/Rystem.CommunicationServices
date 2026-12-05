@@ -602,6 +602,12 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var events = await tenant.GetFromJsonAsync<JsonElement>(AuditPath);
             Assert.Contains(events.EnumerateArray(), e => e.GetProperty("action").GetString() == "administrator.password_changed");
             Assert.Contains(events.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.renamed");
+            Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, false, await Csrf(platform))).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, true, await Csrf(platform))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
+            var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations");
+            Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
             using var logout = await Post(tenant, "logout", new { }, await Csrf(tenant));
             Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
@@ -685,5 +691,68 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await db.OpenAsync();
         await using var query = new NpgsqlCommand("SELECT count(*) FROM admin_attempt_windows WHERE bucket LIKE 'source-login:%' AND attempts = 20", db);
         Assert.Equal(1L, (long)(await query.ExecuteScalarAsync())!);
+    }
+
+    private static async Task<HttpResponseMessage> SetOrganizationActive(HttpClient client, Guid id, bool active, string? csrf)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/organizations/" + id + "/active")
+            { Content = JsonContent.Create(new { active }) };
+        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Platform_suspension_revokes_sessions_and_reactivation_requires_fresh_login()
+    {
+        using var platform = Client();
+        using var tenant = Client();
+        var id = await ReadyTenant(platform, tenant);
+        var otherId = await Provision(platform, "Unaffected");
+        var bootstrapId = (await platform.GetFromJsonAsync<JsonElement>("/api/admin/auth/me")).GetProperty("tenantId").GetGuid();
+        Assert.Equal(HttpStatusCode.Forbidden, (await tenant.GetAsync("/api/admin/organizations")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SetOrganizationActive(tenant, otherId, false, await Csrf(tenant))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetOrganizationActive(platform, id, false, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SetOrganizationActive(platform, bootstrapId, false, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await SetOrganizationActive(platform, Guid.NewGuid(), false, await Csrf(platform))).StatusCode);
+
+        using var second = Client();
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, id, TenantReplacement)).StatusCode);
+        var memberId = await CurrentAdminId(tenant);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var before = new NpgsqlCommand("SELECT version FROM administrators WHERE tenant_id = @tenant AND id = @id", db);
+        before.Parameters.AddWithValue("tenant", id);
+        before.Parameters.AddWithValue("id", memberId);
+        var oldVersion = (long)(await before.ExecuteScalarAsync())!;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, id, false, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, id, false, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await second.GetAsync(AuditPath)).StatusCode);
+        using var fresh = Client();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await TenantLogin(fresh, id, TenantReplacement)).StatusCode);
+        var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations?limit=100");
+        Assert.False(organizations.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id).GetProperty("active").GetBoolean());
+        Assert.True(organizations.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == otherId).GetProperty("active").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await platform.GetAsync("/api/admin/organizations?limit=101")).StatusCode);
+        var page = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations?limit=1");
+        Assert.Single(page.EnumerateArray());
+        var next = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations?limit=1&after=" + page[0].GetProperty("id").GetGuid());
+        Assert.Single(next.EnumerateArray());
+        Assert.NotEqual(page[0].GetProperty("id").GetGuid(), next[0].GetProperty("id").GetGuid());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, id, true, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await second.GetAsync("/api/admin/auth/me")).StatusCode);
+        await using var stale = new NpgsqlCommand("SELECT rystem_create_session(@digest, @tenant, @id, @version)", db);
+        stale.Parameters.AddWithValue("digest", new byte[32]);
+        stale.Parameters.AddWithValue("tenant", id);
+        stale.Parameters.AddWithValue("id", memberId);
+        stale.Parameters.AddWithValue("version", oldVersion);
+        Assert.Equal(false, await stale.ExecuteScalarAsync());
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, id, TenantReplacement)).StatusCode);
+        var audit = await fresh.GetFromJsonAsync<JsonElement>(AuditPath);
+        Assert.Single(audit.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.suspended");
+        Assert.Single(audit.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.reactivated");
     }
 }

@@ -5,7 +5,7 @@ public sealed record EmailDomain(Guid TenantId, Guid Id, bool Verified, bool Ena
 public sealed record EmailSender(Guid TenantId, Guid Id, Guid DomainId, bool Enabled);
 public sealed record SenderGroup(Guid TenantId, Guid Id, IReadOnlyCollection<Guid> SenderIds);
 public sealed record SendGrant(string Action, GrantTarget Target, Guid TargetId);
-public sealed record ApiKeyAccess(Guid TenantId, bool Revoked, DateTimeOffset ExpiresAt, IReadOnlyCollection<SendGrant> Grants);
+public sealed record ApiKeyAccess(Guid TenantId, bool Revoked, DateTimeOffset ExpiresAt, IReadOnlyCollection<SendGrant> Grants, bool TenantActive);
 
 /// <summary>Evaluates authenticated access against trusted, current server-side domain state.</summary>
 public static class EmailAuthorization
