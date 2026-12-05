@@ -9,3 +9,5 @@ DNS queries are bounded, uncached in the library, use a recursive resolver, and 
 Tests exercise actual loopback UDP and TCP DNS messages, AD/CD flags, negative responses and truncation fallback, as well as operator configuration. The fixture is not a DNSSEC-validating recursive resolver and does not establish production DNS trust. Reference: https://dnsclient.michaco.net/docs/DnsClient.LookupClientOptions.html and https://dnsclient.michaco.net/docs/DnsClient.DnsResponseHeader.html. No schema migration in this increment.
 
 Update (#38): ADR 0016 adds shared public suffix admission. Real resolver trust and maintenance remain #39.
+
+Update (#43): ADR 0019 introduces a real signed-zone validation lab. Deployment network and public-root trust remain #44.

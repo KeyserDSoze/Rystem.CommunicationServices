@@ -76,7 +76,7 @@ server:
     local-zone: "test." nodefault
     module-config: "validator iterator"
     trust-anchor-file: "$resolver_dir/trust.key"
-    val-permissive-mode: yes
+    val-permissive-mode: no
     harden-dnssec-stripped: yes
 stub-zone:
     name: "$zone"
@@ -101,5 +101,8 @@ done
 test "$ready" = 1
 # Prove the authoritative server really serves the altered record (not NXDOMAIN).
 dig @127.0.0.1 -p 15353 bogus.rystem-dnssec.test. TXT +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
+# A checking-disabled diagnostic query sees the deliberately altered data.
+# The validating adapter must reject it even with strict AD disabled.
+dig @127.0.0.1 -p 15354 bogus.rystem-dnssec.test. TXT +cdflag +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
 cd "$root"
 DNSSEC_LAB_PORT=15354 dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --configuration Release --filter FullyQualifiedName~ValidatingResolverTests --logger 'console;verbosity=normal'

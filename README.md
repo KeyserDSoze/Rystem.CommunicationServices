@@ -39,3 +39,5 @@ Public Suffix List admission is enforced for domain registration and proof refre
 Manual and periodic DNS verification share a persistent distributed admission budget (#40, ADR 0017). PSL maintenance and deployed DNS trust remain #41/#42.
 
 PSL snapshots are checked for integrity and freshness in CI and renewed through a reviewed candidate workflow (#41, [maintenance guide](docs/psl-maintenance.md)).
+
+DNSSEC integration lab (#43): real BIND/Unbound signature validation in CI; see [lab guide](docs/dnssec-lab.md). Actual deployment acceptance remains #44.

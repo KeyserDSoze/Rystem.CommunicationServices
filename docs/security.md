@@ -28,3 +28,5 @@ Domain admission (#38, ADR 0016): shared ICANN/PRIVATE PSL matching, fail-closed
 Distributed DNS admission (#40, ADR 0017): one owner-private PostgreSQL singleton; total 120 logical attempts/minute, maximum 90 per manual/worker lane. Manual quota rollback and worker lease/version preservation on denial. No global packet or concurrency guarantee; deployment egress and tuning remain #42. PSL freshness remains #41.
 
 PSL maintenance (#41, ADR 0018): offline integrity/structure/freshness CI gate, reviewed weekly official HTTPS candidate, no automatic writes or runtime downloads. Git blob hash is not a signature. Packaging must require green CI. Deployed DNS trust remains #42.
+
+DNSSEC validation lab (#43, ADR 0019) signs a local zone and tests tampered TXT rejection through the actual adapter. The local trust anchor is not production root-chain validation. Real Docker/Azure resolver/egress/load evidence remains #44.
