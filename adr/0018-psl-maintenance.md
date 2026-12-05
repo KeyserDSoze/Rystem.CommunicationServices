@@ -1,0 +1,11 @@
+# ADR 0018 — Reviewed public suffix snapshot maintenance
+
+Status: accepted (#41, parent #39).
+
+The backend embeds the vendored PSL and never downloads rules at runtime. CI validates the exact bytes and snapshot metadata offline, checks the MPL notice, ordered ICANN/PRIVATE sections, minimum rule counts and sentinel rules, and fails if the recorded UTC check date is in the future or older than 30 days. The Git blob SHA-1 is a byte consistency check (not a signature, authenticity guarantee or defense against a malicious repository writer). The original snapshot is explicitly marked upstream-git with the pinned upstream commit/date; subsequent candidates record official-https and the date of successful download. The check date is not the date of the most recent upstream rule change. The bundled MPL-2.0 license remains in the repository.
+
+A read-only GitHub Actions workflow runs weekly, on manual dispatch, and when its own workflow definition changes on main (to test the workflow when revised). It prepares an artifact from the exact official HTTPS endpoint, rejects redirects, bounds response size, validates the candidate and never changes tracked files or grants a write token. Operators should avoid repeated manual dispatch/downloads within a day, as recommended by upstream. If the official server is unavailable or malformed, the job fails rather than refreshing the old timestamp. Ordinary CI never downloads the PSL. The weekly workflow uploads the valid candidate before checking the existing snapshot so that a stale snapshot can be repaired even if the workflow reports failure.
+
+Maintainers review rule differences, provenance, both metadata and bytes, preserve the license, then commit the approved pair directly to main (no force push, no automated writes/merges). Even unchanged bytes may receive a new check date only after a successful official download. The CI job must be green before shipping; future packaging/release workflows must depend on this check (#7/#9). This is a build/release gate, not a time-based runtime shutdown. The schedule does not guarantee timely human review, and GitHub may delay scheduled jobs. No deployed resolver trust is established by this check (#42).
+
+Tooling uses Python 3 standard library with deterministic unittest cases; backend admission regression tests remain xUnit. See docs/psl-maintenance.md.

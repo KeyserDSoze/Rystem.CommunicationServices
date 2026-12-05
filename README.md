@@ -37,3 +37,5 @@ Production DNS ownership checks require an explicit operator-selected resolver (
 Public Suffix List admission is enforced for domain registration and proof refresh (#38, ADR 0016). Deployment resolver trust and ongoing list maintenance remain #39.
 
 Manual and periodic DNS verification share a persistent distributed admission budget (#40, ADR 0017). PSL maintenance and deployed DNS trust remain #41/#42.
+
+PSL snapshots are checked for integrity and freshness in CI and renewed through a reviewed candidate workflow (#41, [maintenance guide](docs/psl-maintenance.md)).

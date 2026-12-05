@@ -32,6 +32,20 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             psl.check(self.directory, TODAY)
 
+    def test_thirty_day_boundary_is_allowed(self):
+        self.write_meta(psl.metadata(DATA, TODAY - dt.timedelta(days=30)))
+        psl.check(self.directory, TODAY)
+
+    def test_existing_candidate_is_not_overwritten(self):
+        with patch.object(psl, "download") as download:
+            with self.assertRaises(ValueError):
+                psl.prepare(self.directory, TODAY)
+            download.assert_not_called()
+
+    def test_redirect_is_rejected(self):
+        with self.assertRaises(ValueError):
+            psl.NoRedirect().redirect_request(None, None, 302, "redirect", {}, "https://untrusted.invalid/")
+
     def test_future_date_rejected(self):
         self.write_meta(psl.metadata(DATA, TODAY + dt.timedelta(days=1)))
         with self.assertRaises(ValueError):
