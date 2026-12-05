@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -557,6 +558,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
                 GRANT SELECT, INSERT ON administrator_audit TO {scoped};
                 GRANT SELECT, INSERT ON organization_audit TO {scoped};
+                GRANT SELECT, INSERT, UPDATE(claimed, verified_until) ON email_domains TO {scoped};
+                GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
 
@@ -608,6 +611,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
             var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations");
             Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
+            var registered = await RegisterDomain(tenant, "production.example");
+            Assert.False(registered.GetProperty("verified").GetBoolean());
+            Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
             using var logout = await Post(tenant, "logout", new { }, await Csrf(tenant));
             Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
@@ -754,5 +760,77 @@ public sealed class AdminHttpTests : IAsyncLifetime
         var audit = await fresh.GetFromJsonAsync<JsonElement>(AuditPath);
         Assert.Single(audit.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.suspended");
         Assert.Single(audit.EnumerateArray(), e => e.GetProperty("action").GetString() == "organization.reactivated");
+    }
+
+    private const string DomainsPath = "/api/admin/email/domains";
+
+    private sealed class TestDns : Rystem.CommunicationServices.Business.Email.IDomainDns
+    {
+        public Dictionary<string, string[]> Records { get; } = new(StringComparer.Ordinal);
+        public Task<IReadOnlyList<string>?> ReadTxtAsync(string name, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>?>(Records.TryGetValue(name, out var values) ? values : []);
+    }
+
+    private static async Task<HttpResponseMessage> DomainPost(HttpClient client, string path, object payload, string? csrf)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, DomainsPath + path)
+            { Content = JsonContent.Create(payload) };
+        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<JsonElement> RegisterDomain(HttpClient client, string name)
+    {
+        using var response = await DomainPost(client, "", new { name }, await Csrf(client));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    [Fact]
+    public async Task Domain_ownership_requires_exact_txt_and_is_unique_across_tenants()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var first = Client(host);
+        using var second = Client(host);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await first.GetAsync(DomainsPath)).StatusCode);
+        var firstTenant = await ReadyTenant(platform, first);
+        var secondTenant = await Provision(platform, "Second");
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantInitial)).StatusCode);
+        await CompleteFirstAccess(second, TenantInitial, TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantReplacement)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(first, "", new { name = "https://example.test" }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(first, "", new { name = "example.test" }, null)).StatusCode);
+        var a = await RegisterDomain(first, " EXAMPLE.Test. ");
+        var b = await RegisterDomain(second, "example.test");
+        var id = a.GetProperty("id").GetGuid();
+        var other = b.GetProperty("id").GetGuid();
+        Assert.Equal("example.test", a.GetProperty("name").GetString());
+        Assert.False(a.GetProperty("verified").GetBoolean());
+        var record = a.GetProperty("txtName").GetString()!;
+        var token = a.GetProperty("txtValue").GetString()!;
+        Assert.Equal("_rystem-verification.example.test", record);
+        Assert.NotEqual(token, b.GetProperty("txtValue").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await DomainPost(first, "", new { name = "example.test" }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DomainPost(second, "/" + id + "/verify", new { }, await Csrf(second))).StatusCode);
+        dns.Records[record] = ["prefix" + token];
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
+        dns.Records[record] = [token, b.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await DomainPost(second, "/" + other + "/verify", new { }, await Csrf(second))).StatusCode);
+        var list = await first.GetFromJsonAsync<JsonElement>(DomainsPath + "?tenantId=" + secondTenant);
+        Assert.Single(list.EnumerateArray());
+        Assert.Equal(firstTenant, list[0].GetProperty("tenantId").GetGuid());
+        Assert.True(list[0].GetProperty("verified").GetBoolean());
+        Assert.True(list[0].GetProperty("verifiedUntil").GetDateTimeOffset() > DateTimeOffset.UtcNow);
+        dns.Records[record] = [];
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(first, "/" + id + "/verify", new { }, await Csrf(first))).StatusCode);
+        list = await first.GetFromJsonAsync<JsonElement>(DomainsPath);
+        Assert.False(list[0].GetProperty("verified").GetBoolean());
+        // A missing proof disables sending eligibility but does not transfer ownership.
+        dns.Records[record] = [b.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.Conflict, (await DomainPost(second, "/" + other + "/verify", new { }, await Csrf(second))).StatusCode);
     }
 }
