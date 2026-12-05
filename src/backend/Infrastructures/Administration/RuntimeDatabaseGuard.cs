@@ -25,14 +25,14 @@ public static class RuntimeDatabaseGuard
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND (
-                    SELECT count(*) = 9 AND COALESCE(bool_and(
+                    SELECT count(*) = 10 AND COALESCE(bool_and(
                         NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                         AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                         AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
                         AND c.relname IN ('tenants','administrators','admin_sessions','administrator_audit',
-                            'organization_audit','admin_attempt_windows','rystem_schema_migrations','email_domains','email_domain_audit')
+                            'organization_audit','admin_attempt_windows','rystem_schema_migrations','email_domains','email_domain_audit','email_domain_query_windows')
                 )
                 AND (
                     SELECT count(*) = 12 AND COALESCE(bool_and(p.prosecdef

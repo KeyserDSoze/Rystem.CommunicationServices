@@ -20,10 +20,7 @@ public sealed class DnsDomainResolverTests
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var endpoint = (IPEndPoint)server.Client.LocalEndPoint!;
-        // The resolver constructor is introduced by the implementation; reflection keeps the red test buildable.
-        var constructor = typeof(DnsDomainResolver).GetConstructor([typeof(IPEndPoint)]);
-        Assert.NotNull(constructor);
-        var resolver = (DnsDomainResolver)constructor!.Invoke([endpoint]);
+        var resolver = new DnsDomainResolver(endpoint);
         var responseTask = ReplyAsync(server, rcode, kind, timeout.Token);
         var result = await resolver.ReadTxtAsync("_rystem-verification.example.test", timeout.Token);
         await responseTask;

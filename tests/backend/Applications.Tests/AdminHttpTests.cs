@@ -560,6 +560,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, INSERT ON organization_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired) ON email_domains TO {scoped};
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
+                GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
 

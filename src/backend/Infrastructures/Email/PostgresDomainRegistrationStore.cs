@@ -60,6 +60,21 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         var state = await StateAsync(scope, actor.TenantId, id, ct);
         if (state is null) return (DomainStatus.NotFound, null);
         if (!state.Value.Enabled) return (DomainStatus.Conflict, null);
+        // Reserve in the same transaction as the verification version, before any DNS traffic.
+        await using var reserve = new NpgsqlCommand("""
+            INSERT INTO email_domain_query_windows(tenant_id, started_at, attempts)
+            VALUES (@tenant, statement_timestamp(), 1)
+            ON CONFLICT (tenant_id) DO UPDATE SET
+                started_at = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                    THEN statement_timestamp() ELSE email_domain_query_windows.started_at END,
+                attempts = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                    THEN 1 ELSE email_domain_query_windows.attempts + 1 END
+            WHERE email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                OR email_domain_query_windows.attempts < 10
+            RETURNING attempts
+            """, scope.Connection, scope.Transaction);
+        reserve.Parameters.AddWithValue("tenant", actor.TenantId);
+        if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null);
         await using var command = new NpgsqlCommand(
             $"UPDATE email_domains SET verification_version = verification_version + 1 WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
             scope.Connection, scope.Transaction);

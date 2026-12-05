@@ -1,3 +1,4 @@
+using System.Net;
 using DnsClient;
 using DnsClient.Protocol;
 using Rystem.CommunicationServices.Business.Email;
@@ -6,10 +7,21 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 public sealed class DnsDomainResolver : IDomainDns
 {
-    private readonly LookupClient client = new(new LookupClientOptions
+    private readonly LookupClient client;
+
+    public DnsDomainResolver() : this(new LookupClientOptions()) { }
+
+    // Only application composition/tests choose a resolver, never an HTTP caller.
+    public DnsDomainResolver(IPEndPoint resolver) : this(new LookupClientOptions(resolver)) { }
+
+    private DnsDomainResolver(LookupClientOptions options)
     {
-        UseCache = false, Timeout = TimeSpan.FromSeconds(3), Retries = 0, ThrowDnsErrors = false
-    });
+        options.UseCache = false;
+        options.Timeout = TimeSpan.FromSeconds(3);
+        options.Retries = 0;
+        options.ThrowDnsErrors = false;
+        client = new LookupClient(options);
+    }
 
     public async Task<IReadOnlyList<string>?> ReadTxtAsync(string name, CancellationToken ct)
     {

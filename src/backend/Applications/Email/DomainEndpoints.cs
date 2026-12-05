@@ -33,8 +33,16 @@ public static class DomainEndpoints
     private static async Task<IResult> Register(RegisterRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
         Result(await service.RegisterAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
 
-    private static async Task<IResult> Verify(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
-        Result(await service.VerifyAsync(Actor(http), id, ct), StatusCodes.Status200OK);
+    private static async Task<IResult> Verify(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)
+    {
+        var result = await service.VerifyAsync(Actor(http), id, ct);
+        if (result.Status == DomainStatus.Throttled)
+        {
+            http.Response.Headers.RetryAfter = "60";
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+        return Result(result, StatusCodes.Status200OK);
+    }
 
     private static async Task<IResult> SetEnabled(Guid id, EnabledRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
         request.Enabled is bool enabled ? LifecycleResult(await service.SetEnabledAsync(Actor(http), id, enabled, ct)) : Results.BadRequest();
