@@ -790,9 +790,12 @@ public sealed class AdminHttpTests : IAsyncLifetime
     {
         public Dictionary<string, string[]> Records { get; } = new(StringComparer.Ordinal);
         public bool Unavailable { get; set; }
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
         public Func<CancellationToken, Task>? BeforeReply { get; set; }
         public async Task<IReadOnlyList<string>?> ReadTxtAsync(string name, CancellationToken ct)
         {
+            Interlocked.Increment(ref calls);
             var callback = BeforeReply;
             if (callback is not null) await callback(ct);
             return Unavailable ? null : Records.TryGetValue(name, out var values) ? values : [];
@@ -949,5 +952,42 @@ public sealed class AdminHttpTests : IAsyncLifetime
         var actions = new List<string>();
         while (await reader.ReadAsync()) actions.Add(reader.GetString(0));
         Assert.Equal(new[] { "domain.disabled", "domain.enabled", "domain.released" }, actions);
+    }
+
+    [Fact]
+    public async Task Manual_dns_budget_is_per_tenant_and_survives_restart()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var registration = await RegisterDomain(tenant, "budget.example");
+        var id = registration.GetProperty("id").GetGuid();
+        var other = await RegisterDomain(tenant, "other.example");
+        var otherId = other.GetProperty("id").GetGuid();
+        for (var i = 0; i < 10; i++)
+            Assert.Equal(HttpStatusCode.UnprocessableEntity,
+                (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        await using var restart = MakeFactory(null).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var fresh = Client(restart);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, tenantId, TenantReplacement)).StatusCode);
+        var blocked = await DomainPost(fresh, "/" + otherId + "/verify", new { }, await Csrf(fresh));
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(60), blocked.Headers.RetryAfter?.Delta);
+        Assert.Equal(10, dns.Calls);
+        var platformDomain = await RegisterDomain(platform, "budget.example");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(platform,
+            "/" + platformDomain.GetProperty("id").GetGuid() + "/verify", new { }, await Csrf(platform))).StatusCode);
+        Assert.Equal(11, dns.Calls);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var expire = new NpgsqlCommand("UPDATE email_domain_query_windows SET started_at = now() - interval '61 seconds' WHERE tenant_id = @tenant", db);
+        expire.Parameters.AddWithValue("tenant", tenantId);
+        Assert.Equal(1, await expire.ExecuteNonQueryAsync());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(fresh, "/" + otherId + "/verify", new { }, await Csrf(fresh))).StatusCode);
+        Assert.Equal(12, dns.Calls);
     }
 }
