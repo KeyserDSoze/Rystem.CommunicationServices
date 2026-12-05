@@ -614,7 +614,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
             var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations");
             Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
-            var registered = await RegisterDomain(tenant, "production.example");
+            var registered = await RegisterDomain(tenant, "production.example.com");
             Assert.False(registered.GetProperty("verified").GetBoolean());
             var domainId = registered.GetProperty("id").GetGuid();
             dns.Records[registered.GetProperty("txtName").GetString()!] = [registered.GetProperty("txtValue").GetString()!];
@@ -1073,10 +1073,17 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await store.ValidateAsync(authSource, scopedDatabase, CancellationToken.None);
             await using var privilegedStore = new Rystem.CommunicationServices.Infrastructures.Email.PostgresDnsRefreshStore(ScopedConnection);
             await Assert.ThrowsAsync<InvalidOperationException>(() => privilegedStore.ValidateAsync(authSource, scopedDatabase, CancellationToken.None));
-            var service = new Rystem.CommunicationServices.Business.Email.DomainRefreshService(store, dns);
+            var service = new Rystem.CommunicationServices.Business.Email.DomainRefreshService(store, dns,
+                new Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy(true));
             await ForceDue();
             Assert.True(await service.RunOnceAsync(CancellationToken.None));
             Assert.False(await service.RunOnceAsync(CancellationToken.None));
+            await ForceDue();
+            var callsBeforePolicy = dns.Calls;
+            var strictWorker = new Rystem.CommunicationServices.Business.Email.DomainRefreshService(store, dns,
+                new Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy());
+            Assert.True(await strictWorker.RunOnceAsync(CancellationToken.None));
+            Assert.Equal(callsBeforePolicy, dns.Calls);
 
             await ForceDue();
             var missing = (await Claim(first))!.Value;
@@ -1103,7 +1110,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_domain_audit WHERE tenant_id = @tenant AND domain_id = @id AND actor_administrator_id IS NULL", owner);
             audit.Parameters.AddWithValue("tenant", tenantId);
             audit.Parameters.AddWithValue("id", id);
-            Assert.Equal(4L, (long)(await audit.ExecuteScalarAsync())!);
+            Assert.Equal(5L, (long)(await audit.ExecuteScalarAsync())!);
         }
         finally
         {
@@ -1138,6 +1145,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await TenantLogin(client, tenantId, TenantReplacement)).StatusCode);
         var list = await client.GetFromJsonAsync<JsonElement>(DomainsPath);
         Assert.False(list[0].GetProperty("verified").GetBoolean());
+        Assert.False(list[0].GetProperty("policyAllowed").GetBoolean());
         Assert.True(list[0].GetProperty("claimed").GetBoolean());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(client, "/" + id + "/verify", new { }, await Csrf(client))).StatusCode);
         Assert.Equal(calls, dns.Calls);

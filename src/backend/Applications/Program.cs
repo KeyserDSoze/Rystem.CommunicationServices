@@ -1,3 +1,4 @@
+using Rystem.CommunicationServices.Domains.Email;
 using System.Net;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -45,6 +46,18 @@ builder.Services.AddSingleton<IDomainDns>(sp =>
         config.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
         environment.IsDevelopment() || environment.IsEnvironment("Testing"));
 });
+builder.Services.AddSingleton(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var environment = sp.GetRequiredService<IHostEnvironment>();
+    var nonProduction = environment.IsDevelopment() || environment.IsEnvironment("Testing");
+    var allowTestDomains = config.GetValue("EmailDns:AllowTestDomains", environment.IsEnvironment("Testing"));
+    if (!nonProduction && allowTestDomains)
+        throw new InvalidOperationException("Test DNS domains cannot be enabled in production.");
+    var policy = new DomainAdmissionPolicy(nonProduction && allowTestDomains);
+    policy.ValidateSnapshot();
+    return policy;
+});
 builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrationStore>();
 builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
@@ -91,6 +104,7 @@ var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().De
 app.MapHealthChecks("/api/health");
 if (enabled)
 {
+    _ = app.Services.GetRequiredService<DomainAdmissionPolicy>();
     if (developmentDefaults && (!app.Environment.IsDevelopment() ||
         app.Configuration["urls"] != "http://127.0.0.1:8081" ||
         app.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any()))

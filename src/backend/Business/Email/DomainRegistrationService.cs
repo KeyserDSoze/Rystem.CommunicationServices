@@ -18,16 +18,20 @@ public interface IDomainRegistrationStore
     Task<DomainResult> CompleteVerificationAsync(MembershipActor actor, DomainVerification attempt, bool matched, CancellationToken ct);
 }
 
-public sealed class DomainRegistrationService(IDomainRegistrationStore store, IDomainDns dns)
+public sealed class DomainRegistrationService(IDomainRegistrationStore store, IDomainDns dns, DomainAdmissionPolicy policy)
 {
     private static readonly SemaphoreSlim QuerySlots = new(8, 8);
-    public Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct) =>
-        store.ListAsync(tenantId, after, limit, ct);
+    public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct)
+    {
+        var domains = await store.ListAsync(tenantId, after, limit, ct);
+        return domains.Select(domain => policy.IsAllowed(domain.Name) ? domain :
+            domain with { Verified = false, VerifiedUntil = null, PolicyAllowed = false }).ToArray();
+    }
 
     public Task<DomainResult> RegisterAsync(MembershipActor actor, string? name, CancellationToken ct)
     {
         var normalized = DomainName.Normalize(name);
-        return normalized is null ? Task.FromResult(new DomainResult(DomainStatus.Invalid)) :
+        return normalized is null || !policy.IsAllowed(normalized) ? Task.FromResult(new DomainResult(DomainStatus.Invalid)) :
             store.RegisterAsync(actor, Guid.NewGuid(), normalized,
                 "rystem-verification=" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(), ct);
     }
@@ -45,6 +49,8 @@ public sealed class DomainRegistrationService(IDomainRegistrationStore store, ID
         {
             var (status, attempt) = await store.BeginVerificationAsync(actor, id, ct);
             if (attempt is null) return new(status);
+            if (!policy.IsAllowed(attempt.Domain.Name))
+                return await store.CompleteVerificationAsync(actor, attempt, false, ct);
             var records = await dns.ReadTxtAsync(attempt.Domain.TxtName, ct);
             if (records is null) return new(DomainStatus.DnsUnavailable);
             var matched = records.Contains(attempt.Domain.TxtValue, StringComparer.Ordinal);

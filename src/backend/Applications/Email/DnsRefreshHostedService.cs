@@ -18,7 +18,8 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
         var store = services.GetRequiredService<PostgresDnsRefreshStore>();
         await store.ValidateAsync(services.GetRequiredService<NpgsqlDataSource>(),
             services.GetRequiredService<TenantDatabase>(), cancellationToken);
-        refresh = new DomainRefreshService(store, services.GetRequiredService<IDomainDns>());
+        refresh = new DomainRefreshService(store, services.GetRequiredService<IDomainDns>(),
+            services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
         await base.StartAsync(cancellationToken);
     }
 

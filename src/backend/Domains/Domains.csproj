@@ -1,1 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk" />
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="Email/PublicSuffix/public_suffix_list.dat" LogicalName="Rystem.PublicSuffixList" />
+  </ItemGroup>
+</Project>

@@ -4,7 +4,7 @@ using System.Net;
 namespace Rystem.CommunicationServices.Domains.Email;
 
 public sealed record DomainRegistration(Guid TenantId, Guid Id, string Name, string TxtValue,
-    bool Verified, DateTimeOffset? VerifiedUntil, bool Enabled, bool Claimed)
+    bool Verified, DateTimeOffset? VerifiedUntil, bool Enabled, bool Claimed, bool PolicyAllowed = true)
 {
     public string TxtName => "_rystem-verification." + Name;
 }
