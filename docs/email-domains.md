@@ -55,3 +55,13 @@ Manual verification, domain state transitions and tenant suspension/reactivation
 Set EmailDns__ResolverAddress to the numeric IPv4/IPv6 address of an operator-controlled recursive resolver. EmailDns__ResolverPort defaults to 53. Production administration refuses startup without a valid explicit endpoint; Development/Testing can fall back to system DNS when no endpoint or strict policy is configured. The HTTP client never chooses the resolver. Manual verification and periodic refresh share the same configured adapter.
 
 Set EmailDns__RequireAuthenticatedData=true to require the AD flag from the trusted DNSSEC-validating resolver; unsigned or unauthenticated responses are then treated as unavailable, without renewing freshness. This is optional and false by default. It is not local DNSSEC validation. Keep the resolver/network path trusted, allow UDP and TCP to its configured port, and validate bogus-signature rejection in deployment. TCP fallback after a truncated UDP response is covered by loopback tests. Public suffix/private-zone policy and real deployment DNSSEC/egress validation remain #37.
+
+## Domain admission policy (#38)
+
+A name must be below a known registrable public suffix, not a bare public suffix. The bundled Public Suffix List includes both ICANN and PRIVATE rules, including wildcard and exception rules. Unknown roots and special-use zones are denied; a domain under a private-section suffix (for example a tenant-owned subdomain of a hosting platform) still needs its own TXT proof. The PSL is a conservative boundary, not evidence that DNS is public, mail is routable or ownership is valid.
+
+Production cannot allow test domains. Testing allows .test/.example fixtures by default; Development requires EmailDns__AllowTestDomains=true to allow those fixtures. All other policy checks remain active.
+
+A previously claimed but now disallowed name is returned with policyAllowed=false, verified=false and verifiedUntil=null, even before its stored proof is cleared. Manual verification returns 422 without a DNS query; the periodic worker likewise clears freshness without a DNS query on its next due attempt. The existing claim remains until explicit release. These outcomes use the existing missing-proof audit actions (meaning no acceptable proof). Pending and disabled names are still subject to admission; release remains available. Future authorization and dispatch must re-evaluate policy as well as current DB state.
+
+The pinned PSL snapshot and MPL-2.0 license are in src/backend/Domains/Email/PublicSuffix. The snapshot is not fetched at runtime. Reviewed refresh and real public resolver/deployment gates remain #39. See ADR 0016.

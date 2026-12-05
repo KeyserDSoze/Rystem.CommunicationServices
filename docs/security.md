@@ -22,3 +22,5 @@ Manual DNS verification (#32, ADR 0013): persistent tenant limit 10/minute and p
 Periodic DNS proof refresh (#34, ADR 0014): schema 12, persisted leases and dedicated EXECUTE-only role, system audit and lifecycle invalidation. Worker opt-in; public-zone policy and resolver deployment trust remain #35. No production release.
 
 Trusted DNS configuration (#36, ADR 0015): explicit numeric resolver required for production administration; optional strict AD policy, bounded UDP/TCP fallback. No client resolver selection. DNSSEC chain validation relies on trusted recursive infrastructure; private/public domain policy and deployment tests remain #37.
+
+Domain admission (#38, ADR 0016): shared ICANN/PRIVATE PSL matching, fail-closed unknown/reserved roots, no production test zones. Policy-blocked legacy proof is masked immediately and cleared on next manual or worker verification without DNS. Future send authorization must independently apply current policy; a cached database freshness flag is insufficient. Real split-horizon DNS trust, global query limits and maintained PSL update gate remain #39.

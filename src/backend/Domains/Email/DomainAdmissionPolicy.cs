@@ -14,6 +14,11 @@ public sealed class DomainAdmissionPolicy(bool allowTestDomains = false)
         var labels = canonical.Split('.');
         var root = labels[^1];
         if (root is "test" or "example") return allowTestDomains;
+        if (root is "arpa" or "onion" or "local" or "localhost" or "invalid" or "internal" or "alt" or "home") return false;
+        if (canonical is "example.com" or "example.net" or "example.org" ||
+            canonical.EndsWith(".example.com", StringComparison.Ordinal) ||
+            canonical.EndsWith(".example.net", StringComparison.Ordinal) ||
+            canonical.EndsWith(".example.org", StringComparison.Ordinal)) return false;
         var rules = Snapshot.Value;
         if (!rules.Roots.Contains(root)) return false;
         var suffixLength = 1;

@@ -614,7 +614,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
             var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations");
             Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
-            var registered = await RegisterDomain(tenant, "production.example.com");
+            var registered = await RegisterDomain(tenant, "production.rystem.com");
             Assert.False(registered.GetProperty("verified").GetBoolean());
             var domainId = registered.GetProperty("id").GetGuid();
             dns.Records[registered.GetProperty("txtName").GetString()!] = [registered.GetProperty("txtValue").GetString()!];
