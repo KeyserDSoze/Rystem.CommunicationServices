@@ -1710,4 +1710,86 @@ public sealed class AdminHttpTests : IAsyncLifetime
         audit.Parameters.AddWithValue("tenant", tenantId);
         Assert.Equal(6L, (long)(await audit.ExecuteScalarAsync())!);
     }
+
+    [Fact]
+    public async Task Signing_capability_reads_only_current_key_and_rechecks_versions()
+    {
+        var dns = new TestDns();
+        var secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDkim:Enabled"] = "true",
+                ["EmailDkim:WrappingKeyId"] = "test-kek",
+                ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(secret)
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "signing.example");
+        var id = domain.GetProperty("id").GetGuid();
+        var csrf = await Csrf(tenant);
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, csrf)).StatusCode);
+        var route = "/" + id + "/dkim";
+        var created = await DomainPost(tenant, route, new { }, csrf);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var key = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var keyId = key.GetProperty("id").GetGuid();
+        dns.Records[key.GetProperty("txtName").GetString()!] = [key.GetProperty("txtValue").GetString()!];
+        await using var owner = new NpgsqlConnection(ScopedConnection);
+        await owner.OpenAsync();
+        var role = "sign_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        await using (var setup = new NpgsqlCommand($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};", owner))
+            await setup.ExecuteNonQueryAsync();
+        try
+        {
+            await using (var grant = new NpgsqlCommand($"GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid), rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {role}", owner))
+                await grant.ExecuteNonQueryAsync();
+            var scoped = new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password }.ConnectionString;
+            await using var db = new NpgsqlConnection(scoped);
+            await db.OpenAsync();
+            await using var authSource = NpgsqlDataSource.Create(ScopedConnection);
+            await using var tenantDatabase = new Rystem.CommunicationServices.Infrastructures.Administration.TenantDatabase(authSource, null);
+            await using var store = new Rystem.CommunicationServices.Infrastructures.Email.PostgresDkimSigningStore(scoped);
+            await store.ValidateAsync(authSource, tenantDatabase, CancellationToken.None);
+            await using (var denied = new NpgsqlCommand("SELECT envelope FROM email_dkim_keys", db))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            await using (var denied = new NpgsqlCommand("SELECT * FROM rystem_dns_claim()", db))
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route + "/" + keyId + "/verify", new { }, csrf)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, route + "/" + keyId + "/activate", new { expectedActiveKeyId = (Guid?)null }, csrf)).StatusCode);
+            Assert.Null(await store.ReadAsync(Guid.NewGuid(), id, CancellationToken.None));
+            var snapshot = await store.ReadAsync(tenantId, id, CancellationToken.None);
+            Assert.NotNull(snapshot);
+            Assert.Equal(keyId, snapshot.Key.PublicKey.Identity.KeyId);
+            Assert.True(await store.IsCurrentAsync(snapshot, CancellationToken.None));
+            using var protector = new Rystem.CommunicationServices.Infrastructures.Email.DkimKeyProtector("test-kek", secret);
+            var signer = new Rystem.CommunicationServices.Infrastructures.Email.CurrentDkimSigner(store,
+                new Rystem.CommunicationServices.Infrastructures.Email.DkimMimeSigner(protector),
+                new Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy(true));
+            var mime = System.Text.Encoding.ASCII.GetBytes("From: sender@signing.example\r\nTo: recipient@example.org\r\nSubject: fixture\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nfixture\r\n");
+            Assert.NotNull(await signer.TrySignAsync(tenantId, id, "sender@signing.example", mime, CancellationToken.None));
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, csrf)).StatusCode);
+            Assert.False(await store.IsCurrentAsync(snapshot, CancellationToken.None));
+            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
+            Assert.Null(await signer.TrySignAsync(tenantId, id, "sender@signing.example", mime, CancellationToken.None));
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route + "/" + keyId + "/verify", new { }, csrf)).StatusCode);
+            var next = await store.ReadAsync(tenantId, id, CancellationToken.None);
+            Assert.NotNull(next);
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, route + "/" + keyId + "/revoke", new { }, csrf)).StatusCode);
+            Assert.False(await store.IsCurrentAsync(next, CancellationToken.None));
+            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP OWNED BY {role}; DROP ROLE {role}", owner);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
 }
