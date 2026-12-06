@@ -20,7 +20,7 @@ public sealed class DkimRefreshService(IDkimRefreshStore store, IDomainDns dns, 
         {
             var records = await dns.ReadTxtAsync(lease.Key.Identity.TxtName, ct);
             outcome = records is null ? DnsRefreshOutcome.Unavailable :
-                records.Count == 1 && string.Equals(records[0], lease.Key.TxtValue, StringComparison.Ordinal)
+                lease.Key.MatchesPublication(records)
                     ? DnsRefreshOutcome.Verified : DnsRefreshOutcome.Missing;
         }
         await store.CompleteDkimAsync(lease, outcome, ct);

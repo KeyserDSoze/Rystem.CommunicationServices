@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 17, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 18, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -125,3 +125,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_dkim_signing_snapshot(uuid,uuid),
 ```
 
 Do not grant either function to authentication, tenant or DNS worker roles. Validation is required before using the internal store; it rejects excess privileges and mismatched schema/database. No runtime configuration/registration yet. This role is cross-tenant trusted infrastructure, not an end-user identity. No new table grants or data tables. See ADR 0027 and docs/dkim-signing.md.
+
+## 10. Active DKIM selector refresh (schema 18)
+
+Upgrade offline, then add two grants to the existing DNS worker role, retaining its original two domain refresh grants:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_dns_dkim_claim(),
+    rystem.rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO rystem_dns_worker;
+```
+
+The worker guard now requires exactly four functions even when only domain refresh is enabled. No direct table or column permissions, no signing functions. Auth and tenant roles receive no new grants. New refresh scheduling/lease columns are worker-managed; never grant tenant INSERT/UPDATE on them. Enable selector refresh with both existing opt-in flags; deployment trust remains #44.

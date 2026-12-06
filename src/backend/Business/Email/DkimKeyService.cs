@@ -61,7 +61,7 @@ public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator genera
             if (!policy.IsAllowed(attempt.Key.Identity.DomainName)) return new(DomainStatus.Conflict);
             var records = await dns.ReadTxtAsync(attempt.Key.Identity.TxtName, ct);
             var outcome = records is null ? DkimPublicationOutcome.Unavailable :
-                records.Count == 1 && string.Equals(records[0], attempt.Key.TxtValue, StringComparison.Ordinal)
+                attempt.Key.MatchesPublication(records)
                     ? DkimPublicationOutcome.Verified : DkimPublicationOutcome.Missing;
             return await store.CompletePublicationAsync(actor, attempt, outcome, ct);
         }

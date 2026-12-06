@@ -57,3 +57,5 @@ DKIM keys now support atomic activation, rotation and irreversible revocation (#
 Internal MIME DKIM signing and independent wire-format verification are implemented (#56, [DKIM signing](docs/dkim-signing.md)); dispatch authorization and restricted key access remain #57.
 
 Restricted DKIM signing snapshots and post-sign version fencing are implemented (#59, ADR 0027). No runtime dispatch registration or SMTP authorization yet.
+
+Opt-in active DKIM selector refresh uses durable leases and the shared DNS worker budget (#61, ADR 0028). Dispatch authorization remains #62.

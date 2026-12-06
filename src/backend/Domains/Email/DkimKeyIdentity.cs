@@ -15,6 +15,9 @@ public sealed record DkimPublicKey(DkimKeyIdentity Identity, string PublicKey)
 {
     public string TxtValue => "v=DKIM1; k=rsa; h=sha256; p=" + PublicKey;
 
+    public bool MatchesPublication(IReadOnlyList<string> records) =>
+        records.Count == 1 && string.Equals(records[0], TxtValue, StringComparison.Ordinal);
+
     // Publish these as character-strings within ONE TXT resource record, not separate records.
     public IReadOnlyList<string> TxtSegments
     {
