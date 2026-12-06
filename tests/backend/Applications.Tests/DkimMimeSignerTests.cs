@@ -1,0 +1,85 @@
+using System.Security.Cryptography;
+using System.Text;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class DkimMimeSignerTests
+{
+    private static DkimKeyIdentity Identity() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "mail.example.net");
+    private const string From = "sender@mail.example.net";
+
+    private static byte[] Message(string from = From, string extra = "", bool multipart = false)
+    {
+        var headers = "From: " + from + "\r\nTo: recipient@example.org\r\nSubject: Synthetic DKIM test\r\n" +
+            "Date: Sun, 06 Dec 2026 10:00:00 +0000\r\nMessage-Id: <test@mail.example.net>\r\n" +
+            "MIME-Version: 1.0\r\n" + extra;
+        var body = multipart
+            ? "Content-Type: multipart/mixed; boundary=fixture\r\n\r\n--fixture\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSynthetic body\r\n--fixture\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=sample.bin\r\n\r\nAQIDBA==\r\n--fixture--\r\n"
+            : "Content-Type: text/plain; charset=utf-8\r\n\r\nSynthetic body\r\n";
+        return Encoding.UTF8.GetBytes(headers + body);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Signed_wire_format_is_exported_for_independent_verification(bool multipart)
+    {
+        using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));
+        var identity = Identity();
+        var key = protector.Generate(identity);
+        var original = Message(multipart: multipart);
+        var snapshot = original.ToArray();
+        var signed = new DkimMimeSigner(protector).Sign(original, key, identity, From);
+        var wire = Encoding.ASCII.GetString(signed);
+        Assert.Contains("DKIM-Signature:", wire, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("a=rsa-sha256", wire);
+        Assert.Contains("d=" + identity.DomainName, wire);
+        Assert.Contains("s=" + identity.Selector, wire);
+        Assert.Contains("Synthetic body", wire);
+        Assert.DoesNotContain("\n", wire.Replace("\r\n", ""));
+        Assert.Equal(snapshot, original);
+        if (multipart) Assert.Contains("AQIDBA==", wire);
+        var directory = Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR");
+        if (directory is not null)
+        {
+            Directory.CreateDirectory(directory);
+            var prefix = Path.Combine(directory, multipart ? "multipart" : "plain");
+            File.WriteAllBytes(prefix + ".eml", signed);
+            File.WriteAllText(prefix + ".owner", identity.TxtName);
+            File.WriteAllText(prefix + ".txt", key.PublicKey.TxtValue);
+        }
+    }
+
+    [Theory]
+    [InlineData("other@mail.example.net", "")]
+    [InlineData("sender@other.example.net", "")]
+    [InlineData("sender@mail.example.net, other@mail.example.net", "")]
+    [InlineData(From, "From: other@mail.example.net\r\n")]
+    [InlineData(From, "Bcc: hidden@example.org\r\n")]
+    [InlineData(From, "DKIM-Signature: v=1; b=invalid\r\n")]
+    [InlineData(From, "Sender: other@mail.example.net\r\n")]
+    [InlineData(From, "Resent-From: other@mail.example.net\r\n")]
+    public void Ambiguous_or_unauthorized_sender_and_preexisting_signatures_are_rejected(string from, string extra)
+    {
+        using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));
+        var identity = Identity();
+        var key = protector.Generate(identity);
+        Assert.Throws<ArgumentException>(() => new DkimMimeSigner(protector).Sign(Message(from, extra), key, identity, From));
+    }
+
+    [Fact]
+    public void Wrong_context_or_unbounded_input_is_rejected()
+    {
+        using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));
+        var identity = Identity();
+        var key = protector.Generate(identity);
+        var signer = new DkimMimeSigner(protector);
+        Assert.Throws<CryptographicException>(() => signer.Sign(Message(), key, identity with { TenantId = Guid.NewGuid() }, From));
+        Assert.Throws<ArgumentException>(() => signer.Sign(Message("sender@other.example.net"), key, identity, "sender@other.example.net"));
+        Assert.Throws<ArgumentException>(() => signer.Sign([], key, identity, From));
+        Assert.Throws<ArgumentException>(() => signer.Sign(new byte[10 * 1024 * 1024 + 1], key, identity, From));
+    }
+}
