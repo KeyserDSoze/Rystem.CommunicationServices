@@ -59,3 +59,5 @@ Internal MIME DKIM signing and independent wire-format verification are implemen
 Restricted DKIM signing snapshots and post-sign version fencing are implemented (#59, ADR 0027). No runtime dispatch registration or SMTP authorization yet.
 
 Opt-in active DKIM selector refresh uses durable leases and the shared DNS worker budget (#61, ADR 0028). Dispatch authorization remains #62.
+
+Managed sender identity address and current domain eligibility contract (#63, ADR 0029); PostgreSQL sender/group persistence and administration remain #27. No public send or SMTP handoff.
