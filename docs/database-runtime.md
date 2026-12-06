@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 14, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 15, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -89,3 +89,17 @@ GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON rystem.email_dkim_creation_
 ```
 
 Do not grant SELECT on envelope or wrapping_key_id, or blanket SELECT on email_dkim_keys. The startup guard rejects those grants and key mutation permissions. No signing role in this increment. EmailDkim__Enabled defaults false; when enabled, supply the versioned identifier and 32-byte random KEK through trusted secret configuration, see docs/dkim-keys.md. No KEK required for offline migration or health-only mode.
+
+## 7. DKIM publication verification (schema 15)
+
+Upgrade offline. Remove the old table-level INSERT privilege on email_dkim_keys and grant only the original creation columns. Allow updates only to the publication proof fields, never to the immutable identity, public key, envelope or wrapping key ID.
+
+```sql
+REVOKE INSERT ON rystem.email_dkim_keys FROM rystem_tenant;
+GRANT INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope) ON rystem.email_dkim_keys TO rystem_tenant;
+GRANT SELECT(publication_version,publication_verified_until,publication_domain_version),
+    UPDATE(publication_version,publication_verified_until,publication_domain_version)
+    ON rystem.email_dkim_keys TO rystem_tenant;
+```
+
+All prior public metadata SELECT grants remain. No new grants to auth or DNS worker. The tenant role must not have table-wide UPDATE/INSERT or column INSERT on publication fields. Recheck inherited grants. The startup guard rejects private reads, immutable field updates and insertion of proof fields. The trusted runtime role is not a boundary against arbitrary SQL from a compromised backend.

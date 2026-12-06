@@ -19,7 +19,7 @@ public sealed record PendingDkimKey(Guid Id, Guid DomainId, string Selector, str
             key.TxtValue, key.TxtSegments, key.PublicKey, createdAt);
 }
 public sealed record DkimCreateResult(DomainStatus Status, PendingDkimKey? Key = null);
-public sealed record DkimListResult(DomainStatus Status, IReadOnlyList<PendingDkimKey>? Keys = null);
+public sealed record DkimListResult(DomainStatus Status, IReadOnlyList<PendingDkimKey>? Keys = null, string? DomainName = null);
 public enum DkimPublicationOutcome { Verified, Missing, Unavailable }
 public sealed record DkimPublicationAttempt(DomainVerification Domain, DkimPublicKey Key, long Version);
 public interface IDkimKeyStore
@@ -37,9 +37,8 @@ public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator genera
     public async Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
     {
         var result = await store.ListAsync(actor, domainId, ct);
-        if (result.Keys is null) return result;
+        if (result.Keys is null || policy.IsAllowed(result.DomainName)) return result;
         return result with { Keys = result.Keys.Select(key =>
-            policy.IsAllowed(key.TxtName[(key.Selector.Length + "._domainkey.".Length)..]) ? key :
             key with { PublicationVerified = false, PublicationVerifiedUntil = null }).ToArray() };
     }
 

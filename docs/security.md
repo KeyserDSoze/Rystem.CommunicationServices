@@ -38,3 +38,5 @@ Publication diagnostics (#46, ADR 0021) share the manual DNS budget and concurre
 DKIM key protection (#49, ADR 0022): RSA 2048, AES-256-GCM with per-envelope nonce and context-bound AAD, private material excluded from JSON, transient buffer clearing. Operator KEK custody, persistence, lifecycle and actual MIME signing remain #50/#51/#10. No production authorization.
 
 Pending DKIM issuance (#52, ADR 0023): schema 14, RLS immutable domain FK, column-level public reads and insert-only encrypted material, persistent tenant creation quota, version recheck and atomic audit. No KEK in DB/API; external secret config required for opt-in. Runtime possession of KEK is trusted, no actual signing until #51. Deployment secret custody and recovery remain #10/#51.
+
+DKIM selector verification (#53, ADR 0024): exact generated TXT only, shared DNS budget, DB-authoritative expiry and domain/key version fencing, public-only metadata and atomic audit. No activation or signing; actual DNS trust remains #44.

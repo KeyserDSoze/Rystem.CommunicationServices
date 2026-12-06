@@ -642,7 +642,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
-            Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
+            var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
+            dns.Records[dkim.GetProperty("txtName").GetString()!] = [dkim.GetProperty("txtValue").GetString()!];
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/dkim/" + dkim.GetProperty("id").GetGuid() + "/verify", new { }, await Csrf(tenant))).StatusCode);
             await using (var scopedDb = new NpgsqlConnection(RoleConnection(scoped)))
             {
                 await scopedDb.OpenAsync();
@@ -650,6 +652,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
                 await using (var denied = new NpgsqlCommand("SELECT wrapping_key_id FROM email_dkim_keys", scopedDb))
                     Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+                await using (var denied = new NpgsqlCommand("UPDATE email_dkim_keys SET public_key='invalid'", scopedDb))
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteNonQueryAsync())).SqlState);
                 await using (var noScope = new NpgsqlCommand("SELECT count(id) FROM email_dkim_keys", scopedDb))
                     Assert.Equal(0L, (long)(await noScope.ExecuteScalarAsync())!);
                 await using var missingScope = new NpgsqlCommand("SELECT count(*) FROM email_domains", scopedDb);
@@ -661,6 +665,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 await using var cross = new NpgsqlCommand("UPDATE email_domains SET verified_until = NULL WHERE tenant_id = @target", scopedDb, tx);
                 cross.Parameters.AddWithValue("target", tenantId);
                 Assert.Equal(0, await cross.ExecuteNonQueryAsync());
+                await using var crossKey = new NpgsqlCommand("UPDATE email_dkim_keys SET publication_verified_until=NULL, publication_domain_version=NULL WHERE tenant_id=@target", scopedDb, tx);
+                crossKey.Parameters.AddWithValue("target", tenantId);
+                Assert.Equal(0, await crossKey.ExecuteNonQueryAsync());
                 await tx.CommitAsync();
             }
             Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, "/" + domainId + "/enabled", new { enabled = false }, await Csrf(tenant))).StatusCode);
@@ -1541,5 +1548,52 @@ public sealed class AdminHttpTests : IAsyncLifetime
         audit.Parameters.AddWithValue("tenant", tenantId);
         audit.Parameters.AddWithValue("key", keyId);
         Assert.Equal(4L, (long)(await audit.ExecuteScalarAsync())!);
+
+        await using var restart = MakeFactory(null).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDkim:Enabled"] = "true",
+                ["EmailDkim:WrappingKeyId"] = "test-kek",
+                ["EmailDkim:WrappingKeyBase64"] = secret
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        using var fresh = Client(restart);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, tenantId, TenantReplacement)).StatusCode);
+        Assert.True(Assert.Single((await fresh.GetFromJsonAsync<JsonElement>(DomainsPath + route)).EnumerateArray())
+            .GetProperty("publicationVerified").GetBoolean());
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await DomainPost(fresh, verify, new { }, await Csrf(fresh))).StatusCode);
+        await using (var reset = new NpgsqlCommand("UPDATE email_domain_query_windows SET started_at=now()-interval '61 seconds' WHERE tenant_id=@tenant", db))
+        {
+            reset.Parameters.AddWithValue("tenant", tenantId);
+            await reset.ExecuteNonQueryAsync();
+        }
+        var adminId = await CurrentAdminId(fresh);
+        long version;
+        await using (var command = new NpgsqlCommand("SELECT version FROM administrators WHERE tenant_id=@tenant AND id=@id", db))
+        {
+            command.Parameters.AddWithValue("tenant", tenantId);
+            command.Parameters.AddWithValue("id", adminId);
+            version = (long)(await command.ExecuteScalarAsync())!;
+        }
+        var actor = new Rystem.CommunicationServices.Business.Administration.MembershipActor(tenantId, adminId, version);
+        var store = restart.Services.GetRequiredService<Rystem.CommunicationServices.Business.Email.IDkimKeyStore>();
+        var (_, older) = await store.BeginPublicationAsync(actor, id, keyId, CancellationToken.None);
+        var (_, newer) = await store.BeginPublicationAsync(actor, id, keyId, CancellationToken.None);
+        Assert.NotNull(older);
+        Assert.NotNull(newer);
+        var matched = Rystem.CommunicationServices.Business.Email.DkimPublicationOutcome.Verified;
+        var conflict = Rystem.CommunicationServices.Business.Email.DomainStatus.Conflict;
+        Assert.Equal(conflict, (await store.CompletePublicationAsync(actor, older!, matched, CancellationToken.None)).Status);
+        Assert.Equal(Rystem.CommunicationServices.Business.Email.DomainStatus.Success,
+            (await store.CompletePublicationAsync(actor, newer!, matched, CancellationToken.None)).Status);
+        Assert.Equal(conflict, (await store.CompletePublicationAsync(actor, newer!, matched, CancellationToken.None)).Status);
+        var (_, stale) = await store.BeginPublicationAsync(actor, id, keyId, CancellationToken.None);
+        Assert.NotNull(stale);
+        Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(fresh, "/" + id + "/release", new { }, await Csrf(fresh))).StatusCode);
+        Assert.Equal(conflict, (await store.CompletePublicationAsync(actor, stale!, matched, CancellationToken.None)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await fresh.GetAsync(DomainsPath + route)).StatusCode);
+        Assert.Equal(5L, (long)(await audit.ExecuteScalarAsync())!);
     }
 }

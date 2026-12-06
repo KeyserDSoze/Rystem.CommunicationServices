@@ -32,7 +32,7 @@ public sealed class PostgresDkimKeyStore(TenantDatabase database) : IDkimKeyStor
                 PublicationVerified = !reader.IsDBNull(3),
                 PublicationVerifiedUntil = reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3)
             });
-        return new(DomainStatus.Success, keys);
+        return new(DomainStatus.Success, keys, domain.Domain.Name);
     }
 
     public async Task<(DomainStatus Status, DomainVerification? Domain)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct)

@@ -49,3 +49,5 @@ Bounded exact-owner SPF/DMARC publication diagnostics are available (#46, ADR 00
 DKIM RSA generation and authenticated private-key envelope primitives are implemented (#49, [DKIM keys](docs/dkim-keys.md)); persistent pending keys and signing remain #50/#51.
 
 Pending DKIM key creation and listing with encrypted PostgreSQL persistence are implemented (#52, ADR 0023). Enable explicitly with externally supplied KEK; selector activation and signing remain #51.
+
+Pending DKIM keys now support bounded DNS selector publication verification (#53, ADR 0024); activation and signing remain disabled.
