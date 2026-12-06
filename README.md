@@ -47,3 +47,5 @@ Reusable DNS acceptance probe (#45): see [deployment acceptance](docs/dns-deploy
 Bounded exact-owner SPF/DMARC publication diagnostics are available (#46, ADR 0021). DKIM key lifecycle and effective authentication policy remain #47/#48.
 
 DKIM RSA generation and authenticated private-key envelope primitives are implemented (#49, [DKIM keys](docs/dkim-keys.md)); persistent pending keys and signing remain #50/#51.
+
+Pending DKIM key creation and listing with encrypted PostgreSQL persistence are implemented (#52, ADR 0023). Enable explicitly with externally supplied KEK; selector activation and signing remain #51.

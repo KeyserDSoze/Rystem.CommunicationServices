@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 13, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 14, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -77,3 +77,15 @@ Production HTTP startup also requires EmailDns__ResolverAddress (operator-select
 ## 5. Shared DNS budget (schema 13)
 
 Upgrade offline before serving. Grant EXECUTE on rystem.rystem_dns_reserve_manual() only to the scoped tenant role as shown above. Do not grant the internal rystem_dns_reserve_budget(boolean) function to any runtime role, and do not grant any direct permissions on email_dns_global_budget. The existing worker function signatures and grants are unchanged. The auth role continues to have no DNS function privileges. Startup validates the new restrictions. See ADR 0017.
+
+## 6. Pending DKIM keys (schema 14)
+
+Upgrade offline. The tenant role can insert encrypted material but can only select public columns; no UPDATE/DELETE/TRUNCATE on keys. Auth and DNS worker get no new grants.
+
+```sql
+GRANT SELECT(tenant_id,domain_id,id,public_key,created_at), INSERT ON rystem.email_dkim_keys TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dkim_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON rystem.email_dkim_creation_windows TO rystem_tenant;
+```
+
+Do not grant SELECT on envelope or wrapping_key_id, or blanket SELECT on email_dkim_keys. The startup guard rejects those grants and key mutation permissions. No signing role in this increment. EmailDkim__Enabled defaults false; when enabled, supply the versioned identifier and 32-byte random KEK through trusted secret configuration, see docs/dkim-keys.md. No KEK required for offline migration or health-only mode.

@@ -36,3 +36,5 @@ DNS acceptance probe (#45, ADR 0020): bounded separate UDP/TCP checks, no raw TX
 Publication diagnostics (#46, ADR 0021) share the manual DNS budget and concurrency; only current verified tenant domains, CSRF, version/actor recheck, no DNS TXT contents or proof mutation. Presence is not an authentication verdict; never authorize sending from these observations. DKIM custody and effective policy remain #47/#48.
 
 DKIM key protection (#49, ADR 0022): RSA 2048, AES-256-GCM with per-envelope nonce and context-bound AAD, private material excluded from JSON, transient buffer clearing. Operator KEK custody, persistence, lifecycle and actual MIME signing remain #50/#51/#10. No production authorization.
+
+Pending DKIM issuance (#52, ADR 0023): schema 14, RLS immutable domain FK, column-level public reads and insert-only encrypted material, persistent tenant creation quota, version recheck and atomic audit. No KEK in DB/API; external secret config required for opt-in. Runtime possession of KEK is trusted, no actual signing until #51. Deployment secret custody and recovery remain #10/#51.

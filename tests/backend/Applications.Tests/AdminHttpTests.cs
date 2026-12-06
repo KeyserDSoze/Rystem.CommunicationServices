@@ -606,7 +606,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ConnectionStrings:Postgres"] = RoleConnection(runtime),
-                    ["ConnectionStrings:PostgresTenant"] = RoleConnection(scoped)
+                    ["ConnectionStrings:PostgresTenant"] = RoleConnection(scoped),
+                    ["EmailDkim:Enabled"] = "true",
+                    ["EmailDkim:WrappingKeyId"] = "production-test-kek",
+                    ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
                 }));
             });
             using var platform = Client(production);
@@ -638,9 +641,17 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/verify", new { }, await Csrf(tenant))).StatusCode);
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
+            Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
+            Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
             await using (var scopedDb = new NpgsqlConnection(RoleConnection(scoped)))
             {
                 await scopedDb.OpenAsync();
+                await using (var denied = new NpgsqlCommand("SELECT envelope FROM email_dkim_keys", scopedDb))
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+                await using (var denied = new NpgsqlCommand("SELECT wrapping_key_id FROM email_dkim_keys", scopedDb))
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
+                await using (var noScope = new NpgsqlCommand("SELECT count(id) FROM email_dkim_keys", scopedDb))
+                    Assert.Equal(0L, (long)(await noScope.ExecuteScalarAsync())!);
                 await using var missingScope = new NpgsqlCommand("SELECT count(*) FROM email_domains", scopedDb);
                 Assert.Equal(0L, (long)(await missingScope.ExecuteScalarAsync())!);
                 await using var tx = await scopedDb.BeginTransactionAsync();
@@ -1433,7 +1444,29 @@ public sealed class AdminHttpTests : IAsyncLifetime
             audit.Parameters.AddWithValue("domain", id);
             Assert.Equal(3L, (long)(await audit.ExecuteScalarAsync())!);
         }
+        await using (var reset = new NpgsqlCommand("UPDATE email_dkim_creation_windows SET started_at=now()-interval '61 seconds' WHERE tenant_id=@tenant", db))
+        {
+            reset.Parameters.AddWithValue("tenant", tenantId);
+            await reset.ExecuteNonQueryAsync();
+        }
+        var adminId = await CurrentAdminId(fresh);
+        long version;
+        await using (var command = new NpgsqlCommand("SELECT version FROM administrators WHERE tenant_id=@tenant AND id=@id", db))
+        {
+            command.Parameters.AddWithValue("tenant", tenantId);
+            command.Parameters.AddWithValue("id", adminId);
+            version = (long)(await command.ExecuteScalarAsync())!;
+        }
+        var actor = new Rystem.CommunicationServices.Business.Administration.MembershipActor(tenantId, adminId, version);
+        var store = restart.Services.GetRequiredService<Rystem.CommunicationServices.Business.Email.IDkimKeyStore>();
+        var (status, snapshot) = await store.BeginAsync(actor, id, CancellationToken.None);
+        Assert.Equal(Rystem.CommunicationServices.Business.Email.DomainStatus.Success, status);
+        Assert.NotNull(snapshot);
+        var generator = restart.Services.GetRequiredService<Rystem.CommunicationServices.Business.Email.IDkimKeyGenerator>();
+        var material = generator.Generate(new(tenantId, id, Guid.NewGuid(), "dkim.example"));
         Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(fresh, "/" + id + "/release", new { }, await Csrf(fresh))).StatusCode);
+        Assert.Equal(Rystem.CommunicationServices.Business.Email.DomainStatus.Conflict,
+            (await store.CompleteAsync(actor, snapshot!, material, CancellationToken.None)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await fresh.GetAsync(DomainsPath + route)).StatusCode);
         var replacement = await RegisterDomain(fresh, "dkim.example");
         Assert.Empty((await fresh.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + replacement.GetProperty("id").GetGuid() + "/dkim")).EnumerateArray());
