@@ -1596,4 +1596,79 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await fresh.GetAsync(DomainsPath + route)).StatusCode);
         Assert.Equal(5L, (long)(await audit.ExecuteScalarAsync())!);
     }
+
+    [Fact]
+    public async Task Dkim_activation_rotation_and_revocation_are_fenced_and_irreversible()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDkim:Enabled"] = "true",
+                ["EmailDkim:WrappingKeyId"] = "test-kek",
+                ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "rotation.example");
+        var id = domain.GetProperty("id").GetGuid();
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        var route = "/" + id + "/dkim";
+        var csrf = await Csrf(tenant);
+        async Task<Guid> Create()
+        {
+            using var response = await DomainPost(tenant, route, new { }, csrf);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var key = await response.Content.ReadFromJsonAsync<JsonElement>();
+            dns.Records[key.GetProperty("txtName").GetString()!] = [key.GetProperty("txtValue").GetString()!];
+            return key.GetProperty("id").GetGuid();
+        }
+        async Task<HttpStatusCode> Activate(Guid key, Guid? expected) =>
+            (await DomainPost(tenant, route + "/" + key + "/activate", new { expectedActiveKeyId = expected }, csrf)).StatusCode;
+        async Task<HttpStatusCode> Verify(Guid key) =>
+            (await DomainPost(tenant, route + "/" + key + "/verify", new { }, csrf)).StatusCode;
+        async Task<HttpStatusCode> Revoke(Guid key) =>
+            (await DomainPost(tenant, route + "/" + key + "/revoke", new { }, csrf)).StatusCode;
+        async Task<Dictionary<Guid, string>> States() => (await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + route))
+            .EnumerateArray().ToDictionary(k => k.GetProperty("id").GetGuid(), k => k.GetProperty("status").GetString()!);
+
+        var first = await Create();
+        var second = await Create();
+        var third = await Create();
+        Assert.Equal(HttpStatusCode.Conflict, await Activate(first, null));
+        Assert.Equal(HttpStatusCode.OK, await Verify(first));
+        Assert.Equal(HttpStatusCode.OK, await Verify(second));
+        Assert.Equal(HttpStatusCode.OK, await Verify(third));
+        Assert.Equal(HttpStatusCode.NotFound, (await DomainPost(platform, route + "/" + first + "/activate",
+            new { expectedActiveKeyId = (Guid?)null }, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(tenant, route + "/" + first + "/activate",
+            new { expectedActiveKeyId = (Guid?)null }, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await Activate(first, null));
+        Assert.Equal(HttpStatusCode.Conflict, await Activate(second, null));
+        var rotations = await Task.WhenAll(Activate(second, first), Activate(third, first));
+        Assert.Single(rotations, status => status == HttpStatusCode.NoContent);
+        Assert.Single(rotations, status => status == HttpStatusCode.Conflict);
+        var states = await States();
+        var active = Assert.Single(states, pair => pair.Value == "active").Key;
+        Assert.Equal("retiring", states[first]);
+        Assert.Equal(HttpStatusCode.Conflict, await Activate(first, active));
+        Assert.Equal(HttpStatusCode.NoContent, await Revoke(first));
+        Assert.Equal(HttpStatusCode.NoContent, await Revoke(first));
+        Assert.Equal(HttpStatusCode.Conflict, await Verify(first));
+        Assert.Equal(HttpStatusCode.Conflict, await Activate(first, active));
+        Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, "/" + id + "/enabled", new { enabled = false }, csrf)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await Revoke(active));
+        Assert.DoesNotContain(await States(), pair => pair.Value == "active");
+        Assert.Equal("revoked", (await States())[first]);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_dkim_audit WHERE tenant_id=@tenant AND action IN ('dkim.activated','dkim.retiring','dkim.revoked')", db);
+        audit.Parameters.AddWithValue("tenant", tenantId);
+        Assert.Equal(5L, (long)(await audit.ExecuteScalarAsync())!);
+    }
 }
