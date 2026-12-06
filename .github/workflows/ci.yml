@@ -23,6 +23,14 @@ jobs:
           dotnet-version: '11.0.x'
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bind9 bind9-utils dnsutils unbound
       - run: bash tools/dnssec/run-lab.sh
+        env:
+          DNS_ACCEPTANCE_REPORT_DIR: ${{ runner.temp }}/dns-acceptance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dns-acceptance-lab-reports
+          path: ${{ runner.temp }}/dns-acceptance/
+          if-no-files-found: warn
   psl:
     runs-on: ubuntu-latest
     steps:

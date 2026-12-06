@@ -33,6 +33,7 @@ $TTL 60
 @ IN NS ns
 ns IN A 127.0.0.1
 good IN TXT "signed-proof"
+view IN TXT "public-view"
 bogus IN TXT "bogus-original"
 ZONE
 ksk="$(dnssec-keygen -q -a ECDSAP256SHA256 -f KSK "$zone")"
@@ -105,4 +106,42 @@ dig @127.0.0.1 -p 15353 bogus.rystem-dnssec.test. TXT +short +time=2 +tries=1 | 
 # The validating adapter must reject it even with strict AD disabled.
 dig @127.0.0.1 -p 15354 bogus.rystem-dnssec.test. TXT +cdflag +short +time=2 +tries=1 | grep -Fxq '"bogus-tampered"'
 cd "$root"
+cat > "$dir/acceptance.json" <<'JSON'
+{
+  "environment": "lab",
+  "approved": {"address": "127.0.0.1", "port": 15354},
+  "alternate": {"address": "127.0.0.1", "port": 15355},
+  "signed": {"name": "good.rystem-dnssec.test.", "value": "signed-proof"},
+  "negative": "absent.rystem-dnssec.test.",
+  "bogus": "bogus.rystem-dnssec.test.",
+  "canary": {"name": "view.rystem-dnssec.test.", "value": "public-view"}
+}
+JSON
+# Port 15355 is intentionally unused, NOT an assertion of firewall enforcement.
+python3 tools/dnssec/dns_acceptance.py --config "$dir/acceptance.json" --report "$dir/acceptance-report.json"
+# Negative control: reachable authoritative server as alternate must fail.
+python3 - "$dir/acceptance.json" "$dir/reachable.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[1]).read_text())
+config["alternate"]["port"] = 15353
+Path(sys.argv[2]).write_text(json.dumps(config))
+PY
+if python3 tools/dnssec/dns_acceptance.py --config "$dir/reachable.json" --report "$dir/reachable-report.json"; then
+  echo "Reachable alternate was incorrectly accepted" >&2
+  exit 1
+fi
+python3 - "$dir/reachable-report.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+report = json.loads(Path(sys.argv[1]).read_text())
+assert not report["passed"]
+assert all(c["passed"] == (c["check"] != "alternate_no_response") for c in report["checks"])
+PY
+if [ -n "${DNS_ACCEPTANCE_REPORT_DIR:-}" ]; then
+  mkdir -p "$DNS_ACCEPTANCE_REPORT_DIR"
+  cp "$dir/acceptance-report.json" "$dir/reachable-report.json" "$DNS_ACCEPTANCE_REPORT_DIR/"
+fi
 DNSSEC_LAB_PORT=15354 dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --configuration Release --filter FullyQualifiedName~ValidatingResolverTests --logger 'console;verbosity=normal'
