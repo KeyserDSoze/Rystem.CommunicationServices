@@ -62,6 +62,11 @@ public sealed class DkimMimeSignerTests
     [InlineData(From, "DKIM-Signature: v=1; b=invalid\r\n")]
     [InlineData(From, "Sender: other@mail.example.net\r\n")]
     [InlineData(From, "Resent-From: other@mail.example.net\r\n")]
+    [InlineData(From, "Return-Path: <other@mail.example.net>\r\n")]
+    [InlineData(From, "Received: by invalid.example.net\r\n")]
+    [InlineData(From, "ARC-Seal: i=1; b=invalid\r\n")]
+    [InlineData(From, "Authentication-Results: invalid.example.net; dkim=pass\r\n")]
+    [InlineData(From, "Subject: ambiguous\r\n")]
     public void Ambiguous_or_unauthorized_sender_and_preexisting_signatures_are_rejected(string from, string extra)
     {
         using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));

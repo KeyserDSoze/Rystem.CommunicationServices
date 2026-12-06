@@ -30,6 +30,11 @@ def check(directory):
                 raise AssertionError("multipart: attachment tamper control failed")
         if dkim.verify(message, dnsfunc=lambda *a, **k: None, minkey=2048):
             raise AssertionError(name + ": missing DNS key accepted")
+        # A valid signature must not verify against the other fixture\'s key.
+        other = "multipart" if name == "plain" else "plain"
+        wrong_txt = (directory / (other + ".txt")).read_text().strip().encode("ascii")
+        if dkim.verify(message, dnsfunc=lambda *a, **k: wrong_txt, minkey=2048):
+            raise AssertionError(name + ": unrelated DNS key accepted")
         print(name + ": independent DKIM verification and tamper controls passed")
 
 

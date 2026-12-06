@@ -11,3 +11,5 @@ The protector is an infrastructure primitive only, not a configured application 
 References: https://www.rfc-editor.org/rfc/rfc6376 and https://www.rfc-editor.org/rfc/rfc8301. See docs/dkim-keys.md. Deployment remains blocked by #44 and the remaining security/lifecycle work.
 
 Update (#52): ADR 0023 introduces pending key persistence and administration. Actual selector activation, signing, rewrapping and deployment secret custody remain #51/#10.
+
+Update (#56): ADR 0026 adds a real MIME signer and independent dkimpy verification of the existing DER RSAPublicKey DNS representation. This is an internal primitive, not dispatch authorization.

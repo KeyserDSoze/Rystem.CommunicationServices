@@ -53,3 +53,5 @@ Pending DKIM key creation and listing with encrypted PostgreSQL persistence are 
 Pending DKIM keys now support bounded DNS selector publication verification (#53, ADR 0024); activation and signing remain disabled.
 
 DKIM keys now support atomic activation, rotation and irreversible revocation (#54, ADR 0025); actual MIME signing remains #55.
+
+Internal MIME DKIM signing and independent wire-format verification are implemented (#56, [DKIM signing](docs/dkim-signing.md)); dispatch authorization and restricted key access remain #57.

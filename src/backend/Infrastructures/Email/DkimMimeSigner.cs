@@ -22,15 +22,7 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
             throw new ArgumentException("Invalid MIME input or signing identity.");
         using var input = new MemoryStream(mime, writable: false);
         var message = MimeMessage.Load(input);
-        if (message.Body is null || message.Headers.Count > 100 ||
-            message.Headers.Count(h => h.Id == HeaderId.From) != 1 ||
-            message.From.Count != 1 || message.From[0] is not MailboxAddress from ||
-            !string.Equals(from.Address, expectedFrom, StringComparison.Ordinal) ||
-            !string.Equals(from.Address[(from.Address.LastIndexOf('@') + 1)..], expectedIdentity.DomainName, StringComparison.OrdinalIgnoreCase) ||
-            !from.Address.Contains('@') ||
-            message.Headers.Any(h => Forbidden(h.Field)) ||
-            SignedHeaders.Any(name => message.Headers.Count(h => h.Field.Equals(name, StringComparison.OrdinalIgnoreCase)) > 1))
-            throw new ArgumentException("MIME sender or headers do not match the signing contract.");
+        ValidateMessage(message, expectedIdentity, expectedFrom);
 
         using var rsa = protector.Open(key, expectedIdentity);
         var privateBytes = rsa.ExportPkcs8PrivateKey();
@@ -55,6 +47,19 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
             return output.ToArray();
         }
         finally { CryptographicOperations.ZeroMemory(privateBytes); }
+    }
+
+    private static void ValidateMessage(MimeMessage message, DkimKeyIdentity expectedIdentity, string expectedFrom)
+    {
+        if (message.Body is null || message.Headers.Count > 100 ||
+            message.Headers.Count(h => h.Id == HeaderId.From) != 1 ||
+            message.From.Count != 1 || message.From[0] is not MailboxAddress from ||
+            !string.Equals(from.Address, expectedFrom, StringComparison.Ordinal) ||
+            !string.Equals(from.Address[(from.Address.LastIndexOf('@') + 1)..], expectedIdentity.DomainName, StringComparison.OrdinalIgnoreCase) ||
+            !from.Address.Contains('@') ||
+            message.Headers.Any(h => Forbidden(h.Field)) ||
+            SignedHeaders.Any(name => message.Headers.Count(h => h.Field.Equals(name, StringComparison.OrdinalIgnoreCase)) > 1))
+            throw new ArgumentException("MIME sender or headers do not match the signing contract.");
     }
 
     private static bool Forbidden(string field) =>
