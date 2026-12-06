@@ -7,12 +7,16 @@ namespace Rystem.CommunicationServices.Business.Email;
 public enum DomainStatus { Success, Invalid, Forbidden, NotFound, Conflict, ProofMissing, DnsUnavailable, Throttled }
 public sealed record DomainResult(DomainStatus Status, DomainRegistration? Domain = null);
 public sealed record DomainVerification(DomainRegistration Domain, long Version);
+public sealed record DomainDiagnostics(Guid DomainId, string Scope, SpfPublication Spf, DmarcPublication Dmarc);
+public sealed record DomainDiagnosticsResult(DomainStatus Status, DomainDiagnostics? Diagnostics = null);
 
 public interface IDomainRegistrationStore
 {
     Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct);
     Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct);
     Task<(DomainStatus Status, DomainVerification? Attempt)> BeginVerificationAsync(MembershipActor actor, Guid id, CancellationToken ct);
+    Task<(DomainStatus Status, DomainVerification? Attempt)> BeginDiagnosticsAsync(MembershipActor actor, Guid id, CancellationToken ct);
+    Task<DomainStatus> CheckDiagnosticsAsync(MembershipActor actor, DomainVerification attempt, CancellationToken ct);
     Task<DomainStatus> SetEnabledAsync(MembershipActor actor, Guid id, bool enabled, CancellationToken ct);
     Task<DomainStatus> ReleaseAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<DomainResult> CompleteVerificationAsync(MembershipActor actor, DomainVerification attempt, bool matched, CancellationToken ct);
@@ -41,6 +45,23 @@ public sealed class DomainRegistrationService(IDomainRegistrationStore store, ID
 
     public Task<DomainStatus> ReleaseAsync(MembershipActor actor, Guid id, CancellationToken ct) =>
         store.ReleaseAsync(actor, id, ct);
+
+    public async Task<DomainDiagnosticsResult> DiagnoseAsync(MembershipActor actor, Guid id, CancellationToken ct)
+    {
+        if (!await QuerySlots.WaitAsync(0, ct)) return new(DomainStatus.Throttled);
+        try
+        {
+            var (status, attempt) = await store.BeginDiagnosticsAsync(actor, id, ct);
+            if (attempt is null) return new(status);
+            if (!policy.IsAllowed(attempt.Domain.Name)) return new(DomainStatus.Conflict);
+            var spf = PublicationDiagnostics.Spf(await dns.ReadTxtAsync(attempt.Domain.Name, ct));
+            var dmarc = PublicationDiagnostics.Dmarc(await dns.ReadTxtAsync("_dmarc." + attempt.Domain.Name, ct));
+            status = await store.CheckDiagnosticsAsync(actor, attempt, ct);
+            return status == DomainStatus.Success
+                ? new(status, new(id, "exact-owner-publication-only", spf, dmarc)) : new(status);
+        }
+        finally { QuerySlots.Release(); }
+    }
 
     public async Task<DomainResult> VerifyAsync(MembershipActor actor, Guid id, CancellationToken ct)
     {

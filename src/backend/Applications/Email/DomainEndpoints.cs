@@ -14,6 +14,7 @@ public static class DomainEndpoints
         group.MapGet("", List);
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/{id:guid}/diagnostics", Diagnose).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/enabled", SetEnabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/release", Release).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
@@ -42,6 +43,17 @@ public static class DomainEndpoints
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
         return Result(result, StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> Diagnose(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)
+    {
+        var result = await service.DiagnoseAsync(Actor(http), id, ct);
+        if (result.Status == DomainStatus.Throttled)
+        {
+            http.Response.Headers.RetryAfter = "60";
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+        return result.Status == DomainStatus.Success ? Results.Ok(result.Diagnostics) : LifecycleResult(result.Status);
     }
 
     private static async Task<IResult> SetEnabled(Guid id, EnabledRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>

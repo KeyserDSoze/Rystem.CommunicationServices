@@ -60,23 +60,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         var state = await StateAsync(scope, actor.TenantId, id, ct);
         if (state is null) return (DomainStatus.NotFound, null);
         if (!state.Value.Enabled) return (DomainStatus.Conflict, null);
-        // Reserve in the same transaction as the verification version, before any DNS traffic.
-        await using var reserve = new NpgsqlCommand("""
-            INSERT INTO email_domain_query_windows(tenant_id, started_at, attempts)
-            VALUES (@tenant, statement_timestamp(), 1)
-            ON CONFLICT (tenant_id) DO UPDATE SET
-                started_at = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
-                    THEN statement_timestamp() ELSE email_domain_query_windows.started_at END,
-                attempts = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
-                    THEN 1 ELSE email_domain_query_windows.attempts + 1 END
-            WHERE email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
-                OR email_domain_query_windows.attempts < 10
-            RETURNING attempts
-            """, scope.Connection, scope.Transaction);
-        reserve.Parameters.AddWithValue("tenant", actor.TenantId);
-        if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null);
-        await using var global = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", scope.Connection, scope.Transaction);
-        if (await global.ExecuteScalarAsync(ct) is not true) return (DomainStatus.Throttled, null);
+        if (!await ReserveQueriesAsync(scope, actor.TenantId, 1, ct)) return (DomainStatus.Throttled, null);
         await using var command = new NpgsqlCommand(
             $"UPDATE email_domains SET verification_version = verification_version + 1, lease_id = NULL, lease_until = NULL, next_check_at = statement_timestamp() + interval '15 minutes' WHERE tenant_id = @tenant AND id = @id AND enabled AND NOT retired RETURNING {Columns}, verification_version",
             scope.Connection, scope.Transaction);
@@ -162,6 +146,63 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         await AuditAsync(scope, actor, id, "domain.released", ct);
         await scope.Transaction.CommitAsync(ct);
         return DomainStatus.Success;
+    }
+
+    public async Task<(DomainStatus Status, DomainVerification? Attempt)> BeginDiagnosticsAsync(MembershipActor actor, Guid id, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await LockActorAsync(scope, actor, ct)) return (DomainStatus.Forbidden, null);
+        var attempt = await ReadDiagnosticsAsync(scope, actor.TenantId, id, ct);
+        if (attempt is null) return (DomainStatus.NotFound, null);
+        if (!attempt.Domain.Verified || !attempt.Domain.Claimed) return (DomainStatus.Conflict, null);
+        if (!await ReserveQueriesAsync(scope, actor.TenantId, 2, ct)) return (DomainStatus.Throttled, null);
+        await scope.Transaction.CommitAsync(ct);
+        return (DomainStatus.Success, attempt);
+    }
+
+    public async Task<DomainStatus> CheckDiagnosticsAsync(MembershipActor actor, DomainVerification attempt, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await LockActorAsync(scope, actor, ct)) return DomainStatus.Forbidden;
+        var current = await ReadDiagnosticsAsync(scope, actor.TenantId, attempt.Domain.Id, ct);
+        return current is not null && current.Domain.Verified && current.Domain.Claimed && current.Version == attempt.Version
+            ? DomainStatus.Success : DomainStatus.Conflict;
+    }
+
+    private static async Task<DomainVerification?> ReadDiagnosticsAsync(TenantTransaction scope, Guid tenantId, Guid id, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT {Columns}, verification_version FROM email_domains WHERE tenant_id = @tenant AND id = @id AND NOT retired FOR UPDATE",
+            scope.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new(Read(reader), reader.GetInt64(8)) : null;
+    }
+
+    private static async Task<bool> ReserveQueriesAsync(TenantTransaction scope, Guid tenantId, int count, CancellationToken ct)
+    {
+        // Both reservations are part of the caller's transaction; any denial rolls back the entire batch.
+        for (var i = 0; i < count; i++)
+        {
+            await using var reserve = new NpgsqlCommand("""
+                INSERT INTO email_domain_query_windows(tenant_id, started_at, attempts)
+                VALUES (@tenant, statement_timestamp(), 1)
+                ON CONFLICT (tenant_id) DO UPDATE SET
+                    started_at = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                        THEN statement_timestamp() ELSE email_domain_query_windows.started_at END,
+                    attempts = CASE WHEN email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                        THEN 1 ELSE email_domain_query_windows.attempts + 1 END
+                WHERE email_domain_query_windows.started_at <= statement_timestamp() - interval '1 minute'
+                    OR email_domain_query_windows.attempts < 10
+                RETURNING attempts
+                """, scope.Connection, scope.Transaction);
+            reserve.Parameters.AddWithValue("tenant", tenantId);
+            if (await reserve.ExecuteScalarAsync(ct) is null) return false;
+            await using var global = new NpgsqlCommand("SELECT rystem_dns_reserve_manual()", scope.Connection, scope.Transaction);
+            if (await global.ExecuteScalarAsync(ct) is not true) return false;
+        }
+        return true;
     }
 
     private static async Task<(bool Enabled, bool Claimed)?> StateAsync(TenantTransaction scope, Guid tenantId, Guid id, CancellationToken ct)
