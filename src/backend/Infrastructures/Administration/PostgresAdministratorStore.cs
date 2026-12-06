@@ -8,7 +8,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
 {
     private const long MigrationLock = 73102011001;
     private const long BootstrapLock = 73102011002;
-    public const int SchemaVersion = 18;
+    public const int SchemaVersion = 19;
 
     public async Task MigrateAsync(CancellationToken ct = default)
     {
@@ -198,6 +198,14 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
             await migration.ExecuteNonQueryAsync(ct);
             await using var record = new NpgsqlCommand(
                 "INSERT INTO rystem_schema_migrations(version) VALUES (18)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 19)
+        {
+            await using var migration = new NpgsqlCommand(AdministrationMigration019.Sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (19)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);

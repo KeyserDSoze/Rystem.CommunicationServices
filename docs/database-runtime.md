@@ -136,3 +136,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_dns_dkim_claim(),
 ```
 
 The worker guard now requires exactly four functions even when only domain refresh is enabled. No direct table or column permissions, no signing functions. Auth and tenant roles receive no new grants. New refresh scheduling/lease columns are worker-managed; never grant tenant INSERT/UPDATE on them. Enable selector refresh with both existing opt-in flags; deployment trust remains #44.
+
+### Schema 19: managed sender persistence (#64)
+
+Run offline migration before starting upgraded runtime. Add only the following grants for the tenant role; no grants for auth, DNS or signing roles. No sender HTTP API yet.
+
+```sql
+GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON rystem.email_senders TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_sender_audit TO rystem_tenant;
+```
+
+Do not grant table-wide INSERT/UPDATE, identity column updates, audit updates/deletes or sender deletion. Existing tenant/domain locking grants remain required. See ADR 0030.

@@ -61,3 +61,5 @@ Restricted DKIM signing snapshots and post-sign version fencing are implemented 
 Opt-in active DKIM selector refresh uses durable leases and the shared DNS worker budget (#61, ADR 0028). Dispatch authorization remains #62.
 
 Managed sender identity address and current domain eligibility contract (#63, ADR 0029); PostgreSQL sender/group persistence and administration remain #27. No public send or SMTP handoff.
+
+Internal PostgreSQL managed sender persistence, lifecycle and audit (#64, ADR 0030; schema 19). Add restricted grants per database-runtime.md. Groups, HTTP administration and dispatch remain open.
