@@ -57,10 +57,11 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'publication_version', 'INSERT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'publication_verified_until', 'INSERT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'publication_domain_version', 'INSERT')
+                AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'lifecycle_state', 'INSERT')
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_attribute a
                     WHERE a.attrelid = 'email_dkim_keys'::regclass AND a.attnum > 0 AND NOT a.attisdropped
-                        AND a.attname NOT IN ('publication_version','publication_verified_until','publication_domain_version')
+                        AND a.attname NOT IN ('publication_version','publication_verified_until','publication_domain_version','lifecycle_state')
                         AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
                 )
             FROM pg_roles r WHERE r.rolname = current_user

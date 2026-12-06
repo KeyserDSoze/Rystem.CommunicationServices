@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Globalization;
 using System.Security.Claims;
 using Rystem.CommunicationServices.Applications.Administration;
@@ -17,6 +18,8 @@ public static class DomainEndpoints
             group.MapGet("/{id:guid}/dkim", ListDkim);
             group.MapPost("/{id:guid}/dkim", CreateDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
             group.MapPost("/{id:guid}/dkim/{keyId:guid}/verify", VerifyDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/activate", ActivateDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/revoke", RevokeDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         }
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
@@ -85,6 +88,12 @@ public static class DomainEndpoints
         };
     }
 
+    private static async Task<IResult> ActivateDkim(Guid id, Guid keyId, ActivateDkimRequest request, HttpContext http, DkimKeyService service, CancellationToken ct) =>
+        LifecycleResult(await service.ActivateAsync(Actor(http), id, keyId, request.ExpectedActiveKeyId, ct));
+
+    private static async Task<IResult> RevokeDkim(Guid id, Guid keyId, HttpContext http, DkimKeyService service, CancellationToken ct) =>
+        LifecycleResult(await service.RevokeAsync(Actor(http), id, keyId, ct));
+
     private static async Task<IResult> Diagnose(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)
     {
         var result = await service.DiagnoseAsync(Actor(http), id, ct);
@@ -122,6 +131,7 @@ public static class DomainEndpoints
         _ => Results.BadRequest()
     };
 
+    public sealed record ActivateDkimRequest([property: JsonRequired] Guid? ExpectedActiveKeyId);
     public sealed record EnabledRequest(bool? Enabled);
     public sealed record RegisterRequest(string? Name);
 }

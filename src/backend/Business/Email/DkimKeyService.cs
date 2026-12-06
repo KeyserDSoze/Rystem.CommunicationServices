@@ -26,6 +26,8 @@ public interface IDkimKeyStore
 {
     Task<(DomainStatus Status, DkimPublicationAttempt? Attempt)> BeginPublicationAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct);
     Task<DkimCreateResult> CompletePublicationAsync(MembershipActor actor, DkimPublicationAttempt attempt, DkimPublicationOutcome outcome, CancellationToken ct);
+    Task<DomainStatus> ActivateAsync(MembershipActor actor, Guid domainId, Guid keyId, Guid? expectedActiveKeyId, CancellationToken ct);
+    Task<DomainStatus> RevokeAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct);
     Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<(DomainStatus Status, DomainVerification? Domain)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<DkimCreateResult> CompleteAsync(MembershipActor actor, DomainVerification domain, DkimCreationMaterial key, CancellationToken ct);
@@ -34,6 +36,12 @@ public interface IDkimKeyStore
 public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator generator, DomainAdmissionPolicy policy, IDomainDns dns)
 {
     private static readonly SemaphoreSlim GenerationSlot = new(1, 1);
+    public Task<DomainStatus> ActivateAsync(MembershipActor actor, Guid domainId, Guid keyId, Guid? expectedActiveKeyId, CancellationToken ct) =>
+        store.ActivateAsync(actor, domainId, keyId, expectedActiveKeyId, ct);
+
+    public Task<DomainStatus> RevokeAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct) =>
+        store.RevokeAsync(actor, domainId, keyId, ct);
+
     public async Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
     {
         var result = await store.ListAsync(actor, domainId, ct);
