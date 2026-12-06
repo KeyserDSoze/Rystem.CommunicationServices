@@ -69,8 +69,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
     {
         var results = await Task.WhenAll(store.CreateAsync(Actor, domain, "Sales@MAIL.TEST", Ct),
             store.CreateAsync(Actor, domain, "Sales@mail.test", Ct));
-        var created = Assert.Single(results.Where(x => x.Status == DomainStatus.Success)).Sender!;
-        Assert.Single(results.Where(x => x.Status == DomainStatus.Conflict));
+        var created = Assert.Single(results, x => x.Status == DomainStatus.Success).Sender!;
+        Assert.Single(results, x => x.Status == DomainStatus.Conflict);
         Assert.Equal("Sales@mail.test", created.Identity.Address);
         Assert.Equal(0L, created.Version);
         Assert.Equal(DomainStatus.Success, (await store.CreateAsync(Actor, domain, "sales@mail.test", Ct)).Status);
