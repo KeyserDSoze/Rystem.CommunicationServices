@@ -565,6 +565,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
+                GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON email_senders TO {scoped};
+                GRANT SELECT, INSERT ON email_sender_audit TO {scoped};
+                GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {scoped};
+                GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {scoped};
+                GRANT SELECT, INSERT ON email_sender_group_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
@@ -640,6 +645,16 @@ public sealed class AdminHttpTests : IAsyncLifetime
             dns.Records[registered.GetProperty("txtName").GetString()!] = [registered.GetProperty("txtValue").GetString()!];
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/verify", new { }, await Csrf(tenant))).StatusCode);
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
+            using var senderResponse = await SenderPost(tenant, SendersPath, new { domainId, address = "ops@production.rystem.com" }, await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.Created, senderResponse.StatusCode);
+            var senderId = (await senderResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            using var groupResponse = await SenderPost(tenant, SenderGroupsPath, new { name = "Operations" }, await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.Created, groupResponse.StatusCode);
+            var groupId = (await groupResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.OK, (await SenderPost(tenant, SenderGroupsPath + "/" + groupId + "/members/" + senderId,
+                new { included = true, expectedVersion = 0 }, await Csrf(tenant))).StatusCode);
+            Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(SendersPath)).EnumerateArray());
+            Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(SenderGroupsPath)).EnumerateArray());
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
             var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
@@ -826,6 +841,78 @@ public sealed class AdminHttpTests : IAsyncLifetime
     }
 
     private const string DomainsPath = "/api/admin/email/domains";
+
+    private const string SendersPath = "/api/admin/email/senders";
+    private const string SenderGroupsPath = "/api/admin/email/sender-groups";
+
+    private static async Task<HttpResponseMessage> SenderPost(HttpClient client, string path, object payload, string? csrf)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(payload) };
+        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Sender_and_group_http_enforces_session_csrf_tenant_and_current_state()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var first = Client(host);
+        using var second = Client(host);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await first.GetAsync(SendersPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await first.GetAsync(SenderGroupsPath)).StatusCode);
+        var firstTenant = await ReadyTenant(platform, first);
+        var secondTenant = await Provision(platform, "Other sender tenant");
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantInitial)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await second.GetAsync(SendersPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SenderPost(second, SenderGroupsPath, new { name = "Blocked" }, await Csrf(second))).StatusCode);
+        await CompleteFirstAccess(second, TenantInitial, TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantReplacement)).StatusCode);
+
+        var domain = await RegisterDomain(first, "senders.test");
+        var domainId = domain.GetProperty("id").GetGuid();
+        var body = new { domainId, address = "Sales@SENDERS.TEST", tenantId = secondTenant };
+        Assert.Equal(HttpStatusCode.BadRequest, (await SenderPost(first, SendersPath, body, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, SendersPath, body, await Csrf(first))).StatusCode);
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(first, "/" + domainId + "/verify", new { }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await SenderPost(second, SendersPath, body, await Csrf(second))).StatusCode);
+        using var created = await SenderPost(first, SendersPath, body, await Csrf(first));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var sender = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var id = sender.GetProperty("id").GetGuid();
+        Assert.Equal("Sales@senders.test", sender.GetProperty("address").GetString());
+        Assert.False(sender.TryGetProperty("tenantId", out _));
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, SendersPath, body, await Csrf(first))).StatusCode);
+        Assert.Single((await first.GetFromJsonAsync<JsonElement>(SendersPath + "?tenantId=" + secondTenant)).EnumerateArray());
+        Assert.Empty((await second.GetFromJsonAsync<JsonElement>(SendersPath + "?tenantId=" + firstTenant)).EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest, (await first.GetAsync(SendersPath + "?limit=101")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await SenderPost(second, SendersPath + "/" + id + "/enabled", new { enabled = false }, await Csrf(second))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SenderPost(first, SenderGroupsPath, new { name = "Operations" }, null)).StatusCode);
+        using var groupResponse = await SenderPost(first, SenderGroupsPath, new { name = "Operations" }, await Csrf(first));
+        Assert.Equal(HttpStatusCode.Created, groupResponse.StatusCode);
+        var groupId = (await groupResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var groupPath = SenderGroupsPath + "/" + groupId;
+        var memberPath = groupPath + "/members/" + id;
+        Assert.Equal(HttpStatusCode.NotFound, (await SenderPost(second, memberPath, new { included = true, expectedVersion = 0 }, await Csrf(second))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SenderPost(first, memberPath, new { included = true }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SenderPost(first, memberPath, new { expectedVersion = 0 }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, memberPath, new { included = true, expectedVersion = 0 }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, groupPath + "/enabled", new { enabled = false, expectedVersion = 0 }, await Csrf(first))).StatusCode);
+        var listed = Assert.Single((await first.GetFromJsonAsync<JsonElement>(SenderGroupsPath)).EnumerateArray());
+        Assert.Equal(id, Assert.Single(listed.GetProperty("senderIds").EnumerateArray()).GetGuid());
+        Assert.Equal(1L, listed.GetProperty("version").GetInt64());
+        Assert.Empty((await second.GetFromJsonAsync<JsonElement>(SenderGroupsPath)).EnumerateArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(first, "/" + domainId + "/enabled", new { enabled = false }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, SendersPath + "/" + id + "/enabled", new { enabled = false }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, SendersPath + "/" + id + "/enabled", new { enabled = true }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, memberPath, new { included = false, expectedVersion = 1 }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, memberPath, new { included = true, expectedVersion = 2 }, await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, groupPath + "/enabled", new { enabled = false, expectedVersion = 2 }, await Csrf(first))).StatusCode);
+    }
 
     private sealed class TestDns : Rystem.CommunicationServices.Business.Email.IDomainDns
     {

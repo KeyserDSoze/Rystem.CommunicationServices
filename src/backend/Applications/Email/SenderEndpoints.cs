@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Security.Claims;
+using Rystem.CommunicationServices.Applications.Administration;
+using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
+
+namespace Rystem.CommunicationServices.Applications.Email;
+
+public static class SenderEndpoints
+{
+    public static void MapSenderEndpoints(this WebApplication app)
+    {
+        var senders = app.MapGroup("/api/admin/email/senders").RequireAuthorization(AdminEndpoints.ReadyPolicy);
+        senders.MapGet("", ListSenders);
+        senders.MapPost("", CreateSender).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        senders.MapPost("/{id:guid}/enabled", EnableSender).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+
+        var groups = app.MapGroup("/api/admin/email/sender-groups").RequireAuthorization(AdminEndpoints.ReadyPolicy);
+        groups.MapGet("", ListGroups);
+        groups.MapPost("", CreateGroup).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        groups.MapPost("/{id:guid}/enabled", EnableGroup).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        groups.MapPost("/{id:guid}/members/{senderId:guid}", SetMember).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+    }
+
+    private static MembershipActor Actor(HttpContext http) => new(
+        Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!),
+        Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+        long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
+
+    private static async Task<IResult> ListSenders(Guid? after, int? limit, HttpContext http, ISenderStore store, CancellationToken ct)
+    {
+        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct);
+        return result.Status == DomainStatus.Success ? Results.Ok(result.Senders!.Select(PublicSender)) : Status(result.Status);
+    }
+
+    private static async Task<IResult> CreateSender(CreateSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
+    {
+        if (request.DomainId is not Guid domainId || domainId == Guid.Empty) return Results.BadRequest();
+        return SenderResponse(await store.CreateAsync(Actor(http), domainId, request.Address, ct), StatusCodes.Status201Created);
+    }
+
+    private static async Task<IResult> EnableSender(Guid id, EnableSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
+    {
+        if (request.Enabled is not bool enabled) return Results.BadRequest();
+        return SenderResponse(await store.SetEnabledAsync(Actor(http), id, enabled, ct), StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> ListGroups(Guid? after, int? limit, HttpContext http, ISenderGroupStore store, CancellationToken ct)
+    {
+        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct);
+        return result.Status == DomainStatus.Success ? Results.Ok(result.Groups!.Select(PublicGroup)) : Status(result.Status);
+    }
+
+    private static async Task<IResult> CreateGroup(CreateGroupRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct) =>
+        GroupResponse(await store.CreateAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
+
+    private static async Task<IResult> EnableGroup(Guid id, EnableGroupRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct)
+    {
+        if (request.Enabled is not bool enabled || request.ExpectedVersion is not long version || version < 0)
+            return Results.BadRequest();
+        return GroupResponse(await store.SetEnabledAsync(Actor(http), id, version, enabled, ct), StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> SetMember(Guid id, Guid senderId, SetMemberRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct)
+    {
+        if (request.Included is not bool included || request.ExpectedVersion is not long version || version < 0)
+            return Results.BadRequest();
+        return GroupResponse(await store.SetMemberAsync(Actor(http), id, version, senderId, included, ct), StatusCodes.Status200OK);
+    }
+
+    private static SenderDto PublicSender(StoredSender sender) =>
+        new(sender.Identity.Id, sender.Identity.DomainId, sender.Identity.Address, sender.Identity.Enabled, sender.Version);
+
+    private static GroupDto PublicGroup(StoredSenderGroup group) =>
+        new(group.Id, group.Name, group.Enabled, group.Version, group.SenderIds);
+
+    private static IResult SenderResponse(SenderResult result, int successCode) =>
+        result.Status == DomainStatus.Success ? Results.Json(PublicSender(result.Sender!), statusCode: successCode) : Status(result.Status);
+
+    private static IResult GroupResponse(SenderGroupResult result, int successCode) =>
+        result.Status == DomainStatus.Success ? Results.Json(PublicGroup(result.Group!), statusCode: successCode) : Status(result.Status);
+
+    private static IResult Status(DomainStatus status) => status switch
+    {
+        DomainStatus.Forbidden => Results.Forbid(),
+        DomainStatus.NotFound => Results.NotFound(),
+        DomainStatus.Conflict => Results.Conflict(),
+        _ => Results.BadRequest()
+    };
+
+    public sealed record CreateSenderRequest(Guid? DomainId, string? Address);
+    public sealed record EnableSenderRequest(bool? Enabled);
+    public sealed record CreateGroupRequest(string? Name);
+    public sealed record EnableGroupRequest(bool? Enabled, long? ExpectedVersion);
+    public sealed record SetMemberRequest(bool? Included, long? ExpectedVersion);
+    public sealed record SenderDto(Guid Id, Guid DomainId, string Address, bool Enabled, long Version);
+    public sealed record GroupDto(Guid Id, string Name, bool Enabled, long Version, IReadOnlyList<Guid> SenderIds);
+}
