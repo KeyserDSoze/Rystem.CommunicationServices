@@ -1358,4 +1358,81 @@ public sealed class AdminHttpTests : IAsyncLifetime
         finally { resume.TrySetResult(); }
         Assert.Equal(HttpStatusCode.Conflict, (await inFlight).StatusCode);
     }
+
+    [Fact]
+    public async Task Pending_dkim_keys_are_public_only_tenant_scoped_persistent_and_bounded()
+    {
+        var dns = new TestDns();
+        var secret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        WebApplicationFactory<Program> DkimHost(string? initial) => MakeFactory(initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDkim:Enabled"] = "true",
+                ["EmailDkim:WrappingKeyId"] = "test-kek",
+                ["EmailDkim:WrappingKeyBase64"] = secret
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        await using var host = DkimHost(Initial);
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "dkim.example");
+        var id = domain.GetProperty("id").GetGuid();
+        var route = "/" + id + "/dkim";
+        Assert.Equal(HttpStatusCode.Conflict, (await DomainPost(tenant, route, new { }, await Csrf(tenant))).StatusCode);
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DomainPost(platform, route, new { }, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(tenant, route, new { }, null)).StatusCode);
+        using var created = await DomainPost(tenant, route, new { }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var raw = await created.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("envelope", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wrapping", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(secret, raw);
+        var key = JsonSerializer.Deserialize<JsonElement>(raw);
+        Assert.Equal("pending", key.GetProperty("status").GetString());
+        var keyId = key.GetProperty("id").GetGuid();
+        Assert.Equal("s" + keyId.ToString("N") + "._domainkey.dkim.example", key.GetProperty("txtName").GetString());
+        Assert.StartsWith("v=DKIM1;", key.GetProperty("txtValue").GetString());
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using (var command = new NpgsqlCommand("SELECT envelope, wrapping_key_id FROM email_dkim_keys WHERE tenant_id=@tenant AND domain_id=@domain AND id=@id", db))
+        {
+            command.Parameters.AddWithValue("tenant", tenantId);
+            command.Parameters.AddWithValue("domain", id);
+            command.Parameters.AddWithValue("id", keyId);
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            var envelope = reader.GetFieldValue<byte[]>(0);
+            Assert.Equal(1, envelope[0]);
+            using var protector = new Rystem.CommunicationServices.Infrastructures.Email.DkimKeyProtector(reader.GetString(1), Convert.FromBase64String(secret));
+            var identity = new Rystem.CommunicationServices.Domains.Email.DkimKeyIdentity(tenantId, id, keyId, "dkim.example");
+            var publicKey = new Rystem.CommunicationServices.Domains.Email.DkimPublicKey(identity, key.GetProperty("publicKey").GetString()!);
+            using var rsa = protector.Open(new(publicKey, reader.GetString(1), envelope), identity);
+            Assert.Equal(2048, rsa.KeySize);
+        }
+        await using var restart = DkimHost(null);
+        using var fresh = Client(restart);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(fresh, tenantId, TenantReplacement)).StatusCode);
+        var list = await fresh.GetFromJsonAsync<JsonElement>(DomainsPath + route);
+        Assert.Equal(keyId, Assert.Single(list.EnumerateArray()).GetProperty("id").GetGuid());
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(HttpStatusCode.Created, (await DomainPost(fresh, route, new { }, await Csrf(fresh))).StatusCode);
+        var blocked = await DomainPost(fresh, route, new { }, await Csrf(fresh));
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(60), blocked.Headers.RetryAfter?.Delta);
+        await using (var audit = new NpgsqlCommand("SELECT count(*) FROM email_dkim_audit WHERE tenant_id=@tenant AND domain_id=@domain AND action='dkim.created'", db))
+        {
+            audit.Parameters.AddWithValue("tenant", tenantId);
+            audit.Parameters.AddWithValue("domain", id);
+            Assert.Equal(3L, (long)(await audit.ExecuteScalarAsync())!);
+        }
+        Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(fresh, "/" + id + "/release", new { }, await Csrf(fresh))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fresh.GetAsync(DomainsPath + route)).StatusCode);
+        var replacement = await RegisterDomain(fresh, "dkim.example");
+        Assert.Empty((await fresh.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + replacement.GetProperty("id").GetGuid() + "/dkim")).EnumerateArray());
+    }
 }
