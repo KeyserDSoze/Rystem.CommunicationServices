@@ -1471,4 +1471,75 @@ public sealed class AdminHttpTests : IAsyncLifetime
         var replacement = await RegisterDomain(fresh, "dkim.example");
         Assert.Empty((await fresh.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + replacement.GetProperty("id").GetGuid() + "/dkim")).EnumerateArray());
     }
+
+    [Fact]
+    public async Task Dkim_selector_publication_is_bounded_fresh_and_not_activation()
+    {
+        var dns = new TestDns();
+        var secret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EmailDkim:Enabled"] = "true",
+                ["EmailDkim:WrappingKeyId"] = "test-kek",
+                ["EmailDkim:WrappingKeyBase64"] = secret
+            }));
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+        });
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "selector.example");
+        var id = domain.GetProperty("id").GetGuid();
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        var route = "/" + id + "/dkim";
+        using var created = await DomainPost(tenant, route, new { }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var key = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var keyId = key.GetProperty("id").GetGuid();
+        var verify = route + "/" + keyId + "/verify";
+        var owner = key.GetProperty("txtName").GetString()!;
+        var value = key.GetProperty("txtValue").GetString()!;
+        async Task<JsonElement> ReadKey() => Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + route)).EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await DomainPost(platform, verify, new { }, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(tenant, verify, new { }, null)).StatusCode);
+        Assert.Equal(1, dns.Calls);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        dns.Records[owner] = [value, value];
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        dns.Records[owner] = [value];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        var published = await ReadKey();
+        Assert.Equal("pending", published.GetProperty("status").GetString());
+        Assert.True(published.GetProperty("publicationVerified").GetBoolean());
+        dns.Unavailable = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(published.GetProperty("publicationVerifiedUntil").GetString(), (await ReadKey()).GetProperty("publicationVerifiedUntil").GetString());
+        dns.Unavailable = false;
+        dns.Records[owner] = ["v=DKIM1; p="];
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        Assert.False((await ReadKey()).GetProperty("publicationVerified").GetBoolean());
+        dns.Records[owner] = [value];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using (var expire = new NpgsqlCommand("UPDATE email_dkim_keys SET publication_verified_until=now()-interval '1 second' WHERE id=@id", db))
+        {
+            expire.Parameters.AddWithValue("id", keyId);
+            await expire.ExecuteNonQueryAsync();
+        }
+        Assert.False((await ReadKey()).GetProperty("publicationVerified").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        Assert.False((await ReadKey()).GetProperty("publicationVerified").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await DomainPost(tenant, verify, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(10, dns.Calls);
+        await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_dkim_audit WHERE tenant_id=@tenant AND key_id=@key AND action='dkim.publication_verified'", db);
+        audit.Parameters.AddWithValue("tenant", tenantId);
+        audit.Parameters.AddWithValue("key", keyId);
+        Assert.Equal(4L, (long)(await audit.ExecuteScalarAsync())!);
+    }
 }
