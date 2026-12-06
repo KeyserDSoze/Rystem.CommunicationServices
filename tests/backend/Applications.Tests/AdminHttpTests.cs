@@ -1268,4 +1268,54 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await using var count = new NpgsqlCommand("SELECT manual_attempts + worker_attempts FROM email_dns_global_budget WHERE singleton", owner);
         Assert.Equal(120, (int)(await count.ExecuteScalarAsync())!);
     }
+
+    [Fact]
+    public async Task Publication_diagnostics_are_tenant_scoped_bounded_and_do_not_mutate_verification()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var tenant = Client(host);
+        var tenantId = await ReadyTenant(platform, tenant);
+        var domain = await RegisterDomain(tenant, "diagnostics.example");
+        var id = domain.GetProperty("id").GetGuid();
+        var route = "/" + id + "/diagnostics";
+        Assert.Equal(HttpStatusCode.Conflict, (await DomainPost(tenant, route, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(0, dns.Calls);
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, await Csrf(tenant))).StatusCode);
+        dns.Records["diagnostics.example"] = ["other=record", "v=spf1 -all"];
+        dns.Records["_dmarc.diagnostics.example"] = ["v=DMARC1; p=reject; adkim=s"];
+        Assert.Equal(HttpStatusCode.NotFound, (await DomainPost(platform, route, new { }, await Csrf(platform))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DomainPost(tenant, route, new { }, null)).StatusCode);
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        async Task<string> State()
+        {
+            await using var cmd = new NpgsqlCommand("SELECT row(verified_until, verification_version, next_check_at, lease_id, lease_until)::text FROM email_domains WHERE tenant_id = @tenant AND id = @id", db);
+            cmd.Parameters.AddWithValue("tenant", tenantId);
+            cmd.Parameters.AddWithValue("id", id);
+            return (string)(await cmd.ExecuteScalarAsync())!;
+        }
+        var state = await State();
+        var result = await DomainPost(tenant, route, new { }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        var body = await result.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("present", body.GetProperty("spf").GetProperty("status").GetString());
+        Assert.Equal("present", body.GetProperty("dmarc").GetProperty("status").GetString());
+        Assert.Equal("reject", body.GetProperty("dmarc").GetProperty("policy").GetString());
+        Assert.Equal("s", body.GetProperty("dmarc").GetProperty("dkimAlignment").GetString());
+        Assert.Equal(3, dns.Calls);
+        Assert.Equal(state, await State());
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route, new { }, await Csrf(tenant))).StatusCode);
+        var blocked = await DomainPost(tenant, route, new { }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.Equal(9, dns.Calls);
+        Assert.Equal(state, await State());
+        await using var quota = new NpgsqlCommand("SELECT attempts FROM email_domain_query_windows WHERE tenant_id=@tenant", db);
+        quota.Parameters.AddWithValue("tenant", tenantId);
+        Assert.Equal(9, (int)(await quota.ExecuteScalarAsync())!);
+    }
 }
