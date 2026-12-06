@@ -1756,6 +1756,14 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using var authSource = NpgsqlDataSource.Create(ScopedConnection);
             await using var tenantDatabase = new Rystem.CommunicationServices.Infrastructures.Administration.TenantDatabase(authSource, null);
             await using var store = new Rystem.CommunicationServices.Infrastructures.Email.PostgresDkimSigningStore(scoped);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(tenantId, id, CancellationToken.None));
+            await store.ValidateAsync(authSource, tenantDatabase, CancellationToken.None);
+            await using (var grant = new NpgsqlCommand($"GRANT SELECT(envelope) ON email_dkim_keys TO {role}", owner))
+                await grant.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ValidateAsync(authSource, tenantDatabase, CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(tenantId, id, CancellationToken.None));
+            await using (var revoke = new NpgsqlCommand($"REVOKE SELECT(envelope) ON email_dkim_keys FROM {role}", owner))
+                await revoke.ExecuteNonQueryAsync();
             await store.ValidateAsync(authSource, tenantDatabase, CancellationToken.None);
             await using (var denied = new NpgsqlCommand("SELECT envelope FROM email_dkim_keys", db))
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => denied.ExecuteScalarAsync())).SqlState);
@@ -1782,6 +1790,19 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route + "/" + keyId + "/verify", new { }, csrf)).StatusCode);
             var next = await store.ReadAsync(tenantId, id, CancellationToken.None);
             Assert.NotNull(next);
+            await using (var expire = new NpgsqlCommand("UPDATE email_dkim_keys SET publication_verified_until=clock_timestamp()-interval '1 second' WHERE id=@id", owner))
+            {
+                expire.Parameters.AddWithValue("id", keyId);
+                await expire.ExecuteNonQueryAsync();
+            }
+            Assert.False(await store.IsCurrentAsync(next, CancellationToken.None));
+            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route + "/" + keyId + "/verify", new { }, csrf)).StatusCode);
+            next = await store.ReadAsync(tenantId, id, CancellationToken.None);
+            Assert.NotNull(next);
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, "/" + id + "/enabled", new { enabled = false }, csrf)).StatusCode);
+            Assert.False(await store.IsCurrentAsync(next, CancellationToken.None));
+            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
             Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, route + "/" + keyId + "/revoke", new { }, csrf)).StatusCode);
             Assert.False(await store.IsCurrentAsync(next, CancellationToken.None));
             Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));

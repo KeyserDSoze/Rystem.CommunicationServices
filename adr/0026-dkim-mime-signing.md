@@ -13,3 +13,5 @@ CI uses xUnit to create plain and multipart synthetic messages with ephemeral ke
 Before dispatch, #57 must resolve the currently active key using restricted capabilities, verify current tenant/domain/selector proof and sender authorization, fence stale work and integrate coordinated refresh. #58/#10 cover secret custody, rewrap/recovery and deployment. The primitive alone must never authorize a message or become a generic signing oracle. Real SMTP interoperability and deployment trust remain #5/#44. No production release.
 
 References: https://www.nuget.org/packages/MimeKit/4.18.2, https://www.rfc-editor.org/rfc/rfc6376, https://www.rfc-editor.org/rfc/rfc8301, https://pypi.org/project/dkimpy/.
+
+Update (#59): ADR 0027 introduces restricted signing snapshots and version checks. Dispatch integration/coordinated refresh remain #60; KEK custody #58.

@@ -87,4 +87,37 @@ public sealed class DkimMimeSignerTests
         Assert.Throws<ArgumentException>(() => signer.Sign([], key, identity, From));
         Assert.Throws<ArgumentException>(() => signer.Sign(new byte[10 * 1024 * 1024 + 1], key, identity, From));
     }
+
+    [Fact]
+    public async Task Signature_is_discarded_when_snapshot_changes_and_policy_is_rechecked()
+    {
+        using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));
+        var identity = Identity() with { DomainName = "mail.example" };
+        var snapshot = new DkimSigningSnapshot(protector.Generate(identity), 3, 5);
+        var store = new TestSigningStore(snapshot);
+        var mime = Message("sender@mail.example");
+        var signer = new CurrentDkimSigner(store, new DkimMimeSigner(protector), new DomainAdmissionPolicy(true));
+        Assert.Null(await signer.TrySignAsync(identity.TenantId, identity.DomainId, "sender@mail.example", mime, CancellationToken.None));
+        Assert.Equal(1, store.Rechecks);
+        store.Current = true;
+        Assert.NotNull(await signer.TrySignAsync(identity.TenantId, identity.DomainId, "sender@mail.example", mime, CancellationToken.None));
+        Assert.Equal(2, store.Rechecks);
+        var production = new CurrentDkimSigner(store, new DkimMimeSigner(protector), new DomainAdmissionPolicy());
+        Assert.Null(await production.TrySignAsync(identity.TenantId, identity.DomainId, "sender@mail.example", mime, CancellationToken.None));
+        Assert.Equal(2, store.Rechecks);
+    }
+
+    private sealed class TestSigningStore(DkimSigningSnapshot snapshot) : IDkimSigningSnapshotStore
+    {
+        public bool Current { get; set; }
+        public int Rechecks { get; private set; }
+        public Task<DkimSigningSnapshot?> ReadAsync(Guid tenantId, Guid domainId, CancellationToken ct) =>
+            Task.FromResult<DkimSigningSnapshot?>(snapshot);
+        public Task<bool> IsCurrentAsync(DkimSigningSnapshot candidate, CancellationToken ct)
+        {
+            Assert.Same(snapshot, candidate);
+            Rechecks++;
+            return Task.FromResult(Current);
+        }
+    }
 }

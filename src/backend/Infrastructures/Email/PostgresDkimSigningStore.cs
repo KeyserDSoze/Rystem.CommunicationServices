@@ -8,13 +8,20 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 /// <summary>Trusted signing material only; never a public contract.</summary>
 public sealed record DkimSigningSnapshot([property: JsonIgnore] DkimProtectedKey Key, long DomainVersion, long PublicationVersion);
 
-public sealed class PostgresDkimSigningStore(string connectionString) : IAsyncDisposable
+public interface IDkimSigningSnapshotStore
+{
+    Task<DkimSigningSnapshot?> ReadAsync(Guid tenantId, Guid domainId, CancellationToken ct);
+    Task<bool> IsCurrentAsync(DkimSigningSnapshot snapshot, CancellationToken ct);
+}
+
+public sealed class PostgresDkimSigningStore(string connectionString) : IDkimSigningSnapshotStore, IAsyncDisposable
 {
     private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct)
     {
+        validated = false;
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var auth = await authSource.OpenConnectionAsync(ct);
         var identity = await RuntimeDatabaseGuard.IdentityAsync(connection, ct);
