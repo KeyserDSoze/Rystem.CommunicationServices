@@ -34,3 +34,5 @@ DNSSEC validation lab (#43, ADR 0019) signs a local zone and tests tampered TXT 
 DNS acceptance probe (#45, ADR 0020): bounded separate UDP/TCP checks, no raw TXT values in evidence, fail on reachable alternate or command errors. Lab positive/negative controls do not certify egress; actual Docker/Azure evidence remains #44.
 
 Publication diagnostics (#46, ADR 0021) share the manual DNS budget and concurrency; only current verified tenant domains, CSRF, version/actor recheck, no DNS TXT contents or proof mutation. Presence is not an authentication verdict; never authorize sending from these observations. DKIM custody and effective policy remain #47/#48.
+
+DKIM key protection (#49, ADR 0022): RSA 2048, AES-256-GCM with per-envelope nonce and context-bound AAD, private material excluded from JSON, transient buffer clearing. Operator KEK custody, persistence, lifecycle and actual MIME signing remain #50/#51/#10. No production authorization.

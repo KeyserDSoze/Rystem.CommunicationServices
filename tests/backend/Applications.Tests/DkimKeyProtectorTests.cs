@@ -86,10 +86,33 @@ public sealed class DkimKeyProtectorTests
     }
 
     [Fact]
+    public void Protector_owns_wrapping_key_copy_and_envelope_is_defensively_copied()
+    {
+        var identity = Identity();
+        var secret = RandomNumberGenerator.GetBytes(32);
+        var original = secret.ToArray();
+        using var protector = new DkimKeyProtector("key-1", secret);
+        CryptographicOperations.ZeroMemory(secret);
+        var first = protector.Generate(identity);
+        var second = protector.Generate(identity with { KeyId = Guid.NewGuid() });
+        Assert.False(first.Envelope.AsSpan(1, 12).SequenceEqual(second.Envelope.AsSpan(1, 12)));
+        var bytes = first.Envelope;
+        var copy = new DkimProtectedKey(first.PublicKey, first.WrappingKeyId, bytes);
+        Array.Clear(bytes);
+        var exposed = copy.Envelope;
+        Array.Clear(exposed);
+        using var restarted = new DkimKeyProtector("key-1", original);
+        using var rsa = restarted.Open(copy, identity);
+        Assert.Equal(2048, rsa.KeySize);
+        CryptographicOperations.ZeroMemory(original);
+    }
+
+    [Fact]
     public void Invalid_context_and_wrapping_key_configuration_are_rejected()
     {
         Assert.Throws<ArgumentException>(() => new DkimKeyProtector("key-1", new byte[31]));
-        Assert.Throws<ArgumentException>(() => new DkimKeyProtector("bad\nkey", new byte[32]));
+        Assert.Throws<ArgumentException>(() => new DkimKeyProtector("key-1", new byte[32]));
+        Assert.Throws<ArgumentException>(() => new DkimKeyProtector("bad\nkey", RandomNumberGenerator.GetBytes(32)));
         using var protector = new DkimKeyProtector("key-1", RandomNumberGenerator.GetBytes(32));
         var identity = Identity();
         Assert.Throws<ArgumentException>(() => protector.Generate(identity with { TenantId = Guid.Empty }));

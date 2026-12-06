@@ -45,3 +45,5 @@ DNSSEC integration lab (#43): real BIND/Unbound signature validation in CI; see 
 Reusable DNS acceptance probe (#45): see [deployment acceptance](docs/dns-deployment-acceptance.md). Actual Docker/Azure release evidence remains #44.
 
 Bounded exact-owner SPF/DMARC publication diagnostics are available (#46, ADR 0021). DKIM key lifecycle and effective authentication policy remain #47/#48.
+
+DKIM RSA generation and authenticated private-key envelope primitives are implemented (#49, [DKIM keys](docs/dkim-keys.md)); persistent pending keys and signing remain #50/#51.
