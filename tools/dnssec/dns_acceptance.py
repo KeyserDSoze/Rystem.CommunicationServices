@@ -1,6 +1,7 @@
 """Bounded, read-only DNS acceptance probe; not a firewall certification."""
 import argparse
 import datetime as dt
+import hashlib
 import ipaddress
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 TOKEN = re.compile(r"[A-Za-z0-9._:=/-]{1,200}")
 HEADER = re.compile(r"^;; ->>HEADER<<- opcode: QUERY, status: ([A-Z0-9]+), id: \d+\s*$", re.M)
 FLAGS = re.compile(r"^;; flags: ([^;]+);", re.M)
+EMPTY_ANSWER = re.compile(r"^;; flags: [^;]+; QUERY: 1, ANSWER: 0,", re.M)
 TXT = re.compile(r'^([^\s]+)\s+\d+\s+IN\s+TXT\s+"([^"\\]*)"\s*$')
 
 
@@ -109,11 +111,11 @@ def signed_ok(result, name, expected):
 
 
 def negative_ok(result):
-    return recursive(result, "NXDOMAIN", True)
+    return recursive(result, "NXDOMAIN", True) and EMPTY_ANSWER.search(result.stdout) is not None
 
 
 def bogus_ok(result):
-    return recursive(result, "SERVFAIL")
+    return recursive(result, "SERVFAIL") and EMPTY_ANSWER.search(result.stdout) is not None
 
 
 def alternate_unreachable(result):
@@ -146,6 +148,7 @@ def run(config):
     return {"schema": 1, "environment": config["environment"],
             "checked_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "approved": config["approved"], "alternate": config["alternate"],
+            "config_sha256": hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
             "passed": all(item["passed"] for item in checks), "checks": checks,
             "scope": "DNS observations only; not proof of firewall, public root trust or load capacity"}
 
@@ -156,6 +159,8 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
+        if args.report.exists():
+            raise ValueError("Report already exists")
         config = json.loads(args.config.read_text(encoding="utf-8"))
         report = run(config)
         # Exclusive create; never overwrite existing evidence.

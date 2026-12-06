@@ -9,3 +9,5 @@ The real application DnsDomainResolver must accept the signed TXT, accept authen
 Use loopback high ports, ephemeral keys and cleanup on exit. Package-approved temporary state paths retain host AppArmor confinement. The fixture is for disposable Linux CI runners only, not a production resolver or installation script. The CI package installation uses the runner's distro repositories. No schema or runtime API changes.
 
 Before production, #44 requires evidence from actual Docker/on-prem and Azure environments: public-only recursive resolution without private overrides, root trust anchor and bogus signature rejection, approved UDP/TCP egress and alternate resolver denial, load and observability. Neither a lab pass nor an AD flag proves trusted deployment transport or network policy. Keep periodic refresh opt-in and do not release until these gates are satisfied.
+
+Update (#45): ADR 0020 adds the reusable deployment probe and CI evidence reports. Actual deployment remains #44.

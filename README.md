@@ -41,3 +41,5 @@ Manual and periodic DNS verification share a persistent distributed admission bu
 PSL snapshots are checked for integrity and freshness in CI and renewed through a reviewed candidate workflow (#41, [maintenance guide](docs/psl-maintenance.md)).
 
 DNSSEC integration lab (#43): real BIND/Unbound signature validation in CI; see [lab guide](docs/dnssec-lab.md). Actual deployment acceptance remains #44.
+
+Reusable DNS acceptance probe (#45): see [deployment acceptance](docs/dns-deployment-acceptance.md). Actual Docker/Azure release evidence remains #44.

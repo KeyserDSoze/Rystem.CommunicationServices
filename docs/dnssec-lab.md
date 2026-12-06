@@ -15,3 +15,5 @@ Acceptance: valid signed TXT in normal and strict modes, authenticated NXDOMAIN 
 ## Deployment release gate (#44)
 
 From the actual application network namespace, verify a known valid signed record, authenticated negative response, and known bogus signed record; the latter must yield SERVFAIL or equivalent failure, not successful proof. Confirm correct root trust anchor lifecycle, no private split-horizon override for public ownership queries, UDP/TCP only to approved recursive endpoints, failure of direct alternate resolver queries, and bounded load/telemetry at expected replica count. Record configuration version, test date, environment and evidence without tenant TXT secrets or credentials. Verify separately for Docker/on-prem and Azure. This lab does not provision or validate those environments. See ADR 0019.
+
+The lab now also exercises the DNS acceptance probe, including a reachable alternate negative control, and uploads JSON reports. See [deployment acceptance](dns-deployment-acceptance.md) and ADR 0020. A closed loopback port is not a firewall test.

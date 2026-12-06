@@ -30,3 +30,5 @@ Distributed DNS admission (#40, ADR 0017): one owner-private PostgreSQL singleto
 PSL maintenance (#41, ADR 0018): offline integrity/structure/freshness CI gate, reviewed weekly official HTTPS candidate, no automatic writes or runtime downloads. Git blob hash is not a signature. Packaging must require green CI. Deployed DNS trust remains #42.
 
 DNSSEC validation lab (#43, ADR 0019) signs a local zone and tests tampered TXT rejection through the actual adapter. The local trust anchor is not production root-chain validation. Real Docker/Azure resolver/egress/load evidence remains #44.
+
+DNS acceptance probe (#45, ADR 0020): bounded separate UDP/TCP checks, no raw TXT values in evidence, fail on reachable alternate or command errors. Lab positive/negative controls do not certify egress; actual Docker/Azure evidence remains #44.

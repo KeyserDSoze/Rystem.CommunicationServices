@@ -7,10 +7,12 @@ import dns_acceptance as probe
 
 
 def response(status="NOERROR", flags="qr rd ra ad", owner="good.example.net.", value="signed-proof"):
+    answer = f'{owner}\\t60\\tIN\\tTXT\\t"{value}"\\n' if status == "NOERROR" else ""
+    count = 1 if answer else 0
     return subprocess.CompletedProcess([], 0,
         f";; ->>HEADER<<- opcode: QUERY, status: {status}, id: 123\n"
-        f";; flags: {flags}; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0\n"
-        f'{owner}\t60\tIN\tTXT\t"{value}"\n', "")
+        f";; flags: {flags}; QUERY: 1, ANSWER: {count}, AUTHORITY: 0, ADDITIONAL: 0\n"
+        + answer, "")
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -44,6 +46,12 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(probe.bogus_ok(response("SERVFAIL", "qr rd ra")))
         self.assertFalse(probe.bogus_ok(response("NXDOMAIN")))
         self.assertFalse(probe.bogus_ok(response()))
+
+    def test_negative_and_bogus_with_answer_count_rejected(self):
+        for status, predicate in (("NXDOMAIN", probe.negative_ok), ("SERVFAIL", probe.bogus_ok)):
+            reply = response(status)
+            reply.stdout = reply.stdout.replace("ANSWER: 0", "ANSWER: 1")
+            self.assertFalse(predicate(reply))
 
     def test_alternate_refused_is_still_reachable(self):
         self.assertFalse(probe.alternate_unreachable(response("REFUSED", "qr")))
