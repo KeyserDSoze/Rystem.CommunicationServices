@@ -645,6 +645,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
             dns.Records[dkim.GetProperty("txtName").GetString()!] = [dkim.GetProperty("txtValue").GetString()!];
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/dkim/" + dkim.GetProperty("id").GetGuid() + "/verify", new { }, await Csrf(tenant))).StatusCode);
+            var dkimPath = "/" + domainId + "/dkim/" + dkim.GetProperty("id").GetGuid();
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, dkimPath + "/activate", new { expectedActiveKeyId = (Guid?)null }, await Csrf(tenant))).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, dkimPath + "/revoke", new { }, await Csrf(tenant))).StatusCode);
+            Assert.Equal("revoked", Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray()).GetProperty("status").GetString());
             await using (var scopedDb = new NpgsqlConnection(RoleConnection(scoped)))
             {
                 await scopedDb.OpenAsync();
@@ -1650,25 +1654,60 @@ public sealed class AdminHttpTests : IAsyncLifetime
             new { expectedActiveKeyId = (Guid?)null }, null)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, await Activate(first, null));
         Assert.Equal(HttpStatusCode.Conflict, await Activate(second, null));
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using (var expire = new NpgsqlCommand("UPDATE email_dkim_keys SET publication_verified_until=now()-interval '1 second' WHERE id=@id", db))
+        {
+            expire.Parameters.AddWithValue("id", second);
+            await expire.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(HttpStatusCode.Conflict, await Activate(second, first));
+        Assert.Equal("active", (await States())[first]); // failed rotation must not retire the previous key
+        Assert.Equal(HttpStatusCode.OK, await Verify(second));
         var rotations = await Task.WhenAll(Activate(second, first), Activate(third, first));
         Assert.Single(rotations, status => status == HttpStatusCode.NoContent);
         Assert.Single(rotations, status => status == HttpStatusCode.Conflict);
         var states = await States();
         var active = Assert.Single(states, pair => pair.Value == "active").Key;
         Assert.Equal("retiring", states[first]);
+        var loser = active == second ? third : second;
+        await using (var duplicate = new NpgsqlCommand("UPDATE email_dkim_keys SET lifecycle_state='active', publication_version=publication_version+1 WHERE id=@id", db))
+        {
+            duplicate.Parameters.AddWithValue("id", loser);
+            Assert.Equal(PostgresErrorCodes.UniqueViolation, (await Assert.ThrowsAsync<PostgresException>(() => duplicate.ExecuteNonQueryAsync())).SqlState);
+        }
         Assert.Equal(HttpStatusCode.Conflict, await Activate(first, active));
         Assert.Equal(HttpStatusCode.NoContent, await Revoke(first));
         Assert.Equal(HttpStatusCode.NoContent, await Revoke(first));
         Assert.Equal(HttpStatusCode.Conflict, await Verify(first));
         Assert.Equal(HttpStatusCode.Conflict, await Activate(first, active));
+        await using (var resurrect = new NpgsqlCommand("UPDATE email_dkim_keys SET lifecycle_state='pending', publication_version=publication_version+1 WHERE id=@id", db))
+        {
+            resurrect.Parameters.AddWithValue("id", first);
+            Assert.Equal(PostgresErrorCodes.CheckViolation, (await Assert.ThrowsAsync<PostgresException>(() => resurrect.ExecuteNonQueryAsync())).SqlState);
+        }
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dns.BeforeReply = async ct =>
+        {
+            entered.TrySetResult();
+            await resume.Task.WaitAsync(ct);
+        };
+        var inFlight = Verify(loser);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(HttpStatusCode.NoContent, await Revoke(loser));
+        }
+        finally { resume.TrySetResult(); }
+        Assert.Equal(HttpStatusCode.Conflict, await inFlight);
+        dns.BeforeReply = null;
         Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, "/" + id + "/enabled", new { enabled = false }, csrf)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, await Revoke(active));
         Assert.DoesNotContain(await States(), pair => pair.Value == "active");
         Assert.Equal("revoked", (await States())[first]);
-        await using var db = new NpgsqlConnection(ScopedConnection);
-        await db.OpenAsync();
         await using var audit = new NpgsqlCommand("SELECT count(*) FROM email_dkim_audit WHERE tenant_id=@tenant AND action IN ('dkim.activated','dkim.retiring','dkim.revoked')", db);
         audit.Parameters.AddWithValue("tenant", tenantId);
-        Assert.Equal(5L, (long)(await audit.ExecuteScalarAsync())!);
+        Assert.Equal(6L, (long)(await audit.ExecuteScalarAsync())!);
     }
 }

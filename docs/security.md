@@ -40,3 +40,5 @@ DKIM key protection (#49, ADR 0022): RSA 2048, AES-256-GCM with per-envelope non
 Pending DKIM issuance (#52, ADR 0023): schema 14, RLS immutable domain FK, column-level public reads and insert-only encrypted material, persistent tenant creation quota, version recheck and atomic audit. No KEK in DB/API; external secret config required for opt-in. Runtime possession of KEK is trusted, no actual signing until #51. Deployment secret custody and recovery remain #10/#51.
 
 DKIM selector verification (#53, ADR 0024): exact generated TXT only, shared DNS budget, DB-authoritative expiry and domain/key version fencing, public-only metadata and atomic audit. No activation or signing; actual DNS trust remains #44.
+
+DKIM lifecycle (#54, ADR 0025): compare-and-swap activation, atomic rotation, partial unique active-key index, irreversible revocation and publication-version fencing. No private reads or signing permissions added. Administrative active status does not authorize dispatch; current domain and selector proof must be checked at signing (#55). No external DNS revocation or key deletion.

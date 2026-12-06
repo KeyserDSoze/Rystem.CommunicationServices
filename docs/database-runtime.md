@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 15, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 16, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -103,3 +103,13 @@ GRANT SELECT(publication_version,publication_verified_until,publication_domain_v
 ```
 
 All prior public metadata SELECT grants remain. No new grants to auth or DNS worker. The tenant role must not have table-wide UPDATE/INSERT or column INSERT on publication fields. Recheck inherited grants. The startup guard rejects private reads, immutable field updates and insertion of proof fields. The trusted runtime role is not a boundary against arbitrary SQL from a compromised backend.
+
+## 8. DKIM lifecycle (schema 16)
+
+Upgrade offline. Add only the lifecycle state column to the existing public metadata reads and scoped updates:
+
+```sql
+GRANT SELECT(lifecycle_state), UPDATE(lifecycle_state) ON rystem.email_dkim_keys TO rystem_tenant;
+```
+
+No INSERT privilege on lifecycle_state, no new private-key reads, no new auth or DNS worker grants. The database enforces at most one active key per tenant/domain and a trigger prevents backward lifecycle transitions. Startup guard continues to reject table-wide writes and immutable-column updates. The trusted runtime must enforce actor, domain, publication and audit contracts; the trigger alone does not establish authorization. See ADR 0025.
