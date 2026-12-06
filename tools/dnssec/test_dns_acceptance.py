@@ -7,7 +7,7 @@ import dns_acceptance as probe
 
 
 def response(status="NOERROR", flags="qr rd ra ad", owner="good.example.net.", value="signed-proof"):
-    answer = f'{owner}\\t60\\tIN\\tTXT\\t"{value}"\\n' if status == "NOERROR" else ""
+    answer = f'{owner}\t60\tIN\tTXT\t"{value}"\n' if status == "NOERROR" else ""
     count = 1 if answer else 0
     return subprocess.CompletedProcess([], 0,
         f";; ->>HEADER<<- opcode: QUERY, status: {status}, id: 123\n"
