@@ -1056,7 +1056,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
         {
             await using (var setup = new NpgsqlCommand($"""
                 GRANT USAGE ON SCHEMA {schema} TO {role};
-                GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer) TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO {role};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
             var workerConnection = new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password }.ConnectionString;

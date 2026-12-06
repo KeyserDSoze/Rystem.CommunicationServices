@@ -4,7 +4,7 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRefreshStore, IAsyncDisposable
+public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRefreshStore, IDkimRefreshStore, IAsyncDisposable
 {
     private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
 
@@ -29,19 +29,19 @@ public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRe
                     AND (pg_has_role(current_user, c.relowner, 'MEMBER')
                         OR has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                         OR has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
-                AND (SELECT count(*) = 2 AND COALESCE(bool_and(p.prosecdef
+                AND (SELECT count(*) = 4 AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
                     AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname IN ('rystem_dns_claim','rystem_dns_complete'))
+                    WHERE n.nspname = current_schema() AND p.proname IN ('rystem_dns_claim','rystem_dns_complete','rystem_dns_dkim_claim','rystem_dns_dkim_complete'))
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname NOT IN ('rystem_dns_claim','rystem_dns_complete')
+                    WHERE n.nspname = current_schema() AND p.proname NOT IN ('rystem_dns_claim','rystem_dns_complete','rystem_dns_dkim_claim','rystem_dns_dkim_complete')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)
-            throw new InvalidOperationException("DNS worker requires only the two restricted refresh functions and no table privileges.");
+            throw new InvalidOperationException("DNS worker requires only the four restricted refresh functions and no table privileges.");
     }
 
     public async Task<DomainRefreshLease?> ClaimAsync(CancellationToken ct)
@@ -59,6 +59,27 @@ public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRe
         command.Parameters.AddWithValue("id", lease.DomainId);
         command.Parameters.AddWithValue("lease", lease.LeaseId);
         command.Parameters.AddWithValue("version", lease.Version);
+        command.Parameters.AddWithValue("outcome", (int)outcome);
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    public async Task<DkimRefreshLease?> ClaimDkimAsync(CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT * FROM rystem_dns_dkim_claim()");
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new(new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2),
+            reader.GetString(3)), reader.GetString(4)), reader.GetInt64(5), reader.GetInt64(6)) : null;
+    }
+
+    public async Task<bool> CompleteDkimAsync(DkimRefreshLease lease, DnsRefreshOutcome outcome, CancellationToken ct)
+    {
+        var identity = lease.Key.Identity;
+        await using var command = source.CreateCommand("SELECT rystem_dns_dkim_complete(@tenant,@domain,@key,@dv,@pv,@outcome)");
+        command.Parameters.AddWithValue("tenant", identity.TenantId);
+        command.Parameters.AddWithValue("domain", identity.DomainId);
+        command.Parameters.AddWithValue("key", identity.KeyId);
+        command.Parameters.AddWithValue("dv", lease.DomainVersion);
+        command.Parameters.AddWithValue("pv", lease.PublicationVersion);
         command.Parameters.AddWithValue("outcome", (int)outcome);
         return await command.ExecuteScalarAsync(ct) is true;
     }

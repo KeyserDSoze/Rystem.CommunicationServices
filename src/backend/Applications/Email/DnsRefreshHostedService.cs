@@ -9,6 +9,7 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
     ILogger<DnsRefreshHostedService> logger) : BackgroundService
 {
     private DomainRefreshService? refresh;
+    private DkimRefreshService? dkimRefresh;
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -20,6 +21,9 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
             services.GetRequiredService<TenantDatabase>(), cancellationToken);
         refresh = new DomainRefreshService(store, services.GetRequiredService<IDomainDns>(),
             services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
+        if (configuration.GetValue<bool>("EmailDkim:Enabled"))
+            dkimRefresh = new DkimRefreshService(store, services.GetRequiredService<IDomainDns>(),
+                services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
         await base.StartAsync(cancellationToken);
     }
 
@@ -31,7 +35,9 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
             var delay = TimeSpan.FromSeconds(30);
             try
             {
-                if (await refresh.RunOnceAsync(stoppingToken)) delay = TimeSpan.FromSeconds(1);
+                var domainWorked = await refresh.RunOnceAsync(stoppingToken);
+                var dkimWorked = dkimRefresh is not null && await dkimRefresh.RunOnceAsync(stoppingToken);
+                if (domainWorked || dkimWorked) delay = TimeSpan.FromSeconds(1);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception)
