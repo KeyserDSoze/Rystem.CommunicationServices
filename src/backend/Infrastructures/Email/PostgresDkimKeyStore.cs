@@ -15,16 +15,23 @@ public sealed class PostgresDkimKeyStore(TenantDatabase database) : IDkimKeyStor
         var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope, actor.TenantId, domainId, ct);
         if (domain is null) return new(DomainStatus.NotFound);
         await using var command = new NpgsqlCommand("""
-            SELECT id, public_key, created_at FROM email_dkim_keys
+            SELECT id, public_key, created_at, CASE WHEN @eligible AND publication_domain_version=@version
+                AND publication_verified_until > statement_timestamp() THEN publication_verified_until END FROM email_dkim_keys
             WHERE tenant_id=@tenant AND domain_id=@domain ORDER BY created_at, id
             """, scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("tenant", actor.TenantId);
         command.Parameters.AddWithValue("domain", domainId);
+        command.Parameters.AddWithValue("eligible", domain.Domain.Verified && domain.Domain.Claimed);
+        command.Parameters.AddWithValue("version", domain.Version);
         var keys = new List<PendingDkimKey>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             keys.Add(PendingDkimKey.From(new(new(actor.TenantId, domainId, reader.GetGuid(0), domain.Domain.Name),
-                reader.GetString(1)), reader.GetFieldValue<DateTimeOffset>(2)));
+                reader.GetString(1)), reader.GetFieldValue<DateTimeOffset>(2)) with
+            {
+                PublicationVerified = !reader.IsDBNull(3),
+                PublicationVerifiedUntil = reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3)
+            });
         return new(DomainStatus.Success, keys);
     }
 
@@ -89,6 +96,104 @@ public sealed class PostgresDkimKeyStore(TenantDatabase database) : IDkimKeyStor
         await audit.ExecuteNonQueryAsync(ct);
         await scope.Transaction.CommitAsync(ct);
         return new(DomainStatus.Success, PendingDkimKey.From(key.PublicKey, new DateTimeOffset(created)));
+    }
+
+    public async Task<(DomainStatus Status, DkimPublicationAttempt? Attempt)> BeginPublicationAsync(
+        MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (DomainStatus.Forbidden, null);
+        var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope, actor.TenantId, domainId, ct);
+        if (domain is null) return (DomainStatus.NotFound, null);
+        if (!domain.Domain.Verified || !domain.Domain.Claimed) return (DomainStatus.Conflict, null);
+        // Tenant-first locking serializes all key mutations, but never holds locks across DNS I/O.
+        await using var update = new NpgsqlCommand("""
+            UPDATE email_dkim_keys SET publication_version=publication_version+1
+            WHERE tenant_id=@tenant AND domain_id=@domain AND id=@key
+            RETURNING public_key, publication_version
+            """, scope.Connection, scope.Transaction);
+        Bind(update, actor.TenantId, domainId, keyId);
+        DkimPublicationAttempt attempt;
+        await using (var reader = await update.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return (DomainStatus.NotFound, null);
+            attempt = new(domain, new(new(actor.TenantId, domainId, keyId, domain.Domain.Name),
+                reader.GetString(0)), reader.GetInt64(1));
+        }
+        if (!await PostgresDomainRegistrationStore.ReserveQueriesAsync(scope, actor.TenantId, 1, ct))
+            return (DomainStatus.Throttled, null);
+        await scope.Transaction.CommitAsync(ct);
+        return (DomainStatus.Success, attempt);
+    }
+
+    public async Task<DkimCreateResult> CompletePublicationAsync(MembershipActor actor, DkimPublicationAttempt attempt,
+        DkimPublicationOutcome outcome, CancellationToken ct)
+    {
+        if (outcome is not (DkimPublicationOutcome.Verified or DkimPublicationOutcome.Missing or DkimPublicationOutcome.Unavailable))
+            return new(DomainStatus.Invalid);
+        var identity = attempt.Key.Identity;
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
+        var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope, actor.TenantId, identity.DomainId, ct);
+        if (identity.TenantId != actor.TenantId || domain is null || !domain.Domain.Verified || !domain.Domain.Claimed ||
+            domain.Version != attempt.Domain.Version || identity.DomainName != domain.Domain.Name)
+            return new(DomainStatus.Conflict);
+        await using var update = new NpgsqlCommand("""
+            UPDATE email_dkim_keys SET publication_version=publication_version+1,
+                publication_verified_until=CASE WHEN @unavailable THEN publication_verified_until
+                    WHEN @matched THEN LEAST(clock_timestamp()+interval '24 hours', @domain_until) ELSE NULL END,
+                publication_domain_version=CASE WHEN @unavailable THEN publication_domain_version
+                    WHEN @matched THEN @domain_version ELSE NULL END
+            WHERE tenant_id=@tenant AND domain_id=@domain AND id=@key AND publication_version=@version
+                AND public_key=@public
+            RETURNING created_at, CASE WHEN publication_domain_version=@domain_version
+                AND publication_verified_until>statement_timestamp() THEN publication_verified_until END
+            """, scope.Connection, scope.Transaction);
+        Bind(update, actor.TenantId, identity.DomainId, identity.KeyId);
+        update.Parameters.AddWithValue("version", attempt.Version);
+        update.Parameters.AddWithValue("public", attempt.Key.PublicKey);
+        update.Parameters.AddWithValue("unavailable", outcome == DkimPublicationOutcome.Unavailable);
+        update.Parameters.AddWithValue("matched", outcome == DkimPublicationOutcome.Verified);
+        update.Parameters.AddWithValue("domain_version", domain.Version);
+        update.Parameters.AddWithValue("domain_until", domain.Domain.VerifiedUntil!.Value);
+        PendingDkimKey result;
+        await using (var reader = await update.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return new(DomainStatus.Conflict);
+            result = PendingDkimKey.From(attempt.Key, reader.GetFieldValue<DateTimeOffset>(0)) with
+            {
+                PublicationVerified = !reader.IsDBNull(1),
+                PublicationVerifiedUntil = reader.IsDBNull(1) ? null : reader.GetFieldValue<DateTimeOffset>(1)
+            };
+        }
+        await using var audit = new NpgsqlCommand("""
+            INSERT INTO email_dkim_audit(id,tenant_id,domain_id,key_id,actor_administrator_id,action)
+            VALUES (@event,@tenant,@domain,@key,@actor,@action)
+            """, scope.Connection, scope.Transaction);
+        Bind(audit, actor.TenantId, identity.DomainId, identity.KeyId);
+        audit.Parameters.AddWithValue("event", Guid.NewGuid());
+        audit.Parameters.AddWithValue("actor", actor.AdministratorId);
+        audit.Parameters.AddWithValue("action", outcome switch
+        {
+            DkimPublicationOutcome.Verified => "dkim.publication_verified",
+            DkimPublicationOutcome.Missing => "dkim.publication_missing",
+            _ => "dkim.publication_unavailable"
+        });
+        await audit.ExecuteNonQueryAsync(ct);
+        await scope.Transaction.CommitAsync(ct);
+        return new(outcome switch
+        {
+            DkimPublicationOutcome.Verified => DomainStatus.Success,
+            DkimPublicationOutcome.Missing => DomainStatus.ProofMissing,
+            _ => DomainStatus.DnsUnavailable
+        }, result);
+    }
+
+    private static void Bind(NpgsqlCommand command, Guid tenantId, Guid domainId, Guid keyId)
+    {
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("domain", domainId);
+        command.Parameters.AddWithValue("key", keyId);
     }
 
     private static async Task<bool> HasCapacityAsync(TenantTransaction scope, Guid tenant, Guid domain, CancellationToken ct)

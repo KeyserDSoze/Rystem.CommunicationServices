@@ -53,7 +53,12 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'envelope', 'SELECT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'wrapping_key_id', 'SELECT')
                 AND NOT has_table_privilege(current_user, 'email_dkim_keys', 'UPDATE,DELETE,TRUNCATE')
-                AND NOT has_any_column_privilege(current_user, 'email_dkim_keys', 'UPDATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_dkim_keys'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('publication_version','publication_verified_until','publication_domain_version')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

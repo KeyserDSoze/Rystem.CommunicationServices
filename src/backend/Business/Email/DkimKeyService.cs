@@ -12,7 +12,7 @@ public sealed class DkimCreationMaterial(DkimPublicKey publicKey, string wrappin
 }
 public interface IDkimKeyGenerator { DkimCreationMaterial Generate(DkimKeyIdentity identity); }
 public sealed record PendingDkimKey(Guid Id, Guid DomainId, string Selector, string TxtName, string TxtValue,
-    IReadOnlyList<string> TxtSegments, string PublicKey, DateTimeOffset CreatedAt, string Status = "pending")
+    IReadOnlyList<string> TxtSegments, string PublicKey, DateTimeOffset CreatedAt, string Status = "pending", bool PublicationVerified = false, DateTimeOffset? PublicationVerifiedUntil = null)
 {
     public static PendingDkimKey From(DkimPublicKey key, DateTimeOffset createdAt) =>
         new(key.Identity.KeyId, key.Identity.DomainId, key.Identity.Selector, key.Identity.TxtName,
@@ -20,18 +20,46 @@ public sealed record PendingDkimKey(Guid Id, Guid DomainId, string Selector, str
 }
 public sealed record DkimCreateResult(DomainStatus Status, PendingDkimKey? Key = null);
 public sealed record DkimListResult(DomainStatus Status, IReadOnlyList<PendingDkimKey>? Keys = null);
+public enum DkimPublicationOutcome { Verified, Missing, Unavailable }
+public sealed record DkimPublicationAttempt(DomainVerification Domain, DkimPublicKey Key, long Version);
 public interface IDkimKeyStore
 {
+    Task<(DomainStatus Status, DkimPublicationAttempt? Attempt)> BeginPublicationAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct);
+    Task<DkimCreateResult> CompletePublicationAsync(MembershipActor actor, DkimPublicationAttempt attempt, DkimPublicationOutcome outcome, CancellationToken ct);
     Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<(DomainStatus Status, DomainVerification? Domain)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<DkimCreateResult> CompleteAsync(MembershipActor actor, DomainVerification domain, DkimCreationMaterial key, CancellationToken ct);
 }
 
-public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator generator, DomainAdmissionPolicy policy)
+public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator generator, DomainAdmissionPolicy policy, IDomainDns dns)
 {
     private static readonly SemaphoreSlim GenerationSlot = new(1, 1);
-    public Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct) =>
-        store.ListAsync(actor, domainId, ct);
+    public async Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
+    {
+        var result = await store.ListAsync(actor, domainId, ct);
+        if (result.Keys is null) return result;
+        return result with { Keys = result.Keys.Select(key =>
+            policy.IsAllowed(key.TxtName[(key.Selector.Length + "._domainkey.".Length)..]) ? key :
+            key with { PublicationVerified = false, PublicationVerifiedUntil = null }).ToArray() };
+    }
+
+    public async Task<DkimCreateResult> VerifyPublicationAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct)
+    {
+        var slots = DomainRegistrationService.QuerySlots;
+        if (!await slots.WaitAsync(0, ct)) return new(DomainStatus.Throttled);
+        try
+        {
+            var (status, attempt) = await store.BeginPublicationAsync(actor, domainId, keyId, ct);
+            if (attempt is null) return new(status);
+            if (!policy.IsAllowed(attempt.Key.Identity.DomainName)) return new(DomainStatus.Conflict);
+            var records = await dns.ReadTxtAsync(attempt.Key.Identity.TxtName, ct);
+            var outcome = records is null ? DkimPublicationOutcome.Unavailable :
+                records.Count == 1 && string.Equals(records[0], attempt.Key.TxtValue, StringComparison.Ordinal)
+                    ? DkimPublicationOutcome.Verified : DkimPublicationOutcome.Missing;
+            return await store.CompletePublicationAsync(actor, attempt, outcome, ct);
+        }
+        finally { slots.Release(); }
+    }
 
     public async Task<DkimCreateResult> CreateAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
     {

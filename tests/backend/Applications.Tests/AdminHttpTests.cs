@@ -563,7 +563,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
-                GRANT SELECT(tenant_id,domain_id,id,public_key,created_at), INSERT ON email_dkim_keys TO {scoped};
+                GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))

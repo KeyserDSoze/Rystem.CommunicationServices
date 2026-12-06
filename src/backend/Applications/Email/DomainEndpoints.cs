@@ -16,6 +16,7 @@ public static class DomainEndpoints
         {
             group.MapGet("/{id:guid}/dkim", ListDkim);
             group.MapPost("/{id:guid}/dkim", CreateDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/verify", VerifyDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         }
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
@@ -65,6 +66,23 @@ public static class DomainEndpoints
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
         return result.Status == DomainStatus.Success ? Results.Json(result.Key, statusCode: StatusCodes.Status201Created) : LifecycleResult(result.Status);
+    }
+
+    private static async Task<IResult> VerifyDkim(Guid id, Guid keyId, HttpContext http, DkimKeyService service, CancellationToken ct)
+    {
+        var result = await service.VerifyPublicationAsync(Actor(http), id, keyId, ct);
+        if (result.Status == DomainStatus.Throttled)
+        {
+            http.Response.Headers.RetryAfter = "60";
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+        return result.Status switch
+        {
+            DomainStatus.Success => Results.Ok(result.Key),
+            DomainStatus.ProofMissing => Results.UnprocessableEntity(),
+            DomainStatus.DnsUnavailable => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+            _ => LifecycleResult(result.Status)
+        };
     }
 
     private static async Task<IResult> Diagnose(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)

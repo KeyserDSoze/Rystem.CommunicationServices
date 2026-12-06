@@ -180,7 +180,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         return await reader.ReadAsync(ct) ? new(Read(reader), reader.GetInt64(8)) : null;
     }
 
-    private static async Task<bool> ReserveQueriesAsync(TenantTransaction scope, Guid tenantId, int count, CancellationToken ct)
+    internal static async Task<bool> ReserveQueriesAsync(TenantTransaction scope, Guid tenantId, int count, CancellationToken ct)
     {
         // Both reservations are part of the caller's transaction; any denial rolls back the entire batch.
         for (var i = 0; i < count; i++)

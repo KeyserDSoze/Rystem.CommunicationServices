@@ -24,7 +24,7 @@ public interface IDomainRegistrationStore
 
 public sealed class DomainRegistrationService(IDomainRegistrationStore store, IDomainDns dns, DomainAdmissionPolicy policy)
 {
-    private static readonly SemaphoreSlim QuerySlots = new(8, 8);
+    internal static readonly SemaphoreSlim QuerySlots = new(8, 8);
     public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct)
     {
         var domains = await store.ListAsync(tenantId, after, limit, ct);
