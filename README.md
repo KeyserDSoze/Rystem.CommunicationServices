@@ -43,3 +43,5 @@ PSL snapshots are checked for integrity and freshness in CI and renewed through 
 DNSSEC integration lab (#43): real BIND/Unbound signature validation in CI; see [lab guide](docs/dnssec-lab.md). Actual deployment acceptance remains #44.
 
 Reusable DNS acceptance probe (#45): see [deployment acceptance](docs/dns-deployment-acceptance.md). Actual Docker/Azure release evidence remains #44.
+
+Bounded exact-owner SPF/DMARC publication diagnostics are available (#46, ADR 0021). DKIM key lifecycle and effective authentication policy remain #47/#48.

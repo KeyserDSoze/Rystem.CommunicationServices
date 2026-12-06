@@ -15,10 +15,16 @@ public static class PublicationDiagnostics
         return new(selected switch { 0 => "missing", 1 => "present", _ => "multiple" });
     }
 
+    private static bool IsDmarcVersion(string tag)
+    {
+        var separator = tag.IndexOf('=');
+        return separator > 0 && tag[..separator].Trim() == "v" && tag[(separator + 1)..].Trim() == "DMARC1";
+    }
+
     public static DmarcPublication Dmarc(IReadOnlyList<string>? records)
     {
         if (records is null) return new("unavailable");
-        var selected = records.Where(record => record.Split(';', 2)[0].Trim() == "v=DMARC1").Take(2).ToArray();
+        var selected = records.Where(record => IsDmarcVersion(record.Split(';', 2)[0])).Take(2).ToArray();
         if (selected.Length == 0) return new("missing");
         if (selected.Length != 1) return new("multiple");
         var tags = new Dictionary<string, string>(StringComparer.Ordinal);

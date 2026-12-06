@@ -73,3 +73,20 @@ All HTTP replicas and periodic workers share a PostgreSQL fixed-window budget pe
 PSL maintenance (#41): see [maintenance guide](psl-maintenance.md). CI checks the snapshot bytes and UTC check age (maximum 30 days); weekly read-only candidate workflow downloads from the official endpoint for review. Runtime uses the embedded list only. Actual deployed DNS trust remains #42.
 
 DNSSEC laboratory (#43): the dedicated CI job exercises real cryptographic validation with BIND and Unbound, using a local trust anchor. See [lab guide](dnssec-lab.md). Production public root-chain, resolver and network trust remain #44.
+
+## SPF and DMARC publication diagnostics (#46)
+
+POST /api/admin/email/domains/{id}/diagnostics with X-CSRF-TOKEN and a ready administrator session. Requires a currently claimed, enabled, verified, policy-allowed domain in the actor's active tenant. No caller-supplied DNS name. Returns 404 for a foreign/retired identity, 409 for unavailable ownership or stale domain state, 403 for stale actor, and 429 with Retry-After: 60 for exhausted capacity. Two logical DNS attempts are reserved atomically from the existing tenant and global manual budgets, with the same process semaphore as verification. A failure to reserve both rolls back both. No mutation of domain proof, version, lease or schedule; the actor and domain version/freshness are rechecked after DNS. DNS unavailability is a per-record observation in a 200 response.
+
+Example response shape:
+
+```json
+{
+  "domainId": "00000000-0000-0000-0000-000000000001",
+  "scope": "exact-owner-publication-only",
+  "spf": {"status": "present"},
+  "dmarc": {"status": "present", "policy": "reject", "dkimAlignment": "s", "spfAlignment": "r", "testMode": "n"}
+}
+```
+
+SPF checks the exact domain TXT for the v=spf1 version marker (missing/present/multiple/unavailable); present is NOT syntax validation or authorization of an IP. DMARC checks _dmarc.<domain> for the first version tag and summarizes a single record's p, adkim, aspf and t tags; duplicate/malformed selected records are reported distinctly. Absent p is null; defaults for the summarized alignment and test tags are r/r/n. Unknown tags and full grammar are not evaluated. Raw DNS strings and reporting addresses are not returned. No inherited policy discovery, SPF mechanism evaluation, DKIM signing, or authentication pass/fail. RFC 7208 and RFC 9989 are the references; actual DNS tree walk, alignment and envelope/relay evaluation remain #48, keys #47. This is diagnostic only and never authorizes sending.

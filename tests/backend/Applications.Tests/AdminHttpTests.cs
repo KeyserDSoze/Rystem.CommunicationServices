@@ -634,6 +634,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             dns.Records[registered.GetProperty("txtName").GetString()!] = [registered.GetProperty("txtValue").GetString()!];
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/verify", new { }, await Csrf(tenant))).StatusCode);
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath)).EnumerateArray());
+            Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             await using (var scopedDb = new NpgsqlConnection(RoleConnection(scoped)))
             {
                 await scopedDb.OpenAsync();
@@ -1317,5 +1318,44 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await using var quota = new NpgsqlCommand("SELECT attempts FROM email_domain_query_windows WHERE tenant_id=@tenant", db);
         quota.Parameters.AddWithValue("tenant", tenantId);
         Assert.Equal(9, (int)(await quota.ExecuteScalarAsync())!);
+
+        // A two-query reservation must roll back both counters when the last global slot is insufficient.
+        await using (var reset = new NpgsqlCommand("UPDATE email_domain_query_windows SET attempts=1, started_at=now() WHERE tenant_id=@tenant; UPDATE email_dns_global_budget SET manual_attempts=59, worker_attempts=60, started_at=now() WHERE singleton", db))
+        {
+            reset.Parameters.AddWithValue("tenant", tenantId);
+            await reset.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await DomainPost(tenant, route, new { }, await Csrf(tenant))).StatusCode);
+        Assert.Equal(1, (int)(await quota.ExecuteScalarAsync())!);
+        await using (var total = new NpgsqlCommand("SELECT manual_attempts+worker_attempts FROM email_dns_global_budget WHERE singleton", db))
+            Assert.Equal(119, (int)(await total.ExecuteScalarAsync())!);
+        Assert.Equal(9, dns.Calls);
+        await using (var reset = new NpgsqlCommand("UPDATE email_dns_global_budget SET manual_attempts=0, worker_attempts=0 WHERE singleton", db))
+            await reset.ExecuteNonQueryAsync();
+
+        dns.Unavailable = true;
+        var unavailable = await DomainPost(tenant, route, new { }, await Csrf(tenant));
+        Assert.Equal(HttpStatusCode.OK, unavailable.StatusCode);
+        var partial = await unavailable.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("unavailable", partial.GetProperty("spf").GetProperty("status").GetString());
+        Assert.Equal("unavailable", partial.GetProperty("dmarc").GetProperty("status").GetString());
+        Assert.Equal(state, await State());
+        dns.Unavailable = false;
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dns.BeforeReply = async ct =>
+        {
+            entered.TrySetResult();
+            await resume.Task.WaitAsync(ct);
+        };
+        var inFlight = DomainPost(tenant, route, new { }, await Csrf(tenant));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(HttpStatusCode.NoContent, (await DomainPost(tenant, "/" + id + "/release", new { }, await Csrf(tenant))).StatusCode);
+        }
+        finally { resume.TrySetResult(); }
+        Assert.Equal(HttpStatusCode.Conflict, (await inFlight).StatusCode);
     }
 }

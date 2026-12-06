@@ -32,3 +32,5 @@ PSL maintenance (#41, ADR 0018): offline integrity/structure/freshness CI gate, 
 DNSSEC validation lab (#43, ADR 0019) signs a local zone and tests tampered TXT rejection through the actual adapter. The local trust anchor is not production root-chain validation. Real Docker/Azure resolver/egress/load evidence remains #44.
 
 DNS acceptance probe (#45, ADR 0020): bounded separate UDP/TCP checks, no raw TXT values in evidence, fail on reachable alternate or command errors. Lab positive/negative controls do not certify egress; actual Docker/Azure evidence remains #44.
+
+Publication diagnostics (#46, ADR 0021) share the manual DNS budget and concurrency; only current verified tenant domains, CSRF, version/actor recheck, no DNS TXT contents or proof mutation. Presence is not an authentication verdict; never authorize sending from these observations. DKIM custody and effective policy remain #47/#48.
