@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 jobs:
+  dns-acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/dnssec -v
   dnssec:
     runs-on: ubuntu-latest
     timeout-minutes: 10
