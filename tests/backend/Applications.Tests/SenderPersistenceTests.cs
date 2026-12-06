@@ -45,6 +45,9 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT SELECT, UPDATE(verification_version) ON email_domains TO {role};
             GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON email_senders TO {role};
             GRANT SELECT, INSERT ON email_sender_audit TO {role};
+            GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {role};
+            GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {role};
+            GRANT SELECT, INSERT ON email_sender_group_audit TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
             """);
         scoped.Username = role;
@@ -112,6 +115,56 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await using var write = new NpgsqlCommand("UPDATE email_senders SET enabled=false WHERE tenant_id=@foreign", scope.Connection, scope.Transaction);
         write.Parameters.AddWithValue("foreign", foreignTenant);
         Assert.Equal(0, await write.ExecuteNonQueryAsync());
+    }
+
+    [Fact]
+    public async Task Groups_span_own_domains_and_version_fence_concurrent_changes()
+    {
+        var groups = new PostgresSenderGroupStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
+        var second = Guid.NewGuid();
+        await Execute($"INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until) VALUES ('{tenant}','{second}','second.test',repeat('z',84),true,clock_timestamp()+interval '1 hour')");
+        var firstSender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var secondSender = (await store.CreateAsync(Actor,second,"b@second.test",Ct)).Sender!.Identity.Id;
+        var foreign = (await store.CreateAsync(new(foreignTenant,otherAdmin,0),foreignDomain,"c@other.test",Ct)).Sender!.Identity.Id;
+        var group = (await groups.CreateAsync(Actor,"Operations",Ct)).Group!;
+        Assert.Equal(DomainStatus.Conflict,(await groups.CreateAsync(Actor,"Operations",Ct)).Status);
+        Assert.Equal(DomainStatus.NotFound,(await groups.SetMemberAsync(Actor,group.Id,0,foreign,true,Ct)).Status);
+        var results = await Task.WhenAll(groups.SetMemberAsync(Actor,group.Id,0,firstSender,true,Ct),
+            groups.SetMemberAsync(Actor,group.Id,0,secondSender,true,Ct));
+        var one = Assert.Single(results,x=>x.Status==DomainStatus.Success).Group!;
+        Assert.Single(results,x=>x.Status==DomainStatus.Conflict);
+        var missing = one.SenderIds.Contains(firstSender) ? secondSender : firstSender;
+        var both = (await groups.SetMemberAsync(Actor,group.Id,1,missing,true,Ct)).Group!;
+        Assert.Equal(2L,both.Version);
+        Assert.Equal(2,both.SenderIds.Count);
+        Assert.Contains(firstSender,both.SenderIds);
+        Assert.Contains(secondSender,both.SenderIds);
+        Assert.Equal(DomainStatus.Conflict,(await groups.SetMemberAsync(Actor,group.Id,2,firstSender,true,Ct)).Status);
+        Assert.Equal(DomainStatus.Success,(await groups.SetEnabledAsync(Actor,group.Id,2,false,Ct)).Status);
+        Assert.Equal(DomainStatus.Success,(await groups.SetMemberAsync(Actor,group.Id,3,firstSender,false,Ct)).Status);
+        Assert.Equal(DomainStatus.Conflict,(await groups.SetMemberAsync(Actor,group.Id,4,firstSender,true,Ct)).Status);
+        Assert.Equal(DomainStatus.Success,(await groups.SetEnabledAsync(Actor,group.Id,4,true,Ct)).Status);
+        await store.SetEnabledAsync(Actor,firstSender,false,Ct);
+        Assert.Equal(DomainStatus.Conflict,(await groups.SetMemberAsync(Actor,group.Id,5,firstSender,true,Ct)).Status);
+        Assert.Equal(DomainStatus.Forbidden,(await groups.SetEnabledAsync(Actor with {Version=1},group.Id,5,false,Ct)).Status);
+        var listed = Assert.Single((await groups.ListAsync(Actor,null,100,Ct)).Groups!);
+        Assert.Equal(5L,listed.Version);
+        Assert.Single(listed.SenderIds);
+        Assert.Empty((await groups.ListAsync(new(foreignTenant,otherAdmin,0),null,100,Ct)).Groups!);
+        await using var count = source.CreateCommand("SELECT count(*) FROM email_sender_group_audit");
+        Assert.Equal(6L,(long)(await count.ExecuteScalarAsync())!);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" bad")]
+    [InlineData("bad ")]
+    [InlineData("bad\\nname")]
+    public async Task Rejects_invalid_group_names(string? name)
+    {
+        var groups = new PostgresSenderGroupStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
+        Assert.Equal(DomainStatus.Invalid,(await groups.CreateAsync(Actor,name,Ct)).Status);
     }
 
     private async Task Execute(string sql)

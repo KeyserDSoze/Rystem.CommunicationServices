@@ -29,11 +29,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 13 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 16 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit')
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -79,6 +79,19 @@ public sealed class TenantDatabase : IAsyncDisposable
                 )
                 AND NOT has_table_privilege(current_user, 'email_sender_audit', 'UPDATE,DELETE,TRUNCATE')
                 AND NOT has_any_column_privilege(current_user, 'email_sender_audit', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_sender_groups', 'INSERT,UPDATE,DELETE,TRUNCATE')
+                AND NOT has_column_privilege(current_user, 'email_sender_groups', 'enabled', 'INSERT')
+                AND NOT has_column_privilege(current_user, 'email_sender_groups', 'version', 'INSERT')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_sender_groups'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('enabled','version')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_sender_group_members', 'UPDATE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_sender_group_members', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_sender_group_audit', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_sender_group_audit', 'UPDATE')
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

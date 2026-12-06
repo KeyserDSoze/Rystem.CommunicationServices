@@ -63,3 +63,5 @@ Opt-in active DKIM selector refresh uses durable leases and the shared DNS worke
 Managed sender identity address and current domain eligibility contract (#63, ADR 0029); PostgreSQL sender/group persistence and administration remain #27. No public send or SMTP handoff.
 
 Internal PostgreSQL managed sender persistence, lifecycle and audit (#64, ADR 0030; schema 19). Add restricted grants per database-runtime.md. Groups, HTTP administration and dispatch remain open.
+
+Internal sender group persistence and explicit membership with version fencing (#65, ADR 0031; schema 20). No group grants or public dispatch yet.

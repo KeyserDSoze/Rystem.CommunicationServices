@@ -147,3 +147,15 @@ GRANT SELECT, INSERT ON rystem.email_sender_audit TO rystem_tenant;
 ```
 
 Do not grant table-wide INSERT/UPDATE, identity column updates, audit updates/deletes or sender deletion. Existing tenant/domain locking grants remain required. See ADR 0030.
+
+### Schema 20: sender groups (#65)
+
+Apply offline migration and grant only to the scoped tenant role:
+
+```sql
+GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON rystem.email_sender_groups TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.email_sender_group_members TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_sender_group_audit TO rystem_tenant;
+```
+
+No grants to auth, signing or DNS roles; no group deletion or audit mutation grants. See ADR 0031.
