@@ -29,11 +29,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 8 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 11 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows')
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -50,6 +50,10 @@ public sealed class TenantDatabase : IAsyncDisposable
                     AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema() AND c.relname = 'email_dns_global_budget')
+                AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'envelope', 'SELECT')
+                AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'wrapping_key_id', 'SELECT')
+                AND NOT has_table_privilege(current_user, 'email_dkim_keys', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dkim_keys', 'UPDATE')
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

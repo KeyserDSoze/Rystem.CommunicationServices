@@ -1,3 +1,4 @@
+using Rystem.CommunicationServices.Business.Email;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -26,7 +27,7 @@ public sealed class DkimProtectedKey
 }
 
 /// <summary>Versioned AES-256-GCM protection of generated RSA PKCS#8 private keys.</summary>
-public sealed class DkimKeyProtector : IDisposable
+public sealed class DkimKeyProtector : IDisposable, IDkimKeyGenerator
 {
     private const byte FormatVersion = 1;
     private const int NonceLength = 12;
@@ -73,6 +74,12 @@ public sealed class DkimKeyProtector : IDisposable
             }
             finally { CryptographicOperations.ZeroMemory(privateBytes); }
         }
+    }
+
+    DkimCreationMaterial IDkimKeyGenerator.Generate(DkimKeyIdentity identity)
+    {
+        var key = Generate(identity);
+        return new DkimCreationMaterial(key.PublicKey, key.WrappingKeyId, key.Envelope);
     }
 
     /// <summary>Trusted signing infrastructure only. Caller owns the returned RSA handle.</summary>

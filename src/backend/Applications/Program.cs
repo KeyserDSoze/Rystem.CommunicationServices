@@ -60,6 +60,10 @@ builder.Services.AddSingleton(sp =>
 });
 builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrationStore>();
 builder.Services.AddSingleton<DomainRegistrationService>();
+builder.Services.AddSingleton<IDkimKeyStore, PostgresDkimKeyStore>();
+builder.Services.AddSingleton<IDkimKeyGenerator>(sp =>
+    Rystem.CommunicationServices.Applications.Email.DkimConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<DkimKeyService>();
 builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDnsWorker")
     ?? throw new InvalidOperationException("ConnectionStrings:PostgresDnsWorker is required for periodic DNS refresh.")));
@@ -128,6 +132,9 @@ if (enabled)
         if (await app.Services.GetRequiredService<IAdministratorStore>().FindBootstrapAsync() is null)
             throw new InvalidOperationException("Database not initialized. Run offline initialization.");
     }
+
+    if (app.Configuration.GetValue<bool>("EmailDkim:Enabled"))
+        _ = app.Services.GetRequiredService<IDkimKeyGenerator>();
 
     app.Use(async (http, next) =>
     {

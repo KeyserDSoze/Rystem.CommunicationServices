@@ -12,6 +12,11 @@ public static class DomainEndpoints
     {
         var group = app.MapGroup("/api/admin/email/domains").RequireAuthorization(AdminEndpoints.ReadyPolicy);
         group.MapGet("", List);
+        if (app.Configuration.GetValue<bool>("EmailDkim:Enabled"))
+        {
+            group.MapGet("/{id:guid}/dkim", ListDkim);
+            group.MapPost("/{id:guid}/dkim", CreateDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        }
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/diagnostics", Diagnose).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
@@ -43,6 +48,23 @@ public static class DomainEndpoints
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         }
         return Result(result, StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> ListDkim(Guid id, HttpContext http, DkimKeyService service, CancellationToken ct)
+    {
+        var result = await service.ListAsync(Actor(http), id, ct);
+        return result.Status == DomainStatus.Success ? Results.Ok(result.Keys) : LifecycleResult(result.Status);
+    }
+
+    private static async Task<IResult> CreateDkim(Guid id, HttpContext http, DkimKeyService service, CancellationToken ct)
+    {
+        var result = await service.CreateAsync(Actor(http), id, ct);
+        if (result.Status == DomainStatus.Throttled)
+        {
+            http.Response.Headers.RetryAfter = "60";
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+        return result.Status == DomainStatus.Success ? Results.Json(result.Key, statusCode: StatusCodes.Status201Created) : LifecycleResult(result.Status);
     }
 
     private static async Task<IResult> Diagnose(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)

@@ -169,7 +169,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
             ? DomainStatus.Success : DomainStatus.Conflict;
     }
 
-    private static async Task<DomainVerification?> ReadDiagnosticsAsync(TenantTransaction scope, Guid tenantId, Guid id, CancellationToken ct)
+    internal static async Task<DomainVerification?> ReadDiagnosticsAsync(TenantTransaction scope, Guid tenantId, Guid id, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand(
             $"SELECT {Columns}, verification_version FROM email_domains WHERE tenant_id = @tenant AND id = @id AND NOT retired FOR UPDATE",
@@ -216,7 +216,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         return await reader.ReadAsync(ct) ? (reader.GetBoolean(0), reader.GetBoolean(1)) : null;
     }
 
-    private static async Task<bool> LockActorAsync(TenantTransaction scope, MembershipActor actor, CancellationToken ct)
+    internal static async Task<bool> LockActorAsync(TenantTransaction scope, MembershipActor actor, CancellationToken ct)
     {
         await using var tenant = new NpgsqlCommand("SELECT id FROM tenants WHERE id = @tenant AND active FOR UPDATE", scope.Connection, scope.Transaction);
         tenant.Parameters.AddWithValue("tenant", actor.TenantId);
