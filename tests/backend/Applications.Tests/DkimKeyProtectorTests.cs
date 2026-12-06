@@ -34,7 +34,7 @@ public sealed class DkimKeyProtectorTests
         var data = Encoding.ASCII.GetBytes("test signature payload");
         var signature = privateRsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         Assert.True(publicRsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
-        Assert.False(publicRsa.VerifyData([1, 2, 3], signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        Assert.False(publicRsa.VerifyData(new byte[] { 1, 2, 3 }, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         var json = JsonSerializer.Serialize(key);
         Assert.DoesNotContain("Envelope", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(Convert.ToBase64String(key.Envelope), json);
