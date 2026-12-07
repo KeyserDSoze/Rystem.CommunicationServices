@@ -205,3 +205,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_send_snapshot(uuid,uuid,uuid),ry
 ```
 
 No execute on the tenant epoch trigger function, no tenant active/lifecycle_version direct updates by scoped runtime. The snapshot/current functions do not expose credentials or DKIM material. Internal use only; no host registration. See ADR 0037.
+
+### Schema 25: distributed send admission (#72)
+
+Apply offline migration. The separate quota role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_send_admission;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_send_reserve(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO rystem_send_admission;
+```
+
+No direct privileges on email_send_tenant_budget or email_send_key_budget. Fixed-window initial limits: 200 reservations/minute per tenant and 60/minute per key. No host registration, public send or durable enqueue integration yet. See ADR 0038.

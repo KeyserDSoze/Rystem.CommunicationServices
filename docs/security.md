@@ -58,3 +58,5 @@ API-key lifecycle (#69, ADR 0035): atomic rotation with immutable copied grants,
 API-key authentication (#70, ADR 0036): separate EXECUTE-only role, bounded shared lookup quota, fixed-time digest comparison and DB-current lifecycle check. Authentication does not grant send permission; ingress limits and dispatch fencing remain open.
 
 Current send authorization (#71, ADR 0037): execute-only snapshot/recheck, exact mailbox and current domain policy, tenant/sender/domain/group version fence. Authentication is not authorization; no public send or atomic transport handoff yet.
+
+Send admission (#72, ADR 0038): owner-private quota windows, atomic current fence reservation, dedicated execute-only role, 200/minute per tenant and 60/minute per key. Durable idempotency and ingress limits remain required.

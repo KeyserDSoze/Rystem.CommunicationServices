@@ -504,6 +504,69 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {sendRole}; DROP ROLE {sendRole}"); }
     }
 
+    [Fact]
+    public async Task Send_admission_is_atomic_across_keys_and_tenant_and_rechecks_fences()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys = new PostgresApiKeyStore(database,policy);
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var firstKey = (await keys.IssueAsync(Actor,"First",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var secondKey = (await keys.IssueAsync(Actor,"Second",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var foreignActor = new MembershipActor(foreignTenant,otherAdmin,0);
+        var foreignSender = (await store.CreateAsync(foreignActor,foreignDomain,"b@other.test",Ct)).Sender!.Identity.Id;
+        var foreignKey = (await keys.IssueAsync(foreignActor,"Foreign",30,[new("email.send",GrantTarget.Sender,foreignSender)],Ct)).Key!;
+        // Initial versions are zero for newly created direct sender grants.
+        var firstFence = new ApiKeySendFence(tenant,firstKey.Id,sender,domain,"a@mail.test","mail.test",0,0,0,null,null);
+        var secondFence = firstFence with {KeyId=secondKey.Id};
+        var foreignFence = new ApiKeySendFence(foreignTenant,foreignKey.Id,foreignSender,foreignDomain,"b@other.test","other.test",0,0,0,null,null);
+        var quotaRole = "keyquota_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {quotaRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {quotaRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_send_reserve(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {quotaRole};
+            """);
+        try
+        {
+            var quotaConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=quotaRole,Password=password }.ConnectionString;
+            await using var first = new PostgresSendAdmissionStore(quotaConnection);
+            await using var second = new PostgresSendAdmissionStore(quotaConnection);
+            var one = new SendAdmissionService(first,policy);
+            var two = new SendAdmissionService(second,policy);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>one.ReserveAsync(firstFence,Ct));
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            Assert.Equal(SendAdmissionStatus.Denied,await one.ReserveAsync(firstFence with {SenderVersion=1},Ct));
+            Assert.Equal(SendAdmissionStatus.Denied,await one.ReserveAsync(firstFence with {TenantId=foreignTenant},Ct));
+            Assert.Equal(SendAdmissionStatus.Denied,await new SendAdmissionService(first,new DomainAdmissionPolicy()).ReserveAsync(firstFence,Ct));
+            Assert.Equal(SendAdmissionStatus.Reserved,await one.ReserveAsync(firstFence,Ct));
+            await Execute($"UPDATE email_send_tenant_budget SET attempts=198,started_at=clock_timestamp() WHERE tenant_id='{tenant}'; UPDATE email_send_key_budget SET attempts=59,started_at=clock_timestamp() WHERE key_id='{firstKey.Id}'");
+            var race = await Task.WhenAll(one.ReserveAsync(firstFence,Ct),two.ReserveAsync(firstFence,Ct));
+            Assert.Single(race,x=>x==SendAdmissionStatus.Reserved);
+            Assert.Single(race,x=>x==SendAdmissionStatus.Throttled);
+            Assert.Equal(SendAdmissionStatus.Reserved,await two.ReserveAsync(secondFence,Ct));
+            Assert.Equal(SendAdmissionStatus.Throttled,await one.ReserveAsync(secondFence,Ct));
+            Assert.Equal(SendAdmissionStatus.Reserved,await one.ReserveAsync(foreignFence,Ct));
+            await using (var count = source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{secondKey.Id}'"))
+                Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+            await Execute($"UPDATE email_send_tenant_budget SET started_at=clock_timestamp()-interval '61 seconds' WHERE tenant_id='{tenant}'; UPDATE email_send_key_budget SET started_at=clock_timestamp()-interval '61 seconds' WHERE tenant_id='{tenant}'");
+            Assert.Equal(SendAdmissionStatus.Reserved,await one.ReserveAsync(firstFence,Ct));
+            await keys.RevokeAsync(Actor,firstKey.Id,Ct);
+            Assert.Equal(SendAdmissionStatus.Denied,await one.ReserveAsync(firstFence,Ct));
+            await using (var count = source.CreateCommand($"SELECT attempts FROM email_send_tenant_budget WHERE tenant_id='{tenant}'"))
+                Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+            await using (var db = new NpgsqlConnection(quotaConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied = new NpgsqlCommand("SELECT * FROM email_send_key_budget",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_send_key_budget TO {quotaRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {quotaRole}; DROP ROLE {quotaRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

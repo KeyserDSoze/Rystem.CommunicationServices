@@ -21,14 +21,14 @@ public sealed class ApiKeySendAuthorizationService(IApiKeySendAuthorizationStore
         var fence = await store.ReadAsync(identity.TenantId,identity.KeyId,senderId,ct);
         if (fence is null || fence.TenantId!=identity.TenantId || fence.KeyId!=identity.KeyId ||
             fence.SenderId!=senderId || !string.Equals(fence.Address,address,StringComparison.Ordinal) ||
-            !IsEligible(fence)) return null;
+            !IsEligible(fence,policy)) return null;
         return await store.IsCurrentAsync(fence,ct) ? fence : null;
     }
 
     public Task<bool> IsCurrentAsync(ApiKeySendFence fence, CancellationToken ct) =>
-        fence is not null && IsEligible(fence) ? store.IsCurrentAsync(fence,ct) : Task.FromResult(false);
+        fence is not null && IsEligible(fence,policy) ? store.IsCurrentAsync(fence,ct) : Task.FromResult(false);
 
-    private bool IsEligible(ApiKeySendFence fence) =>
+    internal static bool IsEligible(ApiKeySendFence fence, DomainAdmissionPolicy policy) =>
         fence.TenantId!=Guid.Empty && fence.KeyId!=Guid.Empty && fence.SenderId!=Guid.Empty && fence.DomainId!=Guid.Empty &&
         fence.TenantVersion>=0 && fence.SenderVersion>=0 && fence.DomainVersion>=0 &&
         (fence.GroupId is null && fence.GroupVersion is null ||

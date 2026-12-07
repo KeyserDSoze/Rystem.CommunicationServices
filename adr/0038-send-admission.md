@@ -1,0 +1,9 @@
+# ADR 0038 — Distributed send admission
+
+Status: accepted for internal admission (#72, parent #28).
+
+Schema 25 stores one owner-private fixed window per existing tenant and per existing key (composite FK); no arbitrary attacker-selected buckets. The sole execute-only reservation function takes the trusted versioned send fence, locks the active tenant first, rechecks current SQL authorization, resets expired windows using DB clock, checks both limits and rechecks authorization before charging both atomically. No write when either lane is exhausted or the fence is denied. Separate tenants do not share counters. Rotation does not reset tenant quota; a new key starts its own window. Limits are initial fixed 200/minute per tenant and 60/minute per key, count one reservation per call, not recipients/bytes. Fixed windows allow boundary bursts; not a sliding window, no refund on downstream failure. Retained key cardinality bounds key budget rows; cleanup/retention is separate.
+
+Application validates exact canonical mailbox and current admission policy using the shared fence validator before calling SQL. SQL rechecks current database state, not the PSL. The distinct validated role can only execute the reservation function; no digest, table or signing access. No public registration, HTTP or transport permit. Reservations are not idempotent and do not enqueue messages: future durable submission must combine quota and idempotency in the same transaction, avoid duplicate charging on retries and independently recheck dispatch state. Ingress and per-source authentication protections remain necessary before public release.
+
+Tests use actual PostgreSQL role and exercise concurrency at quota boundaries, cross-tenant independence, reset, no charge on stale/revoked/denied requests and role guard. CI tracked in #72.
