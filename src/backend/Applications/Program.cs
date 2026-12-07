@@ -62,6 +62,7 @@ builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrati
 builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddSingleton<ISenderStore, PostgresSenderStore>();
 builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
+builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IDkimKeyStore, PostgresDkimKeyStore>();
 builder.Services.AddSingleton<IDkimKeyGenerator>(sp =>
     Rystem.CommunicationServices.Applications.Email.DkimConfiguration.Create(sp.GetRequiredService<IConfiguration>()));

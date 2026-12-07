@@ -79,3 +79,5 @@ Internal dedicated API key authentication and shared attempt admission (#70, ADR
 Internal current API key send authorization and versioned fence (#71, ADR 0037; schema 24). No public send or transport handoff yet.
 
 Internal distributed send admission per tenant and API key (#72, ADR 0038; schema 25). No public send or durable enqueue yet.
+
+Administrative API key HTTP endpoints (#73, ADR 0039): [API guide](docs/api-key-administration.md). No public send endpoint.

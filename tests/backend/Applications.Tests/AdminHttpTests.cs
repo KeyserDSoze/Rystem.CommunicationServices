@@ -570,6 +570,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {scoped};
                 GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {scoped};
                 GRANT SELECT, INSERT ON email_sender_group_audit TO {scoped};
+                GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by) ON email_api_keys TO {scoped};
+                GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
+                    rystem_api_key_revoke(uuid,uuid,bigint,uuid),rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
@@ -655,6 +659,21 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 new { included = true, expectedVersion = 0 }, await Csrf(tenant))).StatusCode);
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(SendersPath)).EnumerateArray());
             Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(SenderGroupsPath)).EnumerateArray());
+            using var issueResponse = await SenderPost(tenant,ApiKeysPath,new { name="Production integration",lifetimeDays=30,
+                grants=new[] { new { action="email.send",target="sender",targetId=senderId } } },await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.Created,issueResponse.StatusCode);
+            Assert.True(issueResponse.Headers.CacheControl?.NoStore == true);
+            var issuedKey = await issueResponse.Content.ReadFromJsonAsync<JsonElement>();
+            var issuedId = issuedKey.GetProperty("key").GetProperty("id").GetGuid();
+            Assert.StartsWith("rystem_v1_",issuedKey.GetProperty("secret").GetString());
+            var keyList = await tenant.GetFromJsonAsync<JsonElement>(ApiKeysPath);
+            Assert.False(Assert.Single(keyList.EnumerateArray()).TryGetProperty("secret",out _));
+            using var rotateResponse = await SenderPost(tenant,ApiKeysPath+"/"+issuedId+"/rotate",new { lifetimeDays=60 },await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.Created,rotateResponse.StatusCode);
+            var rotatedKey = await rotateResponse.Content.ReadFromJsonAsync<JsonElement>();
+            var rotatedId = rotatedKey.GetProperty("key").GetProperty("id").GetGuid();
+            Assert.NotEqual(issuedId,rotatedId);
+            Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(tenant,ApiKeysPath+"/"+rotatedId+"/revoke",new { },await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
             var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
@@ -912,6 +931,87 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, memberPath, new { included = false, expectedVersion = 1 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, memberPath, new { included = true, expectedVersion = 2 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, groupPath + "/enabled", new { enabled = false, expectedVersion = 2 }, await Csrf(first))).StatusCode);
+    }
+
+    private const string ApiKeysPath = "/api/admin/email/api-keys";
+
+    [Fact]
+    public async Task Api_key_http_discloses_secret_only_on_success_and_enforces_tenant_lifecycle()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var first = Client(host);
+        using var second = Client(host);
+        Assert.Equal(HttpStatusCode.Unauthorized,(await first.GetAsync(ApiKeysPath)).StatusCode);
+        var firstTenant = await ReadyTenant(platform,first);
+        var secondTenant = await Provision(platform,"Other key tenant");
+        Assert.Equal(HttpStatusCode.OK,(await TenantLogin(second,secondTenant,TenantInitial)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await second.GetAsync(ApiKeysPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await SenderPost(second,ApiKeysPath,new { name="Blocked",lifetimeDays=30,grants=Array.Empty<object>() },await Csrf(second))).StatusCode);
+        await CompleteFirstAccess(second,TenantInitial,TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK,(await TenantLogin(second,secondTenant,TenantReplacement)).StatusCode);
+        var domain = await RegisterDomain(first,"keys.test");
+        var domainId = domain.GetProperty("id").GetGuid();
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK,(await DomainPost(first,"/"+domainId+"/verify",new { },await Csrf(first))).StatusCode);
+        using var senderResponse = await SenderPost(first,SendersPath,new { domainId,address="ops@keys.test" },await Csrf(first));
+        Assert.Equal(HttpStatusCode.Created,senderResponse.StatusCode);
+        var senderId = (await senderResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var grant = new { action="email.send",target="sender",targetId=senderId };
+        var body = new { name="Integration",lifetimeDays=30,grants=new[] { grant } };
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath,body,null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath,new { body.name,body.grants },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath,new { body.name,body.lifetimeDays,grants=new[] { grant,grant } },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath,new { body.name,body.lifetimeDays,grants=new[] { new { action="*",grant.target,grant.targetId } } },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath,new { body.name,body.lifetimeDays,body.grants,tenantId=secondTenant },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,(await SenderPost(second,ApiKeysPath,body,await Csrf(second))).StatusCode);
+        using var created = await SenderPost(first,ApiKeysPath,body,await Csrf(first));
+        Assert.Equal(HttpStatusCode.Created,created.StatusCode);
+        Assert.True(created.Headers.CacheControl?.NoStore == true);
+        var response = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var id = response.GetProperty("key").GetProperty("id").GetGuid();
+        var secret = response.GetProperty("secret").GetString()!;
+        Assert.StartsWith("rystem_v1_",secret);
+        Assert.False(response.GetProperty("key").TryGetProperty("digest",out _));
+        Assert.False(response.GetProperty("key").TryGetProperty("secret",out _));
+        var listed = await first.GetFromJsonAsync<JsonElement>(ApiKeysPath+"?tenantId="+secondTenant);
+        var key = Assert.Single(listed.EnumerateArray());
+        Assert.Equal(id,key.GetProperty("id").GetGuid());
+        Assert.Equal("sender",Assert.Single(key.GetProperty("grants").EnumerateArray()).GetProperty("target").GetString());
+        Assert.DoesNotContain(secret,listed.GetRawText(),StringComparison.Ordinal);
+        Assert.False(key.TryGetProperty("digest",out _));
+        Assert.Empty((await second.GetFromJsonAsync<JsonElement>(ApiKeysPath+"?tenantId="+firstTenant)).EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest,(await first.GetAsync(ApiKeysPath+"?limit=101")).StatusCode);
+        var rotatePath = ApiKeysPath+"/"+id+"/rotate";
+        var revokePath = ApiKeysPath+"/"+id+"/revoke";
+        Assert.Equal(HttpStatusCode.NotFound,(await SenderPost(second,rotatePath,new { lifetimeDays=30 },await Csrf(second))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,(await SenderPost(second,revokePath,new { },await Csrf(second))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,rotatePath,new { lifetimeDays=30 },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,rotatePath,new { lifetimeDays=30,grants=new[] { grant } },await Csrf(first))).StatusCode);
+        using var rotated = await SenderPost(first,rotatePath,new { lifetimeDays=60 },await Csrf(first));
+        Assert.Equal(HttpStatusCode.Created,rotated.StatusCode);
+        Assert.True(rotated.Headers.CacheControl?.NoStore == true);
+        var replacement = await rotated.Content.ReadFromJsonAsync<JsonElement>();
+        var newId = replacement.GetProperty("key").GetProperty("id").GetGuid();
+        var newSecret = replacement.GetProperty("secret").GetString()!;
+        Assert.NotEqual(id,newId);
+        Assert.NotEqual(secret,newSecret);
+        using var repeated = await SenderPost(first,rotatePath,new { lifetimeDays=30 },await Csrf(first));
+        Assert.Equal(HttpStatusCode.Conflict,repeated.StatusCode);
+        Assert.DoesNotContain("rystem_v1_",await repeated.Content.ReadAsStringAsync(),StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,ApiKeysPath+"/"+newId+"/revoke",new { },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,ApiKeysPath+"/"+newId+"/revoke",new { },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,ApiKeysPath+"/"+newId+"/revoke",new { },await Csrf(first))).StatusCode);
+        listed = await first.GetFromJsonAsync<JsonElement>(ApiKeysPath);
+        var old = Assert.Single(listed.EnumerateArray(),x=>x.GetProperty("id").GetGuid()==id);
+        Assert.Equal(newId,old.GetProperty("replacedBy").GetGuid());
+        Assert.NotEqual(JsonValueKind.Null,old.GetProperty("revokedAt").ValueKind);
+        var current = Assert.Single(listed.EnumerateArray(),x=>x.GetProperty("id").GetGuid()==newId);
+        Assert.NotEqual(JsonValueKind.Null,current.GetProperty("revokedAt").ValueKind);
+        Assert.DoesNotContain(secret,listed.GetRawText(),StringComparison.Ordinal);
+        Assert.DoesNotContain(newSecret,listed.GetRawText(),StringComparison.Ordinal);
     }
 
     private sealed class TestDns : Rystem.CommunicationServices.Business.Email.IDomainDns

@@ -60,3 +60,5 @@ API-key authentication (#70, ADR 0036): separate EXECUTE-only role, bounded shar
 Current send authorization (#71, ADR 0037): execute-only snapshot/recheck, exact mailbox and current domain policy, tenant/sender/domain/group version fence. Authentication is not authorization; no public send or atomic transport handoff yet.
 
 Send admission (#72, ADR 0038): owner-private quota windows, atomic current fence reservation, dedicated execute-only role, 200/minute per tenant and 60/minute per key. Durable idempotency and ingress limits remain required.
+
+API-key administration HTTP (#73, ADR 0039): authenticated tenant administration, CSRF and no-store, strict grant DTOs, secret disclosure only after committed issuance/rotation. No public send or credential authentication endpoint.

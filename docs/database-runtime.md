@@ -216,3 +216,7 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_send_reserve(uuid,uuid,uuid,uuid
 ```
 
 No direct privileges on email_send_tenant_budget or email_send_key_budget. Fixed-window initial limits: 200 reservations/minute per tenant and 60/minute per key. No host registration, public send or durable enqueue integration yet. See ADR 0038.
+
+### API key administration HTTP (#73)
+
+Schema 25 unchanged. The admin host now uses the schema 21/22 scoped metadata and issue/rotate/revoke grants. Do not grant digest reads or public API-key authentication/send functions to admin roles. See docs/api-key-administration.md and ADR 0039.
