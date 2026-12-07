@@ -220,3 +220,14 @@ No direct privileges on email_send_tenant_budget or email_send_key_budget. Fixed
 ### API key administration HTTP (#73)
 
 Schema 25 unchanged. The admin host now uses the schema 21/22 scoped metadata and issue/rotate/revoke grants. Do not grant digest reads or public API-key authentication/send functions to admin roles. See docs/api-key-administration.md and ADR 0039.
+
+### Schema 26: bounded API-key ingress admission (#74)
+
+Apply offline migration. The separate ingress role is non-owner with no memberships, elevated privileges, schema CREATE, table/column grants or other schema function grants. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_api_key_ingress;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_ingress_reserve(integer) TO rystem_api_key_ingress;
+```
+
+No direct privileges on email_api_key_ingress_budget. 30 attempts/minute per hashed peer bucket (4096 buckets plus unknown); authentication retains its global budget. The helper requires HTTPS and reads only the server-established remote peer, never forwarding headers itself. No public registration. Deployment must configure trusted ingress, TLS, peer propagation and upstream resource limits before public exposure. See ADR 0040.

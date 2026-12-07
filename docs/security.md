@@ -62,3 +62,5 @@ Current send authorization (#71, ADR 0037): execute-only snapshot/recheck, exact
 Send admission (#72, ADR 0038): owner-private quota windows, atomic current fence reservation, dedicated execute-only role, 200/minute per tenant and 60/minute per key. Durable idempotency and ingress limits remain required.
 
 API-key administration HTTP (#73, ADR 0039): authenticated tenant administration, CSRF and no-store, strict grant DTOs, secret disclosure only after committed issuance/rotation. No public send or credential authentication endpoint.
+
+API-key ingress (#74, ADR 0040): bounded shared peer buckets, HTTPS, strict bearer header, source admission before global credential lookup. Trusted proxy/ingress configuration and load testing remain deployment requirements.

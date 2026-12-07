@@ -46,12 +46,12 @@ public sealed class TenantDatabase : IAsyncDisposable
                     AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname = 'rystem_dns_reserve_manual')
-                AND (SELECT count(*) = 4 AND COALESCE(bool_and(
+                AND (SELECT count(*) = 5 AND COALESCE(bool_and(
                     NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                     AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                     AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget'))
+                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget'))
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'envelope', 'SELECT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'wrapping_key_id', 'SELECT')
                 AND NOT has_table_privilege(current_user, 'email_dkim_keys', 'UPDATE,DELETE,TRUNCATE')

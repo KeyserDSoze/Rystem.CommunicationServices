@@ -81,3 +81,5 @@ Internal current API key send authorization and versioned fence (#71, ADR 0037; 
 Internal distributed send admission per tenant and API key (#72, ADR 0038; schema 25). No public send or durable enqueue yet.
 
 Administrative API key HTTP endpoints (#73, ADR 0039): [API guide](docs/api-key-administration.md). No public send endpoint.
+
+Internal bounded API key ingress admission (#74, ADR 0040; schema 26). No public send registration.

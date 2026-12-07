@@ -567,6 +567,51 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {quotaRole}; DROP ROLE {quotaRole}"); }
     }
 
+    [Fact]
+    public async Task Api_key_ingress_budget_is_bounded_shared_and_recovers()
+    {
+        var ingressRole = "keyingress_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {ingressRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {ingressRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingressRole};
+            INSERT INTO email_api_key_ingress_budget VALUES (12,clock_timestamp(),29);
+            """);
+        try
+        {
+            var ingressConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=ingressRole,Password=password }.ConnectionString;
+            await using var first = new PostgresApiKeyIngressStore(ingressConnection);
+            await using var second = new PostgresApiKeyIngressStore(ingressConnection);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ReserveAsync(12,Ct));
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            var race = await Task.WhenAll(first.ReserveAsync(12,Ct),second.ReserveAsync(12,Ct));
+            Assert.Single(race,x=>x);
+            Assert.Single(race,x=>!x);
+            Assert.False(await first.ReserveAsync(12,Ct));
+            Assert.True(await second.ReserveAsync(13,Ct));
+            Assert.False(await second.ReserveAsync(-1,Ct));
+            Assert.False(await second.ReserveAsync(4097,Ct));
+            Assert.True(await first.ReserveAsync(4096,Ct));
+            await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp()-interval '61 seconds' WHERE bucket=12");
+            Assert.True(await first.ReserveAsync(12,Ct));
+            await using (var count = source.CreateCommand("SELECT attempts FROM email_api_key_ingress_budget WHERE bucket=12"))
+                Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+            await using (var db = new NpgsqlConnection(ingressConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied = new NpgsqlCommand("SELECT * FROM email_api_key_ingress_budget",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+                await using var invalid = new NpgsqlCommand("SELECT rystem_api_key_ingress_reserve(4097)",db);
+                Assert.Equal(false,await invalid.ExecuteScalarAsync(Ct));
+            }
+            await Execute($"GRANT SELECT ON email_api_key_ingress_budget TO {ingressRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {ingressRole}; DROP ROLE {ingressRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);
