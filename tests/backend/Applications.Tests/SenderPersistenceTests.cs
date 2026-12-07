@@ -322,6 +322,102 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Assert.Equal(3L,(long)(await count.ExecuteScalarAsync(Ct))!);
     }
 
+    [Fact]
+    public async Task Api_key_authentication_checks_secret_lifecycle_and_dedicated_role()
+    {
+        var keys = new PostgresApiKeyStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var issued = await keys.IssueAsync(Actor,"Integration",30,[new("email.send",GrantTarget.Sender,sender)],Ct);
+        var token = issued.Credential!.RevealOnce()!;
+        var id = issued.Key!.Id;
+        var authRole = "keyauth_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {authRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {authRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {authRole};
+            """);
+        try
+        {
+            var authConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=authRole,Password=password }.ConnectionString;
+            await using var auth = new PostgresApiKeyAuthenticationStore(authConnection);
+            var service = new ApiKeyAuthenticationService(auth);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.AuthenticateAsync(token,Ct));
+            await auth.ValidateAsync(source,database,Ct);
+            var result = await service.AuthenticateAsync(token,Ct);
+            Assert.Equal(ApiKeyAuthenticationStatus.Success,result.Status);
+            Assert.Equal(tenant,result.Identity!.TenantId);
+            Assert.Equal(id,result.Identity.KeyId);
+            Assert.DoesNotContain(token,JsonSerializer.Serialize(result),StringComparison.Ordinal);
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync(token[..^1]+(token[^1]=='0'?'1':'0'),Ct)).Status);
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync("malformed",Ct)).Status);
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync(ApiKeyCredential.Generate().RevealOnce(),Ct)).Status);
+
+            await Execute($"UPDATE tenants SET active=false WHERE id='{tenant}'");
+            Assert.False(await auth.IsCurrentAsync(result.Identity,Ct));
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync(token,Ct)).Status);
+            await Execute($"UPDATE tenants SET active=true WHERE id='{tenant}'");
+            var rotated = await keys.RotateAsync(Actor,id,30,Ct);
+            Assert.Equal(DomainStatus.Success,rotated.Status);
+            var newToken = rotated.Credential!.RevealOnce()!;
+            Assert.False(await auth.IsCurrentAsync(result.Identity,Ct));
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync(token,Ct)).Status);
+            Assert.Equal(ApiKeyAuthenticationStatus.Success,(await service.AuthenticateAsync(newToken,Ct)).Status);
+            await Execute($"UPDATE email_api_keys SET created_at=clock_timestamp()-interval '2 days',expires_at=clock_timestamp()-interval '1 day' WHERE id='{rotated.Key!.Id}'");
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await service.AuthenticateAsync(newToken,Ct)).Status);
+
+            await using (var scope = await database.OpenAsync(tenant,Ct))
+            {
+                await using var denied = new NpgsqlCommand("SELECT * FROM rystem_api_key_auth_lookup(@id)",scope.Connection,scope.Transaction);
+                denied.Parameters.AddWithValue("id",id);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await using (var db = new NpgsqlConnection(authConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied = new NpgsqlCommand("SELECT digest FROM email_api_keys",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT(digest) ON email_api_keys TO {authRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>auth.ValidateAsync(source,database,Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.AuthenticateAsync(token,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {authRole}; DROP ROLE {authRole}"); }
+    }
+
+    [Fact]
+    public async Task Api_key_authentication_budget_is_shared_bounded_and_recovers()
+    {
+        var authRole = "keyauth_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {authRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {authRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {authRole};
+            UPDATE email_api_key_auth_budget SET started_at=clock_timestamp(),attempts=598;
+            """);
+        try
+        {
+            var authConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=authRole,Password=password }.ConnectionString;
+            await using var first = new PostgresApiKeyAuthenticationStore(authConnection);
+            await using var second = new PostgresApiKeyAuthenticationStore(authConnection);
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            var one = new ApiKeyAuthenticationService(first);
+            var two = new ApiKeyAuthenticationService(second);
+            var results = await Task.WhenAll(one.AuthenticateAsync(null,Ct),two.AuthenticateAsync("bad",Ct),
+                one.AuthenticateAsync(ApiKeyCredential.Generate().RevealOnce(),Ct));
+            Assert.Equal(2,results.Count(x=>x.Status==ApiKeyAuthenticationStatus.Invalid));
+            Assert.Single(results,x=>x.Status==ApiKeyAuthenticationStatus.Throttled);
+            Assert.Equal(ApiKeyAuthenticationStatus.Throttled,(await two.AuthenticateAsync(null,Ct)).Status);
+            await Execute("UPDATE email_api_key_auth_budget SET started_at=clock_timestamp()-interval '61 seconds'");
+            Assert.Equal(ApiKeyAuthenticationStatus.Invalid,(await one.AuthenticateAsync(null,Ct)).Status);
+            await using var count = source.CreateCommand("SELECT attempts FROM email_api_key_auth_budget");
+            Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+        }
+        finally { await Execute($"DROP OWNED BY {authRole}; DROP ROLE {authRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

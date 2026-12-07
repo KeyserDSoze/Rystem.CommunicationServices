@@ -183,3 +183,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_rotate(uuid,uuid,bigint,uuid,uui
 ```
 
 Existing issuance grants remain. No direct writes or digest reads. Auth/DNS/signing roles must not execute these functions. See ADR 0035.
+
+### Schema 23: dedicated API key authentication (#70)
+
+Apply offline migration. Create a separate non-owner login role with no membership, elevated attributes, table/column grants or schema CREATE; use the same schema/search_path as the other roles. Only grant:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_api_key_auth;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_auth_lookup(uuid),rystem.rystem_api_key_auth_current(uuid,uuid) TO rystem_api_key_auth;
+```
+
+No grants to administrative, DNS or signing roles; no grants on email_api_key_auth_budget. Internal capability only, not host-registered. See ADR 0036. A shared fixed-window 600 attempts/minute cap includes all lookup requests; not an ingress or per-tenant rate limit. Protect credential parameter/digest logging and keep the role connection secret isolated.

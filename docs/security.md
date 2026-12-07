@@ -54,3 +54,5 @@ API key domain primitives (#67, ADR 0033): versioned 256-bit random bearer secre
 API-key persistence (#68, ADR 0034): scoped metadata-only reads, atomic restricted issuance of digest/grants/audit, immutable target IDs, DB-time expiry and bounds. No direct writes or administrative digest reads, no HTTP or dispatch yet. Dedicated authentication, lifecycle and throttling remain #28/#62.
 
 API-key lifecycle (#69, ADR 0035): atomic rotation with immutable copied grants, revoked source, replacement lineage and audit; idempotent revocation, no resurrection. Dedicated authentication and handoff must enforce current revocation/expiry.
+
+API-key authentication (#70, ADR 0036): separate EXECUTE-only role, bounded shared lookup quota, fixed-time digest comparison and DB-current lifecycle check. Authentication does not grant send permission; ingress limits and dispatch fencing remain open.

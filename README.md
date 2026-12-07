@@ -73,3 +73,5 @@ API-key credential and explicit grant primitives (#67, ADR 0033), including disa
 Internal API key metadata, immutable digest/grants and atomic issuance (#68, ADR 0034; schema 21). No HTTP issuance/authentication, rotation/revocation or dispatch yet.
 
 Internal API key rotation and irreversible revocation (#69, ADR 0035; schema 22). Dedicated authentication and HTTP remain open.
+
+Internal dedicated API key authentication and shared attempt admission (#70, ADR 0036; schema 23). No public HTTP or dispatch yet.
