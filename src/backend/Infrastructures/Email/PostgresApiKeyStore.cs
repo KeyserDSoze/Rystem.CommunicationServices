@@ -23,35 +23,8 @@ public sealed class PostgresApiKeyStore(TenantDatabase database, DomainAdmission
         var groupIds = snapshot.Where(g => g.Target == GrantTarget.Group).Select(g => g.TargetId).ToArray();
         await using var scope = await database.OpenAsync(actor.TenantId,ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return new(DomainStatus.Forbidden);
-        // Current admission is application policy; the issuance function independently rechecks DB state.
-        foreach (var id in senderIds.Order())
-        {
-            SenderIdentity sender;
-            await using (var read = new NpgsqlCommand("""
-                SELECT domain_id,address,enabled FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE
-                """,scope.Connection,scope.Transaction))
-            {
-                read.Parameters.AddWithValue("tenant",actor.TenantId);
-                read.Parameters.AddWithValue("id",id);
-                await using var reader = await read.ExecuteReaderAsync(ct);
-                if (!await reader.ReadAsync(ct)) return new(DomainStatus.NotFound);
-                sender = new(actor.TenantId,id,reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2));
-            }
-            var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope,actor.TenantId,sender.DomainId,ct);
-            if (domain is null) return new(DomainStatus.Conflict);
-            await using var clock = new NpgsqlCommand("SELECT clock_timestamp()",scope.Connection,scope.Transaction);
-            var now = new DateTimeOffset((DateTime)(await clock.ExecuteScalarAsync(ct))!,TimeSpan.Zero);
-            if (!sender.IsEligible(domain.Domain,true,now,policy)) return new(DomainStatus.Conflict);
-        }
-        foreach (var id in groupIds.Order())
-        {
-            await using var check = new NpgsqlCommand("SELECT enabled FROM email_sender_groups WHERE tenant_id=@tenant AND id=@id FOR UPDATE",scope.Connection,scope.Transaction);
-            check.Parameters.AddWithValue("tenant",actor.TenantId);
-            check.Parameters.AddWithValue("id",id);
-            var enabled = await check.ExecuteScalarAsync(ct);
-            if (enabled is null) return new(DomainStatus.NotFound);
-            if (enabled is not true) return new(DomainStatus.Conflict);
-        }
+        var eligibility = await ValidateTargetsAsync(scope,actor,senderIds,groupIds,ct);
+        if (eligibility != DomainStatus.Success) return new(eligibility);
         var credential = ApiKeyCredential.Generate();
         var digest = credential.CopyDigest();
         try
@@ -76,6 +49,105 @@ public sealed class PostgresApiKeyStore(TenantDatabase database, DomainAdmission
         finally { CryptographicOperations.ZeroMemory(digest); }
     }
 
+    public async Task<ApiKeyIssueResult> RotateAsync(MembershipActor actor, Guid keyId, int lifetimeDays, CancellationToken ct)
+    {
+        if (actor.TenantId == Guid.Empty || actor.AdministratorId == Guid.Empty || keyId == Guid.Empty ||
+            lifetimeDays is < 1 or > 365) return new(DomainStatus.Invalid);
+        await using var scope = await database.OpenAsync(actor.TenantId,ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return new(DomainStatus.Forbidden);
+        StoredApiKey current;
+        await using (var read = new NpgsqlCommand("""
+            SELECT k.id,k.name,k.created_at,k.expires_at,
+                ARRAY(SELECT g.target_id FROM email_api_key_grants g WHERE g.tenant_id=k.tenant_id AND g.key_id=k.id AND g.target_kind=1 ORDER BY g.target_id),
+                ARRAY(SELECT g.target_id FROM email_api_key_grants g WHERE g.tenant_id=k.tenant_id AND g.key_id=k.id AND g.target_kind=2 ORDER BY g.target_id),
+                k.revoked_at,k.replaced_by
+            FROM email_api_keys k WHERE k.tenant_id=@tenant AND k.id=@id
+            """,scope.Connection,scope.Transaction))
+        {
+            read.Parameters.AddWithValue("tenant",actor.TenantId);
+            read.Parameters.AddWithValue("id",keyId);
+            await using var reader = await read.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return new(DomainStatus.NotFound);
+            current = ReadKey(reader);
+        }
+        if (current.RevokedAt is not null || !ApiKeyGrants.IsValid(current.Grants)) return new(DomainStatus.Conflict);
+        var senderIds = current.Grants.Where(g=>g.Target==GrantTarget.Sender).Select(g=>g.TargetId).ToArray();
+        var groupIds = current.Grants.Where(g=>g.Target==GrantTarget.Group).Select(g=>g.TargetId).ToArray();
+        var eligibility = await ValidateTargetsAsync(scope,actor,senderIds,groupIds,ct);
+        if (eligibility != DomainStatus.Success) return new(eligibility);
+        var credential = ApiKeyCredential.Generate();
+        var digest = credential.CopyDigest();
+        try
+        {
+            await using var command = new NpgsqlCommand("""
+                SELECT rystem_api_key_rotate(@tenant,@actor,@version,@old,@id,@digest,@days)
+                """,scope.Connection,scope.Transaction);
+            command.Parameters.AddWithValue("tenant",actor.TenantId);
+            command.Parameters.AddWithValue("actor",actor.AdministratorId);
+            command.Parameters.AddWithValue("version",actor.Version);
+            command.Parameters.AddWithValue("old",keyId);
+            command.Parameters.AddWithValue("id",credential.Id);
+            command.Parameters.AddWithValue("digest",digest);
+            command.Parameters.AddWithValue("days",lifetimeDays);
+            if (await command.ExecuteScalarAsync(ct) is not DateTime expiry) return new(DomainStatus.Conflict);
+            var expires = new DateTimeOffset(expiry,TimeSpan.Zero);
+            await scope.Transaction.CommitAsync(ct);
+            return new(DomainStatus.Success,new(credential.Id,current.Name,expires.AddDays(-lifetimeDays),expires,current.Grants),credential);
+        }
+        finally { CryptographicOperations.ZeroMemory(digest); }
+    }
+
+    public async Task<DomainStatus> RevokeAsync(MembershipActor actor, Guid keyId, CancellationToken ct)
+    {
+        if (actor.TenantId == Guid.Empty || actor.AdministratorId == Guid.Empty || keyId == Guid.Empty)
+            return DomainStatus.Invalid;
+        await using var scope = await database.OpenAsync(actor.TenantId,ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return DomainStatus.Forbidden;
+        await using var command = new NpgsqlCommand("SELECT rystem_api_key_revoke(@tenant,@actor,@version,@id)",scope.Connection,scope.Transaction);
+        command.Parameters.AddWithValue("tenant",actor.TenantId);
+        command.Parameters.AddWithValue("actor",actor.AdministratorId);
+        command.Parameters.AddWithValue("version",actor.Version);
+        command.Parameters.AddWithValue("id",keyId);
+        if (await command.ExecuteScalarAsync(ct) is not true) return DomainStatus.NotFound;
+        await scope.Transaction.CommitAsync(ct);
+        return DomainStatus.Success;
+    }
+
+    private async Task<DomainStatus> ValidateTargetsAsync(TenantTransaction scope, MembershipActor actor,
+        Guid[] senderIds, Guid[] groupIds, CancellationToken ct)
+    {
+        // Current admission is application policy; the issuance function independently rechecks DB state.
+        foreach (var id in senderIds.Order())
+        {
+            SenderIdentity sender;
+            await using (var read = new NpgsqlCommand("""
+                SELECT domain_id,address,enabled FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE
+                """,scope.Connection,scope.Transaction))
+            {
+                read.Parameters.AddWithValue("tenant",actor.TenantId);
+                read.Parameters.AddWithValue("id",id);
+                await using var reader = await read.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct)) return DomainStatus.NotFound;
+                sender = new(actor.TenantId,id,reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2));
+            }
+            var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope,actor.TenantId,sender.DomainId,ct);
+            if (domain is null) return DomainStatus.Conflict;
+            await using var clock = new NpgsqlCommand("SELECT clock_timestamp()",scope.Connection,scope.Transaction);
+            var now = new DateTimeOffset((DateTime)(await clock.ExecuteScalarAsync(ct))!,TimeSpan.Zero);
+            if (!sender.IsEligible(domain.Domain,true,now,policy)) return DomainStatus.Conflict;
+        }
+        foreach (var id in groupIds.Order())
+        {
+            await using var check = new NpgsqlCommand("SELECT enabled FROM email_sender_groups WHERE tenant_id=@tenant AND id=@id FOR UPDATE",scope.Connection,scope.Transaction);
+            check.Parameters.AddWithValue("tenant",actor.TenantId);
+            check.Parameters.AddWithValue("id",id);
+            var enabled = await check.ExecuteScalarAsync(ct);
+            if (enabled is null) return DomainStatus.NotFound;
+            if (enabled is not true) return DomainStatus.Conflict;
+        }
+        return DomainStatus.Success;
+    }
+
     public async Task<ApiKeyListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct)
     {
         if (actor.TenantId == Guid.Empty || limit is < 1 or > 100) return new(DomainStatus.Invalid);
@@ -84,7 +156,8 @@ public sealed class PostgresApiKeyStore(TenantDatabase database, DomainAdmission
         await using var command = new NpgsqlCommand("""
             SELECT k.id,k.name,k.created_at,k.expires_at,
                 ARRAY(SELECT g.target_id FROM email_api_key_grants g WHERE g.tenant_id=k.tenant_id AND g.key_id=k.id AND g.target_kind=1 ORDER BY g.target_id),
-                ARRAY(SELECT g.target_id FROM email_api_key_grants g WHERE g.tenant_id=k.tenant_id AND g.key_id=k.id AND g.target_kind=2 ORDER BY g.target_id)
+                ARRAY(SELECT g.target_id FROM email_api_key_grants g WHERE g.tenant_id=k.tenant_id AND g.key_id=k.id AND g.target_kind=2 ORDER BY g.target_id),
+                k.revoked_at,k.replaced_by
             FROM email_api_keys k WHERE k.tenant_id=@tenant AND (@after IS NULL OR k.id>@after)
             ORDER BY k.id LIMIT @limit
             """,scope.Connection,scope.Transaction);
@@ -93,13 +166,17 @@ public sealed class PostgresApiKeyStore(TenantDatabase database, DomainAdmission
         command.Parameters.AddWithValue("limit",limit);
         var keys = new List<StoredApiKey>();
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            var grants = reader.GetFieldValue<Guid[]>(4).Select(id => new SendGrant("email.send",GrantTarget.Sender,id))
-                .Concat(reader.GetFieldValue<Guid[]>(5).Select(id => new SendGrant("email.send",GrantTarget.Group,id))).ToArray();
-            keys.Add(new(reader.GetGuid(0),reader.GetString(1),reader.GetFieldValue<DateTimeOffset>(2),
-                reader.GetFieldValue<DateTimeOffset>(3),grants));
-        }
+        while (await reader.ReadAsync(ct)) keys.Add(ReadKey(reader));
         return new(DomainStatus.Success,keys);
+    }
+
+    private static StoredApiKey ReadKey(NpgsqlDataReader reader)
+    {
+        var grants = reader.GetFieldValue<Guid[]>(4).Select(id => new SendGrant("email.send",GrantTarget.Sender,id))
+            .Concat(reader.GetFieldValue<Guid[]>(5).Select(id => new SendGrant("email.send",GrantTarget.Group,id))).ToArray();
+        return new(reader.GetGuid(0),reader.GetString(1),reader.GetFieldValue<DateTimeOffset>(2),
+            reader.GetFieldValue<DateTimeOffset>(3),grants,
+            reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
+            reader.IsDBNull(7) ? null : reader.GetGuid(7));
     }
 }

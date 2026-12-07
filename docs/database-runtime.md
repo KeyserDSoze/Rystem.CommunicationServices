@@ -171,3 +171,15 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_issue(uuid,uuid,bigint,uuid,text
 ```
 
 No HTTP issuance or key lookup is registered yet. The future dedicated authentication role must not receive the administrative issuance capability. See ADR 0034.
+
+### Schema 22: API key rotation and revocation (#69)
+
+Apply offline migration and extend only the scoped tenant role grants:
+
+```sql
+GRANT SELECT(revoked_at,replaced_by) ON rystem.email_api_keys TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_revoke(uuid,uuid,bigint,uuid) TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO rystem_tenant;
+```
+
+Existing issuance grants remain. No direct writes or digest reads. Auth/DNS/signing roles must not execute these functions. See ADR 0035.

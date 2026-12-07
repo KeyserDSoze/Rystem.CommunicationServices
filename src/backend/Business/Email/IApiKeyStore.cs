@@ -6,7 +6,7 @@ using Rystem.CommunicationServices.Domains.Email;
 namespace Rystem.CommunicationServices.Business.Email;
 
 public sealed record StoredApiKey(Guid Id, string Name, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
-    IReadOnlyList<SendGrant> Grants);
+    IReadOnlyList<SendGrant> Grants, DateTimeOffset? RevokedAt = null, Guid? ReplacedBy = null);
 
 public sealed record ApiKeyIssueResult(DomainStatus Status, StoredApiKey? Key = null,
     [property: JsonIgnore] NewApiKey? Credential = null)
@@ -20,5 +20,7 @@ public interface IApiKeyStore
 {
     Task<ApiKeyIssueResult> IssueAsync(MembershipActor actor, string? name, int lifetimeDays,
         IReadOnlyCollection<SendGrant>? grants, CancellationToken ct);
+    Task<ApiKeyIssueResult> RotateAsync(MembershipActor actor, Guid keyId, int lifetimeDays, CancellationToken ct);
+    Task<DomainStatus> RevokeAsync(MembershipActor actor, Guid keyId, CancellationToken ct);
     Task<ApiKeyListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct);
 }

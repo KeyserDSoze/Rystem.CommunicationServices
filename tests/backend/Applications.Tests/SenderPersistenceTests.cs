@@ -50,9 +50,11 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {role};
             GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {role};
             GRANT SELECT, INSERT ON email_sender_group_audit TO {role};
-            GRANT SELECT(tenant_id,id,name,created_at,expires_at) ON email_api_keys TO {role};
+            GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by) ON email_api_keys TO {role};
             GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {role};
             GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]) TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_revoke(uuid,uuid,bigint,uuid) TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
             """);
         scoped.Username = role;
@@ -249,6 +251,75 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Assert.Empty((await keys.ListAsync(Actor,null,100,Ct)).Keys!);
         await using var count = source.CreateCommand("SELECT count(*) FROM email_api_key_audit");
         Assert.Equal(0L,(long)(await count.ExecuteScalarAsync(Ct))!);
+    }
+
+    [Fact]
+    public async Task Api_key_rotation_has_one_winner_preserves_grants_and_revokes_old_key()
+    {
+        var keys = new PostgresApiKeyStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var grant = new SendGrant("email.send",GrantTarget.Sender,sender);
+        var original = await keys.IssueAsync(Actor,"Integration",30,[grant],Ct);
+        Assert.Equal(DomainStatus.Success,original.Status);
+        var oldId = original.Key!.Id;
+        var oldToken = original.Credential!.RevealOnce()!;
+        var rotations = await Task.WhenAll(keys.RotateAsync(Actor,oldId,60,Ct),keys.RotateAsync(Actor,oldId,60,Ct));
+        var winner = Assert.Single(rotations,x=>x.Status==DomainStatus.Success);
+        Assert.Single(rotations,x=>x.Status==DomainStatus.Conflict);
+        var newId = winner.Key!.Id;
+        Assert.NotEqual(oldId,newId);
+        Assert.NotEqual(oldToken,winner.Credential!.RevealOnce());
+        Assert.Equal(grant,Assert.Single(winner.Key.Grants));
+        Assert.Equal(TimeSpan.FromDays(60),winner.Key.ExpiresAt-winner.Key.CreatedAt);
+        var listed = (await keys.ListAsync(Actor,null,100,Ct)).Keys!;
+        var old = Assert.Single(listed,x=>x.Id==oldId);
+        Assert.NotNull(old.RevokedAt);
+        Assert.Equal(newId,old.ReplacedBy);
+        Assert.Null(Assert.Single(listed,x=>x.Id==newId).RevokedAt);
+        Assert.Equal(DomainStatus.Success,await keys.RevokeAsync(Actor,oldId,Ct));
+        Assert.Equal(DomainStatus.Conflict,(await keys.RotateAsync(Actor,oldId,30,Ct)).Status);
+        Assert.Equal(DomainStatus.Success,await keys.RevokeAsync(Actor,newId,Ct));
+        Assert.Equal(DomainStatus.Success,await keys.RevokeAsync(Actor,newId,Ct));
+        Assert.Equal(DomainStatus.Conflict,(await keys.RotateAsync(Actor,newId,30,Ct)).Status);
+        Assert.Equal(DomainStatus.NotFound,await keys.RevokeAsync(new(foreignTenant,otherAdmin,0),oldId,Ct));
+        Assert.Equal(DomainStatus.NotFound,(await keys.RotateAsync(new(foreignTenant,otherAdmin,0),oldId,30,Ct)).Status);
+        Assert.Equal(DomainStatus.Forbidden,await keys.RevokeAsync(Actor with {Version=1},oldId,Ct));
+        await using var count = source.CreateCommand("SELECT count(*) FROM email_api_key_audit");
+        Assert.Equal(4L,(long)(await count.ExecuteScalarAsync(Ct))!);
+    }
+
+    [Fact]
+    public async Task Failed_rotation_does_not_revoke_original_and_expired_key_cannot_rotate()
+    {
+        var keys = new PostgresApiKeyStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var grant = new SendGrant("email.send",GrantTarget.Sender,sender);
+        var original = (await keys.IssueAsync(Actor,"Integration",30,[grant],Ct)).Key!;
+        await store.SetEnabledAsync(Actor,sender,false,Ct);
+        Assert.Equal(DomainStatus.Conflict,(await keys.RotateAsync(Actor,original.Id,30,Ct)).Status);
+        Assert.Null(Assert.Single((await keys.ListAsync(Actor,null,100,Ct)).Keys!).RevokedAt);
+        await store.SetEnabledAsync(Actor,sender,true,Ct);
+        // Force a new-ID collision at the restricted SQL boundary, after provisional revocation.
+        await using (var scope = await database.OpenAsync(tenant,Ct))
+        {
+            await using var command = new NpgsqlCommand("""
+                SELECT rystem_api_key_rotate(@tenant,@actor,0::bigint,@old,@new,@digest,30)
+                """,scope.Connection,scope.Transaction);
+            var another = (await keys.IssueAsync(Actor,"Another",30,[grant],Ct)).Key!;
+            command.Parameters.AddWithValue("tenant",tenant);
+            command.Parameters.AddWithValue("actor",admin);
+            command.Parameters.AddWithValue("old",original.Id);
+            command.Parameters.AddWithValue("new",another.Id);
+            command.Parameters.AddWithValue("digest",new byte[32]);
+            Assert.Equal(DBNull.Value,await command.ExecuteScalarAsync(Ct));
+            await scope.Transaction.CommitAsync(Ct);
+        }
+        Assert.Null(Assert.Single((await keys.ListAsync(Actor,null,100,Ct)).Keys!,x=>x.Id==original.Id).RevokedAt);
+        await Execute($"UPDATE email_api_keys SET created_at=clock_timestamp()-interval '2 days',expires_at=clock_timestamp()-interval '1 day' WHERE id='{original.Id}'");
+        Assert.Equal(DomainStatus.Conflict,(await keys.RotateAsync(Actor,original.Id,30,Ct)).Status);
+        Assert.Equal(DomainStatus.Success,await keys.RevokeAsync(Actor,original.Id,Ct));
+        await using var count = source.CreateCommand("SELECT count(*) FROM email_api_key_audit");
+        Assert.Equal(3L,(long)(await count.ExecuteScalarAsync(Ct))!);
     }
 
     private async Task Execute(string sql)

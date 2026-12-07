@@ -71,3 +71,5 @@ Sender and group administration REST API (#66, ADR 0032): [API guide](docs/sende
 API-key credential and explicit grant primitives (#67, ADR 0033), including disabled-group denial; persistence and issuance/authentication endpoints remain #28.
 
 Internal API key metadata, immutable digest/grants and atomic issuance (#68, ADR 0034; schema 21). No HTTP issuance/authentication, rotation/revocation or dispatch yet.
+
+Internal API key rotation and irreversible revocation (#69, ADR 0035; schema 22). Dedicated authentication and HTTP remain open.

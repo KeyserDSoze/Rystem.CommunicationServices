@@ -37,7 +37,7 @@ public sealed class TenantDatabase : IAsyncDisposable
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue')
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
                 AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
@@ -96,6 +96,11 @@ public sealed class TenantDatabase : IAsyncDisposable
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname='rystem_api_key_issue')
+                AND (SELECT count(*) = 2 AND COALESCE(bool_and(p.prosecdef
+                    AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
+                    AND ((p.proname='rystem_api_key_revoke' AND p.pronargs=4) OR (p.proname='rystem_api_key_rotate' AND p.pronargs=7))),false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname=current_schema() AND p.proname IN ('rystem_api_key_revoke','rystem_api_key_rotate'))
                 AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
