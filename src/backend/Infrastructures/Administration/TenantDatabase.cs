@@ -35,6 +35,8 @@ public sealed class TenantDatabase : IAsyncDisposable
                     WHERE n.nspname = current_schema()
                         AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit')
                 )
+                AND NOT has_column_privilege(current_user,'tenants','active','UPDATE')
+                AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate')

@@ -418,6 +418,92 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {authRole}; DROP ROLE {authRole}"); }
     }
 
+    [Fact]
+    public async Task Send_authorization_requires_current_exact_grant_and_version_fences()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys = new PostgresApiKeyStore(database,policy);
+        var groups = new PostgresSenderGroupStore(database,policy);
+        var sender = (await store.CreateAsync(Actor,domain,"Sales@mail.test",Ct)).Sender!.Identity.Id;
+        var otherSender = (await store.CreateAsync(Actor,domain,"other@mail.test",Ct)).Sender!.Identity.Id;
+        var group = (await groups.CreateAsync(Actor,"Operations",Ct)).Group!.Id;
+        Assert.Equal(DomainStatus.Success,(await groups.SetMemberAsync(Actor,group,0,sender,true,Ct)).Status);
+        var direct = (await keys.IssueAsync(Actor,"Direct",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var grouped = (await keys.IssueAsync(Actor,"Grouped",30,[new("email.send",GrantTarget.Group,group)],Ct)).Key!;
+        var both = (await keys.IssueAsync(Actor,"Both",30,[new("email.send",GrantTarget.Sender,sender),new("email.send",GrantTarget.Group,group)],Ct)).Key!;
+        // These are trusted server-side identities; credential authentication itself is covered by #70 tests.
+        var directIdentity = new AuthenticatedApiKey(tenant,direct.Id,direct.ExpiresAt);
+        var groupIdentity = new AuthenticatedApiKey(tenant,grouped.Id,grouped.ExpiresAt);
+        var bothIdentity = new AuthenticatedApiKey(tenant,both.Id,both.ExpiresAt);
+        var sendRole = "keysend_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {sendRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {sendRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
+                rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendRole};
+            """);
+        try
+        {
+            var sendConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=sendRole,Password=password }.ConnectionString;
+            await using var authorization = new PostgresApiKeySendAuthorizationStore(sendConnection);
+            var service = new ApiKeySendAuthorizationService(authorization,policy);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct));
+            await authorization.ValidateAsync(source,database,Ct);
+            var directFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@MAIL.TEST",Ct))!;
+            var groupFence = (await service.AuthorizeAsync(groupIdentity,sender,"Sales@mail.test",Ct))!;
+            var bothFence = (await service.AuthorizeAsync(bothIdentity,sender,"Sales@mail.test",Ct))!;
+            Assert.Null(directFence.GroupId);
+            Assert.Equal(group,groupFence.GroupId);
+            Assert.Null(bothFence.GroupId);
+            Assert.True(await service.IsCurrentAsync(directFence,Ct));
+            Assert.True(await service.IsCurrentAsync(groupFence,Ct));
+            Assert.Null(await service.AuthorizeAsync(directIdentity,sender,"sales@mail.test",Ct));
+            Assert.Null(await service.AuthorizeAsync(directIdentity,otherSender,"other@mail.test",Ct));
+            Assert.Null(await service.AuthorizeAsync(groupIdentity,otherSender,"other@mail.test",Ct));
+            Assert.Null(await service.AuthorizeAsync(directIdentity with {TenantId=foreignTenant},sender,"Sales@mail.test",Ct));
+            Assert.Null(await new ApiKeySendAuthorizationService(authorization,new DomainAdmissionPolicy()).AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct));
+
+            Assert.Equal(DomainStatus.Success,(await groups.SetMemberAsync(Actor,group,1,sender,false,Ct)).Status);
+            Assert.False(await service.IsCurrentAsync(groupFence,Ct));
+            Assert.Null(await service.AuthorizeAsync(groupIdentity,sender,"Sales@mail.test",Ct));
+            Assert.True(await service.IsCurrentAsync(bothFence,Ct));
+            Assert.Equal(DomainStatus.Success,(await groups.SetMemberAsync(Actor,group,2,sender,true,Ct)).Status);
+            Assert.False(await service.IsCurrentAsync(groupFence,Ct));
+            var newGroupFence = (await service.AuthorizeAsync(groupIdentity,sender,"Sales@mail.test",Ct))!;
+            Assert.Equal(DomainStatus.Success,(await groups.SetEnabledAsync(Actor,group,3,false,Ct)).Status);
+            Assert.False(await service.IsCurrentAsync(newGroupFence,Ct));
+            Assert.True(await service.IsCurrentAsync(bothFence,Ct));
+
+            await store.SetEnabledAsync(Actor,sender,false,Ct);
+            Assert.False(await service.IsCurrentAsync(directFence,Ct));
+            await store.SetEnabledAsync(Actor,sender,true,Ct);
+            Assert.False(await service.IsCurrentAsync(directFence,Ct));
+            var senderFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct))!;
+            await Execute($"UPDATE tenants SET active=false WHERE id='{tenant}'; UPDATE tenants SET active=true WHERE id='{tenant}'");
+            Assert.False(await service.IsCurrentAsync(senderFence,Ct));
+            var tenantFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct))!;
+            await Execute($"UPDATE email_domains SET verification_version=verification_version+1 WHERE id='{domain}'");
+            Assert.False(await service.IsCurrentAsync(tenantFence,Ct));
+            var domainFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct))!;
+            await keys.RevokeAsync(Actor,direct.Id,Ct);
+            Assert.False(await service.IsCurrentAsync(domainFence,Ct));
+            Assert.Null(await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct));
+            await Execute($"UPDATE email_domains SET verified_until=clock_timestamp()-interval '1 second' WHERE id='{domain}'");
+            Assert.Null(await service.AuthorizeAsync(bothIdentity,sender,"Sales@mail.test",Ct));
+            await using (var db = new NpgsqlConnection(sendConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied = new NpgsqlCommand("SELECT * FROM rystem_api_key_auth_lookup(@id)",db);
+                denied.Parameters.AddWithValue("id",direct.Id);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT(digest) ON email_api_keys TO {sendRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>authorization.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {sendRole}; DROP ROLE {sendRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

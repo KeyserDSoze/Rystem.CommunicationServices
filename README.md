@@ -75,3 +75,5 @@ Internal API key metadata, immutable digest/grants and atomic issuance (#68, ADR
 Internal API key rotation and irreversible revocation (#69, ADR 0035; schema 22). Dedicated authentication and HTTP remain open.
 
 Internal dedicated API key authentication and shared attempt admission (#70, ADR 0036; schema 23). No public HTTP or dispatch yet.
+
+Internal current API key send authorization and versioned fence (#71, ADR 0037; schema 24). No public send or transport handoff yet.

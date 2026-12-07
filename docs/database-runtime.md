@@ -194,3 +194,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_auth_lookup(uuid),rystem.rystem_
 ```
 
 No grants to administrative, DNS or signing roles; no grants on email_api_key_auth_budget. Internal capability only, not host-registered. See ADR 0036. A shared fixed-window 600 attempts/minute cap includes all lookup requests; not an ingress or per-tenant rate limit. Protect credential parameter/digest logging and keep the role connection secret isolated.
+
+### Schema 24: current API key send authorization (#71)
+
+Apply offline migration. The separate send authorization role is non-owner, no memberships, no direct table/column grants, no elevated attributes and no schema CREATE. Do not share the authentication, admin, tenant or signing roles. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_api_key_send;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_send_snapshot(uuid,uuid,uuid),rystem.rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO rystem_api_key_send;
+```
+
+No execute on the tenant epoch trigger function, no tenant active/lifecycle_version direct updates by scoped runtime. The snapshot/current functions do not expose credentials or DKIM material. Internal use only; no host registration. See ADR 0037.

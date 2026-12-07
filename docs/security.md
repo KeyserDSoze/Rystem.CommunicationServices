@@ -56,3 +56,5 @@ API-key persistence (#68, ADR 0034): scoped metadata-only reads, atomic restrict
 API-key lifecycle (#69, ADR 0035): atomic rotation with immutable copied grants, revoked source, replacement lineage and audit; idempotent revocation, no resurrection. Dedicated authentication and handoff must enforce current revocation/expiry.
 
 API-key authentication (#70, ADR 0036): separate EXECUTE-only role, bounded shared lookup quota, fixed-time digest comparison and DB-current lifecycle check. Authentication does not grant send permission; ingress limits and dispatch fencing remain open.
+
+Current send authorization (#71, ADR 0037): execute-only snapshot/recheck, exact mailbox and current domain policy, tenant/sender/domain/group version fence. Authentication is not authorization; no public send or atomic transport handoff yet.
