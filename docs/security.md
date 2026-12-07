@@ -50,3 +50,5 @@ Restricted DKIM signing (#59, ADR 0027): two scoped security-definer functions, 
 DKIM selector refresh (#61, ADR 0028): durable 60-second leases, version/lifecycle fencing, shared global worker quota, exact public TXT and system audit. No private reads, no authorization or transport handoff. Deployment capacity and resolver trust remain unverified.
 
 API key domain primitives (#67, ADR 0033): versioned 256-bit random bearer secret with public UUID, canonical whole-token SHA-256 digest and fixed-time comparison, one-time in-memory disclosure and explicit bounded grants. Group authorization requires current enabled state. No issuance, lookup or send endpoint yet; persistence, throttling and current-state handoff remain #28/#62.
+
+API-key persistence (#68, ADR 0034): scoped metadata-only reads, atomic restricted issuance of digest/grants/audit, immutable target IDs, DB-time expiry and bounds. No direct writes or administrative digest reads, no HTTP or dispatch yet. Dedicated authentication, lifecycle and throttling remain #28/#62.

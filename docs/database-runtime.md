@@ -159,3 +159,15 @@ GRANT SELECT, INSERT ON rystem.email_sender_group_audit TO rystem_tenant;
 ```
 
 No grants to auth, signing or DNS roles; no group deletion or audit mutation grants. See ADR 0031.
+
+### Schema 21: API key issuance and metadata (#68)
+
+Apply offline migration; add these grants only to the scoped tenant role. The digest column must not be readable and there must be no direct table/column write grants. The issuance function is the sole atomic write path; the owner is not a runtime role. No grants to auth, DNS or signing roles.
+
+```sql
+GRANT SELECT(tenant_id,id,name,created_at,expires_at) ON rystem.email_api_keys TO rystem_tenant;
+GRANT SELECT ON rystem.email_api_key_grants,rystem.email_api_key_audit TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]) TO rystem_tenant;
+```
+
+No HTTP issuance or key lookup is registered yet. The future dedicated authentication role must not receive the administrative issuance capability. See ADR 0034.

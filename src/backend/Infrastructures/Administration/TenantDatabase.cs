@@ -29,15 +29,15 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 16 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 19 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit')
                 )
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname <> 'rystem_dns_reserve_manual'
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
                 AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
@@ -92,6 +92,17 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_any_column_privilege(current_user, 'email_sender_group_members', 'UPDATE')
                 AND NOT has_table_privilege(current_user, 'email_sender_group_audit', 'UPDATE,DELETE,TRUNCATE')
                 AND NOT has_any_column_privilege(current_user, 'email_sender_group_audit', 'UPDATE')
+                AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 9
+                    AND NOT pg_has_role(current_user,p.proowner,'MEMBER')),false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname=current_schema() AND p.proname='rystem_api_key_issue')
+                AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname=current_schema() AND c.relname IN ('email_api_keys','email_api_key_grants','email_api_key_audit')
+                    AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))
+                )
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)

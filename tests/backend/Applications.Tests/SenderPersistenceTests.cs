@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Npgsql;
+using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
@@ -48,6 +50,9 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {role};
             GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {role};
             GRANT SELECT, INSERT ON email_sender_group_audit TO {role};
+            GRANT SELECT(tenant_id,id,name,created_at,expires_at) ON email_api_keys TO {role};
+            GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
             """);
         scoped.Username = role;
@@ -165,6 +170,85 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
     {
         var groups = new PostgresSenderGroupStore(database,new DomainAdmissionPolicy(allowTestDomains:true));
         Assert.Equal(DomainStatus.Invalid,(await groups.CreateAsync(Actor,name,Ct)).Status);
+    }
+
+    [Fact]
+    public async Task Api_key_issuance_persists_digest_and_immutable_grants_without_disclosing_secret()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys = new PostgresApiKeyStore(database,policy);
+        var groups = new PostgresSenderGroupStore(database,policy);
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var group = (await groups.CreateAsync(Actor,"Operations",Ct)).Group!.Id;
+        var grants = new SendGrant[] { new("email.send",GrantTarget.Sender,sender),new("email.send",GrantTarget.Group,group) };
+        var result = await keys.IssueAsync(Actor,"Integration",30,grants,Ct);
+        Assert.Equal(DomainStatus.Success,result.Status);
+        var token = result.Credential!.RevealOnce()!;
+        Assert.Null(result.Credential.RevealOnce());
+        Assert.DoesNotContain(token,JsonSerializer.Serialize(result),StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromDays(30),result.Key!.ExpiresAt-result.Key.CreatedAt);
+        var listed = Assert.Single((await keys.ListAsync(Actor,null,100,Ct)).Keys!);
+        Assert.Equal(result.Key.Id,listed.Id);
+        Assert.Equal(grants.Length,listed.Grants.Count);
+        Assert.Contains(grants[0],listed.Grants);
+        Assert.Contains(grants[1],listed.Grants);
+        Assert.DoesNotContain(token,JsonSerializer.Serialize(listed),StringComparison.Ordinal);
+        await using (var digest = source.CreateCommand("SELECT digest FROM email_api_keys WHERE id=@id"))
+        {
+            digest.Parameters.AddWithValue("id",listed.Id);
+            Assert.True(ApiKeyCredential.Verify(token,listed.Id,(byte[])(await digest.ExecuteScalarAsync(Ct))!));
+        }
+        await using (var count = source.CreateCommand("SELECT count(*) FROM email_api_key_audit"))
+            Assert.Equal(1L,(long)(await count.ExecuteScalarAsync(Ct))!);
+
+        await using (var scope = await database.OpenAsync(tenant,Ct))
+        {
+            await using var denied = new NpgsqlCommand("SELECT digest FROM email_api_keys",scope.Connection,scope.Transaction);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+        }
+        await using (var scope = await database.OpenAsync(tenant,Ct))
+        {
+            await using var denied = new NpgsqlCommand("DELETE FROM email_api_key_grants",scope.Connection,scope.Transaction);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteNonQueryAsync(Ct))).SqlState);
+        }
+        await using (var scope = await database.OpenAsync(tenant,Ct))
+        {
+            await using var denied = new NpgsqlCommand("INSERT INTO email_api_key_grants(tenant_id,key_id,target_kind,target_id) VALUES (@tenant,@key,1,@sender)",scope.Connection,scope.Transaction);
+            denied.Parameters.AddWithValue("tenant",tenant);
+            denied.Parameters.AddWithValue("key",listed.Id);
+            denied.Parameters.AddWithValue("sender",sender);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteNonQueryAsync(Ct))).SqlState);
+        }
+        Assert.Empty((await keys.ListAsync(new(foreignTenant,otherAdmin,0),null,100,Ct)).Keys!);
+    }
+
+    [Fact]
+    public async Task Api_key_issuance_denies_stale_actor_foreign_or_ineligible_targets_and_invalid_lifetime()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys = new PostgresApiKeyStore(database,policy);
+        var groups = new PostgresSenderGroupStore(database,policy);
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var other = new MembershipActor(foreignTenant,otherAdmin,0);
+        var foreign = (await store.CreateAsync(other,foreignDomain,"b@other.test",Ct)).Sender!.Identity.Id;
+        var group = (await groups.CreateAsync(Actor,"Operations",Ct)).Group!.Id;
+        var direct = new SendGrant("email.send",GrantTarget.Sender,sender);
+        var viaGroup = new SendGrant("email.send",GrantTarget.Group,group);
+        Assert.Equal(DomainStatus.Invalid,(await keys.IssueAsync(Actor,"Integration",0,[direct],Ct)).Status);
+        Assert.Equal(DomainStatus.Invalid,(await keys.IssueAsync(Actor,"Integration",366,[direct],Ct)).Status);
+        Assert.Equal(DomainStatus.Invalid,(await keys.IssueAsync(Actor,"Integration",1,[direct,direct],Ct)).Status);
+        Assert.Equal(DomainStatus.Forbidden,(await keys.IssueAsync(Actor with {Version=1},"Integration",1,[direct],Ct)).Status);
+        Assert.Equal(DomainStatus.NotFound,(await keys.IssueAsync(Actor,"Integration",1,[direct with {TargetId=foreign}],Ct)).Status);
+        await groups.SetEnabledAsync(Actor,group,0,false,Ct);
+        Assert.Equal(DomainStatus.Conflict,(await keys.IssueAsync(Actor,"Integration",1,[direct,viaGroup],Ct)).Status);
+        await Execute($"UPDATE email_domains SET verified_until=clock_timestamp()-interval '1 second' WHERE id='{domain}'");
+        Assert.Equal(DomainStatus.Conflict,(await keys.IssueAsync(Actor,"Integration",1,[direct],Ct)).Status);
+        Assert.Empty((await keys.ListAsync(Actor,null,100,Ct)).Keys!);
+        await using var count = source.CreateCommand("SELECT count(*) FROM email_api_key_audit");
+        Assert.Equal(0L,(long)(await count.ExecuteScalarAsync(Ct))!);
     }
 
     private async Task Execute(string sql)
