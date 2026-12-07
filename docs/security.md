@@ -48,3 +48,5 @@ DKIM MIME signing (#56, ADR 0026): internal bounded signer with exact expected F
 Restricted DKIM signing (#59, ADR 0027): two scoped security-definer functions, separate no-table-grant capability, current active tenant/domain/key proof and post-sign version fencing. The capability is trusted across tenants; sender/API-key authorization and final transport handoff are still required (#60/#5). No public endpoint or runtime registration.
 
 DKIM selector refresh (#61, ADR 0028): durable 60-second leases, version/lifecycle fencing, shared global worker quota, exact public TXT and system audit. No private reads, no authorization or transport handoff. Deployment capacity and resolver trust remain unverified.
+
+API key domain primitives (#67, ADR 0033): versioned 256-bit random bearer secret with public UUID, canonical whole-token SHA-256 digest and fixed-time comparison, one-time in-memory disclosure and explicit bounded grants. Group authorization requires current enabled state. No issuance, lookup or send endpoint yet; persistence, throttling and current-state handoff remain #28/#62.

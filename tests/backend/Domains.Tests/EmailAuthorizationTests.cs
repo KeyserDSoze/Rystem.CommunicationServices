@@ -10,7 +10,7 @@ public sealed class EmailAuthorizationTests
     private static readonly DateTimeOffset Now = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
     private static readonly EmailDomain Domain = new(Tenant, DomainId, true, true);
     private static readonly EmailSender Sender = new(Tenant, SenderId, DomainId, true);
-    private static readonly SenderGroup Group = new(Tenant, GroupId, new[] { SenderId });
+    private static readonly SenderGroup Group = new(Tenant, GroupId, new[] { SenderId }, true);
     private static ApiKeyAccess Key(params SendGrant[] grants) => new(Tenant, false, Now.AddHours(1), grants, true);
     private static SendGrant Direct => new("email.send", GrantTarget.Sender, SenderId);
     private static SendGrant ByGroup => new("email.send", GrantTarget.Group, GroupId);
@@ -31,6 +31,15 @@ public sealed class EmailAuthorizationTests
         Assert.True(EmailAuthorization.CanSend(Key(ByGroup), secondDomain, secondSender, [group], Now));
         Assert.False(EmailAuthorization.CanSend(Key(ByGroup), secondDomain with { Verified = false }, secondSender, [group], Now));
     }
+
+    [Fact] public void Disabled_group_denies_even_when_membership_matches() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [Group with { Enabled = false }], Now));
+
+    [Fact] public void Missing_group_enabled_state_defaults_to_denial() =>
+        Assert.False(EmailAuthorization.CanSend(Key(ByGroup), Domain, Sender, [new(Tenant,GroupId,[SenderId])], Now));
+
+    [Fact] public void Direct_grant_is_independent_of_disabled_group() =>
+        Assert.True(EmailAuthorization.CanSend(Key(ByGroup,Direct), Domain, Sender, [Group with { Enabled = false }], Now));
 
     [Fact] public void No_grants_deny() =>
         Assert.False(EmailAuthorization.CanSend(Key(), Domain, Sender, [], Now));
