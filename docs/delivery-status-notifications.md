@@ -23,3 +23,5 @@ Update (#103): narrow Postfix postcat envelope and bounce/defer log snapshot par
 Update (#104): isolated real Postfix deferred snapshot acceptance uses local retry 4.2.0 and actual queue/defer records, plus synthetic matching DSN. No live production capture or real delay DSN delivery; permanent-bounce provenance remains pending.
 
 Update (#105): private Linux spool retains authenticated frames, verifies freshness at enqueue/send, consumes attempt before delivery, at most three attempts, strict applied-only removal, quarantines rejected/expired/exhausted or partial publication. Capacity includes quarantine; no auto re-attestation. Local process-restart recovery only, not guaranteed power-loss durability. See ADR 0071.
+
+Lab correction (#104, ADR 0073): local loopback SMTP failure sink replaces retry transport to defer only after accepted submission; structured modern log configuration, no production transport change.

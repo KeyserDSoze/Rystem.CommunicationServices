@@ -21,3 +21,5 @@ The same lab then clears only its synthetic Maildirs and runs the actual enabled
 After delivery tests, recreate disposable relay with local retry transport (4.2.0), repeat TLS/no-open-relay probes, submit one synthetic DSN-enabled envelope, capture actual postcat and defer records from the isolated queue, require parser/evidence/attestation acceptance in CI. Matching DSN MIME is synthetic; no production collector or permanent-bounce capture. See ADR 0070.
 
 CI correction (#104): keep the normal virtual mailbox transport and apply the deterministic retry transport only via an exact first@lab.test transport map. The original unknown/nonlocal recipient refusal checks are unchanged; no domain-wide retry override.
+
+Second CI correction (#104, ADR 0073): exact recipient map now points to a loopback-only SMTP failure sink. It rejects during delivery with 450 4.2.0, never accepts DATA. Keep both positive and negative RCPT controls. Modern structured bounce/defer format explicitly enabled (legacy compatibility disabled only in this lab).

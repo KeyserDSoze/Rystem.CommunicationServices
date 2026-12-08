@@ -37,8 +37,15 @@ def capture(container, cert, directory):
     if (docker("postconf", "-h", "virtual_transport").strip() != b"virtual"
             or docker("postconf", "-h", "transport_maps").strip() != b"hash:/etc/postfix/lab-transport"
             or docker("postmap", "-q", RECIPIENT, "hash:/etc/postfix/lab-transport").strip()
-            != b"retry:4.2.0 synthetic temporary lab failure"):
+            != b"smtp:[127.0.0.1]:2526"
+            or docker("postconf", "-h", "backwards_bounce_logfile_compatibility").strip() != b"no"):
         raise RuntimeError("Unexpected lab transport")
+    # Confirm the loopback sink is available and returns the intended response
+    # before queueing anything. No DATA is accepted by the sink.
+    docker("python3", "-c",
+           "import smtplib; c=smtplib.SMTP('127.0.0.1',2526,timeout=5); "
+           "assert c.ehlo()[0]==250; assert c.mail('feedback@lab.test')[0]==250; "
+           "code, reply=c.rcpt('first@lab.test'); assert code==450 and reply.startswith(b'4.2.0 '); c.quit()")
     if docker("postqueue", "-j").strip():
         raise RuntimeError("Expected empty lab queue")
     token = uuid.uuid4().hex
@@ -91,7 +98,27 @@ def capture(container, cert, directory):
                 (directory / "envelope.txt").write_bytes(envelope)
                 (directory / "defer.txt").write_bytes(outcome)
                 (directory / "identity.txt").write_text(queue_id + "\n" + generation + "\n" + token + "\n", encoding="ascii")
+                # Structural diagnostics only: never emit token, queue ID, recipient
+                # or diagnostic text. Helpful if a package update changes the format.
+                def field_name(line, separator):
+                    name = line.split(separator, 1)[0]
+                    if not re.fullmatch(rb"[a-z_]{1,40}", name):
+                        return "unrecognized-record"
+                    return name.decode("ascii")
+
+                envelope_fields = [
+                    field_name(line, b":")
+                    if not line.startswith(b"***") else "marker"
+                    for line in envelope.splitlines() if line
+                ]
+                outcome_fields = [
+                    field_name(line, b" = ")
+                    if b" = " in line else "unrecognized-record"
+                    for line in outcome.splitlines() if line
+                ]
                 print("Captured one stable synthetic deferred queue generation")
+                print("Envelope field types:", envelope_fields)
+                print("Defer field types:", outcome_fields)
                 return
         time.sleep(0.5)
     raise RuntimeError("Synthetic Postfix message did not settle in deferred queue")

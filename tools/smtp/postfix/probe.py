@@ -43,7 +43,7 @@ def check(cert):
         for address in ("first@lab.test", "second@lab.test"):
             code, _ = client.rcpt(address)
             if code != 250:
-                raise AssertionError("Configured virtual mailbox was rejected")
+                raise AssertionError(f"Configured synthetic recipient rejected: {address}: SMTP {code}")
         client.rset()
     print("Postfix mandatory TLS, external/unknown recipient refusal and local recipient controls passed")
 
