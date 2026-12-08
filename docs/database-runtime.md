@@ -231,3 +231,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_ingress_reserve(integer) TO ryst
 ```
 
 No direct privileges on email_api_key_ingress_budget. 30 attempts/minute per hashed peer bucket (4096 buckets plus unknown); authentication retains its global budget. The helper requires HTTPS and reads only the server-established remote peer, never forwarding headers itself. No public registration. Deployment must configure trusted ingress, TLS, peer propagation and upstream resource limits before public exposure. See ADR 0040.
+
+### Schema 27: atomic outbox enqueue (#76)
+
+Apply offline migration. The separate enqueue role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO rystem_outbox_enqueue;
+```
+
+No direct privileges on email_outbox, no separate quota function grant to enqueue role. Do not separately reserve quota before enqueue. Message payload is stored as plaintext in PostgreSQL; secure storage, backups, logs, retention and worker access are release gates. No public registration. See ADR 0042.

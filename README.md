@@ -85,3 +85,5 @@ Administrative API key HTTP endpoints (#73, ADR 0039): [API guide](docs/api-key-
 Internal bounded API key ingress admission (#74, ADR 0040; schema 26). No public send registration.
 
 Bounded plain-text submission domain contract and deterministic idempotency fingerprint (#75, ADR 0041): [submission contract](docs/email-submission.md). No durable outbox or public send yet.
+
+Internal durable outbox enqueue with atomic quota/idempotency (#76, ADR 0042; schema 27). No worker, HTTP or transport yet.

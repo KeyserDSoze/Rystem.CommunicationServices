@@ -5,3 +5,5 @@ The domain contract supports a bounded plain-text email with a managed sender UU
 The versioned SHA-256 fingerprint is specified in ADR 0041. It is not a secret or encryption; never log it or message payload. Future durable submission must bind the idempotency key to tenant and API key, compare the fingerprint, reserve quotas and enqueue in one database transaction. Same scope/key/payload returns the original message ID; differing payload conflicts. These semantics are planned, not implemented yet.
 
 No HTTP endpoint, outbox, suppression, retry, DKIM integration or SMTP delivery in this increment.
+
+Update (#76): the internal PostgreSQL enqueue now implements the scoped idempotency and atomic quota semantics above (ADR 0042); no public route or worker yet. Duplicate returns original ID only with current authorization, and the 10,000 retained-message cap denies new rows without charging quota.

@@ -612,6 +612,76 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {ingressRole}; DROP ROLE {ingressRole}"); }
     }
 
+    [Fact]
+    public async Task Outbox_enqueue_is_idempotent_and_charges_quota_only_for_new_messages()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys = new PostgresApiKeyStore(database,policy);
+        var sender = (await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key = (await keys.IssueAsync(Actor,"First",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var secondKey = (await keys.IssueAsync(Actor,"Second",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var fence = new ApiKeySendFence(tenant,key.Id,sender,domain,"a@mail.test","mail.test",0,0,0,null,null);
+        var submission = EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject","Body","same-key")!;
+        var changed = EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject","Different","same-key")!;
+        var fresh = EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject","Body","new-key")!;
+        var outboxRole = "outbox_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {outboxRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {outboxRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {outboxRole};
+            """);
+        try
+        {
+            var outboxConnection = new NpgsqlConnectionStringBuilder(connection) { SearchPath=schema,Username=outboxRole,Password=password }.ConnectionString;
+            await using var first = new PostgresEmailOutboxStore(outboxConnection);
+            await using var second = new PostgresEmailOutboxStore(outboxConnection);
+            var one = new EmailOutboxService(first,policy);
+            var two = new EmailOutboxService(second,policy);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>one.EnqueueAsync(fence,submission,Ct));
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            Assert.Equal(OutboxEnqueueStatus.Denied,(await one.EnqueueAsync(fence with {TenantId=foreignTenant},submission,Ct)).Status);
+            Assert.Equal(OutboxEnqueueStatus.Denied,(await one.EnqueueAsync(fence with {SenderVersion=1},submission,Ct)).Status);
+            Assert.Equal(OutboxEnqueueStatus.Denied,(await new EmailOutboxService(first,new DomainAdmissionPolicy()).EnqueueAsync(fence,submission,Ct)).Status);
+            var race = await Task.WhenAll(one.EnqueueAsync(fence,submission,Ct),two.EnqueueAsync(fence,submission,Ct));
+            var created = Assert.Single(race,x=>x.Status==OutboxEnqueueStatus.Enqueued);
+            var duplicate = Assert.Single(race,x=>x.Status==OutboxEnqueueStatus.Duplicate);
+            Assert.NotNull(created.MessageId);
+            Assert.Equal(created.MessageId,duplicate.MessageId);
+            Assert.Equal(OutboxEnqueueStatus.Conflict,(await one.EnqueueAsync(fence,changed,Ct)).Status);
+            await using (var count = source.CreateCommand("SELECT count(*) FROM email_outbox"))
+                Assert.Equal(1L,(long)(await count.ExecuteScalarAsync(Ct))!);
+            await using (var count = source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
+                Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+            // Force an insertion failure after quota reservation; transaction must undo the charge.
+            await Execute("ALTER TABLE email_outbox ADD CONSTRAINT test_reject_new CHECK (idempotency_key<>'new-key')");
+            await Assert.ThrowsAsync<PostgresException>(()=>one.EnqueueAsync(fence,fresh,Ct));
+            await Execute("ALTER TABLE email_outbox DROP CONSTRAINT test_reject_new");
+            await using (var count = source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
+                Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+            await Execute($"UPDATE email_send_key_budget SET started_at=clock_timestamp(),attempts=60 WHERE key_id='{key.Id}'");
+            Assert.Equal(OutboxEnqueueStatus.Throttled,(await one.EnqueueAsync(fence,fresh,Ct)).Status);
+            Assert.Equal(created.MessageId,(await one.EnqueueAsync(fence,submission,Ct)).MessageId);
+            var separate = await one.EnqueueAsync(fence with {KeyId=secondKey.Id},submission,Ct);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,separate.Status);
+            Assert.NotEqual(created.MessageId,separate.MessageId);
+            await keys.RevokeAsync(Actor,key.Id,Ct);
+            Assert.Equal(OutboxEnqueueStatus.Denied,(await one.EnqueueAsync(fence,submission,Ct)).Status);
+            await using (var count = source.CreateCommand($"SELECT attempts FROM email_send_tenant_budget WHERE tenant_id='{tenant}'"))
+                Assert.Equal(2,(int)(await count.ExecuteScalarAsync(Ct))!);
+            await using (var db = new NpgsqlConnection(outboxConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied = new NpgsqlCommand("SELECT text_body FROM email_outbox",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_outbox TO {outboxRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {outboxRole}; DROP ROLE {outboxRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

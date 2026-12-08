@@ -66,3 +66,5 @@ API-key administration HTTP (#73, ADR 0039): authenticated tenant administration
 API-key ingress (#74, ADR 0040): bounded shared peer buckets, HTTPS, strict bearer header, source admission before global credential lookup. Trusted proxy/ingress configuration and load testing remain deployment requirements.
 
 Submission contract (#75, ADR 0041): bounded plain-text payload, conservative explicit mailboxes, no arbitrary headers, deterministic versioned fingerprint, default payload redaction. No send permission or durable idempotency until #5 integration.
+
+Outbox enqueue (#76, ADR 0042): owner-private payload, execute-only atomic current-fence/idempotency/quota transaction. Plaintext storage requires protected database/backups and retention; no public send or worker yet.
