@@ -783,6 +783,70 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {roleName}; DROP ROLE {roleName}"); }
     }
 
+    [Fact]
+    public async Task Suppression_blocks_new_enqueue_and_previously_queued_handoff_without_charging_quota()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Suppression",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        await Execute($"""
+            GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
+                rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer) TO {role};
+            """);
+        var suppressions=new PostgresRecipientSuppressionStore(database);
+        async Task<(int Status,Guid? Id)> Enqueue(string idempotency,string recipient)
+        {
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",[recipient],"Subject","Body",idempotency)!;
+            await using var cmd=source.CreateCommand("""
+                SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,@recipients,'Subject','Body')
+                """);
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",key.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("idempotency",idempotency);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            cmd.Parameters.AddWithValue("recipients",submission.Recipients.ToArray());
+            await using var reader=await cmd.ExecuteReaderAsync(Ct);
+            Assert.True(await reader.ReadAsync(Ct));
+            return (reader.GetInt32(0),reader.IsDBNull(1)?null:reader.GetGuid(1));
+        }
+        var original=await Enqueue("original","Person@example.net");
+        Assert.Equal(1,original.Status);
+        Assert.Equal(DomainStatus.Invalid,await suppressions.AddAsync(Actor,"invalid",Ct));
+        Assert.Equal(DomainStatus.Forbidden,await suppressions.AddAsync(Actor with {Version=1},"person@example.net",Ct));
+        Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(Actor,"PERSON@EXAMPLE.NET",Ct));
+        Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(Actor,"person@example.net",Ct));
+        var entry=Assert.Single((await suppressions.ListAsync(Actor,null,100,Ct)).Entries!);
+        Assert.Equal("person@example.net",entry.Address);
+        Assert.Equal(admin,entry.ActorId);
+        Assert.Empty((await suppressions.ListAsync(new(foreignTenant,otherAdmin,0),null,100,Ct)).Entries!);
+        Assert.Empty((await suppressions.ListAsync(Actor,entry.Address,100,Ct)).Entries!);
+        Assert.DoesNotContain(entry.Address,JsonSerializer.Serialize(entry),StringComparison.Ordinal);
+        Assert.Equal((6,(Guid?)null),await Enqueue("blocked","Person@example.net"));
+        Assert.Equal((2,original.Id),await Enqueue("original","Person@example.net"));
+        await using (var count=source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
+            Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
+        Guid leaseId;
+        await using (var claim=source.CreateCommand("SELECT lease_id FROM rystem_api_key_outbox_worker_claim()"))
+            leaseId=(Guid)(await claim.ExecuteScalarAsync(Ct))!;
+        await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease)"))
+        {
+            begin.Parameters.AddWithValue("tenant",tenant);
+            begin.Parameters.AddWithValue("message",original.Id!.Value);
+            begin.Parameters.AddWithValue("lease",leaseId);
+            Assert.Equal(false,await begin.ExecuteScalarAsync(Ct));
+        }
+        await using (var state=source.CreateCommand($"SELECT failure_code FROM email_outbox WHERE id='{original.Id}'"))
+            Assert.Equal("recipient_suppressed",await state.ExecuteScalarAsync(Ct));
+        await using var scope=await database.OpenAsync(tenant,Ct);
+        await using var denied=new NpgsqlCommand("SELECT address FROM email_recipient_suppressions",scope.Connection,scope.Transaction);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

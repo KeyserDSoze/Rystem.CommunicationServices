@@ -1,0 +1,9 @@
+# ADR 0044 — Tenant recipient suppression
+
+Status: accepted for internal suppression (#78, parent #5).
+
+Schema 29 adds owner-private, immutable tenant/address suppression with original administrator and DB creation timestamp as audit evidence. Scoped add/list functions require tenant context and current active ready actor under tenant-first locks. Add is idempotent and preserves original actor/time. Bounded 10,000 entries per tenant; list cursor and max 100. No direct read/write, no release capability or automatic expiry yet. Application validates conservative canonical mailbox, then folds the ASCII local part to lowercase for conservative case-insensitive suppression (may overblock case-distinct mailboxes). Domains are already normalized. Suppression does not change message identity, address casing, or fingerprint.
+
+Enqueue checks all recipients under the same tenant lock after existing idempotency resolution and before quota reservation; any match denies the whole new message, without quota charge. Existing identical replay still returns the original ID, never enqueues again. Durable begin checks all stored recipients again under tenant-first lock; if any suppressed, terminal failed/recipient_suppressed, no handoff. No silent recipient removal, no recipient-specific disclosure from enqueue, no requeue. A suppression after begin cannot recall an external SMTP delivery; #62 must coordinate final transport checks. Existing enqueue/worker privileges preserved by CREATE OR REPLACE. Runtime and tenant guards deny direct suppression table privileges.
+
+No HTTP, bounce ingestion, removal, retention or actual SMTP in this increment. Capacity and automated hard-bounce suppression/reconciliation require explicit operational policy before release. Tests cover case folding, duplicate add, stale and foreign actor, pagination, no extra quota, duplicate idempotency, terminal pre-handoff denial and restricted table access. CI tracked in #78.

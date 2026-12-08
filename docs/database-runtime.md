@@ -255,3 +255,13 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim(),
 ```
 
 This cross-tenant trusted worker capability exposes only claimed payload. No direct grants, enqueue/auth/signing/SMTP capability, or host registration. Do not log lease tokens, payload, fingerprint or SQL parameters. See ADR 0043.
+
+### Schema 29: recipient suppression (#78)
+
+Apply offline migration. Grant only to scoped tenant role:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_suppression_add(uuid,uuid,bigint,text),rystem.rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer) TO rystem_tenant;
+```
+
+No direct privileges on email_recipient_suppressions. Enqueue and worker existing function grants unchanged. Suppression records are personal data; protect storage/backups and never log addresses. No public admin HTTP or removal/bounce ingestion yet. See ADR 0044.

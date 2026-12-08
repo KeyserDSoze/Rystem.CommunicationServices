@@ -39,19 +39,19 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate')
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate','rystem_api_key_suppression_add','rystem_api_key_suppression_list')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
                 AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
                     AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname = 'rystem_dns_reserve_manual')
-                AND (SELECT count(*) = 6 AND COALESCE(bool_and(
+                AND (SELECT count(*) = 7 AND COALESCE(bool_and(
                     NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                     AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                     AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox'))
+                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox','email_recipient_suppressions'))
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'envelope', 'SELECT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'wrapping_key_id', 'SELECT')
                 AND NOT has_table_privilege(current_user, 'email_dkim_keys', 'UPDATE,DELETE,TRUNCATE')

@@ -89,3 +89,5 @@ Bounded plain-text submission domain contract and deterministic idempotency fing
 Internal durable outbox enqueue with atomic quota/idempotency (#76, ADR 0042; schema 27). No worker, HTTP or transport yet.
 
 Internal outbox worker lease lifecycle and bounded retries (#77, ADR 0043; schema 28). No hosted worker or SMTP yet.
+
+Internal tenant recipient suppression enforced at enqueue and handoff (#78, ADR 0044; schema 29). No public suppression HTTP or bounce ingestion yet.

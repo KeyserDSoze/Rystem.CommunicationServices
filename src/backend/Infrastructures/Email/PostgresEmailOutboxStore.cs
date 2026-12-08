@@ -84,6 +84,7 @@ public sealed class PostgresEmailOutboxStore(string connectionString) : IEmailOu
             3 => new(OutboxEnqueueStatus.Conflict),
             4 => new(OutboxEnqueueStatus.Throttled),
             5 => new(OutboxEnqueueStatus.CapacityExceeded),
+            6 => new(OutboxEnqueueStatus.RecipientSuppressed),
             _ => new(OutboxEnqueueStatus.Denied)
         };
     }
