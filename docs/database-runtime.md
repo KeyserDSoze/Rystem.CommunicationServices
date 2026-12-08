@@ -304,3 +304,14 @@ Each invocation processes at most 100 terminal messages in one tenant. At 720 ho
 ### Suppression administration HTTP (#82)
 
 Schema 32 unchanged. The admin host uses the schema 29 suppression add/list execute grants on the scoped tenant role; no direct suppression table privileges. See docs/recipient-suppression-administration.md and ADR 0048.
+
+### Schema 33: audited manual suppression release (#83)
+
+Offline migration recreates the list function; regrant it and add release to the scoped tenant role only:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
+    rystem.rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text) TO rystem_tenant;
+```
+
+No direct privileges on email_suppression_release_audit. Audit contains personal addresses; protect storage/backups and define retention before production. Existing exclusions and hard bounce exclusions are not releasable; overflow holds remain blocked pending reconciliation. See ADR 0049.

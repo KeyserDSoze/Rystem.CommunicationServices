@@ -80,3 +80,5 @@ Trusted bounce feedback (#80, ADR 0046): exact message/recipient correlation, mo
 Outbox retention (#81, ADR 0047): terminal recipient/subject/body erasure after 30 days, row/metadata deletion after 90 days when maintenance executes; physical storage and backup lifecycle remain separate.
 
 Suppression HTTP (#82, ADR 0048): ready tenant administrator, CSRF, no-store, private POST pagination, explicit provenance DTO. No address cursors in URLs, no body logging or release capability.
+
+Suppression release (#83, ADR 0049): exact revision and verified administrator reason, tenant-first atomic audit/removal, no hard-bounce or legacy release, no hold bypass.

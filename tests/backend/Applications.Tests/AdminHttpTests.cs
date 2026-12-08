@@ -575,7 +575,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
                     rystem_api_key_revoke(uuid,uuid,bigint,uuid),rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
-                    rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer) TO {scoped};
+                    rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
+                    rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text) TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
@@ -683,6 +684,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var suppression=Assert.Single((await suppressionPage.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray());
             Assert.Equal("production@example.net",suppression.GetProperty("address").GetString());
             Assert.Equal("manual",suppression.GetProperty("source").GetString());
+            Assert.True(suppression.GetProperty("canRelease").GetBoolean());
+            Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(tenant,SuppressionsPath+"/release",
+                new { address="production@example.net",revision=suppression.GetProperty("revision").GetGuid(),reason="confirmed_error" },await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
             var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
@@ -995,6 +999,18 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(second,SuppressionsPath,new { address="other@example.net" },await Csrf(second))).StatusCode);
         using var own=await SenderPost(second,SuppressionsPath+"/list",new { },await Csrf(second));
         Assert.Equal("other@example.net",Assert.Single((await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray()).GetProperty("address").GetString());
+        var revision=firstEntry.GetProperty("revision").GetGuid();
+        var release=new { address="A@EXAMPLE.NET",revision,reason="confirmed_error" };
+        Assert.True(firstEntry.GetProperty("canRelease").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/release",release,null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/release",new { release.address,release.revision,reason="other" },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await SenderPost(second,SuppressionsPath+"/release",release,await Csrf(second))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,SuppressionsPath+"/release",release,await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await SenderPost(first,SuppressionsPath+"/release",release,await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,SuppressionsPath,new { address="a@example.net" },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await SenderPost(first,SuppressionsPath+"/release",release,await Csrf(first))).StatusCode);
+        using var readded=await SenderPost(first,SuppressionsPath+"/list",new { limit=1 },await Csrf(first));
+        Assert.NotEqual(revision,Assert.Single((await readded.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray()).GetProperty("revision").GetGuid());
     }
 
     private const string ApiKeysPath = "/api/admin/email/api-keys";

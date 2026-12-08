@@ -1,0 +1,11 @@
+# ADR 0049 — Audited manual suppression release
+
+Status: accepted (#83, parent #5).
+
+Schema 33 adds a random revision per suppression, a release-eligibility flag and owner-private immutable release audit. Only new manual suppressions created after this migration are eligible: existing manual records may have historical hard bounce evidence that was not linked or has been purged. They remain fail-closed. Hard bounce feedback now permanently upgrades an existing manual entry, preserving its original actor/time and attaching the first hard bounce message UUID, changing revision and disabling release. Automatic entries are never releasable. A repeated manual add changes neither provenance nor revision.
+
+Release requires active ready tenant administrator, canonical folded mailbox, exact current revision and explicit reason confirmed_error or confirmed_reconsent (administrator attestation, not proof of consent). Tenant-first lock serializes with bounce/queue/handoff. Missing, stale, protected or audit-full returns conflict. Atomic immutable audit and removal; no raw address in URL or logs. Audit holds address, original actor/time, release actor/time, reason and revision, bounded to 10,000 retained records per tenant; capacity fails closed. Audit retention and controlled access require future policy. Re-add creates new revision; replay cannot release replacement. No automatic release, no removal of hard bounce or legacy exclusions, no modification of existing outbox state. Already in-flight transport cannot be recalled.
+
+HTTP POST /api/admin/email/suppressions/release is ready-admin, CSRF, no-store. List adds revision and canRelease; source hard_bounce may include original manual actor. Recreate list function and regrant its execute privilege offline; add release execute only to scoped role, no direct audit access. Tests exercise stale/foreign/invalid, concurrent release, hard-bounce promotion, legacy lock, audit, re-add and production-role HTTP.
+
+Overflow tenant holds remain irrevocable through application APIs: merely freeing a slot is insufficient, because a hard bounce at capacity may no longer be correlatable after payload purge. Safe remediation needs durable overflow evidence and explicit reconciliation, tracked separately in #5. No direct DB bypass recommended. No hosted worker or public send. CI tracked in #83.

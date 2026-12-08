@@ -15,6 +15,7 @@ public static class RecipientSuppressionEndpoints
         group.MapPost("",Add).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         // Keep address cursors out of URLs/access logs. Read-only, but still requires CSRF.
         group.MapPost("/list",List).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/release",Release).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static MembershipActor Actor(HttpContext http) => new(
@@ -25,6 +26,9 @@ public static class RecipientSuppressionEndpoints
     private static async Task<IResult> Add(AddRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
         => Status(await store.AddAsync(Actor(http),request.Address,ct));
 
+    private static async Task<IResult> Release(ReleaseRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
+        => Status(await store.ReleaseAsync(Actor(http),request.Address,request.Revision??Guid.Empty,request.Reason,ct));
+
     private static async Task<IResult> List(ListRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
     {
         if (request.Limit is <1 or >100) return Results.BadRequest();
@@ -32,7 +36,7 @@ public static class RecipientSuppressionEndpoints
         var result=await store.ListAsync(Actor(http),request.After,limit,ct);
         if (result.Status!=DomainStatus.Success) return Status(result.Status);
         var items=result.Entries!.Select(entry=>new EntryDto(entry.Address,entry.CreatedAt,
-            entry.ActorId is null?"hard_bounce":"manual",entry.ActorId)).ToArray();
+            entry.IsHardBounce?"hard_bounce":"manual",entry.ActorId,entry.Revision,entry.CanRelease)).ToArray();
         // An exactly full page can have an empty successor. No extra unbounded count query.
         return Results.Ok(new PageDto(items,items.Length==limit?items[^1].Address:null));
     }
@@ -57,7 +61,13 @@ public static class RecipientSuppressionEndpoints
         public override string ToString() => "ListRequest [redacted]";
     }
 
-    public sealed record EntryDto(string Address,DateTimeOffset CreatedAt,string Source,Guid? ActorId)
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record ReleaseRequest(string? Address,Guid? Revision,string? Reason)
+    {
+        public override string ToString() => "ReleaseRequest [redacted]";
+    }
+
+    public sealed record EntryDto(string Address,DateTimeOffset CreatedAt,string Source,Guid? ActorId,Guid Revision,bool CanRelease)
     {
         public override string ToString() => "EntryDto [redacted]";
     }

@@ -99,3 +99,5 @@ Internal trusted recipient bounce feedback and hard-bounce suppression (#80, ADR
 Internal bounded outbox retention and idempotency horizon (#81, ADR 0047; schema 32). No hosted maintenance schedule yet.
 
 Tenant suppression administration HTTP (#82, ADR 0048): [API guide](docs/recipient-suppression-administration.md). No removal or hold release.
+
+Audited manual suppression release (#83, ADR 0049; schema 33). Hard bounce/legacy exclusions and overflow holds remain protected.
