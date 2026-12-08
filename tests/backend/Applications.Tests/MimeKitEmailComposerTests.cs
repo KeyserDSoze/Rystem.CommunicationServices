@@ -48,8 +48,8 @@ public sealed class MimeKitEmailComposerTests
         Assert.Equal(lease.Reference.MessageId.ToString("N")+"@mail.example.net",message.MessageId);
         Assert.Equal(lease.Submission.TextBody,message.TextBody!.Replace("\r\n","\n",StringComparison.Ordinal).TrimEnd('\n'));
         Assert.IsType<TextPart>(message.Body);
-        Assert.False(message.Headers.Any(h=>h.Field.Equals("DKIM-Signature",StringComparison.OrdinalIgnoreCase) ||
-            h.Field.Equals("Return-Path",StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(message.Headers,h=>h.Field.Equals("DKIM-Signature",StringComparison.OrdinalIgnoreCase) ||
+            h.Field.Equals("Return-Path",StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain("private-key",wire,StringComparison.Ordinal);
         var second=composer.Compose(lease with {AttemptCount=2},ServerDate.AddMinutes(1))!;
         Assert.Equal(composed.Envelope.InternetMessageId,second.Envelope.InternetMessageId);
