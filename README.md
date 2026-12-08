@@ -127,3 +127,5 @@ Bounded machine-readable DSN classification and trusted correlation contract (#9
 Durable opaque feedback correlation (#95, ADR 0061; schema 36). No live DSN acquisition yet.
 
 Opt-in SMTP DSN negotiation and durable ENVID (#96, ADR 0062); live trusted collection remains pending.
+
+Bounded MIME DSN extraction and independently attested outcome matching (#97, ADR 0063); collector not yet implemented.

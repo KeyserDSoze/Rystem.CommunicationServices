@@ -108,3 +108,5 @@ DSN (#94, ADR 0060): syntax and message headers never establish provenance; futu
 Feedback correlation (#95, ADR 0061): independent opaque token, exact dedicated resolver, bounded retention, no public exposure or provenance inference.
 
 SMTP DSN mode (#96): deployment-controlled return path only, mandatory DSN negotiation and durable correlation, no MIME mutation or token logging. ENVID never proves provenance.
+
+DSN MIME intake (#97, ADR 0063) requires independently supplied exact outcome evidence; MIME syntax, headers and ENVID alone never establish provenance. No live collector or public endpoint.
