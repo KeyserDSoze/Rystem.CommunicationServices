@@ -37,6 +37,18 @@ postconf -e \
   'smtpd_tls_mandatory_protocols = >=TLSv1.2' \
   'message_size_limit = 262144' \
   'maillog_file = /dev/stdout'
+# Separate disposable instance for real deferred-queue evidence. The normal lab
+# and its delivery/no-open-relay controls run first, unchanged.
+if [ "${POSTFIX_LAB_DEFER:-0}" = 1 ]; then
+  postconf -e \
+    'virtual_transport = retry:4.2.0 synthetic temporary lab failure' \
+    'enable_original_recipient = yes' \
+    'enable_long_queue_ids = yes' \
+    'minimal_backoff_time = 600s' \
+    'maximal_backoff_time = 600s' \
+    'queue_run_delay = 600s' \
+    'delay_warning_time = 0h'
+fi
 # Avoid depending on the distribution's smtpd chroot certificate layout.
 postconf -M 'smtp/inet=smtp inet n - n - - smtpd'
 postfix check

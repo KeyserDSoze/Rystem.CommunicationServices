@@ -141,3 +141,5 @@ Schema 37 enforces hard-bounce non-release metadata invariant (#101, ADR 0067), 
 Collector-side attestation producer and private socket delivery client (#102, ADR 0068); actual Postfix evidence source remains pending.
 
 Postfix queue/outcome snapshot evidence adapter (#103, ADR 0069); protected live capture and real-version acceptance pending.
+
+Real Postfix deferred queue snapshot acceptance lab (#104, ADR 0070); synthetic matching DSN, production collector remains pending.

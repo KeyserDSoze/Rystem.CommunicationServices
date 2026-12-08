@@ -44,6 +44,46 @@ public sealed class PostfixSnapshotEvidenceTests
         """;
 
     [Fact]
+    public void Real_postfix_deferred_snapshot_is_correlated()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_SNAPSHOT_DIR") is not { } directory) return;
+        var identityFields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,identityFields.Length);
+        var identity=new PostfixRecordIdentity("isolated-postfix-lab",identityFields[0],Guid.Parse(identityFields[1]));
+        var expectedToken=Guid.ParseExact(identityFields[2],"N");
+        var envelope=File.ReadAllBytes(Path.Combine(directory,"envelope.txt"));
+        var outcome=File.ReadAllBytes(Path.Combine(directory,"defer.txt"));
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var evidence=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Defer,outcome);
+        Assert.NotNull(evidence);
+        Assert.Equal(expectedToken,evidence.FeedbackToken);
+        Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Delayed,"4.2.0"),Assert.Single(evidence.Outcomes));
+        Assert.Null(adapter.Derive(identity,envelope,identity with {Generation=Guid.NewGuid()},PostfixOutcomeLog.Defer,outcome));
+        Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,outcome));
+        // The outcome is real local Postfix data. The matching DSN MIME is synthetic;
+        // no real delay notification or external recipient existence is claimed.
+        var wire=RelayAttestationTests.Wire(expectedToken,"first@lab.test","delayed","4.2.0");
+        var key=RandomNumberGenerator.GetBytes(32);
+        using var producer=new HmacRelayAttestationProducer("postfix-lab",key,TimeProvider.System);
+        using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+        var frame=producer.Create(evidence,wire);
+        Assert.NotNull(frame);
+        Assert.NotNull(verifier.Verify(frame));
+        Assert.Null(producer.Create(evidence,RelayAttestationTests.Wire(expectedToken,"first@lab.test")));
+    }
+
+    [Fact]
+    public void Envelope_only_postcat_content_marker_is_allowed_but_text_is_not()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var envelope=Envelope(token).Replace("*** HEADER EXTRACTED",$"*** MESSAGE CONTENTS deferred/{QueueId} ***\n*** HEADER EXTRACTED",StringComparison.Ordinal);
+        Assert.NotNull(adapter.Derive(identity,Bytes(envelope),identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+        Assert.Null(adapter.Derive(identity,Bytes(envelope.Replace("*** HEADER EXTRACTED","Subject: injected\n*** HEADER EXTRACTED",StringComparison.Ordinal)),identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+    }
+
+    [Fact]
     public void Derives_only_from_matching_independent_relay_records_and_can_attest_matching_report()
     {
         var identity=Identity();

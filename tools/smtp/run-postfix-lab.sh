@@ -78,3 +78,15 @@ if [ "$ready" != true ]; then
 fi
 docker cp "$relay:/var/mail/lab/." "$work/mail/"
 /usr/bin/python3 tools/smtp/postfix/verify-delivery.py "$work/fixtures" "$work/mail" --hosted
+
+# Fresh instance, same internal network/cert, no pre-existing messages or queue IDs.
+# The special virtual transport reports a deterministic local temporary failure.
+docker rm -f "$relay" >/dev/null
+docker run -d --name "$relay" --network "$network" --ip 172.30.234.10 \
+  -e POSTFIX_LAB_DEFER=1 \
+  --mount "type=bind,src=$work/cert,dst=/lab,readonly" "$image" >/dev/null
+python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"
+mkdir -m 0700 "$work/snapshots"
+python3 tools/smtp/postfix/capture-deferred.py "$relay" "$work/cert/relay.crt" "$work/snapshots"
+POSTFIX_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
+  --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_deferred_snapshot_is_correlated --logger trx

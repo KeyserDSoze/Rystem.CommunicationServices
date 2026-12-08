@@ -15,3 +15,7 @@ See ADR 0055.
 ## Hosted pipeline (#93)
 
 The same lab then clears only its synthetic Maildirs and runs the actual enabled application worker against an isolated PostgreSQL schema. Restricted send-authorization/enqueue/worker/signing roles, real protected DKIM key, current proof seeded by the test owner. Require accepted state and one attempt, terminal revoked-key and suppressed-recipient failures, unchanged state after restart and duplicate enqueue returning original ID. Verify exactly one delivered copy per mailbox, signed headers/body and independent DKIM using public fixture. Requires PostgreSQL test service as configured by backend CI. No public API, real DNS or production runtime acceptance.
+
+## Real deferred queue snapshot (#104)
+
+After delivery tests, recreate disposable relay with local retry transport (4.2.0), repeat TLS/no-open-relay probes, submit one synthetic DSN-enabled envelope, capture actual postcat and defer records from the isolated queue, require parser/evidence/attestation acceptance in CI. Matching DSN MIME is synthetic; no production collector or permanent-bounce capture. See ADR 0070.

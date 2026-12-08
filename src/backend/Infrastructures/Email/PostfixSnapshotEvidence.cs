@@ -54,6 +54,7 @@ public sealed class PostfixSnapshotEvidence
         var started=false;
         var ended=false;
         var extracted=false;
+        var contentMarker=false;
         string? sender=null, pendingOriginal=null;
         Guid token=Guid.Empty;
         var recipients=new HashSet<string>(StringComparer.Ordinal);
@@ -74,13 +75,21 @@ public sealed class PostfixSnapshotEvidence
                 ended=true;
                 continue;
             }
+            // postcat -e can print the boundary marker without any message text.
+            if(line.StartsWith("*** MESSAGE CONTENTS ",StringComparison.Ordinal))
+            {
+                if(contentMarker || extracted || !MarkerMatches(line,"*** MESSAGE CONTENTS ",queueId) ||
+                    pendingOriginal is not null) return null;
+                contentMarker=true;
+                continue;
+            }
             if(line.StartsWith("*** HEADER EXTRACTED ",StringComparison.Ordinal))
             {
                 if(extracted || !MarkerMatches(line,"*** HEADER EXTRACTED ",queueId) || pendingOriginal is not null) return null;
                 extracted=true;
                 continue;
             }
-            if(line.StartsWith("***",StringComparison.Ordinal)) return null;
+            if(line.StartsWith("***",StringComparison.Ordinal) || contentMarker && !extracted) return null;
             var colon=line.IndexOf(": ",StringComparison.Ordinal);
             if(colon<1) return null;
             var name=line[..colon];
@@ -109,13 +118,14 @@ public sealed class PostfixSnapshotEvidence
                     pendingOriginal=null;
                     break;
                 // Remaining queue metadata is not evidence. Disallow message content.
-                case "message_size": case "message_arrival_time": case "create_time":
+                case "message_size": case "message_arrival_time": case "create_time": case "queue_file_create_time":
                 case "content_filter": case "warning_message_time": case "message_flags":
+                case "message_encoding":
                     break;
                 default: return null;
             }
         }
-        if(!started || !ended || sender is null || token==Guid.Empty || recipients.Count==0) return null;
+        if(!started || !ended || !extracted || sender is null || token==Guid.Empty || recipients.Count==0) return null;
         return (token,recipients);
     }
 
