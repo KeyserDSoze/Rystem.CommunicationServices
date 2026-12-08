@@ -17,8 +17,8 @@ public sealed class MimeKitEmailComposerTests
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
-        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"Sales@mail.example.net",
-            "mail.example.net",0,0,0,null,null);
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"Sales@mail.test",
+            "mail.test",0,0,0,null,null);
         var submission=EmailSubmission.TryCreate(sender,fence.Address,["A@example.org","b@example.net"],"Caffè",body,"private-key")!;
         return new(new(tenant,Guid.NewGuid(),Guid.NewGuid()),ServerDate.AddMinutes(2),1,fence,submission);
     }
@@ -27,7 +27,7 @@ public sealed class MimeKitEmailComposerTests
     public void Composes_only_canonical_headers_and_plain_text_with_stable_message_id()
     {
         var lease=Lease();
-        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy());
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
         var composed=composer.Compose(lease,ServerDate)!;
         Assert.Equal(lease.Reference.MessageId,composed.Envelope.MessageId);
         Assert.Equal(lease.Submission.From,composed.Envelope.From);
@@ -45,7 +45,7 @@ public sealed class MimeKitEmailComposerTests
         Assert.Null(message.Sender);
         Assert.Equal(lease.Submission.Subject,message.Subject);
         Assert.Equal(ServerDate.ToUniversalTime(),message.Date);
-        Assert.Equal(lease.Reference.MessageId.ToString("N")+"@mail.example.net",message.MessageId);
+        Assert.Equal(lease.Reference.MessageId.ToString("N")+"@mail.test",message.MessageId);
         Assert.Equal(lease.Submission.TextBody,message.TextBody!.Replace("\r\n","\n",StringComparison.Ordinal).TrimEnd('\n'));
         Assert.IsType<TextPart>(message.Body);
         Assert.DoesNotContain(message.Headers,h=>h.Field.Equals("DKIM-Signature",StringComparison.OrdinalIgnoreCase) ||
@@ -60,22 +60,23 @@ public sealed class MimeKitEmailComposerTests
     public void Denies_invalid_lease_or_mismatched_sender_and_domain()
     {
         var lease=Lease();
-        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy());
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
         Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {TenantId=Guid.NewGuid()}},ServerDate));
         Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {MessageId=Guid.Empty}},ServerDate));
         Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {LeaseId=Guid.Empty}},ServerDate));
         Assert.Null(composer.Compose(lease with {AttemptCount=0},ServerDate));
-        Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {Address="Other@mail.example.net"}},ServerDate));
+        Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {Address="Other@mail.test"}},ServerDate));
         Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {SenderId=Guid.NewGuid()}},ServerDate));
         Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {DomainName="other.example.net"}},ServerDate));
         Assert.Null(composer.Compose(lease,default));
+        Assert.Null(new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,ServerDate));
     }
 
     [Fact]
     public void Bounded_payload_is_immutable_redacted_and_compatible_with_dkim_signer()
     {
         var lease=Lease(new string('è',16384));
-        var composed=new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,ServerDate)!;
+        var composed=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,ServerDate)!;
         var original=composed.CopyMime();
         var copy=composed.CopyMime();
         Array.Clear(copy);

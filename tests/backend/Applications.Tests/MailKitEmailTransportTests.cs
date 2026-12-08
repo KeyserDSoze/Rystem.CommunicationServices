@@ -40,11 +40,11 @@ public sealed class MailKitEmailTransportTests
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
-        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.example.net",
-            "mail.example.net",0,0,0,null,null);
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
+            "mail.test",0,0,0,null,null);
         var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic test","Synthetic body","test")!;
         var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
-        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,DateTimeOffset.UtcNow)!;
+        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow)!;
         using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
         var identity=new DkimKeyIdentity(tenant,fence.DomainId,Guid.NewGuid(),fence.DomainName);
         var signed=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),protector.Generate(identity),identity,fence.Address);
