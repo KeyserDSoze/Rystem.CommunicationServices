@@ -34,7 +34,10 @@ def capture(container, cert, directory):
         ).stdout
 
     # Assert a fresh queue and the intended synthetic transport before submission.
-    if docker("postconf", "-h", "virtual_transport").strip() != b"retry:4.2.0 synthetic temporary lab failure":
+    if (docker("postconf", "-h", "virtual_transport").strip() != b"virtual"
+            or docker("postconf", "-h", "transport_maps").strip() != b"hash:/etc/postfix/lab-transport"
+            or docker("postmap", "-q", RECIPIENT, "hash:/etc/postfix/lab-transport").strip()
+            != b"retry:4.2.0 synthetic temporary lab failure"):
         raise RuntimeError("Unexpected lab transport")
     if docker("postqueue", "-j").strip():
         raise RuntimeError("Expected empty lab queue")

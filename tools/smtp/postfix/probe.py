@@ -34,7 +34,7 @@ def check(cert):
                 raise AssertionError("TLS MAIL probe failed")
             code, _ = client.rcpt(address)
             if not 500 <= code < 600:
-                raise AssertionError("Unexpected recipient acceptance")
+                raise AssertionError(f"Unexpected synthetic recipient response: {address}: SMTP {code}")
             client.rset()
         # Positive recipient control: no DATA, so no additional message.
         code, _ = client.mail("sender@mail.test")

@@ -19,3 +19,5 @@ The same lab then clears only its synthetic Maildirs and runs the actual enabled
 ## Real deferred queue snapshot (#104)
 
 After delivery tests, recreate disposable relay with local retry transport (4.2.0), repeat TLS/no-open-relay probes, submit one synthetic DSN-enabled envelope, capture actual postcat and defer records from the isolated queue, require parser/evidence/attestation acceptance in CI. Matching DSN MIME is synthetic; no production collector or permanent-bounce capture. See ADR 0070.
+
+CI correction (#104): keep the normal virtual mailbox transport and apply the deterministic retry transport only via an exact first@lab.test transport map. The original unknown/nonlocal recipient refusal checks are unchanged; no domain-wide retry override.

@@ -40,8 +40,12 @@ postconf -e \
 # Separate disposable instance for real deferred-queue evidence. The normal lab
 # and its delivery/no-open-relay controls run first, unchanged.
 if [ "${POSTFIX_LAB_DEFER:-0}" = 1 ]; then
+  # Preserve virtual mailbox validation for all other recipients. Setting the
+  # entire virtual_transport to retry can bypass unknown-recipient checks.
+  printf '%s\n' 'first@lab.test retry:4.2.0 synthetic temporary lab failure' >/etc/postfix/lab-transport
+  postmap /etc/postfix/lab-transport
   postconf -e \
-    'virtual_transport = retry:4.2.0 synthetic temporary lab failure' \
+    'transport_maps = hash:/etc/postfix/lab-transport' \
     'enable_original_recipient = yes' \
     'enable_long_queue_ids = yes' \
     'minimal_backoff_time = 600s' \
