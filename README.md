@@ -115,3 +115,5 @@ Positive loopback SMTP TLS and independent captured-wire DKIM acceptance lab (#8
 Isolated real Postfix TLS/Maildir acceptance lab (#89, ADR 0055): see docs/postfix-acceptance.md. Not a production relay.
 
 Atomic DKIM revision fence at durable handoff (#90, ADR 0056; schema 35). No hosted dispatch yet.
+
+Trusted single-message dispatch orchestration (#91, ADR 0057): claim, compose, sign, fenced begin, SMTP once and terminal completion. Not hosted yet.

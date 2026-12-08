@@ -25,3 +25,5 @@ Update (#87): internal MailKit adapter requires configured trusted relay and man
 Update (#89): isolated real Postfix acceptance lab exercises mandatory TLS, recipient refusal and two synthetic Maildir deliveries with independent DKIM verification. No production relay or worker activation yet.
 
 Update (#90): durable begin now requires exact current signing revision, alongside current authorization and suppression. No unfenced begin function. Stale signing proof can retry before handoff; post-begin ambiguity cannot retry.
+
+Update (#91): Business dispatcher coordinates one lease, MIME, current signing revision, durable begin, SMTP and completion. Ambiguous begin never sends or retries; post-begin unknown outcomes remain uncertain. No hosted worker yet.

@@ -96,3 +96,5 @@ SMTP TLS lab (#88, ADR 0054) uses only an ephemeral trusted loopback certificate
 Postfix lab (#89, ADR 0055) uses an internal Docker network, no published SMTP port, mandatory TLS, exact synthetic virtual mailboxes and error transports for external delivery. Production relay acceptance remains separate.
 
 DKIM handoff (#90, ADR 0056): exact signing revision checked atomically with current authorization, suppression and lease; old unsigned begin removed. Post-commit revocation race remains explicit.
+
+Dispatch orchestration (#91, ADR 0057): transport only on confirmed fenced begin; ambiguous begin leaves durable recovery, post-begin failures never retry, completion is token-fenced. Cooperative budgets and redacted operational results.

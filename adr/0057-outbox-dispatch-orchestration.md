@@ -1,0 +1,11 @@
+# ADR 0057 — Single-message dispatch orchestration
+
+Status: accepted (#91, parents #5/#62).
+
+Business OutboxDispatchService coordinates the existing trusted ports for one claimed message. Claim, compose, sign, compare envelope and exact DKIM revision, atomically begin using schema 35, then invoke transport exactly once only after a positive begin response. No authorization is inferred from MIME, signature or revision alone. The SQL transaction is the authorization linearization point; there is no lock across SMTP, and a later revocation cannot recall the transmission.
+
+Invalid composition/envelope is terminal before begin. Missing/stale signing result and preparation exceptions request the existing bounded pre-handoff retry. A false begin never sends; retry completion can only affect the exact still-leased token and cannot overwrite authorization/suppression terminal failure. A thrown/ambiguous begin never sends and never requests retry: database expiry recovery distinguishes leased from handing_off. Accepted only on explicit Accepted transport outcome; all other outcomes/exceptions/cancellation after begin are uncertain. A failed completion is recovery-required, not permission to resend. No application retry loop after begin. The result enum is operational only; persisted status remains authoritative.
+
+Claim and preparation each have cooperative 30-second budgets. Start a monotonic 60-second handoff budget before begin, shorter than the renewed two-minute lease, and check cancellation/elapsed budget before transport. Timeouts are cooperative, not hard guarantees against process suspension. Existing adapter has its own 45-second bound. Completion receives a separate bounded 10-second token even during shutdown; no unbounded retry. No payload, IDs, exception messages or SMTP replies logged by this service. A later host must schedule and observe aggregate outcomes, configure and validate distinct worker/signing roles, and enforce shutdown. No hosted activation, public route or production send in this increment. Schema 35 unchanged.
+
+Tests verify ordering, exact signed payload/revision, idle, composition/signing failure, mismatch, denied and ambiguous begin, transport ambiguity, shutdown after begin, completion failure. CI tracked in #91.

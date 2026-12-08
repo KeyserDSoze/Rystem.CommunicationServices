@@ -28,3 +28,5 @@ The backend CI job also runs `bash tools/smtp/run-tls-lab.sh` on an isolated Lin
 Update (#89): the disposable Postfix lab independently verifies both delivered Maildir copies with dkimpy, allowing trace headers and normalizing LF storage; see postfix-acceptance.md.
 
 Update (#90): IOutboxDkimSigner returns signed MIME and exact nonsecret signing revision; schema 35 atomically rechecks current key/domain/publication with authorization/suppression/lease at begin. Revocation after commit remains possible; no hosted dispatch yet. See ADR 0056.
+
+Update (#91): internal single-message dispatcher passes the exact signing revision into atomic begin before SMTP. No host activation or public signing endpoint. See ADR 0057.
