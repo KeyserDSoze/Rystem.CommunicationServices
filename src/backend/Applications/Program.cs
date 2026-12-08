@@ -83,6 +83,13 @@ builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDkimSigning")
     ?? throw new InvalidOperationException("ConnectionStrings:PostgresDkimSigning is required for dispatch.")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>();
+builder.Services.AddSingleton(sp => new PostgresFeedbackCorrelationStore(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresFeedbackCorrelation")
+    ?? throw new InvalidOperationException("ConnectionStrings:PostgresFeedbackCorrelation is required for DSN intake.")));
+builder.Services.AddSingleton(sp => new PostgresRecipientBounceStore(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresRecipientBounce")
+    ?? throw new InvalidOperationException("ConnectionStrings:PostgresRecipientBounce is required for DSN intake.")));
+builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DsnIntakeHostedService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>

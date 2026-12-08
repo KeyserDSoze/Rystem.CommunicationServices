@@ -367,3 +367,18 @@ Regrant worker execute on the recreated six-argument `rystem_api_key_outbox_work
 ### Optional SMTP DSN mode (#96)
 
 Set `EmailSmtp__DsnReturnPath` only to a canonical operator-controlled mailbox after relay/collector provisioning. Unset retains existing SMTP behavior. Enabled requires durable token and DSN extension after TLS/auth; no fallback. See ADR 0062 and delivery-status-notifications.md.
+
+### Private local DSN intake (#99)
+
+Linux only, disabled by default. Provision dedicated resolver/bounce roles (schema 36/31, execute-only) and an existing private mode-0700 directory with trusted owner and ancestors. Explicit settings:
+
+```text
+EmailDsn__IntakeEnabled=true
+EmailDsn__CollectorId=<configured identity>
+EmailDsn__AttestationKeyBase64=<independent secret 32-byte key>
+EmailDsn__SocketDirectory=<absolute private directory>
+ConnectionStrings__PostgresFeedbackCorrelation=<dedicated resolver connection>
+ConnectionStrings__PostgresRecipientBounce=<dedicated bounce connection>
+```
+
+Only resolver function rystem_api_key_feedback_resolve(uuid) and bounce function rystem_api_key_bounce_record(uuid,uuid,text,integer) in separate roles. No public HTTP endpoint, same service UID local socket only. See ADR 0065. Actual Postfix collector and durable retry/quarantine remain pending.

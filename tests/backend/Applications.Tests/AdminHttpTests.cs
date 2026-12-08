@@ -462,6 +462,83 @@ public sealed class AdminHttpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Local_dsn_intake_is_opt_in_and_requires_separate_validated_roles()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+        var resolver="dsnresolver_"+Guid.NewGuid().ToString("N");
+        var bounce="dsnbounce_"+Guid.NewGuid().ToString("N");
+        var password=Guid.NewGuid().ToString("N");
+        var dir=Directory.CreateTempSubdirectory("rystem-dsn-host-");
+        File.SetUnixFileMode(dir.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using(var setup=new NpgsqlCommand($"""
+            CREATE ROLE {resolver} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            CREATE ROLE {bounce} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {resolver},{bounce};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_feedback_resolve(uuid) TO {resolver};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_bounce_record(uuid,uuid,text,integer) TO {bounce};
+            """,db))
+            await setup.ExecuteNonQueryAsync();
+        try
+        {
+            string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            var settings=new Dictionary<string,string?>
+            {
+                ["EmailDsn:IntakeEnabled"]="true",
+                ["EmailDsn:CollectorId"]="synthetic",
+                ["EmailDsn:AttestationKeyBase64"]=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                ["EmailDsn:SocketDirectory"]=dir.FullName,
+                ["ConnectionStrings:PostgresFeedbackCorrelation"]=ConnectionFor(resolver),
+                ["ConnectionStrings:PostgresRecipientBounce"]=ConnectionFor(bounce)
+            };
+            WebApplicationFactory<Program> Host(Dictionary<string,string?> overrides)
+            {
+                var values=new Dictionary<string,string?>(settings);
+                foreach(var pair in overrides) values[pair.Key]=pair.Value;
+                return MakeFactory(null).WithWebHostBuilder(builder=>
+                    builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(values)));
+            }
+            foreach(var overrides in new Dictionary<string,string?>[]
+            {
+                new(){["Administration:Enabled"]="false"},
+                new(){["EmailDsn:AttestationKeyBase64"]="invalid"},
+                new(){["ConnectionStrings:PostgresFeedbackCorrelation"]=ScopedConnection},
+                new(){["ConnectionStrings:PostgresRecipientBounce"]=ConnectionFor(resolver)},
+                new(){["EmailDsn:SocketDirectory"]="relative"}
+            })
+            {
+                await using var invalid=Host(overrides);
+                Assert.ThrowsAny<Exception>(()=>invalid.CreateClient());
+            }
+            await using(var host=Host(new()))
+            {
+                using var client=Client(host);
+                Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var socket=new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                    System.Net.Sockets.SocketType.Stream,System.Net.Sockets.ProtocolType.Unspecified);
+                await socket.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(Path.Combine(dir.FullName,"dsn.sock")),deadline.Token);
+                using var stream=new System.Net.Sockets.NetworkStream(socket,ownsSocket:false);
+                // Structurally framed but unauthenticated input must be rejected.
+                await stream.WriteAsync(new byte[]{1,0,0,0,42},deadline.Token);
+                socket.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+                var reply=new byte[1];
+                await stream.ReadExactlyAsync(reply,deadline.Token);
+                Assert.Equal((byte)0,reply[0]);
+            }
+        }
+        finally
+        {
+            await using var cleanup=new NpgsqlCommand($"DROP OWNED BY {resolver},{bounce}; DROP ROLE {resolver},{bounce}",db);
+            await cleanup.ExecuteNonQueryAsync();
+            dir.Delete(recursive:true);
+        }
+    }
+
     private const string TenantInitial = "tenant-initial-secret-123";
     private const string TenantReplacement = "tenant-replacement-password-123";
 

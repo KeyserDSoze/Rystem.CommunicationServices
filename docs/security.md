@@ -112,3 +112,5 @@ SMTP DSN mode (#96): deployment-controlled return path only, mandatory DSN negot
 DSN MIME intake (#97, ADR 0063) requires independently supplied exact outcome evidence; MIME syntax, headers and ENVID alone never establish provenance. No live collector or public endpoint.
 
 Relay attestations (#98, ADR 0064): dedicated 256-bit key, fixed-time HMAC verification over bounded exact frame before parsing, five-minute freshness plus 30-second future tolerance; no secret reuse or public route. Collector compromise remains a trust-boundary risk.
+
+DSN local intake (#99, ADR 0065): opt-in same-UID private Unix socket, restricted roles, independent HMAC authentication, bounded sequential request handling, no raw logging and no public route. Trusted directory/ancestors and collector isolation required.

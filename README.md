@@ -131,3 +131,5 @@ Opt-in SMTP DSN negotiation and durable ENVID (#96, ADR 0062); live trusted coll
 Bounded MIME DSN extraction and independently attested outcome matching (#97, ADR 0063); collector not yet implemented.
 
 Authenticated relay attestation frame and DSN intake (#98, ADR 0064); collector and acquisition channel not yet enabled.
+
+Opt-in Linux private DSN intake socket (#99, ADR 0065); no public HTTP route or real Postfix collector yet.
