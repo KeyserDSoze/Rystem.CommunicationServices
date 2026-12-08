@@ -11,3 +11,7 @@ The lab builds a real Postfix package into a disposable Ubuntu container, create
 The script tests mandatory TLS, rejects nonlocal/unknown recipients, sends synthetic DKIM-signed MIME with the actual MailKit transport and verifies both delivered Maildir copies and tamper controls independently. A positive SMTP response is not enough: missing delivery fails the lab. Cleanup removes container, network, image, trust entry and temporary files. Do not run on production/shared systems. No production relay configuration is supplied here; production authentication, egress, DSN, monitoring and deployment acceptance remain separate.
 
 See ADR 0055.
+
+## Hosted pipeline (#93)
+
+The same lab then clears only its synthetic Maildirs and runs the actual enabled application worker against an isolated PostgreSQL schema. Restricted send-authorization/enqueue/worker/signing roles, real protected DKIM key, current proof seeded by the test owner. Require accepted state and one attempt, terminal revoked-key and suppressed-recipient failures, unchanged state after restart and duplicate enqueue returning original ID. Verify exactly one delivered copy per mailbox, signed headers/body and independent DKIM using public fixture. Requires PostgreSQL test service as configured by backend CI. No public API, real DNS or production runtime acceptance.

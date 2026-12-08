@@ -29,3 +29,5 @@ Update (#90): durable begin now requires exact current signing revision, alongsi
 Update (#91): Business dispatcher coordinates one lease, MIME, current signing revision, durable begin, SMTP and completion. Ambiguous begin never sends or retries; post-begin unknown outcomes remain uncertain. No hosted worker yet.
 
 Update (#92): hosted dispatch is available with explicit opt-in, dedicated role validation and trusted relay settings. Disabled by default; no public send API yet. See database-runtime.md.
+
+Update (#93): hosted dispatch acceptance exercises restricted authorization/enqueue, persisted signed dispatch, revocation/suppression after enqueue, restart and idempotent replay, plus independent DKIM verification of delivered Maildir copies.

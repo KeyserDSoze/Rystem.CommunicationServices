@@ -6,10 +6,11 @@ from pathlib import Path
 import dkim
 
 
-def check(directory, mail):
-    original = (directory / "postfix.eml").read_bytes()
-    owner = (directory / "postfix.owner").read_text().strip().encode("ascii") + b"."
-    txt = (directory / "postfix.txt").read_text().strip().encode("ascii")
+def check(directory, mail, hosted=False):
+    fixture = "hosted" if hosted else "postfix"
+    original = (directory / (fixture + ".eml")).read_bytes()
+    owner = (directory / (fixture + ".owner")).read_text().strip().encode("ascii") + b"."
+    txt = (directory / (fixture + ".txt")).read_text().strip().encode("ascii")
 
     def dnsfunc(request, timeout=5):
         return txt if request.lower() == owner.lower() else None
@@ -17,7 +18,7 @@ def check(directory, mail):
     def verify(wire):
         return dkim.verify(wire, dnsfunc=dnsfunc, minkey=2048)
 
-    if not verify(original):
+    if not hosted and not verify(original):
         raise AssertionError("Original synthetic message signature invalid")
     expected = email.message_from_bytes(original, policy=email.policy.default)
     for mailbox in ("first", "second"):
@@ -44,4 +45,4 @@ def check(directory, mail):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), Path(sys.argv[2]))
+    check(Path(sys.argv[1]), Path(sys.argv[2]), hosted="--hosted" in sys.argv[3:])

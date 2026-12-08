@@ -55,3 +55,26 @@ if [ "$ready" != true ]; then
 fi
 docker cp "$relay:/var/mail/lab/." "$work/mail/"
 /usr/bin/python3 tools/smtp/postfix/verify-delivery.py "$work/fixtures" "$work/mail"
+
+# Keep the original direct-transport acceptance, then exercise the hosted pipeline separately.
+docker exec "$relay" sh -c 'find /var/mail/lab/first/new /var/mail/lab/second/new -type f -delete'
+rm -rf -- "$work/mail"
+mkdir "$work/mail"
+dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --no-build --configuration Release \
+  --filter FullyQualifiedName~Hosted_postfix_lab_dispatches_queued_message_once_and_blocks_stale_or_suppressed_messages --logger trx
+ready=false
+for attempt in $(seq 1 40); do
+  if docker exec "$relay" sh -c 'test "$(find /var/mail/lab/first/new -type f | wc -l)" -eq 1 &&
+      test "$(find /var/mail/lab/second/new -type f | wc -l)" -eq 1'; then
+    ready=true
+    break
+  fi
+  sleep 0.5
+done
+if [ "$ready" != true ]; then
+  echo "Hosted Postfix dispatch did not deliver exactly one copy per mailbox" >&2
+  docker logs --tail 60 "$relay" >&2
+  exit 1
+fi
+docker cp "$relay:/var/mail/lab/." "$work/mail/"
+/usr/bin/python3 tools/smtp/postfix/verify-delivery.py "$work/fixtures" "$work/mail" --hosted

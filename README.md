@@ -119,3 +119,5 @@ Atomic DKIM revision fence at durable handoff (#90, ADR 0056; schema 35). No hos
 Trusted single-message dispatch orchestration (#91, ADR 0057): claim, compose, sign, fenced begin, SMTP once and terminal completion. Not hosted yet.
 
 Opt-in hosted SMTP dispatch (#92, ADR 0058), disabled by default; see database-runtime.md for role and relay configuration.
+
+Hosted outbox-to-Postfix end-to-end acceptance (#93, ADR 0059) in isolated CI lab.

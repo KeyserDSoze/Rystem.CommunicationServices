@@ -100,3 +100,5 @@ DKIM handoff (#90, ADR 0056): exact signing revision checked atomically with cur
 Dispatch orchestration (#91, ADR 0057): transport only on confirmed fenced begin; ambiguous begin leaves durable recovery, post-begin failures never retry, completion is token-fenced. Cooperative budgets and redacted operational results.
 
 Hosted dispatch (#92, ADR 0058): explicit opt-in, independent least-privilege worker/signing roles, strict TLS relay configuration, existing DKIM key protector and enum-only cycle logs. Production deployment trust and monitoring remain required.
+
+Hosted E2E lab (#93, ADR 0059) uses synthetic owner-seeded proof and separate restricted dispatch capabilities; no external mail or production runtime/real DNS acceptance implied.

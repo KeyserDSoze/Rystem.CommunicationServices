@@ -1,0 +1,9 @@
+# ADR 0059 — Hosted dispatch end-to-end acceptance
+
+Status: accepted (#93, parents #5/#62).
+
+Extend the isolated Postfix CI lab after the direct adapter acceptance, clear only the synthetic Maildirs and execute a dedicated application host test. Use isolated PostgreSQL schema, test-only domain and administrator fixtures, real encrypted DKIM key, current domain/publication proof seeded by the test owner. Separate execute-only send-authorization, enqueue, worker and signing roles. Issue real API keys, authorize sender, enqueue canonical payload through actual restricted stores and business services. Revoke a separate key and suppress an already queued recipient before starting the worker. No public API or simulated transport.
+
+Start actual WebApplicationFactory host with opt-in dispatch and trusted Postfix TLS relay. Require one accepted row with attempt_count=1 and two terminal failures (authorization_denied, recipient_suppressed). Restart host, wait an idle polling interval, verify unchanged terminal state; idempotent enqueue returns original message ID. Require exactly one actual Maildir copy in each authorized mailbox. Independent dkimpy verification uses public fixture and expected unsigned MIME constructed from original persisted ID and submission, compares signed headers and decoded body and tests tampering. No fake signature generated for hosted verification. Existing #89 direct acceptance remains intact.
+
+Lab-only synthetic data, owner seeding for proof and administrator fixture (not real DNS or public authentication), testing host administration fallback, restricted dispatch/auth/enqueue roles, ephemeral secrets and TLS trust, no external traffic. Does not establish production runtime role acceptance, real DNS provisioning or public API. Schema 35 unchanged. CI tracked in #93.

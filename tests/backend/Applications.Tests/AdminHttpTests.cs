@@ -7,6 +7,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
+using System.Security.Cryptography;
+using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains;
+using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Tests;
 
@@ -298,6 +305,160 @@ public sealed class AdminHttpTests : IAsyncLifetime
         {
             await using var cleanup=new NpgsqlCommand($"DROP OWNED BY {worker},{signer}; DROP ROLE {worker},{signer}",db);
             await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Hosted_postfix_lab_dispatches_queued_message_once_and_blocks_stale_or_suppressed_messages()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_LAB_HOST") is not { } relay) return;
+        Assert.Equal("172.30.234.10",relay);
+        var directory=Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR")
+            ?? throw new InvalidOperationException("Postfix fixture directory is required.");
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+        var tenant=Guid.NewGuid();
+        var admin=Guid.NewGuid();
+        var domain=Guid.NewGuid();
+        var identity=new DkimKeyIdentity(tenant,domain,Guid.NewGuid(),"mail.test");
+        var wrapping=RandomNumberGenerator.GetBytes(32);
+        using var protector=new DkimKeyProtector("synthetic",wrapping);
+        var protectedKey=protector.Generate(identity);
+        var roles=new[]{"worker_","signer_","enqueue_","sendauth_"}.Select(prefix=>prefix+Guid.NewGuid().ToString("N")).ToArray();
+        var password=Guid.NewGuid().ToString("N");
+        var (worker,signer,enqueue,sendauth)=(roles[0],roles[1],roles[2],roles[3]);
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        async Task Execute(string sql)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        try
+        {
+            foreach(var role in roles)
+                await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
+            await Execute($"""
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
+                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
+                    rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
+                    rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
+                INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic dispatch lab');
+                INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                    VALUES ('{tenant}','{admin}','labadmin','unused',false,0);
+                INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                    VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+                """);
+            await using(var keyCommand=new NpgsqlCommand("""
+                INSERT INTO email_dkim_keys(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope,lifecycle_state,
+                    publication_version,publication_verified_until,publication_domain_version)
+                VALUES (@tenant,@domain,@key,@public,@wrapping,@envelope,'active',0,clock_timestamp()+interval '1 hour',0)
+                """,db))
+            {
+                keyCommand.Parameters.AddWithValue("tenant",tenant);
+                keyCommand.Parameters.AddWithValue("domain",domain);
+                keyCommand.Parameters.AddWithValue("key",identity.KeyId);
+                keyCommand.Parameters.AddWithValue("public",protectedKey.PublicKey.PublicKey);
+                keyCommand.Parameters.AddWithValue("wrapping",protectedKey.WrappingKeyId);
+                keyCommand.Parameters.AddWithValue("envelope",protectedKey.Envelope);
+                await keyCommand.ExecuteNonQueryAsync();
+            }
+            var actor=new MembershipActor(tenant,admin,0);
+            var policy=factory.Services.GetRequiredService<DomainAdmissionPolicy>();
+            var runtime=factory.Services.GetRequiredService<NpgsqlDataSource>();
+            var scoped=factory.Services.GetRequiredService<TenantDatabase>();
+            var senderStore=new PostgresSenderStore(scoped,policy);
+            var sender=(await senderStore.CreateAsync(actor,domain,"sender@mail.test",CancellationToken.None)).Sender!.Identity.Id;
+            var keys=new PostgresApiKeyStore(scoped,policy);
+            var active=(await keys.IssueAsync(actor,"Active lab",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None)).Key!;
+            var revoked=(await keys.IssueAsync(actor,"Revoked lab",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None)).Key!;
+            string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            await using var authStore=new PostgresApiKeySendAuthorizationStore(ConnectionFor(sendauth));
+            await using var outboxStore=new PostgresEmailOutboxStore(ConnectionFor(enqueue));
+            await authStore.ValidateAsync(runtime,scoped);
+            await outboxStore.ValidateAsync(runtime,scoped);
+            var auth=new ApiKeySendAuthorizationService(authStore,policy);
+            var outbox=new EmailOutboxService(outboxStore,policy);
+            async Task<(Guid Id,EmailSubmission Submission,ApiKeySendFence Fence)> Queue(Guid key,DateTimeOffset expires,string idempotency,string[] recipients)
+            {
+                var fence=await auth.AuthorizeAsync(new AuthenticatedApiKey(tenant,key,expires),sender,"sender@mail.test",CancellationToken.None);
+                Assert.NotNull(fence);
+                var submission=EmailSubmission.TryCreate(sender,fence.Address,recipients,"Synthetic Postfix acceptance",
+                    "Synthetic body\nSecond line è",idempotency)!;
+                var result=await outbox.EnqueueAsync(fence,submission,CancellationToken.None);
+                Assert.Equal(OutboxEnqueueStatus.Enqueued,result.Status);
+                return (result.MessageId!.Value,submission,fence);
+            }
+            var good=await Queue(active.Id,active.ExpiresAt,"hosted-good",["first@lab.test","second@lab.test"]);
+            var stale=await Queue(revoked.Id,revoked.ExpiresAt,"hosted-revoked",["first@lab.test"]);
+            var blocked=await Queue(active.Id,active.ExpiresAt,"hosted-blocked",["unknown@lab.test"]);
+            await keys.RevokeAsync(actor,revoked.Id,CancellationToken.None);
+            var suppressions=new PostgresRecipientSuppressionStore(scoped);
+            Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(actor,"unknown@lab.test",CancellationToken.None));
+            var settings=new Dictionary<string,string?>
+            {
+                ["EmailOutbox:DispatchEnabled"]="true",["EmailDkim:Enabled"]="true",
+                ["EmailDkim:WrappingKeyId"]="synthetic",["EmailDkim:WrappingKeyBase64"]=Convert.ToBase64String(wrapping),
+                ["EmailSmtp:Host"]=relay,["EmailSmtp:Port"]="25",["EmailSmtp:Tls"]="StartTls",
+                ["ConnectionStrings:PostgresOutboxWorker"]=ConnectionFor(worker),
+                ["ConnectionStrings:PostgresDkimSigning"]=ConnectionFor(signer)
+            };
+            WebApplicationFactory<Program> Host()=>MakeFactory(null).WithWebHostBuilder(builder=>
+                builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings)));
+            async Task<(string State,string? Reason,int Attempts)> State(Guid id,CancellationToken ct)
+            {
+                await using var cmd=new NpgsqlCommand("SELECT state,failure_code,attempt_count FROM email_outbox WHERE id=@id",db);
+                cmd.Parameters.AddWithValue("id",id);
+                await using var reader=await cmd.ExecuteReaderAsync(ct);
+                Assert.True(await reader.ReadAsync(ct));
+                return (reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1),reader.GetInt32(2));
+            }
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using(var host=Host())
+            {
+                using var client=Client(host);
+                Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health",timeout.Token)).StatusCode);
+                while(true)
+                {
+                    var states=new[]{await State(good.Id,timeout.Token),await State(stale.Id,timeout.Token),await State(blocked.Id,timeout.Token)};
+                    if(states.All(x=>x.State is "sent" or "failed" or "uncertain")) break;
+                    await Task.Delay(250,timeout.Token);
+                }
+                Assert.Equal(("sent",(string?)null,1),await State(good.Id,timeout.Token));
+                Assert.Equal(("failed","authorization_denied",1),await State(stale.Id,timeout.Token));
+                Assert.Equal(("failed","recipient_suppressed",1),await State(blocked.Id,timeout.Token));
+            }
+            // Restart with the same persisted database. Give the worker an idle poll interval.
+            await using(var restarted=Host())
+            {
+                using var client=Client(restarted);
+                Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health",timeout.Token)).StatusCode);
+                await Task.Delay(TimeSpan.FromSeconds(6),timeout.Token);
+                Assert.Equal(("sent",(string?)null,1),await State(good.Id,timeout.Token));
+                Assert.Equal(("failed","authorization_denied",1),await State(stale.Id,timeout.Token));
+                Assert.Equal(("failed","recipient_suppressed",1),await State(blocked.Id,timeout.Token));
+            }
+            var replay=await outbox.EnqueueAsync(good.Fence,good.Submission,timeout.Token);
+            Assert.Equal(OutboxEnqueueStatus.Duplicate,replay.Status);
+            Assert.Equal(good.Id,replay.MessageId);
+            // Expected unsigned content derives from the persisted ID. Independent verification
+            // of the actual delivered signature uses only the public key, not another signature.
+            var expected=new MimeKitEmailComposer(policy).Compose(new OutboxLease(new(tenant,good.Id,Guid.NewGuid()),
+                DateTimeOffset.UtcNow.AddMinutes(2),1,good.Fence,good.Submission),DateTimeOffset.UtcNow)!;
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(Path.Combine(directory,"hosted.eml"),expected.CopyMime(),timeout.Token);
+            await File.WriteAllTextAsync(Path.Combine(directory,"hosted.owner"),identity.TxtName,timeout.Token);
+            await File.WriteAllTextAsync(Path.Combine(directory,"hosted.txt"),protectedKey.PublicKey.TxtValue,timeout.Token);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(wrapping);
+            foreach(var role in roles)
+                await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
         }
     }
 
