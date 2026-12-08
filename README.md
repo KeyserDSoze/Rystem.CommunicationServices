@@ -133,3 +133,5 @@ Bounded MIME DSN extraction and independently attested outcome matching (#97, AD
 Authenticated relay attestation frame and DSN intake (#98, ADR 0064); collector and acquisition channel not yet enabled.
 
 Opt-in Linux private DSN intake socket (#99, ADR 0065); no public HTTP route or real Postfix collector yet.
+
+Positive hosted DSN intake acceptance against PostgreSQL (#100, ADR 0066), using synthetic authenticated relay evidence.

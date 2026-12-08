@@ -539,6 +539,207 @@ public sealed class AdminHttpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Hosted_dsn_intake_applies_authenticated_feedback_monotonically_and_only_to_correlated_tenant()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+        var roles=new[]{"resolver_","bounce_","worker_","enqueue_","status_"}.Select(x=>x+Guid.NewGuid().ToString("N")).ToArray();
+        var (resolver,bounce,worker,enqueue,status)=(roles[0],roles[1],roles[2],roles[3],roles[4]);
+        var password=Guid.NewGuid().ToString("N");
+        var key=RandomNumberGenerator.GetBytes(32);
+        var dir=Directory.CreateTempSubdirectory("rystem-dsn-e2e-");
+        File.SetUnixFileMode(dir.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        async Task Execute(string sql)
+        {
+            await using var command=new NpgsqlCommand(sql,db);
+            await command.ExecuteNonQueryAsync();
+        }
+        try
+        {
+            foreach(var role in roles)
+                await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
+            await Execute($"""
+                GRANT EXECUTE ON FUNCTION rystem_api_key_feedback_resolve(uuid) TO {resolver};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_bounce_record(uuid,uuid,text,integer) TO {bounce};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
+                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
+                """);
+            string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            var runtime=factory.Services.GetRequiredService<NpgsqlDataSource>();
+            var scoped=factory.Services.GetRequiredService<TenantDatabase>();
+            var policy=factory.Services.GetRequiredService<DomainAdmissionPolicy>();
+            var senders=new PostgresSenderStore(scoped,policy);
+            var keys=new PostgresApiKeyStore(scoped,policy);
+            async Task<(ApiKeySendFence Fence,DkimHandoffRevision Revision,AuthenticatedApiKey Identity)> Seed(string domainName)
+            {
+                var tenant=Guid.NewGuid();
+                var admin=Guid.NewGuid();
+                var domain=Guid.NewGuid();
+                var signing=Guid.NewGuid();
+                await Execute($"""
+                    INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic DSN {domainName}');
+                    INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                        VALUES ('{tenant}','{admin}','labadmin','unused',false,0);
+                    INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                        VALUES ('{tenant}','{domain}','{domainName}',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+                    INSERT INTO email_dkim_keys(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope,lifecycle_state,
+                        publication_version,publication_verified_until,publication_domain_version)
+                        VALUES ('{tenant}','{domain}','{signing}','synthetic','test',decode(repeat('00',30),'hex'),
+                            'active',0,clock_timestamp()+interval '1 hour',0);
+                    """);
+                var actor=new MembershipActor(tenant,admin,0);
+                var from="sender@"+domainName;
+                var sender=(await senders.CreateAsync(actor,domain,from,CancellationToken.None)).Sender!.Identity.Id;
+                var api=(await keys.IssueAsync(actor,"Synthetic DSN",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None)).Key!;
+                return (new(tenant,api.Id,sender,domain,from,domainName,0,0,0,null,null),
+                    new(tenant,domain,signing,0,0),new(tenant,api.Id,api.ExpiresAt));
+            }
+            var primary=await Seed("mail.test");
+            var foreign=await Seed("other.test");
+            await using var workerStore=new PostgresOutboxWorkerStore(ConnectionFor(worker));
+            await using var enqueueStore=new PostgresEmailOutboxStore(ConnectionFor(enqueue));
+            await using var statusStore=new PostgresOutboxStatusStore(ConnectionFor(status));
+            await workerStore.ValidateAsync(runtime,scoped);
+            await enqueueStore.ValidateAsync(runtime,scoped);
+            await statusStore.ValidateAsync(runtime,scoped);
+            var lifecycle=new OutboxWorkerLifecycle(workerStore,policy);
+            var outbox=new EmailOutboxService(enqueueStore,policy);
+            var statuses=new OutboxStatusService(statusStore);
+            const string address="Person@example.net";
+            const string second="second@example.net";
+            async Task<OutboxEnqueueResult> Queue(ApiKeySendFence fence,string idempotency,params string[] recipients)=>
+                await outbox.EnqueueAsync(fence,EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,
+                    "Synthetic DSN acceptance","Synthetic body",idempotency)!,CancellationToken.None);
+            var original=await Queue(primary.Fence,"original",address,second);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,original.Status);
+            var id=original.MessageId!.Value;
+            var lease=await lifecycle.ClaimAsync(CancellationToken.None);
+            Assert.NotNull(lease);
+            Assert.Equal(id,lease.Reference.MessageId);
+            var token=await lifecycle.BeginHandoffAsync(lease,primary.Revision,CancellationToken.None);
+            Assert.NotNull(token);
+            var settings=new Dictionary<string,string?>
+            {
+                ["EmailDsn:IntakeEnabled"]="true",["EmailDsn:CollectorId"]="synthetic",
+                ["EmailDsn:AttestationKeyBase64"]=Convert.ToBase64String(key),
+                ["EmailDsn:SocketDirectory"]=dir.FullName,
+                ["ConnectionStrings:PostgresFeedbackCorrelation"]=ConnectionFor(resolver),
+                ["ConnectionStrings:PostgresRecipientBounce"]=ConnectionFor(bounce)
+            };
+            await using var host=MakeFactory(null).WithWebHostBuilder(builder=>
+                builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings)));
+            using var client=Client(host);
+            Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+            byte[] Report(Guid correlation,string recipient=address,byte action=1,string enhanced="5.1.1",string? claimedStatus=null)
+            {
+                var wire=RelayAttestationTests.Wire(correlation,recipient,action==2?"delayed":"failed",enhanced);
+                return RelayAttestationTests.Packet(key,correlation,wire,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    "synthetic",recipient,action,claimedStatus??enhanced);
+            }
+            async Task<byte> Send(byte[] packet)
+            {
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var socket=new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                    System.Net.Sockets.SocketType.Stream,System.Net.Sockets.ProtocolType.Unspecified);
+                await socket.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(Path.Combine(dir.FullName,"dsn.sock")),deadline.Token);
+                using var stream=new System.Net.Sockets.NetworkStream(socket,ownsSocket:false);
+                var prefix=new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(prefix,(uint)packet.Length);
+                await stream.WriteAsync(prefix,deadline.Token);
+                await stream.WriteAsync(packet,deadline.Token);
+                socket.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+                var reply=new byte[1];
+                await stream.ReadExactlyAsync(reply,deadline.Token);
+                return reply[0];
+            }
+            async Task<(int Temporary,int Hard)> Counts()
+            {
+                var current=await statuses.ReadAsync(primary.Identity,id,CancellationToken.None);
+                Assert.NotNull(current);
+                return (current.TemporaryBounces,current.HardBounces);
+            }
+            var hard=Report(token.Value);
+            // Real fenced handoff is in progress. Do not acknowledge early feedback.
+            Assert.Equal((byte)2,await Send(hard));
+            Assert.Equal((0,0),await Counts());
+            // Synthetic acceptance, not actual delivery; SMTP acceptance is separately covered by #93.
+            Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,CancellationToken.None));
+            var previouslyQueued=await Queue(primary.Fence,"queued-before-bounce",address);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,previouslyQueued.Status);
+            var tampered=(byte[])hard.Clone();
+            tampered[^1]^=1;
+            Assert.Equal((byte)0,await Send(tampered));
+            Assert.Equal((byte)0,await Send(Report(token.Value,claimedStatus:"5.7.1")));
+            Assert.Equal((byte)0,await Send(Report(token.Value,recipient:"outsider@example.net")));
+            Assert.Equal((byte)2,await Send(Report(Guid.NewGuid())));
+            Assert.Equal((0,0),await Counts());
+
+            var delayed=Report(token.Value,action:2,enhanced:"4.2.0");
+            Assert.Equal((byte)1,await Send(delayed));
+            Assert.Equal((1,0),await Counts());
+            Assert.Equal((byte)1,await Send(hard));
+            Assert.Equal((0,1),await Counts());
+            // Replaying older temporary and identical hard evidence cannot downgrade or repeat audit.
+            async Task<DateTimeOffset> RecordedAt()
+            {
+                await using var command=new NpgsqlCommand("SELECT recorded_at FROM email_recipient_bounces WHERE message_id=@id",db);
+                command.Parameters.AddWithValue("id",id);
+                await using var reader=await command.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                return reader.GetFieldValue<DateTimeOffset>(0);
+            }
+            var recorded=await RecordedAt();
+            Assert.Equal((byte)1,await Send(hard));
+            Assert.Equal((byte)1,await Send(delayed));
+            Assert.Equal((0,1),await Counts());
+            Assert.Equal(recorded,await RecordedAt());
+            Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed,(await Queue(primary.Fence,"blocked","PERSON@example.net")).Status);
+            var blocked=await lifecycle.ClaimAsync(CancellationToken.None);
+            Assert.NotNull(blocked);
+            Assert.Equal(previouslyQueued.MessageId,blocked.Reference.MessageId);
+            Assert.Null(await lifecycle.BeginHandoffAsync(blocked,primary.Revision,CancellationToken.None));
+            var blockedStatus=await statuses.ReadAsync(primary.Identity,blocked.Reference.MessageId,CancellationToken.None);
+            Assert.NotNull(blockedStatus);
+            Assert.Equal(OutboxMessageState.Failed,blockedStatus.State);
+            Assert.Equal(OutboxMessageFailure.RecipientSuppressed,blockedStatus.Failure);
+            Assert.Null(await statuses.ReadAsync(foreign.Identity,id,CancellationToken.None));
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,(await Queue(foreign.Fence,"allowed",address)).Status);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,(await Queue(primary.Fence,"unaffected",second)).Status);
+
+            await using(var suppression=new NpgsqlCommand("""
+                SELECT tenant_id,address,source_message_id,release_allowed
+                FROM email_recipient_suppressions
+                """,db))
+            await using(var reader=await suppression.ExecuteReaderAsync())
+            {
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(primary.Fence.TenantId,reader.GetGuid(0));
+                Assert.Equal("person@example.net",reader.GetString(1));
+                Assert.Equal(id,reader.GetGuid(2));
+                Assert.False(reader.GetBoolean(3));
+                Assert.False(await reader.ReadAsync());
+            }
+            // Expired correlation yields retry/unknown, not success; cannot affect another tenant.
+            await Execute($"UPDATE email_outbox SET completed_at=clock_timestamp()-interval '31 days' WHERE id='{id}'");
+            Assert.Equal((byte)2,await Send(Report(token.Value,recipient:second)));
+            Assert.Equal((0,1),await Counts());
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            foreach(var role in roles)
+                await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
+            dir.Delete(recursive:true);
+        }
+    }
+
     private const string TenantInitial = "tenant-initial-secret-123";
     private const string TenantReplacement = "tenant-replacement-password-123";
 

@@ -1,0 +1,9 @@
+# ADR 0066 — Positive hosted DSN intake acceptance
+
+Status: accepted (#100, parent #5).
+
+Extend application integration suite on Linux with isolated PostgreSQL schema, two tenants, real sender/API key fixtures, separate execute-only enqueue, worker, status, correlation and bounce roles. Create the original outbox through the restricted enqueue service, claim and perform actual fenced begin with owner-seeded synthetic DKIM proof, obtain persisted feedback UUID. Start real enabled application host and send a test-only HMAC frame through actual Unix socket. Assert early feedback returns retry before terminal handoff, then mark synthetic acceptance through actual worker completion. No live SMTP or DNS in this fixture (#93 covers actual SMTP separately).
+
+Exercise bad MAC, conflicting attested status, unrelated recipient, unknown token; no bounce writes. Apply delayed 4.2.0, then failed 5.1.1, verify aggregate temporary/hard counts change monotonically, replay both frames and require unchanged record timestamp. Hard suppression is case-folded and nonreleasable, blocks new enqueue and previously queued handoff; other tenant and unaffected recipient remain eligible. Scoped status denies foreign key. Expired correlation is retry/unknown rather than acknowledged. Verify database contains exactly one tenant-specific hard suppression. Tests run without external network and use independent synthetic frame producer from #98. No changes to production code or schema (36).
+
+This is acceptance of the hosted intake and persistence, not proof of actual Postfix outcome provenance: test collector is synthetic, DKIM publication and SMTP acceptance are fixtures. Real relay-owned event acquisition, production attestation producer, durable retry/quarantine and incomplete-hold policy remain open. CI tracked in #100.

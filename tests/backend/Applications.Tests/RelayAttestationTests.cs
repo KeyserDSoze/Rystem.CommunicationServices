@@ -15,7 +15,7 @@ public sealed class RelayAttestationTests
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow()=>Now; }
 
     // Independent packet producer used only by tests. Wire protocol is documented in ADR 0064.
-    private static byte[] Packet(byte[] key,Guid token,byte[] wire,long? issued=null,string collector=Collector,
+    internal static byte[] Packet(byte[] key,Guid token,byte[] wire,long? issued=null,string collector=Collector,
         string address=Recipient,byte action=1,string status="5.1.1")
     {
         using var buffer=new MemoryStream();
@@ -39,12 +39,12 @@ public sealed class RelayAttestationTests
         return [..body,..HMACSHA256.HashData(key,body)];
     }
 
-    private static byte[] Wire(Guid token)=>Encoding.ASCII.GetBytes(
+    internal static byte[] Wire(Guid token,string recipient=Recipient,string action="failed",string status="5.1.1")=>Encoding.ASCII.GetBytes(
         "MIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=lab-boundary\r\n\r\n"+
         "--lab-boundary\r\nContent-Type: text/plain\r\n\r\nSynthetic report\r\n"+
         "--lab-boundary\r\nContent-Type: message/delivery-status\r\n\r\n"+
         $"Reporting-MTA: dns; relay.lab.test\r\nOriginal-Envelope-Id: {token:N}\r\n\r\n"+
-        $"Final-Recipient: rfc822; {Recipient}\r\nAction: failed\r\nStatus: 5.1.1\r\n--lab-boundary--\r\n");
+        $"Final-Recipient: rfc822; {recipient}\r\nAction: {action}\r\nStatus: {status}\r\n--lab-boundary--\r\n");
 
     [Fact]
     public void Exact_frame_is_authenticated_and_defensively_copied()
