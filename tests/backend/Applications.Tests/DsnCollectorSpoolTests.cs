@@ -39,7 +39,11 @@ public sealed class DsnCollectorSpoolTests
                 var path=Assert.Single(Directory.GetFiles(dir.FullName,"*.pending"));
                 Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(path));
                 Assert.Equal(packet,await File.ReadAllBytesAsync(path));
-                Assert.ThrowsAny<IOException>(()=>new DsnCollectorSpool(dir.FullName,verifier,clock));
+                Assert.ThrowsAny<IOException>(()=>
+                {
+                    if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+                    using var duplicate=new DsnCollectorSpool(dir.FullName,verifier,clock);
+                });
             }
             using(var spool=new DsnCollectorSpool(dir.FullName,verifier,clock))
             {
@@ -151,12 +155,16 @@ public sealed class DsnCollectorSpoolTests
             {
                 Assert.Equal(DsnSpoolEnqueueResult.Stored,await spool.EnqueueAsync(Packet(key,clock),CancellationToken.None));
                 using var cancellation=new CancellationTokenSource();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>spool.RunOneAsync((_,ct)=>
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async ()=>
                 {
-                    cancellation.Cancel();
-                    ct.ThrowIfCancellationRequested();
-                    return Task.FromResult(DsnDeliveryResult.Applied);
-                },cancellation.Token));
+                    if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+                    await spool.RunOneAsync((_,ct)=>
+                    {
+                        cancellation.Cancel();
+                        ct.ThrowIfCancellationRequested();
+                        return Task.FromResult(DsnDeliveryResult.Applied);
+                    },cancellation.Token);
+                });
             }
             var partial=Path.Combine(dir.FullName,$"{Guid.NewGuid():N}.0.{clock.GetUtcNow().ToUnixTimeSeconds()}.tmp");
             await File.WriteAllBytesAsync(partial,new byte[]{1,2});
