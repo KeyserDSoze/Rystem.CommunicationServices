@@ -637,27 +637,24 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings)));
             using var client=Client(host);
             Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+            using var producer=new HmacRelayAttestationProducer("synthetic",key,TimeProvider.System);
+            var delivery=new DsnLocalDeliveryClient(dir.FullName);
             byte[] Report(Guid correlation,string recipient=address,byte action=1,string enhanced="5.1.1",string? claimedStatus=null)
             {
                 var wire=RelayAttestationTests.Wire(correlation,recipient,action==2?"delayed":"failed",enhanced);
-                return RelayAttestationTests.Packet(key,correlation,wire,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                    "synthetic",recipient,action,claimedStatus??enhanced);
+                // Keep the independent fixture producer for the deliberately contradictory negative control.
+                if(claimedStatus is not null)
+                    return RelayAttestationTests.Packet(key,correlation,wire,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        "synthetic",recipient,action,claimedStatus);
+                return producer.Create(new(correlation,[new(recipient,action==2?DsnAction.Delayed:DsnAction.Failed,enhanced)]),wire)!;
             }
             async Task<byte> Send(byte[] packet)
             {
-                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                using var socket=new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
-                    System.Net.Sockets.SocketType.Stream,System.Net.Sockets.ProtocolType.Unspecified);
-                await socket.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(Path.Combine(dir.FullName,"dsn.sock")),deadline.Token);
-                using var stream=new System.Net.Sockets.NetworkStream(socket,ownsSocket:false);
-                var prefix=new byte[4];
-                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(prefix,(uint)packet.Length);
-                await stream.WriteAsync(prefix,deadline.Token);
-                await stream.WriteAsync(packet,deadline.Token);
-                socket.Shutdown(System.Net.Sockets.SocketShutdown.Send);
-                var reply=new byte[1];
-                await stream.ReadExactlyAsync(reply,deadline.Token);
-                return reply[0];
+                var result=await delivery.SendAsync(packet,CancellationToken.None);
+                return result switch
+                {
+                    DsnDeliveryResult.Rejected=>0,DsnDeliveryResult.Applied=>1,DsnDeliveryResult.Retry=>2,_=>255
+                };
             }
             async Task<(int Temporary,int Hard)> Counts()
             {

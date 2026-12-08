@@ -118,3 +118,5 @@ DSN local intake (#99, ADR 0065): opt-in same-UID private Unix socket, restricte
 Hosted DSN acceptance (#100, ADR 0066): synthetic attestation test exercises independent roles, tenant-scoped monotonic bounce application and suppression; no production provenance claim.
 
 Hard-bounce metadata invariant (#101, ADR 0067): schema 37 repairs historical contradictory flags and adds a CHECK. Existing scoped release independently denied hard evidence; no new release capability.
+
+Collector primitives (#102, ADR 0068): evidence must be independently verified before attestation; strict report matching and bounded single-attempt local transport, unknown acknowledgement never success. No new public capability.
