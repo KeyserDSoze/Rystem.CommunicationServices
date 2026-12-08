@@ -7,3 +7,5 @@ The versioned SHA-256 fingerprint is specified in ADR 0041. It is not a secret o
 No HTTP endpoint, outbox, suppression, retry, DKIM integration or SMTP delivery in this increment.
 
 Update (#76): the internal PostgreSQL enqueue now implements the scoped idempotency and atomic quota semantics above (ADR 0042); no public route or worker yet. Duplicate returns original ID only with current authorization, and the 10,000 retained-message cap denies new rows without charging quota.
+
+Update (#77): persisted worker lifecycle supports exclusive claims, bounded retries, accepted/failed/uncertain terminal states and a durable handoff marker. No transport or public status endpoint yet; see ADR 0043.

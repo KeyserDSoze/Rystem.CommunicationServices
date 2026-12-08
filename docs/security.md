@@ -68,3 +68,5 @@ API-key ingress (#74, ADR 0040): bounded shared peer buckets, HTTPS, strict bear
 Submission contract (#75, ADR 0041): bounded plain-text payload, conservative explicit mailboxes, no arbitrary headers, deterministic versioned fingerprint, default payload redaction. No send permission or durable idempotency until #5 integration.
 
 Outbox enqueue (#76, ADR 0042): owner-private payload, execute-only atomic current-fence/idempotency/quota transaction. Plaintext storage requires protected database/backups and retention; no public send or worker yet.
+
+Outbox worker lifecycle (#77, ADR 0043): exclusive token leases, current fence at handoff, bounded pre-handoff retry and terminal uncertain on ambiguous handoff. Never auto-resend ambiguous messages.

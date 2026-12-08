@@ -242,3 +242,16 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uu
 ```
 
 No direct privileges on email_outbox, no separate quota function grant to enqueue role. Do not separately reserve quota before enqueue. Message payload is stored as plaintext in PostgreSQL; secure storage, backups, logs, retention and worker access are release gates. No public registration. See ADR 0042.
+
+### Schema 28: outbox worker lifecycle (#77)
+
+Apply offline migration. The dedicated worker role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_outbox_worker;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim(),
+    rystem.rystem_api_key_outbox_worker_begin(uuid,uuid,uuid),
+    rystem.rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO rystem_outbox_worker;
+```
+
+This cross-tenant trusted worker capability exposes only claimed payload. No direct grants, enqueue/auth/signing/SMTP capability, or host registration. Do not log lease tokens, payload, fingerprint or SQL parameters. See ADR 0043.

@@ -682,6 +682,107 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {outboxRole}; DROP ROLE {outboxRole}"); }
     }
 
+    [Fact]
+    public async Task Outbox_worker_leases_are_exclusive_and_never_retry_ambiguous_handoff()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Worker",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        async Task<Guid> Enqueue(string idempotency)
+        {
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject","Body",idempotency)!;
+            await using var cmd=source.CreateCommand("""
+                SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,ARRAY['b@example.net'],'Subject','Body')
+                """);
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",key.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("idempotency",idempotency);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            return (Guid)(await cmd.ExecuteScalarAsync(Ct))!;
+        }
+        async Task<string> State(Guid id)
+        {
+            await using var cmd=source.CreateCommand("SELECT state FROM email_outbox WHERE id=@id");
+            cmd.Parameters.AddWithValue("id",id);
+            return (string)(await cmd.ExecuteScalarAsync(Ct))!;
+        }
+        var id=await Enqueue("first");
+        var roleName="worker_"+Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {roleName} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {roleName};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid),
+                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {roleName};
+            """);
+        try
+        {
+            var connectionString=new NpgsqlConnectionStringBuilder(connection) {SearchPath=schema,Username=roleName,Password=password}.ConnectionString;
+            await using var first=new PostgresOutboxWorkerStore(connectionString);
+            await using var second=new PostgresOutboxWorkerStore(connectionString);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ClaimAsync(Ct));
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            var lifecycle=new OutboxWorkerLifecycle(first,policy);
+            var claims=await Task.WhenAll(first.ClaimAsync(Ct),second.ClaimAsync(Ct));
+            var lease=Assert.Single(claims,x=>x is not null)!;
+            Assert.Equal(id,lease.Reference.MessageId);
+            Assert.Equal(1,lease.AttemptCount);
+            Assert.DoesNotContain("b@example.net",JsonSerializer.Serialize(lease),StringComparison.Ordinal);
+            Assert.False(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,Ct));
+            Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Retry,Ct));
+            Assert.False(await lifecycle.CompleteAsync(lease,OutboxCompletion.Retry,Ct));
+            Assert.Null(await second.ClaimAsync(Ct));
+            await Execute($"UPDATE email_outbox SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id='{id}'");
+            var retry=(await second.ClaimAsync(Ct))!;
+            Assert.Equal(2,retry.AttemptCount);
+            Assert.NotEqual(lease.Reference.LeaseId,retry.Reference.LeaseId);
+            Assert.False(await lifecycle.BeginHandoffAsync(lease,Ct));
+            Assert.True(await lifecycle.BeginHandoffAsync(retry,Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,Ct));
+            Assert.False(await lifecycle.CompleteAsync(retry,OutboxCompletion.Retry,Ct));
+            Assert.True(await lifecycle.CompleteAsync(retry,OutboxCompletion.Accepted,Ct));
+            Assert.Equal("sent",await State(id));
+
+            var ambiguous=await Enqueue("ambiguous");
+            var active=(await first.ClaimAsync(Ct))!;
+            Assert.Equal(ambiguous,active.Reference.MessageId);
+            Assert.True(await lifecycle.BeginHandoffAsync(active,Ct));
+            await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{ambiguous}'");
+            Assert.Null(await second.ClaimAsync(Ct));
+            Assert.Equal("uncertain",await State(ambiguous));
+            Assert.False(await lifecycle.CompleteAsync(active,OutboxCompletion.Accepted,Ct));
+
+            var exhausted=await Enqueue("exhausted");
+            await Execute($"UPDATE email_outbox SET attempt_count=4 WHERE id='{exhausted}'");
+            var final=(await first.ClaimAsync(Ct))!;
+            Assert.Equal(5,final.AttemptCount);
+            await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{exhausted}'");
+            Assert.Null(await second.ClaimAsync(Ct));
+            Assert.Equal("failed",await State(exhausted));
+
+            var revoked=await Enqueue("revoked");
+            var revokedLease=(await first.ClaimAsync(Ct))!;
+            await keys.RevokeAsync(Actor,key.Id,Ct);
+            Assert.False(await lifecycle.BeginHandoffAsync(revokedLease,Ct));
+            Assert.Equal("failed",await State(revoked));
+            await using (var db=new NpgsqlConnection(connectionString))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied=new NpgsqlCommand("SELECT text_body FROM email_outbox",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_outbox TO {roleName}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {roleName}; DROP ROLE {roleName}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

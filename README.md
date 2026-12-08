@@ -87,3 +87,5 @@ Internal bounded API key ingress admission (#74, ADR 0040; schema 26). No public
 Bounded plain-text submission domain contract and deterministic idempotency fingerprint (#75, ADR 0041): [submission contract](docs/email-submission.md). No durable outbox or public send yet.
 
 Internal durable outbox enqueue with atomic quota/idempotency (#76, ADR 0042; schema 27). No worker, HTTP or transport yet.
+
+Internal outbox worker lease lifecycle and bounded retries (#77, ADR 0043; schema 28). No hosted worker or SMTP yet.
