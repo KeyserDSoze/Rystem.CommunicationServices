@@ -83,3 +83,5 @@ Internal distributed send admission per tenant and API key (#72, ADR 0038; schem
 Administrative API key HTTP endpoints (#73, ADR 0039): [API guide](docs/api-key-administration.md). No public send endpoint.
 
 Internal bounded API key ingress admission (#74, ADR 0040; schema 26). No public send registration.
+
+Bounded plain-text submission domain contract and deterministic idempotency fingerprint (#75, ADR 0041): [submission contract](docs/email-submission.md). No durable outbox or public send yet.

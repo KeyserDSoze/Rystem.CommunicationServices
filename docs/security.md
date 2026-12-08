@@ -64,3 +64,5 @@ Send admission (#72, ADR 0038): owner-private quota windows, atomic current fenc
 API-key administration HTTP (#73, ADR 0039): authenticated tenant administration, CSRF and no-store, strict grant DTOs, secret disclosure only after committed issuance/rotation. No public send or credential authentication endpoint.
 
 API-key ingress (#74, ADR 0040): bounded shared peer buckets, HTTPS, strict bearer header, source admission before global credential lookup. Trusted proxy/ingress configuration and load testing remain deployment requirements.
+
+Submission contract (#75, ADR 0041): bounded plain-text payload, conservative explicit mailboxes, no arbitrary headers, deterministic versioned fingerprint, default payload redaction. No send permission or durable idempotency until #5 integration.
