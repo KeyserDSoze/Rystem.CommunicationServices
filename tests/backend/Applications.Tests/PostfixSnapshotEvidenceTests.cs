@@ -1,0 +1,123 @@
+using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class PostfixSnapshotEvidenceTests
+{
+    private const string QueueId="4XkQ2p1sGxz3dT9";
+    private const string ReturnPath="feedback@lab.test";
+    private const string Recipient="recipient@example.net";
+    private const string Other="other@example.net";
+    private static PostfixRecordIdentity Identity()=>new("relay-lab",QueueId,Guid.NewGuid());
+    private static byte[] Bytes(string value)=>Encoding.ASCII.GetBytes(value);
+    private static string Envelope(Guid token)=>$"""
+        *** ENVELOPE RECORDS deferred/{QueueId} ***
+        message_size: 1000 300 2 0 1000 0
+        message_arrival_time: Tue Dec  8 10:00:00 2026
+        create_time: Tue Dec  8 10:00:00 2026
+        named_attribute: envelope_id={token:N}
+        named_attribute: ret_flags=2
+        sender: {ReturnPath}
+        named_attribute: notify_flags=6
+        original_recipient: {Recipient}
+        recipient: {Recipient}
+        original_recipient: {Other}
+        recipient: {Other}
+        *** HEADER EXTRACTED deferred/{QueueId} ***
+        *** MESSAGE FILE END deferred/{QueueId} ***
+
+        """;
+    private static string Log(string recipient=Recipient,string action="failed",string status="5.1.1")=>$"""
+        recipient = {recipient}
+        original_recipient = {recipient}
+        offset = 123
+        status = {status}
+        action = {action}
+        reason = synthetic reason, not evidence
+
+
+        """;
+
+    [Fact]
+    public void Derives_only_from_matching_independent_relay_records_and_can_attest_matching_report()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var evidence=adapter.Derive(identity,Bytes(Envelope(token)),identity,PostfixOutcomeLog.Bounce,Bytes(Log()));
+        Assert.NotNull(evidence);
+        Assert.Equal(token,evidence.FeedbackToken);
+        Assert.Equal(new DsnRecipient(Recipient,DsnAction.Failed,"5.1.1"),Assert.Single(evidence.Outcomes));
+        Assert.DoesNotContain(Recipient,JsonSerializer.Serialize(evidence),StringComparison.Ordinal);
+        var key=RandomNumberGenerator.GetBytes(32);
+        using var producer=new HmacRelayAttestationProducer("postfix-lab",key,TimeProvider.System);
+        using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+        var frame=producer.Create(evidence,RelayAttestationTests.Wire(token));
+        Assert.NotNull(frame);
+        Assert.NotNull(verifier.Verify(frame));
+        Assert.Null(producer.Create(evidence,RelayAttestationTests.Wire(token,status:"5.7.1")));
+    }
+
+    [Fact]
+    public void Reused_queue_id_wrong_instance_or_invalid_capture_identity_is_denied()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        foreach(var unrelated in new[]
+        {
+            identity with {Generation=Guid.NewGuid()},identity with {Instance="foreign"},
+            identity with {QueueId="4XkQ2p1sGxz3dT8"},identity with {Generation=Guid.Empty}
+        })
+            Assert.Null(adapter.Derive(identity,Bytes(Envelope(token)),unrelated,PostfixOutcomeLog.Bounce,Bytes(Log())));
+    }
+
+    [Fact]
+    public void Queue_rewrites_duplicate_tokens_missing_return_path_and_embedded_message_are_rejected()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var envelope=Envelope(token);
+        foreach(var invalid in new[]
+        {
+            envelope.Replace(ReturnPath,"different@lab.test",StringComparison.Ordinal),
+            envelope.Replace($"recipient: {Recipient}\n",$"recipient: {Other}\n",StringComparison.Ordinal),
+            envelope.Replace($"named_attribute: envelope_id={token:N}",$"named_attribute: envelope_id={token:N}\nnamed_attribute: envelope_id={token:N}",StringComparison.Ordinal),
+            envelope.Replace($"named_attribute: envelope_id={token:N}","named_attribute: ignored=value",StringComparison.Ordinal),
+            envelope.Replace("*** HEADER EXTRACTED","*** MESSAGE CONTENTS",StringComparison.Ordinal),
+            envelope.Replace(QueueId,"WRONGQUEUE",StringComparison.Ordinal)
+        })
+            Assert.Null(adapter.Derive(identity,Bytes(invalid),identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+    }
+
+    [Fact]
+    public void Status_is_derived_from_exact_recipient_and_structured_fields_not_diagnostic_text()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var envelope=Bytes(Envelope(token));
+        var delayed=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Defer,Bytes(Log(action:"delayed",status:"4.2.0")));
+        Assert.NotNull(delayed);
+        Assert.Equal(DsnAction.Delayed,Assert.Single(delayed.Outcomes).Action);
+        foreach(var invalid in new[]
+        {
+            Log("outsider@example.net"),Log()+Log(),
+            Log().Replace($"original_recipient = {Recipient}",$"original_recipient = {Other}",StringComparison.Ordinal),
+            Log().Replace("status = 5.1.1","status = 5.1.1\nstatus = 5.7.1",StringComparison.Ordinal),
+            Log(action:"delayed",status:"5.1.1"),Log(status:"5.01.1"),
+            Log().Replace("reason = synthetic reason, not evidence","reason = status = 5.1.1\nunknown = injected",StringComparison.Ordinal)
+        })
+            Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,Bytes(invalid)));
+        var policy=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,Bytes(Log(status:"5.7.1")));
+        Assert.NotNull(policy);
+        Assert.Equal("5.7.1",Assert.Single(policy.Outcomes).Status);
+        Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,new byte[65537]));
+    }
+}

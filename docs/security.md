@@ -120,3 +120,5 @@ Hosted DSN acceptance (#100, ADR 0066): synthetic attestation test exercises ind
 Hard-bounce metadata invariant (#101, ADR 0067): schema 37 repairs historical contradictory flags and adds a CHECK. Existing scoped release independently denied hard evidence; no new release capability.
 
 Collector primitives (#102, ADR 0068): evidence must be independently verified before attestation; strict report matching and bounded single-attempt local transport, unknown acknowledgement never success. No new public capability.
+
+Postfix snapshot evidence (#103): independent protected capture and generation binding are mandatory; parser consistency checks are not provenance verification. No arbitrary mail or queue-ID-only attestation. Live capture is not enabled.

@@ -139,3 +139,5 @@ Positive hosted DSN intake acceptance against PostgreSQL (#100, ADR 0066), using
 Schema 37 enforces hard-bounce non-release metadata invariant (#101, ADR 0067), regression identified by hosted acceptance #100.
 
 Collector-side attestation producer and private socket delivery client (#102, ADR 0068); actual Postfix evidence source remains pending.
+
+Postfix queue/outcome snapshot evidence adapter (#103, ADR 0069); protected live capture and real-version acceptance pending.

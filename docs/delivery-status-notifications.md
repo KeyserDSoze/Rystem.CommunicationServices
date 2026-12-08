@@ -17,3 +17,5 @@ Update (#99): optional Linux Unix socket dsn.sock in operator-owned mode-0700 di
 Update (#100): positive hosted Linux socket acceptance with real PostgreSQL fenced handoff/completion and synthetic authenticated collector frames. Tests early retry, bad/mismatching evidence, hard promotion, replay, tenant isolation, suppression of new/queued messages and expired correlation. Actual relay evidence derivation and durable collector queue remain pending.
 
 Update (#102): reusable producer checks independent relay evidence against bounded DSN before creating v1 HMAC packet; private socket client sends one frame and accepts only exact acknowledgement plus EOF. No automatic retry or provenance inference. Caller retains evidence until confirmed; durable spool and actual Postfix source remain pending.
+
+Update (#103): narrow Postfix postcat envelope and bounce/defer log snapshot parser requires independently verified instance/queue/generation binding, configured return path, unchanged exact recipients and structured status. No evidence from DSN headers or human diagnostics. Protected capture, version-specific lab validation and durable spool remain pending. See ADR 0069.
