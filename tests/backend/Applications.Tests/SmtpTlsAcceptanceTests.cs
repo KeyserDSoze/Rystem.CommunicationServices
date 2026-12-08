@@ -124,7 +124,7 @@ public sealed class SmtpTlsAcceptanceTests
                 Assert.NotNull(rcpt);
                 Assert.StartsWith("RCPT TO:<"+recipient+"> ",rcpt,StringComparison.OrdinalIgnoreCase);
                 var parameters=rcpt.Split(' ',StringSplitOptions.RemoveEmptyEntries);
-                var notify=Assert.Single(parameters.Where(x=>x.StartsWith("NOTIFY=",StringComparison.OrdinalIgnoreCase)));
+                var notify=Assert.Single(parameters,x=>x.StartsWith("NOTIFY=",StringComparison.OrdinalIgnoreCase));
                 Assert.Equal(new[]{"DELAY","FAILURE"},notify[7..].Split(',').OrderBy(x=>x,StringComparer.Ordinal).ToArray());
             }
             else Assert.Equal("RCPT TO:<"+recipient+">",rcpt);
