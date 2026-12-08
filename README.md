@@ -135,3 +135,5 @@ Authenticated relay attestation frame and DSN intake (#98, ADR 0064); collector 
 Opt-in Linux private DSN intake socket (#99, ADR 0065); no public HTTP route or real Postfix collector yet.
 
 Positive hosted DSN intake acceptance against PostgreSQL (#100, ADR 0066), using synthetic authenticated relay evidence.
+
+Schema 37 enforces hard-bounce non-release metadata invariant (#101, ADR 0067), regression identified by hosted acceptance #100.

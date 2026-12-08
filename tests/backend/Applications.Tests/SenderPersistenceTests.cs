@@ -1068,6 +1068,27 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var suppression=Assert.Single((await new PostgresRecipientSuppressionStore(database).ListAsync(Actor,null,100,Ct)).Entries!);
             Assert.Equal("person@example.net",suppression.Address);
             Assert.Null(suppression.ActorId);
+            Assert.False(suppression.CanRelease);
+            await using(var invalid=source.CreateCommand($"UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net'"))
+            {
+                var error=await Assert.ThrowsAsync<PostgresException>(()=>invalid.ExecuteNonQueryAsync(Ct));
+                Assert.Equal(PostgresErrorCodes.CheckViolation,error.SqlState);
+                Assert.Equal("suppression_hard_not_releasable",error.ConstraintName);
+            }
+            // Recreate the legacy v36 inconsistent metadata in this isolated owner schema,
+            // then run the actual migration entry point. Preserve the existing revision.
+            await using(var revisionCommand=source.CreateCommand($"SELECT revision FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'"))
+            {
+                var revision=(Guid)(await revisionCommand.ExecuteScalarAsync(Ct))!;
+                await Execute($"""
+                    ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
+                    UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
+                    DELETE FROM rystem_schema_migrations WHERE version=37;
+                    """);
+                await new PostgresAdministratorStore(source).MigrateAsync(Ct);
+                await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");
+                Assert.Equal(true,await repaired.ExecuteScalarAsync(Ct));
+            }
             Assert.Equal((6,(Guid?)null),await Enqueue("blocked",["PERSON@example.net"]));
             Assert.Equal(1,(await Enqueue("allowed",["second@example.net"])).Status);
             await using (var command=source.CreateCommand($"SELECT temporary_bounces,hard_bounces FROM rystem_api_key_outbox_status('{tenant}','{key.Id}','{id}')"))

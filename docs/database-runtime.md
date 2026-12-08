@@ -382,3 +382,7 @@ ConnectionStrings__PostgresRecipientBounce=<dedicated bounce connection>
 ```
 
 Only resolver function rystem_api_key_feedback_resolve(uuid) and bounce function rystem_api_key_bounce_record(uuid,uuid,text,integer) in separate roles. No public HTTP endpoint, same service UID local socket only. See ADR 0065. Actual Postfix collector and durable retry/quarantine remain pending.
+
+### Schema 37: hard-bounce metadata invariant (#101)
+
+Offline migration repairs inconsistent hard suppression release flags and enforces a CHECK; fresh hard inserts explicitly set false. Existing bounce function signature/grants unchanged; manual default unchanged. See ADR 0067.

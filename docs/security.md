@@ -116,3 +116,5 @@ Relay attestations (#98, ADR 0064): dedicated 256-bit key, fixed-time HMAC verif
 DSN local intake (#99, ADR 0065): opt-in same-UID private Unix socket, restricted roles, independent HMAC authentication, bounded sequential request handling, no raw logging and no public route. Trusted directory/ancestors and collector isolation required.
 
 Hosted DSN acceptance (#100, ADR 0066): synthetic attestation test exercises independent roles, tenant-scoped monotonic bounce application and suppression; no production provenance claim.
+
+Hard-bounce metadata invariant (#101, ADR 0067): schema 37 repairs historical contradictory flags and adds a CHECK. Existing scoped release independently denied hard evidence; no new release capability.
