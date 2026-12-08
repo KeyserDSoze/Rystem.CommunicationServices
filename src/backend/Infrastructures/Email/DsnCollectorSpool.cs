@@ -1,0 +1,209 @@
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using Rystem.CommunicationServices.Business.Email;
+
+namespace Rystem.CommunicationServices.Infrastructures.Email;
+
+public enum DsnSpoolEnqueueResult { Stored, Rejected, Full }
+public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
+
+/// <summary>Private collector-only spool for existing authenticated packets.
+/// Never creates a new attestation or claims to verify original relay provenance.
+/// One exclusive directory owner; the operator must protect ownership and ancestors.
+/// Dispose only after all operations have completed.</summary>
+[SupportedOSPlatform("linux")]
+public sealed class DsnCollectorSpool : IDisposable
+{
+    public const int MaximumEntries=256;
+    public const int MaximumAttempts=3;
+    private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
+    private const UnixFileMode PrivateDirectory=PrivateFile|UnixFileMode.UserExecute;
+    private readonly string directory;
+    private readonly IRelayAttestationVerifier verifier;
+    private readonly TimeProvider clock;
+    private readonly int capacity;
+    private readonly FileStream ownership;
+    private readonly SemaphoreSlim gate=new(1,1);
+    private bool disposed;
+
+    public DsnCollectorSpool(string directory,IRelayAttestationVerifier verifier,TimeProvider clock,int capacity=MaximumEntries)
+    {
+        if(!OperatingSystem.IsLinux()) throw new InvalidOperationException("DSN spool requires Linux.");
+        ArgumentNullException.ThrowIfNull(verifier);
+        ArgumentNullException.ThrowIfNull(clock);
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || capacity is <1 or >MaximumEntries)
+            throw new ArgumentException("Invalid private DSN spool configuration.");
+        this.directory=Path.GetFullPath(directory);
+        this.verifier=verifier;
+        this.clock=clock;
+        this.capacity=capacity;
+        CheckDirectory();
+        var lockPath=Path.Combine(this.directory,".collector.lock");
+        if(new FileInfo(lockPath).LinkTarget is not null) throw new InvalidOperationException("Invalid private DSN spool lock.");
+        ownership=new FileStream(lockPath,new FileStreamOptions
+        {
+            Mode=FileMode.OpenOrCreate,Access=FileAccess.ReadWrite,Share=FileShare.None,UnixCreateMode=PrivateFile
+        });
+        try
+        {
+            CheckFile(lockPath);
+            // A crash before publishing a packet leaves a temporary file. Preserve it for
+            // review; it was never acknowledged as stored and must not be sent.
+            foreach(var entry in Entries().Where(x=>x.State=="tmp")) Move(entry,entry with {State="quarantine"});
+        }
+        catch
+        {
+            ownership.Dispose();
+            throw;
+        }
+    }
+
+    public async Task<DsnSpoolEnqueueResult> EnqueueAsync(ReadOnlyMemory<byte> packet,CancellationToken ct)
+    {
+        if(packet.Length is <1 or >HmacRelayAttestationVerifier.MaximumPacketBytes) return DsnSpoolEnqueueResult.Rejected;
+        await gate.WaitAsync(ct);
+        byte[]? copy=null;
+        try
+        {
+            EnsureOpen();
+            copy=packet.ToArray();
+            if(verifier.Verify(copy) is null) return DsnSpoolEnqueueResult.Rejected;
+            if(Entries().Count>=capacity) return DsnSpoolEnqueueResult.Full;
+            var entry=new Entry(Guid.NewGuid(),0,clock.GetUtcNow().ToUnixTimeSeconds(),"tmp");
+            var temporary=PathFor(entry);
+            using(var file=new FileStream(temporary,new FileStreamOptions
+            {
+                Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+                UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
+            }))
+            {
+                await file.WriteAsync(copy,ct);
+                file.Flush(flushToDisk:true);
+            }
+            // Same-directory rename publishes only the complete flushed frame.
+            // If interrupted beforehand, tmp remains retained and is never delivered.
+            ct.ThrowIfCancellationRequested();
+            Move(entry,entry with {State="pending"});
+            return DsnSpoolEnqueueResult.Stored;
+        }
+        finally
+        {
+            if(copy is not null) CryptographicOperations.ZeroMemory(copy);
+            gate.Release();
+        }
+    }
+
+    public async Task<DsnSpoolCycleResult> RunOneAsync(
+        Func<ReadOnlyMemory<byte>,CancellationToken,Task<DsnDeliveryResult>> deliver,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(deliver);
+        await gate.WaitAsync(ct);
+        byte[]? packet=null;
+        try
+        {
+            EnsureOpen();
+            var now=clock.GetUtcNow().ToUnixTimeSeconds();
+            var entry=Entries().Where(x=>x.State=="pending" && x.Due<=now)
+                .OrderBy(x=>x.Due).ThenBy(x=>x.Id).FirstOrDefault();
+            if(entry is null) return DsnSpoolCycleResult.Idle;
+            if(entry.Attempts>=MaximumAttempts) return Quarantine(entry);
+            var path=PathFor(entry);
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                if(file.Length is >=1 and <=HmacRelayAttestationVerifier.MaximumPacketBytes)
+                {
+                    packet=new byte[(int)file.Length];
+                    await file.ReadExactlyAsync(packet,ct);
+                    if(file.ReadByte()!=-1) return Quarantine(entry);
+                }
+            }
+            if(packet is null || verifier.Verify(packet) is null) return Quarantine(entry);
+            ct.ThrowIfCancellationRequested();
+            // Count the attempt BEFORE any delivery. A crash/cancellation cannot reset the
+            // counter or cause an immediate replay. Include the client's 35s maximum budget.
+            var attempt=entry.Attempts+1;
+            var next=entry with {Attempts=attempt,Due=now+(attempt==1?50:80)};
+            Move(entry,next);
+            DsnDeliveryResult result;
+            try { result=await deliver(packet,ct); }
+            catch(OperationCanceledException) when(ct.IsCancellationRequested) { throw; }
+            catch(Exception) { result=DsnDeliveryResult.Unconfirmed; }
+            if(result==DsnDeliveryResult.Applied)
+            {
+                File.Delete(PathFor(next));
+                return DsnSpoolCycleResult.Applied;
+            }
+            if(result==DsnDeliveryResult.Rejected || attempt>=MaximumAttempts) return Quarantine(next);
+            return DsnSpoolCycleResult.Deferred;
+        }
+        finally
+        {
+            if(packet is not null) CryptographicOperations.ZeroMemory(packet);
+            gate.Release();
+        }
+    }
+
+    private sealed record Entry(Guid Id,int Attempts,long Due,string State);
+
+    private string PathFor(Entry entry)=>Path.Combine(directory,string.Create(CultureInfo.InvariantCulture,
+        $"{entry.Id:N}.{entry.Attempts}.{entry.Due}.{entry.State}"));
+
+    private void Move(Entry from,Entry to)=>File.Move(PathFor(from),PathFor(to),overwrite:false);
+
+    private DsnSpoolCycleResult Quarantine(Entry entry)
+    {
+        Move(entry,entry with {State="quarantine"});
+        return DsnSpoolCycleResult.Quarantined;
+    }
+
+    private List<Entry> Entries()
+    {
+        CheckDirectory();
+        var entries=new List<Entry>();
+        var ids=new HashSet<Guid>();
+        foreach(var path in Directory.EnumerateFileSystemEntries(directory))
+        {
+            if(Path.GetFileName(path)==".collector.lock") continue;
+            if(entries.Count>=MaximumEntries) throw new InvalidOperationException("Private DSN spool exceeds its supported capacity.");
+            CheckFile(path);
+            var parts=Path.GetFileName(path).Split('.');
+            if(parts.Length!=4 || !Guid.TryParseExact(parts[0],"N",out var id) || id==Guid.Empty ||
+                !int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out var attempts) || attempts is <0 or >MaximumAttempts ||
+                !long.TryParse(parts[2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var due) ||
+                parts[3] is not ("tmp" or "pending" or "quarantine") || !ids.Add(id))
+                throw new InvalidOperationException("Unexpected entry in private DSN spool.");
+            var entry=new Entry(id,attempts,due,parts[3]);
+            if(!string.Equals(path,PathFor(entry),StringComparison.Ordinal) || parts[3]=="tmp" && attempts!=0)
+                throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
+            entries.Add(entry);
+        }
+        return entries;
+    }
+
+    private void CheckDirectory()
+    {
+        var folder=new DirectoryInfo(directory);
+        if(!folder.Exists || folder.LinkTarget is not null || File.GetUnixFileMode(directory)!=PrivateDirectory)
+            throw new InvalidOperationException("DSN spool requires a private non-symlink directory (0700).");
+    }
+
+    private static void CheckFile(string path)
+    {
+        var file=new FileInfo(path);
+        if(!file.Exists || file.LinkTarget is not null || File.GetUnixFileMode(path)!=PrivateFile)
+            throw new InvalidOperationException("Unexpected file in private DSN spool.");
+    }
+
+    private void EnsureOpen()=>ObjectDisposedException.ThrowIf(disposed,this);
+
+    public void Dispose()
+    {
+        if(disposed) return;
+        disposed=true;
+        ownership.Dispose();
+        gate.Dispose();
+    }
+
+    public override string ToString()=>"DsnCollectorSpool [redacted]";
+}

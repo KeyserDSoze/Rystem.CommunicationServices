@@ -21,3 +21,5 @@ Update (#102): reusable producer checks independent relay evidence against bound
 Update (#103): narrow Postfix postcat envelope and bounce/defer log snapshot parser requires independently verified instance/queue/generation binding, configured return path, unchanged exact recipients and structured status. No evidence from DSN headers or human diagnostics. Protected capture, version-specific lab validation and durable spool remain pending. See ADR 0069.
 
 Update (#104): isolated real Postfix deferred snapshot acceptance uses local retry 4.2.0 and actual queue/defer records, plus synthetic matching DSN. No live production capture or real delay DSN delivery; permanent-bounce provenance remains pending.
+
+Update (#105): private Linux spool retains authenticated frames, verifies freshness at enqueue/send, consumes attempt before delivery, at most three attempts, strict applied-only removal, quarantines rejected/expired/exhausted or partial publication. Capacity includes quarantine; no auto re-attestation. Local process-restart recovery only, not guaranteed power-loss durability. See ADR 0071.

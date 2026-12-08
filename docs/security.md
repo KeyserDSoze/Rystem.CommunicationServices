@@ -122,3 +122,5 @@ Hard-bounce metadata invariant (#101, ADR 0067): schema 37 repairs historical co
 Collector primitives (#102, ADR 0068): evidence must be independently verified before attestation; strict report matching and bounded single-attempt local transport, unknown acknowledgement never success. No new public capability.
 
 Postfix snapshot evidence (#103): independent protected capture and generation binding are mandatory; parser consistency checks are not provenance verification. No arbitrary mail or queue-ID-only attestation. Live capture is not enabled.
+
+Collector spool (#105, ADR 0071): private bounded sensitive-frame storage, exclusive local owner, no auto re-attestation/eviction, strict ack and quarantine. Protected filesystem, retention/encryption and source evidence custody remain deployment requirements.
