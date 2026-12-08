@@ -110,3 +110,5 @@ Feedback correlation (#95, ADR 0061): independent opaque token, exact dedicated 
 SMTP DSN mode (#96): deployment-controlled return path only, mandatory DSN negotiation and durable correlation, no MIME mutation or token logging. ENVID never proves provenance.
 
 DSN MIME intake (#97, ADR 0063) requires independently supplied exact outcome evidence; MIME syntax, headers and ENVID alone never establish provenance. No live collector or public endpoint.
+
+Relay attestations (#98, ADR 0064): dedicated 256-bit key, fixed-time HMAC verification over bounded exact frame before parsing, five-minute freshness plus 30-second future tolerance; no secret reuse or public route. Collector compromise remains a trust-boundary risk.

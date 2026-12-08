@@ -129,3 +129,5 @@ Durable opaque feedback correlation (#95, ADR 0061; schema 36). No live DSN acqu
 Opt-in SMTP DSN negotiation and durable ENVID (#96, ADR 0062); live trusted collection remains pending.
 
 Bounded MIME DSN extraction and independently attested outcome matching (#97, ADR 0063); collector not yet implemented.
+
+Authenticated relay attestation frame and DSN intake (#98, ADR 0064); collector and acquisition channel not yet enabled.
