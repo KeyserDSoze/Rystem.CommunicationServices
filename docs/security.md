@@ -92,3 +92,5 @@ MIME preparation (#86, ADR 0052): immutable exact envelope, bounded seven-bit pl
 SMTP adapter (#87, ADR 0053): fixed deployment relay, mandatory TLS and platform certificate validation, exact signed MIME/envelope validation, bounded deadline, no protocol logs; ambiguous outcomes never auto-retry.
 
 SMTP TLS lab (#88, ADR 0054) uses only an ephemeral trusted loopback certificate in an isolated CI runner; production certificate validation unchanged. Captured synthetic wire is independently DKIM-verified; real relay deployment acceptance remains required.
+
+Postfix lab (#89, ADR 0055) uses an internal Docker network, no published SMTP port, mandatory TLS, exact synthetic virtual mailboxes and error transports for external delivery. Production relay acceptance remains separate.

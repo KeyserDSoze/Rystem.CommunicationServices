@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Run only on a disposable Linux CI runner with Docker and sudo.
+set -euo pipefail
+work="$(mktemp -d)"
+suffix="$(basename "$work" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+network="rystem-postfix-$suffix"
+relay="rystem-postfix-relay-$suffix"
+image="rystem-postfix-lab:$suffix"
+trust="/usr/local/share/ca-certificates/rystem-postfix-$suffix.crt"
+cleanup() {
+  set +e
+  docker rm -f "$relay" >/dev/null 2>&1
+  docker network rm "$network" >/dev/null 2>&1
+  docker image rm "$image" >/dev/null 2>&1
+  sudo rm -f -- "$trust"
+  sudo update-ca-certificates >/dev/null
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir -p "$work/cert" "$work/fixtures" "$work/mail"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj '/CN=Rystem synthetic Postfix lab' \
+  -addext 'subjectAltName=IP:172.30.234.10' \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -addext 'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign,cRLSign' \
+  -addext 'extendedKeyUsage=serverAuth' \
+  -keyout "$work/cert/relay.key" -out "$work/cert/relay.crt" >/dev/null 2>&1
+chmod 600 "$work/cert/relay.key"
+sudo install -m 0644 "$work/cert/relay.crt" "$trust"
+sudo update-ca-certificates >/dev/null
+docker build -t "$image" tools/smtp/postfix
+# No published SMTP port, no external routing. A conflicting subnet fails closed.
+docker network create --internal --subnet 172.30.234.0/24 "$network" >/dev/null
+docker run -d --name "$relay" --network "$network" --ip 172.30.234.10 \
+  --mount "type=bind,src=$work/cert,dst=/lab,readonly" "$image" >/dev/null
+python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"
+export POSTFIX_LAB_HOST=172.30.234.10
+export DKIM_FIXTURE_DIR="$work/fixtures"
+dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --no-build --configuration Release \
+  --filter FullyQualifiedName~PostfixRelayAcceptanceTests --logger trx
+ready=false
+for attempt in $(seq 1 40); do
+  if docker exec "$relay" sh -c 'test -d /var/mail/lab/first/new && test -d /var/mail/lab/second/new &&
+      test "$(find /var/mail/lab/first/new -type f | wc -l)" -eq 1 &&
+      test "$(find /var/mail/lab/second/new -type f | wc -l)" -eq 1'; then
+    ready=true
+    break
+  fi
+  sleep 0.5
+done
+if [ "$ready" != true ]; then
+  echo "Postfix did not deliver both synthetic mailboxes" >&2
+  docker logs --tail 60 "$relay" >&2
+  exit 1
+fi
+docker cp "$relay:/var/mail/lab/." "$work/mail/"
+/usr/bin/python3 tools/smtp/postfix/verify-delivery.py "$work/fixtures" "$work/mail"

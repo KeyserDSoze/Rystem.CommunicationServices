@@ -111,3 +111,5 @@ Bounded MimeKit composition and explicit transport port (#86, ADR 0052). No SMTP
 Internal MailKit trusted TLS relay adapter (#87, ADR 0053). No hosted dispatch or public send yet.
 
 Positive loopback SMTP TLS and independent captured-wire DKIM acceptance lab (#88, ADR 0054), executed in backend CI.
+
+Isolated real Postfix TLS/Maildir acceptance lab (#89, ADR 0055): see docs/postfix-acceptance.md. Not a production relay.

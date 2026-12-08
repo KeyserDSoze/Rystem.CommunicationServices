@@ -1,0 +1,9 @@
+# ADR 0055 — Isolated Postfix TLS relay acceptance
+
+Status: accepted (#89, parent #5; coordinates #62).
+
+The backend CI runs an actual disposable Postfix instance (Ubuntu 24.04 package) on an internal Docker bridge, static private IP and no published port. No external SMTP routing, default/local/relay transports are error transports. Only two synthetic virtual Maildir recipients under lab.test are accepted. Require STARTTLS with ephemeral loopback-lab IP certificate and TLS >=1.2; normal MailKit trust validation, no SASL or production credentials. Trust only the synthetic certificate on the disposable runner, remove it and lab resources on exit. This is intentionally a local virtual delivery lab, not a production outbound relay configuration.
+
+A Python SMTP probe checks plaintext MAIL refusal, TLS acceptance of configured recipients, rejection of external and unknown local recipients, never sends DATA. The .NET test sends the signed synthetic message with the actual MailKit adapter to both recipients. Require full SMTP acceptance, then independently require exactly one message in each Maildir. Verify DKIM on delivered bytes with local DNS callback, signed header and decoded body equality, and tamper controls. Allow Postfix trace headers and Maildir LF storage; do not require byte equality of the entire delivered wire. The preceding #88 direct SMTP test still verifies exact wire. The acceptance script fails if fixtures/delivery missing, even if ordinary .NET tests skipped without lab configuration.
+
+No production relay deployment, external delivery, inbound SMTP API or worker activation. Production outbound relay needs authenticated/isolated submission, egress policy, actual DNS/TLS configuration, queue handling, DSN and operational acceptance. The lab rejects external recipients by design; no claims about production relay configuration. No schema change. CI tracked in #89.

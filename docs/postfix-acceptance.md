@@ -1,0 +1,13 @@
+# Postfix acceptance laboratory
+
+Run only on an isolated disposable Linux runner with Docker, sudo, OpenSSL, ca-certificates, python3-dkim and .NET 11. Build the solution in Release first, then:
+
+```sh
+bash tools/smtp/run-postfix-lab.sh
+```
+
+The lab builds a real Postfix package into a disposable Ubuntu container, creates an internal bridge (172.30.234.0/24), installs an ephemeral trusted IP certificate on the runner, and uses no published SMTP port. A subnet conflict aborts setup. Two virtual Maildir recipients, first@lab.test and second@lab.test, are the only allowed delivery destinations. Other transports fail closed. No external messages or real credentials.
+
+The script tests mandatory TLS, rejects nonlocal/unknown recipients, sends synthetic DKIM-signed MIME with the actual MailKit transport and verifies both delivered Maildir copies and tamper controls independently. A positive SMTP response is not enough: missing delivery fails the lab. Cleanup removes container, network, image, trust entry and temporary files. Do not run on production/shared systems. No production relay configuration is supplied here; production authentication, egress, DSN, monitoring and deployment acceptance remain separate.
+
+See ADR 0055.

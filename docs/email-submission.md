@@ -21,3 +21,5 @@ Update (#85): opt-in hosted retention runs bounded maintenance cycles using a de
 Update (#86): MimeKit builds bounded UTF-8 plain-text MIME with server Date, stable Message-ID from persisted UUID and authorized sender domain, and exact From/To envelope. Internal transport contract only; actual SMTP and dispatch fence remain pending.
 
 Update (#87): internal MailKit adapter requires configured trusted relay and mandatory TLS, exact signed MIME/envelope, accepted/uncertain result. No hosted dispatch, public endpoint or positive relay acceptance yet.
+
+Update (#89): isolated real Postfix acceptance lab exercises mandatory TLS, recipient refusal and two synthetic Maildir deliveries with independent DKIM verification. No production relay or worker activation yet.
