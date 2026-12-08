@@ -71,6 +71,19 @@ public sealed class MailKitEmailTransportTests
     }
 
     [Fact]
+    public async Task Dsn_without_confirmed_feedback_token_never_connects()
+    {
+        var (_,signed)=CreateMessage();
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,
+            SmtpRelayTls.StartTls,dsnReturnPath:"feedback@lab.test"));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(signed,timeout.Token));
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
     public async Task Mandatory_starttls_refuses_plaintext_relay_without_sending_message_or_credentials()
     {
         var (_,signed)=CreateMessage();

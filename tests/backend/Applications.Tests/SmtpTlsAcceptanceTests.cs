@@ -15,9 +15,11 @@ namespace Rystem.CommunicationServices.Tests;
 public sealed class SmtpTlsAcceptanceTests
 {
     [Theory]
-    [InlineData(SmtpRelayTls.StartTls,"smtp-starttls")]
-    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-implicit")]
-    public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture)
+    [InlineData(SmtpRelayTls.StartTls,"smtp-starttls",false,true)]
+    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-implicit",false,true)]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn",true,true)]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn-denied",true,false)]
+    public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture,bool dsn,bool advertiseDsn)
     {
         // The isolated lab installs an ephemeral trusted loopback certificate.
         // Its independent verifier requires both exported fixtures, so CI cannot silently skip this test.
@@ -43,13 +45,24 @@ public sealed class SmtpTlsAcceptanceTests
         using var listener=new TcpListener(IPAddress.Loopback,0);
         listener.Start();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        var capture=ReceiveAsync(listener,certificate,mode,signed.Envelope,timeout.Token);
-        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,mode));
+        // Even when DSN mode is disabled the real dispatcher carries a feedback UUID.
+        var token=Guid.NewGuid();
+        signed=signed.WithFeedbackToken(token);
+        var capture=ReceiveAsync(listener,certificate,mode,signed.Envelope,dsn,advertiseDsn,token,timeout.Token);
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,mode,
+            dsnReturnPath:dsn?"feedback@lab.test":null));
         var send=transport.SendAsync(signed,timeout.Token);
         await Task.WhenAll(send,capture);
-        Assert.Equal(EmailTransportOutcome.Accepted,await send);
         var received=await capture;
+        if(dsn && !advertiseDsn)
+        {
+            Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+            Assert.Empty(received);
+            return;
+        }
+        Assert.Equal(EmailTransportOutcome.Accepted,await send);
         Assert.Equal(signed.CopyMime(),received);
+        Assert.DoesNotContain(token.ToString("N"),Encoding.ASCII.GetString(received),StringComparison.OrdinalIgnoreCase);
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory,fixture+".eml"),received,timeout.Token);
         await File.WriteAllTextAsync(Path.Combine(directory,fixture+".owner"),identity.TxtName,timeout.Token);
@@ -57,7 +70,7 @@ public sealed class SmtpTlsAcceptanceTests
     }
 
     private static async Task<byte[]> ReceiveAsync(TcpListener listener,X509Certificate2 certificate,SmtpRelayTls mode,
-        OutboundEnvelope envelope,CancellationToken ct)
+        OutboundEnvelope envelope,bool dsn,bool advertiseDsn,Guid token,CancellationToken ct)
     {
         using var peer=await listener.AcceptTcpClientAsync(ct);
         await using var network=peer.GetStream();
@@ -82,12 +95,39 @@ public sealed class SmtpTlsAcceptanceTests
         using var secureWriter=Writer(tls);
         if(mode==SmtpRelayTls.ImplicitTls) await Reply(secureWriter,"220 localhost ESMTP",ct);
         Assert.StartsWith("EHLO ",await secureReader.ReadLineAsync(ct),StringComparison.OrdinalIgnoreCase);
-        await Reply(secureWriter,"250 localhost",ct);
-        Assert.Equal("MAIL FROM:<"+envelope.From+">",await secureReader.ReadLineAsync(ct));
+        await Reply(secureWriter,dsn && advertiseDsn?"250-localhost\r\n250 DSN":"250 localhost",ct);
+        var mail=await secureReader.ReadLineAsync(ct);
+        if(dsn && !advertiseDsn)
+        {
+            if(mail is not null)
+            {
+                Assert.Equal("QUIT",mail,ignoreCase:true);
+                await Reply(secureWriter,"221 Goodbye",ct);
+            }
+            return [];
+        }
+        Assert.NotNull(mail);
+        if(dsn)
+        {
+            Assert.StartsWith("MAIL FROM:<feedback@lab.test> ",mail,StringComparison.OrdinalIgnoreCase);
+            var parameters=mail.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("ENVID="+token.ToString("N"),parameters);
+            Assert.Contains("RET=HDRS",parameters);
+        }
+        else Assert.Equal("MAIL FROM:<"+envelope.From+">",mail);
         await Reply(secureWriter,"250 OK",ct);
         foreach(var recipient in envelope.Recipients)
         {
-            Assert.Equal("RCPT TO:<"+recipient+">",await secureReader.ReadLineAsync(ct));
+            var rcpt=await secureReader.ReadLineAsync(ct);
+            if(dsn)
+            {
+                Assert.NotNull(rcpt);
+                Assert.StartsWith("RCPT TO:<"+recipient+"> ",rcpt,StringComparison.OrdinalIgnoreCase);
+                var parameters=rcpt.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+                var notify=Assert.Single(parameters.Where(x=>x.StartsWith("NOTIFY=",StringComparison.OrdinalIgnoreCase)));
+                Assert.Equal(new[]{"DELAY","FAILURE"},notify[7..].Split(',').OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+            }
+            else Assert.Equal("RCPT TO:<"+recipient+">",rcpt);
             await Reply(secureWriter,"250 OK",ct);
         }
         Assert.Equal("DATA",await secureReader.ReadLineAsync(ct),ignoreCase:true);

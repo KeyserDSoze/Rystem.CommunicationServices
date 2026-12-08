@@ -106,3 +106,5 @@ Hosted E2E lab (#93, ADR 0059) uses synthetic owner-seeded proof and separate re
 DSN (#94, ADR 0060): syntax and message headers never establish provenance; future adapter must independently attest exact correlation and outcome. Strict classification, no arbitrary email ingestion or diagnostic logging.
 
 Feedback correlation (#95, ADR 0061): independent opaque token, exact dedicated resolver, bounded retention, no public exposure or provenance inference.
+
+SMTP DSN mode (#96): deployment-controlled return path only, mandatory DSN negotiation and durable correlation, no MIME mutation or token logging. ENVID never proves provenance.

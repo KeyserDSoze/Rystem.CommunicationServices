@@ -125,3 +125,5 @@ Hosted outbox-to-Postfix end-to-end acceptance (#93, ADR 0059) in isolated CI la
 Bounded machine-readable DSN classification and trusted correlation contract (#94, ADR 0060); no live acquisition or public ingestion yet.
 
 Durable opaque feedback correlation (#95, ADR 0061; schema 36). No live DSN acquisition yet.
+
+Opt-in SMTP DSN negotiation and durable ENVID (#96, ADR 0062); live trusted collection remains pending.

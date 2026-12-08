@@ -1,5 +1,6 @@
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -19,6 +20,10 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
         {
             ct.ThrowIfCancellationRequested();
             ArgumentNullException.ThrowIfNull(signedEmail);
+            var feedback=signedEmail.FeedbackToken;
+            var dsn=options.DsnReturnPath is not null;
+            if(dsn && (feedback is null || feedback==Guid.Empty || feedback==signedEmail.Envelope.MessageId))
+                return EmailTransportOutcome.Uncertain;
             bytes=signedEmail.CopyMime();
             if (!IsSevenBitWire(bytes)) return EmailTransportOutcome.Uncertain;
             using var input=new MemoryStream(bytes,writable:false);
@@ -35,19 +40,22 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
             }
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(HandoffTimeout);
-            using var client=new SmtpClient
+            using var client=new CorrelatedSmtpClient(dsn?feedback:null)
             {
                 Timeout=(int)HandoffTimeout.TotalMilliseconds,
                 SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
-                CheckCertificateRevocation=true
+                CheckCertificateRevocation=true,
+                DeliveryStatusNotificationType=dsn?DeliveryStatusNotificationType.HeadersOnly:DeliveryStatusNotificationType.Unspecified
             };
             var tls=options.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect;
             await client.ConnectAsync(options.Host,options.Port,tls,deadline.Token);
             if (!client.IsSecure) return EmailTransportOutcome.Uncertain;
             if (options.Username is not null)
                 await client.AuthenticateAsync(options.Username,options.Password!,deadline.Token);
+            // Check the final capability set after TLS and optional authentication.
+            if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn)) return EmailTransportOutcome.Uncertain;
             // Default MailKit recipient rejection throws; do not override it to allow partial acceptance.
-            await client.SendAsync(format,message,new MailboxAddress(string.Empty,signedEmail.Envelope.From),
+            await client.SendAsync(format,message,new MailboxAddress(string.Empty,options.DsnReturnPath??signedEmail.Envelope.From),
                 signedEmail.Envelope.Recipients.Select(address=>new MailboxAddress(string.Empty,address)),deadline.Token);
             // Positive DATA acceptance is final for this adapter; QUIT failure cannot undo it.
             try { await client.DisconnectAsync(true,deadline.Token); }
@@ -60,6 +68,15 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
             return EmailTransportOutcome.Uncertain;
         }
         finally { if(bytes is not null) CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    // MailKit's SMTP extension hooks are intentionally scoped to this one client/send.
+    // The UUID is separate from Message-ID and never inserted into signed MIME headers.
+    private sealed class CorrelatedSmtpClient(Guid? token) : SmtpClient
+    {
+        protected override string? GetEnvelopeId(MimeMessage message)=>token?.ToString("N");
+        protected override DeliveryStatusNotification? GetDeliveryStatusNotifications(MimeMessage message,MailboxAddress mailbox)=>
+            token.HasValue?DeliveryStatusNotification.Failure | DeliveryStatusNotification.Delay:null;
     }
 
     private static bool IsSevenBitWire(byte[] bytes)

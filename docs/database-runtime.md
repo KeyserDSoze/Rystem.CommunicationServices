@@ -363,3 +363,7 @@ ImplicitTls is the only alternative TLS mode. Username/Password are optional pai
 ### Schema 36: feedback correlation (#95)
 
 Regrant worker execute on the recreated six-argument `rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint)` (now returns UUID or NULL). Dedicated feedback resolver role may execute only `rystem_api_key_feedback_resolve(uuid)`; no table access, no host registration yet. Tokens are internal sensitive correlation metadata, cleared with payload. Never log or expose them in status. See ADR 0061.
+
+### Optional SMTP DSN mode (#96)
+
+Set `EmailSmtp__DsnReturnPath` only to a canonical operator-controlled mailbox after relay/collector provisioning. Unset retains existing SMTP behavior. Enabled requires durable token and DSN extension after TLS/auth; no fallback. See ADR 0062 and delivery-status-notifications.md.

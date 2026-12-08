@@ -20,7 +20,8 @@ public static class SmtpRelayConfiguration
         };
         try
         {
-            return new SmtpRelayOptions(host,number,tls,configuration["EmailSmtp:Username"],configuration["EmailSmtp:Password"]);
+            return new SmtpRelayOptions(host,number,tls,configuration["EmailSmtp:Username"],configuration["EmailSmtp:Password"],
+                configuration["EmailSmtp:DsnReturnPath"]);
         }
         catch (ArgumentException) { throw new InvalidOperationException("Invalid trusted SMTP relay configuration."); }
     }

@@ -39,7 +39,7 @@ def check(directory):
 
 
 def check_smtp(directory):
-    for name in ("smtp-starttls", "smtp-implicit"):
+    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn"):
         wire = (directory / (name + ".eml")).read_bytes()
         owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
         txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")
@@ -67,6 +67,6 @@ def check_smtp(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--smtp", action="store_true", help="require both TLS capture fixtures")
+    parser.add_argument("--smtp", action="store_true", help="require TLS and DSN capture fixtures")
     args = parser.parse_args()
     (check_smtp if args.smtp else check)(args.directory)
