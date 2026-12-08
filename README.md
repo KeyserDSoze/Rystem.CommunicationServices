@@ -103,3 +103,5 @@ Tenant suppression administration HTTP (#82, ADR 0048): [API guide](docs/recipie
 Audited manual suppression release (#83, ADR 0049; schema 33). Hard bounce/legacy exclusions and overflow holds remain protected.
 
 Durable overflow bounce evidence and explicit hold reconciliation (#84, ADR 0050; schema 34). Incomplete holds remain blocked.
+
+Opt-in hosted outbox retention (#85, ADR 0051): dedicated role validated at startup; bounded maintenance cycles. Disabled by default.

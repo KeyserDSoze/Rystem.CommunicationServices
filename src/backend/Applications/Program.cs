@@ -72,6 +72,10 @@ builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDnsWorker")
     ?? throw new InvalidOperationException("ConnectionStrings:PostgresDnsWorker is required for periodic DNS refresh.")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DnsRefreshHostedService>();
+builder.Services.AddSingleton(sp => new PostgresOutboxRetentionStore(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresOutboxRetention")
+    ?? throw new InvalidOperationException("ConnectionStrings:PostgresOutboxRetention is required for periodic outbox retention.")));
+builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxRetentionHostedService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>

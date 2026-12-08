@@ -326,3 +326,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_bounce_hold_status(uuid,uuid,big
 ```
 
 No direct privileges on email_bounce_overflow or email_bounce_hold_audit. Existing bounce-record execute grant remains unchanged. Overflow evidence is personal data independent of outbox retention; protect storage/backups and never log addresses. Incomplete legacy or overflow-cap holds cannot be released. See ADR 0050.
+
+### Hosted outbox retention (#85)
+
+Schema 34 unchanged. Enable only after provisioning the schema 32 retention role:
+
+```text
+EmailOutbox__RetentionEnabled=true
+ConnectionStrings__PostgresOutboxRetention=<dedicated secret connection string>
+```
+
+Disabled by default, no connection resolution while disabled. Enabled requires initialized administration and validates the distinct execute-only role before startup. Do not reuse owner, runtime or tenant credentials. One cycle immediately and then 60 seconds after completion/failure, up to 10 batches of 100, cooperative 30-second per-batch cancellation. Multiple instances use existing DB locks. Logs contain aggregate counts or generic warnings. Monitor lag, health of maintenance and backup lifecycle; no automatic enablement or deployment secret defaults. See ADR 0051.

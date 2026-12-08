@@ -162,6 +162,72 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await Login(restarted, Initial)).StatusCode);
     }
 
+    [Fact]
+    public async Task Outbox_retention_startup_is_opt_in_and_requires_distinct_role()
+    {
+        // Existing default factory deliberately has no retention connection.
+        using var disabled=Client();
+        Assert.Equal(HttpStatusCode.OK,(await disabled.GetAsync("/api/health")).StatusCode);
+        await using var missing=MakeFactory(null).WithWebHostBuilder(builder=>
+            builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["EmailOutbox:RetentionEnabled"]="true",
+                ["ConnectionStrings:PostgresOutboxRetention"]=""
+            })));
+        Assert.ThrowsAny<Exception>(()=>missing.CreateClient());
+        await using var owner=MakeFactory(null).WithWebHostBuilder(builder=>
+            builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["EmailOutbox:RetentionEnabled"]="true",
+                ["ConnectionStrings:PostgresOutboxRetention"]=ScopedConnection
+            })));
+        Assert.ThrowsAny<Exception>(()=>owner.CreateClient());
+        await using var healthOnly=MakeFactory(null).WithWebHostBuilder(builder=>
+            builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["Administration:Enabled"]="false",
+                ["EmailOutbox:RetentionEnabled"]="true"
+            })));
+        Assert.ThrowsAny<Exception>(()=>healthOnly.CreateClient());
+    }
+
+    [Fact]
+    public async Task Outbox_retention_host_starts_with_dedicated_execute_only_role()
+    {
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+        var role="retentionhost_"+Guid.NewGuid().ToString("N");
+        var password=Guid.NewGuid().ToString("N");
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using (var setup=new NpgsqlCommand($"""
+            CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {role};
+            """,db))
+            await setup.ExecuteNonQueryAsync();
+        try
+        {
+            var restricted=new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            await using var host=MakeFactory(null).WithWebHostBuilder(builder=>
+                builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(new Dictionary<string,string?>
+                {
+                    ["EmailOutbox:RetentionEnabled"]="true",
+                    ["ConnectionStrings:PostgresOutboxRetention"]=restricted
+                })));
+            using var client=Client(host);
+            Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+            var hosted=host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .OfType<Rystem.CommunicationServices.Applications.Email.OutboxRetentionHostedService>();
+            Assert.Single(hosted);
+        }
+        finally
+        {
+            await using var cleanup=new NpgsqlCommand($"DROP OWNED BY {role}; DROP ROLE {role}",db);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
     private const string TenantInitial = "tenant-initial-secret-123";
     private const string TenantReplacement = "tenant-replacement-password-123";
 

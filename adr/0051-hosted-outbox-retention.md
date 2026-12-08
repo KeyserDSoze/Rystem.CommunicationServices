@@ -1,0 +1,9 @@
+# ADR 0051 — Opt-in hosted outbox retention
+
+Status: accepted (#85, parent #5).
+
+Register an internal BackgroundService in the application host. Disabled by default; disabled or offline initialization does not resolve its database connection. Enable explicitly using EmailOutbox:RetentionEnabled=true and ConnectionStrings:PostgresOutboxRetention, with the dedicated restricted role from schema 32. Require initialized administration, validate identity and privilege boundaries before starting, including development/testing; never fall back to owner credentials. No additional HTTP endpoint.
+
+On startup run a cycle, then delay 60 seconds after each cycle (including failure and idle). At most ten batches, each at most 100 messages, with cancellation requested after 30 seconds per batch. This is a cooperative cancellation deadline, not a hard wall-clock guarantee. Stop on empty result (including contention); continue after a nonempty partial batch, bounded to 1,000 messages per cycle per instance. Multi-instance correctness relies on schema 32 locks; no external distributed scheduler. Cancellation propagates and host shutdown stops the loop. Prior committed batches are not rolled back when a later batch fails; next cycle resumes safely. Only aggregate counts or fixed warnings logged, never exception or message data. No user-configurable cutoff, retention policy remains 30/90 days from terminal completion.
+
+Tests cover cycle budget, empty, invalid result and cancellation, and application host startup with missing/owner/restricted roles and disabled administration. Existing PostgreSQL retention integration covers actual erasure and idempotency. No guaranteed backlog SLA, physical erasure, production telemetry/alerting or SMTP. Operators must enable retention explicitly and monitor lag/backup lifecycle before public send. Schema 34 unchanged. CI tracked in #85.

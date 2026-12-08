@@ -84,3 +84,5 @@ Suppression HTTP (#82, ADR 0048): ready tenant administrator, CSRF, no-store, pr
 Suppression release (#83, ADR 0049): exact revision and verified administrator reason, tenant-first atomic audit/removal, no hard-bounce or legacy release, no hold bypass.
 
 Overflow reconciliation (#84, ADR 0050): preserve bounded evidence independently of outbox retention; clear complete empty holds only under tenant lock with audit. Incomplete holds fail closed.
+
+Hosted retention (#85, ADR 0051): explicit opt-in, dedicated role validation, bounded cancellable batches and aggregate-only logs; backup and maintenance-lag monitoring remain required.

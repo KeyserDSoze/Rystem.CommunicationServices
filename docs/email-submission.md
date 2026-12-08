@@ -15,3 +15,5 @@ Update (#79): internal status reads return only message UUID, state, attempts, t
 Update (#80): status metadata adds aggregate temporary/hard bounce counts from trusted per-recipient feedback. Transport acceptance is not final delivery; no public DSN or webhook ingestion yet.
 
 Update (#81): internal maintenance purges terminal recipients/subject/body after 30 days, retains status and idempotency until deletion after 90 days. After deletion the same key can create a new message; late feedback after payload purge is denied. No hosted maintenance schedule yet.
+
+Update (#85): opt-in hosted retention runs bounded maintenance cycles using a dedicated role. See database-runtime.md for settings; disabled by default.
