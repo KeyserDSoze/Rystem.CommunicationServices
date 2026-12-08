@@ -91,3 +91,5 @@ Internal durable outbox enqueue with atomic quota/idempotency (#76, ADR 0042; sc
 Internal outbox worker lease lifecycle and bounded retries (#77, ADR 0043; schema 28). No hosted worker or SMTP yet.
 
 Internal tenant recipient suppression enforced at enqueue and handoff (#78, ADR 0044; schema 29). No public suppression HTTP or bounce ingestion yet.
+
+Internal scoped outbox status metadata (#79, ADR 0045; schema 30). SMTP acceptance is not final delivery; no public status route yet.

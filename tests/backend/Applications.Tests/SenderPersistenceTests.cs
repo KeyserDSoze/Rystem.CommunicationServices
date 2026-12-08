@@ -847,6 +847,110 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
     }
 
+    [Fact]
+    public async Task Outbox_status_is_metadata_only_and_restricted_to_current_own_key()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Status",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var sibling=(await keys.IssueAsync(Actor,"Sibling",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["private@example.net"],"Private subject","Private body","private-idempotency")!;
+        Guid messageId;
+        await using (var command=source.CreateCommand("""
+            SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'private-idempotency',@fingerprint,
+                ARRAY['private@example.net'],'Private subject','Private body')
+            """))
+        {
+            command.Parameters.AddWithValue("tenant",tenant);
+            command.Parameters.AddWithValue("key",key.Id);
+            command.Parameters.AddWithValue("sender",sender);
+            command.Parameters.AddWithValue("domain",domain);
+            command.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            messageId=(Guid)(await command.ExecuteScalarAsync(Ct))!;
+        }
+
+        var statusRole="outboxstatus_"+Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {statusRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {statusRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {statusRole};
+            """);
+        try
+        {
+            var statusConnection=new NpgsqlConnectionStringBuilder(connection)
+                {SearchPath=schema,Username=statusRole,Password=password}.ConnectionString;
+            await using var statusStore=new PostgresOutboxStatusStore(statusConnection);
+            var service=new OutboxStatusService(statusStore);
+            var identity=new AuthenticatedApiKey(tenant,key.Id,key.ExpiresAt);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.ReadAsync(identity,messageId,Ct));
+            await statusStore.ValidateAsync(source,database,Ct);
+            var pending=(await service.ReadAsync(identity,messageId,Ct))!;
+            Assert.Equal(messageId,pending.MessageId);
+            Assert.Equal(OutboxMessageState.Pending,pending.State);
+            Assert.Equal(0,pending.AttemptCount);
+            Assert.Null(pending.CompletedAt);
+            Assert.Null(pending.Failure);
+            Assert.Null(await service.ReadAsync(identity,Guid.NewGuid(),Ct));
+            Assert.Null(await service.ReadAsync(identity,Guid.Empty,Ct));
+            Assert.Null(await service.ReadAsync(identity with {TenantId=foreignTenant},messageId,Ct));
+            Assert.Null(await service.ReadAsync(identity with {KeyId=sibling.Id},messageId,Ct));
+
+            Guid leaseId;
+            await using (var claim=source.CreateCommand("SELECT lease_id FROM rystem_api_key_outbox_worker_claim()"))
+                leaseId=(Guid)(await claim.ExecuteScalarAsync(Ct))!;
+            var leased=(await service.ReadAsync(identity,messageId,Ct))!;
+            Assert.Equal(OutboxMessageState.Leased,leased.State);
+            Assert.Equal(1,leased.AttemptCount);
+            var serialized=JsonSerializer.Serialize(leased);
+            foreach (var secret in new[] {"private@example.net","Private subject","Private body","private-idempotency",leaseId.ToString()})
+                Assert.DoesNotContain(secret,serialized,StringComparison.OrdinalIgnoreCase);
+            await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease)"))
+            {
+                begin.Parameters.AddWithValue("tenant",tenant);
+                begin.Parameters.AddWithValue("message",messageId);
+                begin.Parameters.AddWithValue("lease",leaseId);
+                Assert.Equal(true,await begin.ExecuteScalarAsync(Ct));
+            }
+            Assert.Equal(OutboxMessageState.HandingOff,(await service.ReadAsync(identity,messageId,Ct))!.State);
+            await using (var complete=source.CreateCommand("SELECT rystem_api_key_outbox_worker_complete(@tenant,@message,@lease,3)"))
+            {
+                complete.Parameters.AddWithValue("tenant",tenant);
+                complete.Parameters.AddWithValue("message",messageId);
+                complete.Parameters.AddWithValue("lease",leaseId);
+                Assert.Equal(true,await complete.ExecuteScalarAsync(Ct));
+            }
+            var accepted=(await service.ReadAsync(identity,messageId,Ct))!;
+            Assert.Equal(OutboxMessageState.AcceptedByTransport,accepted.State);
+            Assert.NotNull(accepted.CompletedAt);
+            Assert.Equal(pending.CreatedAt,accepted.CreatedAt);
+            Assert.Null(accepted.Failure);
+
+            await Execute($"UPDATE tenants SET active=false WHERE id='{tenant}'");
+            Assert.Null(await service.ReadAsync(identity,messageId,Ct));
+            await Execute($"UPDATE tenants SET active=true WHERE id='{tenant}'");
+            Assert.NotNull(await service.ReadAsync(identity,messageId,Ct));
+            var rotation=await keys.RotateAsync(Actor,key.Id,30,Ct);
+            Assert.Equal(DomainStatus.Success,rotation.Status);
+            Assert.Null(await service.ReadAsync(identity,messageId,Ct));
+            Assert.Null(await service.ReadAsync(new(tenant,rotation.Key!.Id,rotation.Key.ExpiresAt),messageId,Ct));
+            await using (var db=new NpgsqlConnection(statusConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied=new NpgsqlCommand("SELECT text_body FROM email_outbox",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+                await using var claim=new NpgsqlCommand("SELECT * FROM rystem_api_key_outbox_worker_claim()",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>claim.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_outbox TO {statusRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>statusStore.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {statusRole}; DROP ROLE {statusRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

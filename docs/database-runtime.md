@@ -265,3 +265,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_suppression_add(uuid,uuid,bigint
 ```
 
 No direct privileges on email_recipient_suppressions. Enqueue and worker existing function grants unchanged. Suppression records are personal data; protect storage/backups and never log addresses. No public admin HTTP or removal/bounce ingestion yet. See ADR 0044.
+
+### Schema 30: outbox status metadata (#79)
+
+Apply offline migration. The separate status role has no direct table/column grants, memberships, elevated privileges or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_outbox_status;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_status(uuid,uuid,uuid) TO rystem_outbox_status;
+```
+
+Only metadata of an exact message owned by a currently active credential is returned; the role is trusted infrastructure, not an external identity. No payload, digest, lease or recipient access. No public registration. See ADR 0045.

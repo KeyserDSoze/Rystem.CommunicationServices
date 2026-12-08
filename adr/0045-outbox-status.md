@@ -1,0 +1,9 @@
+# ADR 0045 — Scoped message status
+
+Status: accepted for internal status read (#79, parent #5).
+
+Schema 30 adds one metadata-only SECURITY DEFINER function with fixed search_path and no PUBLIC execution. It joins exact tenant/key/message ownership and checks current active tenant, nonrevoked and nonexpired key using DB time. No tenant-wide or sibling-key access, no implicit access for a replacement key. Missing/foreign/revoked/expired/suspended results are indistinguishable. The application requires an authenticated server-side identity; identity UUIDs are not authentication credentials. Status access is independent of current sender/grant eligibility because this is historical metadata, not permission to send; current key and tenant must still be active. Read is a point-in-time database snapshot, not an atomic guarantee against a subsequent revocation.
+
+Return only message UUID, state, attempt count, created and completed time, enumerated failure. No sender/recipient, subject/body, fingerprint, idempotency key, lease or free-form diagnostic. Map stored sent to AcceptedByTransport, never to delivered. Leased/handing_off may remain visible until worker recovery after expiry; reads never mutate state. Unknown enum values fail closed with generic errors. No public JSON contract, HTTP registration or list capability yet.
+
+The distinct role must have only this function's execute privilege and no table/column grants, memberships, elevated attributes or schema CREATE. Existing tenant/admin and other restricted roles cannot use this function. Tests cover ownership isolation, current lifecycle, metadata redaction, worker state transitions, rotation, and direct table/claim denial. Future admin history and bounce reconciliation need separate scopes; retention and public ingress integration remain required. CI tracked in #79.

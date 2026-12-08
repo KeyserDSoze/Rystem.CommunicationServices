@@ -9,3 +9,5 @@ No HTTP endpoint, outbox, suppression, retry, DKIM integration or SMTP delivery 
 Update (#76): the internal PostgreSQL enqueue now implements the scoped idempotency and atomic quota semantics above (ADR 0042); no public route or worker yet. Duplicate returns original ID only with current authorization, and the 10,000 retained-message cap denies new rows without charging quota.
 
 Update (#77): persisted worker lifecycle supports exclusive claims, bounded retries, accepted/failed/uncertain terminal states and a durable handoff marker. No transport or public status endpoint yet; see ADR 0043.
+
+Update (#79): internal status reads return only message UUID, state, attempts, timestamps and enumerated failure to the original currently active API key. AcceptedByTransport means SMTP acceptance, not delivery. No HTTP status or bounce ingestion yet.
