@@ -1,0 +1,11 @@
+# ADR 0056 — Atomic DKIM revision fence at outbox handoff
+
+Status: accepted (#90, parents #5/#62).
+
+Schema 35 drops the previous three-argument begin function, replacing it with six arguments: tenant, message, lease, signing key UUID, domain verification version, publication version. No unsigned overload remains. Offline regrant execute to the dedicated outbox worker role; its startup guard requires the new arity and no extra functions. No direct key material access for worker role. Signing role remains independent.
+
+CurrentDkimSigner returns bounded signed MIME plus exact nonsecret revision via the Business IOutboxDkimSigner port. Validate structural lease/envelope match, tenant/domain/current snapshot, post-sign recheck, and exact original domain fence. Discard stale bytes; clear temporary copies best effort. A signing revision is internal data, not a public or cryptographically unforgeable permit. Trusted orchestration must pass the revision associated with the actual signed bytes. Existing primitive TrySignAsync remains internal and cannot authorize begin.
+
+Begin locks tenant then leased outbox row, rejects stale token/expired lease, rechecks original API key/sender/group/domain/tenant fence and suppression/hold (terminal failures as before). In the same transaction require matching domain version and current active DKIM key, domain and publication version, proof expiry through restricted signing_current. Stale/absent signing revision returns false while still leased, allowing bounded pre-handoff retry; current authorization or suppression failure remains terminal. No database lock spans SMTP. Revocation/expiry after successful begin commit remains possible: the commit is the authorization linearization point, not atomic external send. Never retry once handing_off; ambiguous completion remains uncertain. No hosted dispatch, actual SMTP call or public endpoint yet. Key-ring rewrap must advance publication revision or equivalent material fence (#58).
+
+Tests adapt existing lifecycle/suppression/status cases with synthetic persisted signing proof; exercise wrong/stale revision and changed publication, old function removal, signing result and envelope/domain mismatch. Actual dispatcher and transport activation are next. CI tracked in #90.

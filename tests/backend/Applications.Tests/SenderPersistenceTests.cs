@@ -19,6 +19,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
     private readonly Guid tenant = Guid.NewGuid(), foreignTenant = Guid.NewGuid(), admin = Guid.NewGuid(), otherAdmin = Guid.NewGuid();
     private readonly Guid domain = Guid.NewGuid(), foreignDomain = Guid.NewGuid();
+    private readonly Guid signingKey=Guid.NewGuid();
+    private DkimHandoffRevision SigningRevision => new(tenant,domain,signingKey,0,0);
     private NpgsqlDataSource source = null!;
     private TenantDatabase database = null!;
     private PostgresSenderStore store = null!;
@@ -41,6 +43,10 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
                 VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour'),
                     ('{foreignTenant}','{foreignDomain}','other.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+            INSERT INTO email_dkim_keys(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope,lifecycle_state,
+                publication_version,publication_verified_until,publication_domain_version)
+                VALUES ('{tenant}','{domain}','{signingKey}','synthetic','test',decode(repeat('00',30),'hex'),
+                    'active',0,clock_timestamp()+interval '1 hour',0);
             GRANT USAGE ON SCHEMA {schema} TO {role};
             GRANT SELECT, UPDATE(name) ON tenants TO {role};
             GRANT SELECT, UPDATE(version) ON administrators TO {role};
@@ -716,7 +722,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             CREATE ROLE {roleName} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {roleName};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid),
+                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
                 rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {roleName};
             """);
         try
@@ -727,6 +733,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ClaimAsync(Ct));
             await first.ValidateAsync(source,database,Ct);
             await second.ValidateAsync(source,database,Ct);
+            await using (var removed=source.CreateCommand("SELECT to_regprocedure('rystem_api_key_outbox_worker_begin(uuid,uuid,uuid)') IS NULL"))
+                Assert.Equal(true,await removed.ExecuteScalarAsync(Ct));
             var lifecycle=new OutboxWorkerLifecycle(first,policy);
             var claims=await Task.WhenAll(first.ClaimAsync(Ct),second.ClaimAsync(Ct));
             var lease=Assert.Single(claims,x=>x is not null)!;
@@ -741,9 +749,20 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var retry=(await second.ClaimAsync(Ct))!;
             Assert.Equal(2,retry.AttemptCount);
             Assert.NotEqual(lease.Reference.LeaseId,retry.Reference.LeaseId);
-            Assert.False(await lifecycle.BeginHandoffAsync(lease,Ct));
-            Assert.True(await lifecycle.BeginHandoffAsync(retry,Ct));
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(lease,SigningRevision,Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {TenantId=foreignTenant},Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {KeyId=Guid.NewGuid()},Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            Assert.Equal("leased",await State(id));
+            // Simulate publication refresh after signing; the same signed revision must not begin.
+            await Execute($"UPDATE email_dkim_keys SET publication_version=1 WHERE id='{signingKey}'");
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
+            Assert.Equal("leased",await State(id));
+            Assert.True(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            // Advance rather than roll back the revision in the rest of the test.
+            await Execute($"UPDATE email_dkim_keys SET publication_version=2 WHERE id='{signingKey}'");
+            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
             Assert.False(await lifecycle.CompleteAsync(retry,OutboxCompletion.Retry,Ct));
             Assert.True(await lifecycle.CompleteAsync(retry,OutboxCompletion.Accepted,Ct));
             Assert.Equal("sent",await State(id));
@@ -751,7 +770,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var ambiguous=await Enqueue("ambiguous");
             var active=(await first.ClaimAsync(Ct))!;
             Assert.Equal(ambiguous,active.Reference.MessageId);
-            Assert.True(await lifecycle.BeginHandoffAsync(active,Ct));
+            Assert.True(await lifecycle.BeginHandoffAsync(active,SigningRevision with {PublicationVersion=2},Ct));
             await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{ambiguous}'");
             Assert.Null(await second.ClaimAsync(Ct));
             Assert.Equal("uncertain",await State(ambiguous));
@@ -768,7 +787,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var revoked=await Enqueue("revoked");
             var revokedLease=(await first.ClaimAsync(Ct))!;
             await keys.RevokeAsync(Actor,key.Id,Ct);
-            Assert.False(await lifecycle.BeginHandoffAsync(revokedLease,Ct));
+            Assert.False(await lifecycle.BeginHandoffAsync(revokedLease,SigningRevision with {PublicationVersion=2},Ct));
             Assert.Equal("failed",await State(revoked));
             await using (var db=new NpgsqlConnection(connectionString))
             {
@@ -832,11 +851,12 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Guid leaseId;
         await using (var claim=source.CreateCommand("SELECT lease_id FROM rystem_api_key_outbox_worker_claim()"))
             leaseId=(Guid)(await claim.ExecuteScalarAsync(Ct))!;
-        await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease)"))
+        await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease,@key,0::bigint,0::bigint)"))
         {
             begin.Parameters.AddWithValue("tenant",tenant);
             begin.Parameters.AddWithValue("message",original.Id!.Value);
             begin.Parameters.AddWithValue("lease",leaseId);
+            begin.Parameters.AddWithValue("key",signingKey);
             Assert.Equal(false,await begin.ExecuteScalarAsync(Ct));
         }
         await using (var state=source.CreateCommand($"SELECT failure_code FROM email_outbox WHERE id='{original.Id}'"))
@@ -906,11 +926,12 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var serialized=JsonSerializer.Serialize(leased);
             foreach (var secret in new[] {"private@example.net","Private subject","Private body","private-idempotency",leaseId.ToString()})
                 Assert.DoesNotContain(secret,serialized,StringComparison.OrdinalIgnoreCase);
-            await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease)"))
+            await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease,@key,0::bigint,0::bigint)"))
             {
                 begin.Parameters.AddWithValue("tenant",tenant);
                 begin.Parameters.AddWithValue("message",messageId);
                 begin.Parameters.AddWithValue("lease",leaseId);
+            begin.Parameters.AddWithValue("key",signingKey);
                 Assert.Equal(true,await begin.ExecuteScalarAsync(Ct));
             }
             Assert.Equal(OutboxMessageState.HandingOff,(await service.ReadAsync(identity,messageId,Ct))!.State);

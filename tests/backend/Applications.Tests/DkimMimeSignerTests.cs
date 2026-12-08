@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
 
@@ -105,6 +106,34 @@ public sealed class DkimMimeSignerTests
         var production = new CurrentDkimSigner(store, new DkimMimeSigner(protector), new DomainAdmissionPolicy());
         Assert.Null(await production.TrySignAsync(identity.TenantId, identity.DomainId, "sender@mail.example", mime, CancellationToken.None));
         Assert.Equal(2, store.Rechecks);
+    }
+
+    [Fact]
+    public async Task Outbox_signing_returns_exact_current_revision_and_rejects_mismatched_fence()
+    {
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=Identity() with {DomainName="mail.test"};
+        var snapshot=new DkimSigningSnapshot(protector.Generate(identity),3,5);
+        var store=new TestSigningStore(snapshot){Current=true};
+        var policy=new DomainAdmissionPolicy(true);
+        var signer=new CurrentDkimSigner(store,new DkimMimeSigner(protector),policy);
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(identity.TenantId,Guid.NewGuid(),sender,identity.DomainId,"sender@mail.test",
+            identity.DomainName,0,0,3,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Subject","Body","sign")!;
+        var lease=new OutboxLease(new(identity.TenantId,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var composer=new MimeKitEmailComposer(policy);
+        var unsigned=composer.Compose(lease,DateTimeOffset.UtcNow)!;
+        var signed=await signer.SignAsync(lease,unsigned,CancellationToken.None);
+        Assert.NotNull(signed);
+        Assert.Equal(new DkimHandoffRevision(identity.TenantId,identity.DomainId,identity.KeyId,3,5),signed.Revision);
+        Assert.Same(unsigned.Envelope,signed.Email.Envelope);
+        Assert.Contains("DKIM-Signature:",Encoding.ASCII.GetString(signed.Email.CopyMime()),StringComparison.OrdinalIgnoreCase);
+        var changed=lease with {Fence=fence with {DomainVersion=4}};
+        Assert.Null(await signer.SignAsync(changed,unsigned,CancellationToken.None));
+        Assert.Null(await signer.SignAsync(lease with {Reference=lease.Reference with {MessageId=Guid.NewGuid()}},unsigned,CancellationToken.None));
+        store.Current=false;
+        Assert.Null(await signer.SignAsync(lease,unsigned,CancellationToken.None));
     }
 
     private sealed class TestSigningStore(DkimSigningSnapshot snapshot) : IDkimSigningSnapshotStore

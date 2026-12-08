@@ -18,7 +18,7 @@ public sealed record OutboxLease(OutboxLeaseReference Reference, DateTimeOffset 
 public interface IOutboxWorkerStore
 {
     Task<OutboxLease?> ClaimAsync(CancellationToken ct);
-    Task<bool> BeginHandoffAsync(OutboxLeaseReference reference,CancellationToken ct);
+    Task<bool> BeginHandoffAsync(OutboxLeaseReference reference,DkimHandoffRevision revision,CancellationToken ct);
     Task<bool> CompleteAsync(OutboxLeaseReference reference,OutboxCompletion completion,CancellationToken ct);
 }
 
@@ -27,12 +27,13 @@ public sealed class OutboxWorkerLifecycle(IOutboxWorkerStore store,DomainAdmissi
 {
     public Task<OutboxLease?> ClaimAsync(CancellationToken ct) => store.ClaimAsync(ct);
 
-    public Task<bool> BeginHandoffAsync(OutboxLease lease,CancellationToken ct) =>
+    public Task<bool> BeginHandoffAsync(OutboxLease lease,DkimHandoffRevision revision,CancellationToken ct) =>
         lease is not null && lease.Reference.TenantId==lease.Fence.TenantId &&
         lease.Fence.SenderId==lease.Submission.SenderId &&
         string.Equals(lease.Fence.Address,lease.Submission.From,StringComparison.Ordinal) &&
+        revision is not null && revision.Matches(lease.Fence) &&
         ApiKeySendAuthorizationService.IsEligible(lease.Fence,policy)
-            ? store.BeginHandoffAsync(lease.Reference,ct) : Task.FromResult(false);
+            ? store.BeginHandoffAsync(lease.Reference,revision,ct) : Task.FromResult(false);
 
     public Task<bool> CompleteAsync(OutboxLease lease,OutboxCompletion completion,CancellationToken ct) =>
         lease is not null && Enum.IsDefined(completion)

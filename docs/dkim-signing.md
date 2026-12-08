@@ -26,3 +26,5 @@ CurrentDkimSigner checks admission, signs with the trusted expected From and dis
 The backend CI job also runs `bash tools/smtp/run-tls-lab.sh` on an isolated Linux runner after Release build (openssl, ca-certificates, python3-dkim and sudo required). The script temporarily installs a synthetic one-day loopback certificate and removes it on exit; never run it on a production/shared host. It requires both STARTTLS and implicit TLS captures to match the original wire byte-for-byte and pass independent DKIM verification with tamper controls. No actual Postfix/Mailpit deployment or external mail is exercised.
 
 Update (#89): the disposable Postfix lab independently verifies both delivered Maildir copies with dkimpy, allowing trace headers and normalizing LF storage; see postfix-acceptance.md.
+
+Update (#90): IOutboxDkimSigner returns signed MIME and exact nonsecret signing revision; schema 35 atomically rechecks current key/domain/publication with authorization/suppression/lease at begin. Revocation after commit remains possible; no hosted dispatch yet. See ADR 0056.

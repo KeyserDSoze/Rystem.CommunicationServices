@@ -38,7 +38,7 @@ public sealed class PostgresOutboxWorkerStore(string connectionString) : IOutbox
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
                     AND ((p.proname='rystem_api_key_outbox_worker_claim' AND p.pronargs=0)
-                        OR (p.proname='rystem_api_key_outbox_worker_begin' AND p.pronargs=3)
+                        OR (p.proname='rystem_api_key_outbox_worker_begin' AND p.pronargs=6)
                         OR (p.proname='rystem_api_key_outbox_worker_complete' AND p.pronargs=4))),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname IN ('rystem_api_key_outbox_worker_claim','rystem_api_key_outbox_worker_begin','rystem_api_key_outbox_worker_complete'))
@@ -80,11 +80,16 @@ public sealed class PostgresOutboxWorkerStore(string connectionString) : IOutbox
         return lease;
     }
 
-    public async Task<bool> BeginHandoffAsync(OutboxLeaseReference reference,CancellationToken ct)
+    public async Task<bool> BeginHandoffAsync(OutboxLeaseReference reference,DkimHandoffRevision revision,CancellationToken ct)
     {
         EnsureValidated();
-        await using var command=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease)");
+        if (revision is null || revision.TenantId!=reference.TenantId || revision.KeyId==Guid.Empty ||
+            revision.DomainVersion<0 || revision.PublicationVersion<0) return false;
+        await using var command=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease,@key,@domain_version,@publication_version)");
         Bind(command,reference);
+        command.Parameters.AddWithValue("key",revision.KeyId);
+        command.Parameters.AddWithValue("domain_version",revision.DomainVersion);
+        command.Parameters.AddWithValue("publication_version",revision.PublicationVersion);
         return await command.ExecuteScalarAsync(ct) is true;
     }
 

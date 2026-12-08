@@ -337,3 +337,7 @@ ConnectionStrings__PostgresOutboxRetention=<dedicated secret connection string>
 ```
 
 Disabled by default, no connection resolution while disabled. Enabled requires initialized administration and validates the distinct execute-only role before startup. Do not reuse owner, runtime or tenant credentials. One cycle immediately and then 60 seconds after completion/failure, up to 10 batches of 100, cooperative 30-second per-batch cancellation. Multiple instances use existing DB locks. Logs contain aggregate counts or generic warnings. Monitor lag, health of maintenance and backup lifecycle; no automatic enablement or deployment secret defaults. See ADR 0051.
+
+### Schema 35: DKIM revision handoff fence (#90)
+
+Offline migration drops the unsigned three-argument begin function. Grant `EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint)` only to rystem_outbox_worker. Existing claim/complete and dedicated signing role grants remain. No direct key grants. Worker guard requires new arity; see ADR 0056.

@@ -23,3 +23,5 @@ Update (#86): MimeKit builds bounded UTF-8 plain-text MIME with server Date, sta
 Update (#87): internal MailKit adapter requires configured trusted relay and mandatory TLS, exact signed MIME/envelope, accepted/uncertain result. No hosted dispatch, public endpoint or positive relay acceptance yet.
 
 Update (#89): isolated real Postfix acceptance lab exercises mandatory TLS, recipient refusal and two synthetic Maildir deliveries with independent DKIM verification. No production relay or worker activation yet.
+
+Update (#90): durable begin now requires exact current signing revision, alongside current authorization and suppression. No unfenced begin function. Stale signing proof can retry before handoff; post-begin ambiguity cannot retry.

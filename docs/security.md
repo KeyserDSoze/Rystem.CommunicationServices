@@ -94,3 +94,5 @@ SMTP adapter (#87, ADR 0053): fixed deployment relay, mandatory TLS and platform
 SMTP TLS lab (#88, ADR 0054) uses only an ephemeral trusted loopback certificate in an isolated CI runner; production certificate validation unchanged. Captured synthetic wire is independently DKIM-verified; real relay deployment acceptance remains required.
 
 Postfix lab (#89, ADR 0055) uses an internal Docker network, no published SMTP port, mandatory TLS, exact synthetic virtual mailboxes and error transports for external delivery. Production relay acceptance remains separate.
+
+DKIM handoff (#90, ADR 0056): exact signing revision checked atomically with current authorization, suppression and lease; old unsigned begin removed. Post-commit revocation race remains explicit.
