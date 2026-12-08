@@ -4,7 +4,7 @@ namespace Rystem.CommunicationServices.Business.Email;
 public enum OutboxMessageState { Pending, Leased, HandingOff, AcceptedByTransport, Failed, Uncertain }
 public enum OutboxMessageFailure { RetryExhausted, HandoffUnknown, AuthorizationDenied, PermanentFailure, RecipientSuppressed }
 public sealed record OutboxMessageStatus(Guid MessageId,OutboxMessageState State,int AttemptCount,
-    DateTimeOffset CreatedAt,DateTimeOffset? CompletedAt,OutboxMessageFailure? Failure);
+    DateTimeOffset CreatedAt,DateTimeOffset? CompletedAt,OutboxMessageFailure? Failure,int TemporaryBounces=0,int HardBounces=0);
 
 public interface IOutboxStatusStore
 {

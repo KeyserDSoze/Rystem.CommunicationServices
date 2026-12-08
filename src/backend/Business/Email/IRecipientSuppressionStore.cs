@@ -3,7 +3,7 @@ using Rystem.CommunicationServices.Business.Administration;
 
 namespace Rystem.CommunicationServices.Business.Email;
 
-public sealed record RecipientSuppression([property:JsonIgnore] string Address,DateTimeOffset CreatedAt,Guid ActorId)
+public sealed record RecipientSuppression([property:JsonIgnore] string Address,DateTimeOffset CreatedAt,Guid? ActorId)
 {
     public override string ToString() => "RecipientSuppression [redacted]";
 }

@@ -276,3 +276,16 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_status(uuid,uuid,uuid) TO
 ```
 
 Only metadata of an exact message owned by a currently active credential is returned; the role is trusted infrastructure, not an external identity. No payload, digest, lease or recipient access. No public registration. See ADR 0045.
+
+### Schema 31: trusted recipient bounce feedback (#80)
+
+Apply offline migration. The dedicated feedback role must have no direct table/column grants, memberships, elevated privileges or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_bounce_feedback;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_bounce_record(uuid,uuid,text,integer) TO rystem_bounce_feedback;
+-- Required again: status return shape changed and function was recreated.
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_status(uuid,uuid,uuid) TO rystem_outbox_status;
+```
+
+No direct privileges on email_recipient_bounces or email_bounce_holds. Existing tenant suppression add/list grants remain. A hard bounce at suppression capacity records feedback and places a persistent tenant send hold, no automatic release. No public feedback ingress, DSN parser or SMTP registration. See ADR 0046.

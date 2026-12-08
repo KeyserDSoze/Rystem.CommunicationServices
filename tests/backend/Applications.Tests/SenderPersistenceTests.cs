@@ -951,6 +951,92 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {statusRole}; DROP ROLE {statusRole}"); }
     }
 
+    [Fact]
+    public async Task Trusted_bounce_feedback_is_monotonic_scoped_and_suppresses_hard_recipient()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Bounce",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        async Task<(int Status,Guid? Id)> Enqueue(string idempotency,string[] recipients)
+        {
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",recipients,"Subject","Body",idempotency)!;
+            await using var cmd=source.CreateCommand("""
+                SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,@recipients,'Subject','Body')
+                """);
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",key.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("idempotency",idempotency);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            cmd.Parameters.AddWithValue("recipients",recipients);
+            await using var reader=await cmd.ExecuteReaderAsync(Ct);
+            Assert.True(await reader.ReadAsync(Ct));
+            return (reader.GetInt32(0),reader.IsDBNull(1)?null:reader.GetGuid(1));
+        }
+        var original=await Enqueue("original",["Person@example.net","second@example.net","overflow@example.net"]);
+        Assert.Equal(1,original.Status);
+        var id=original.Id!.Value;
+        var bounceRole="bounce_"+Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {bounceRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {bounceRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_bounce_record(uuid,uuid,text,integer) TO {bounceRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
+                rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer) TO {role};
+            """);
+        try
+        {
+            var bounceConnection=new NpgsqlConnectionStringBuilder(connection)
+                {SearchPath=schema,Username=bounceRole,Password=password}.ConnectionString;
+            await using var bounceStore=new PostgresRecipientBounceStore(bounceConnection);
+            var feedback=new RecipientBounceService(bounceStore);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
+            await bounceStore.ValidateAsync(source,database,Ct);
+            Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
+            // Simulate completed SMTP acceptance, never treat an actual pending message as bounced.
+            await Execute($"UPDATE email_outbox SET state='sent',attempt_count=1,completed_at=clock_timestamp() WHERE id='{id}'");
+            Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(foreignTenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
+            Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"person@example.net",RecipientBounceKind.Hard,Ct));
+            Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"absent@example.net",RecipientBounceKind.Hard,Ct));
+            Assert.Equal(BounceRecordStatus.Recorded,await feedback.RecordAsync(tenant,id,"Person@EXAMPLE.NET",RecipientBounceKind.Temporary,Ct));
+            Assert.Equal(BounceRecordStatus.Unchanged,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Temporary,Ct));
+            Assert.Equal(BounceRecordStatus.Recorded,await feedback.RecordAsync(tenant,id,"second@example.net",RecipientBounceKind.Temporary,Ct));
+            Assert.Equal(BounceRecordStatus.Recorded,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
+            Assert.Equal(BounceRecordStatus.Unchanged,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Temporary,Ct));
+            Assert.Equal(BounceRecordStatus.Unchanged,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
+            var suppression=Assert.Single((await new PostgresRecipientSuppressionStore(database).ListAsync(Actor,null,100,Ct)).Entries!);
+            Assert.Equal("person@example.net",suppression.Address);
+            Assert.Null(suppression.ActorId);
+            Assert.Equal((6,(Guid?)null),await Enqueue("blocked",["PERSON@example.net"]));
+            Assert.Equal(1,(await Enqueue("allowed",["second@example.net"])).Status);
+            await using (var command=source.CreateCommand($"SELECT temporary_bounces,hard_bounces FROM rystem_api_key_outbox_status('{tenant}','{key.Id}','{id}')"))
+            await using (var reader=await command.ExecuteReaderAsync(Ct))
+            {
+                Assert.True(await reader.ReadAsync(Ct));
+                Assert.Equal(1,reader.GetInt32(0));
+                Assert.Equal(1,reader.GetInt32(1));
+            }
+            await Execute($"INSERT INTO email_recipient_suppressions(tenant_id,address,actor_id) SELECT '{tenant}', 'cap'||i||'@example.net','{admin}' FROM generate_series(1,9999) i");
+            Assert.Equal(BounceRecordStatus.RecordedWithTenantHold,await feedback.RecordAsync(tenant,id,"overflow@example.net",RecipientBounceKind.Hard,Ct));
+            Assert.Equal((5,(Guid?)null),await Enqueue("held",["safe@example.net"]));
+            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_bounce_holds WHERE tenant_id='{tenant}'"))
+                Assert.Equal(1L,(long)(await command.ExecuteScalarAsync(Ct))!);
+            await using (var db=new NpgsqlConnection(bounceConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied=new NpgsqlCommand("SELECT * FROM email_recipient_bounces",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_recipient_bounces TO {bounceRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>bounceStore.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {bounceRole}; DROP ROLE {bounceRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

@@ -74,3 +74,5 @@ Outbox worker lifecycle (#77, ADR 0043): exclusive token leases, current fence a
 Recipient suppression (#78, ADR 0044): tenant-local immutable audited adds, case-insensitive exact mailbox match, atomic enqueue and handoff rejection, no quota charge for blocked new messages. No automatic release or SMTP guarantee.
 
 Outbox status (#79, ADR 0045): dedicated metadata-only role, current exact tenant/key/message scope, no payload or lease data. SMTP acceptance is not delivery.
+
+Trusted bounce feedback (#80, ADR 0046): exact message/recipient correlation, monotonic outcomes, automatic hard-bounce suppression, fail-closed tenant hold at capacity. No untrusted DSN ingestion or auto-resend.

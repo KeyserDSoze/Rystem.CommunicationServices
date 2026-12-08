@@ -78,7 +78,7 @@ public sealed class PostgresOutboxStatusStore(string connectionString) : IOutbox
             _ => throw new InvalidOperationException("Unsupported outbox failure code.")
         };
         return new(reader.GetGuid(0),state,reader.GetInt32(2),reader.GetFieldValue<DateTimeOffset>(3),
-            reader.IsDBNull(4)?null:reader.GetFieldValue<DateTimeOffset>(4),failure);
+            reader.IsDBNull(4)?null:reader.GetFieldValue<DateTimeOffset>(4),failure,reader.GetInt32(6),reader.GetInt32(7));
     }
 
     public ValueTask DisposeAsync() => source.DisposeAsync();
