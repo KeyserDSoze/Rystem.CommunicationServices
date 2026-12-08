@@ -32,18 +32,21 @@ public sealed class PostgresDkimSigningStore(string connectionString) : IDkimSig
             identity.Database != scoped.Database || identity.Schema != scoped.Schema)
             throw new InvalidOperationException("DKIM signing role must use a distinct role in the same database/schema.");
         await using var command = new NpgsqlCommand("""
-            SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
+            SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m','f')
+                    WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m','f','S')
                     AND (pg_has_role(current_user, c.relowner, 'MEMBER')
-                        OR has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                        OR has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
+                        OR CASE WHEN c.relkind='S' THEN has_sequence_privilege(current_user,c.oid,'USAGE,SELECT,UPDATE')
+                            ELSE has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                                OR has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') END))
                 AND (SELECT count(*) = 2 AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
-                    AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
+                    AND has_function_privilege(current_user, p.oid, 'EXECUTE')
+                    AND ((p.proname='rystem_dkim_signing_snapshot' AND p.pronargs=2)
+                        OR (p.proname='rystem_dkim_signing_current' AND p.pronargs=5))), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname IN ('rystem_dkim_signing_snapshot','rystem_dkim_signing_current'))
                 AND NOT EXISTS (

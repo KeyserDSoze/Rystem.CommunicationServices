@@ -27,3 +27,5 @@ Update (#89): isolated real Postfix acceptance lab exercises mandatory TLS, reci
 Update (#90): durable begin now requires exact current signing revision, alongside current authorization and suppression. No unfenced begin function. Stale signing proof can retry before handoff; post-begin ambiguity cannot retry.
 
 Update (#91): Business dispatcher coordinates one lease, MIME, current signing revision, durable begin, SMTP and completion. Ambiguous begin never sends or retries; post-begin unknown outcomes remain uncertain. No hosted worker yet.
+
+Update (#92): hosted dispatch is available with explicit opt-in, dedicated role validation and trusted relay settings. Disabled by default; no public send API yet. See database-runtime.md.

@@ -117,3 +117,5 @@ Isolated real Postfix TLS/Maildir acceptance lab (#89, ADR 0055): see docs/postf
 Atomic DKIM revision fence at durable handoff (#90, ADR 0056; schema 35). No hosted dispatch yet.
 
 Trusted single-message dispatch orchestration (#91, ADR 0057): claim, compose, sign, fenced begin, SMTP once and terminal completion. Not hosted yet.
+
+Opt-in hosted SMTP dispatch (#92, ADR 0058), disabled by default; see database-runtime.md for role and relay configuration.

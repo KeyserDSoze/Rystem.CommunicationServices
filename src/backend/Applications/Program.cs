@@ -76,6 +76,13 @@ builder.Services.AddSingleton(sp => new PostgresOutboxRetentionStore(
     sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresOutboxRetention")
     ?? throw new InvalidOperationException("ConnectionStrings:PostgresOutboxRetention is required for periodic outbox retention.")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxRetentionHostedService>();
+builder.Services.AddSingleton(sp => new PostgresOutboxWorkerStore(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresOutboxWorker")
+    ?? throw new InvalidOperationException("ConnectionStrings:PostgresOutboxWorker is required for dispatch.")));
+builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDkimSigning")
+    ?? throw new InvalidOperationException("ConnectionStrings:PostgresDkimSigning is required for dispatch.")));
+builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>

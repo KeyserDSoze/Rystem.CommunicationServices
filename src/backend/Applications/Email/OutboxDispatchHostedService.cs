@@ -1,0 +1,69 @@
+using Npgsql;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
+
+namespace Rystem.CommunicationServices.Applications.Email;
+
+public sealed class OutboxDispatchHostedService(IConfiguration configuration,IServiceProvider services,
+    ILogger<OutboxDispatchHostedService> logger) : BackgroundService
+{
+    private OutboxDispatchService? dispatcher;
+    public static readonly TimeSpan ActiveDelay=TimeSpan.FromSeconds(1);
+    public static readonly TimeSpan IdleDelay=TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan RecoveryDelay=TimeSpan.FromSeconds(30);
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!configuration.GetValue<bool>("EmailOutbox:DispatchEnabled")) return;
+        if (!configuration.GetValue("Administration:Enabled",true) || !configuration.GetValue<bool>("EmailDkim:Enabled"))
+            throw new InvalidOperationException("Outbox dispatch requires initialized administration and enabled DKIM.");
+        var relay=SmtpRelayConfiguration.Create(configuration);
+        if(services.GetRequiredService<IDkimKeyGenerator>() is not DkimKeyProtector protector)
+            throw new InvalidOperationException("Outbox dispatch requires the configured DKIM key protector.");
+        var worker=services.GetRequiredService<PostgresOutboxWorkerStore>();
+        var signing=services.GetRequiredService<PostgresDkimSigningStore>();
+        var runtime=services.GetRequiredService<NpgsqlDataSource>();
+        var tenant=services.GetRequiredService<TenantDatabase>();
+        await worker.ValidateAsync(runtime,tenant,cancellationToken);
+        await signing.ValidateAsync(runtime,tenant,cancellationToken);
+        // Both guards require disjoint exclusive function grants, so one role cannot pass both.
+        var policy=services.GetRequiredService<DomainAdmissionPolicy>();
+        dispatcher=new OutboxDispatchService(new OutboxWorkerLifecycle(worker,policy),new MimeKitEmailComposer(policy),
+            new CurrentDkimSigner(signing,new DkimMimeSigner(protector),policy),new MailKitEmailTransport(relay),
+            policy,TimeProvider.System);
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if(dispatcher is null) return;
+        while(!stoppingToken.IsCancellationRequested)
+        {
+            var delay=RecoveryDelay;
+            try
+            {
+                var result=await dispatcher.RunOnceAsync(stoppingToken);
+                delay=result switch
+                {
+                    DispatchCycleResult.Idle=>IdleDelay,
+                    DispatchCycleResult.RecoveryRequired=>RecoveryDelay,
+                    _=>ActiveDelay
+                };
+                if(result==DispatchCycleResult.RecoveryRequired)
+                    logger.LogWarning("Outbox dispatch requires durable lease recovery.");
+                else if(result!=DispatchCycleResult.Idle)
+                    logger.LogInformation("Outbox dispatch cycle outcome: {Outcome}.",result);
+            }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            catch(Exception)
+            {
+                // No exception objects, message identifiers, payload, credentials or SMTP replies.
+                logger.LogWarning("Outbox dispatch cycle failed; durable recovery applies.");
+            }
+            try { await Task.Delay(delay,stoppingToken); }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+        }
+    }
+}

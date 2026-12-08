@@ -228,6 +228,79 @@ public sealed class AdminHttpTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Hosted_dispatch_is_opt_in_and_requires_validated_separate_roles()
+    {
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+        var worker="dispatchworker_"+Guid.NewGuid().ToString("N");
+        var signer="dispatchsigner_"+Guid.NewGuid().ToString("N");
+        var password=Guid.NewGuid().ToString("N");
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using (var setup=new NpgsqlCommand($"""
+            CREATE ROLE {worker} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            CREATE ROLE {signer} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {worker},{signer};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
+                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+            GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
+                rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
+            """,db))
+            await setup.ExecuteNonQueryAsync();
+        try
+        {
+            var workerConnection=new NpgsqlConnectionStringBuilder(ScopedConnection){Username=worker,Password=password}.ConnectionString;
+            var signingConnection=new NpgsqlConnectionStringBuilder(ScopedConnection){Username=signer,Password=password}.ConnectionString;
+            var settings=new Dictionary<string,string?>
+            {
+                ["EmailOutbox:DispatchEnabled"]="true",
+                ["EmailDkim:Enabled"]="true",
+                ["EmailDkim:WrappingKeyId"]="synthetic",
+                ["EmailDkim:WrappingKeyBase64"]=Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+                ["EmailSmtp:Host"]="127.0.0.1",
+                ["EmailSmtp:Port"]="1",
+                ["EmailSmtp:Tls"]="StartTls",
+                ["ConnectionStrings:PostgresOutboxWorker"]=workerConnection,
+                ["ConnectionStrings:PostgresDkimSigning"]=signingConnection
+            };
+            WebApplicationFactory<Program> Host(Dictionary<string,string?> overrides)
+            {
+                var values=new Dictionary<string,string?>(settings);
+                foreach(var pair in overrides) values[pair.Key]=pair.Value;
+                return MakeFactory(null).WithWebHostBuilder(builder=>
+                    builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(values)));
+            }
+            foreach(var overrides in new Dictionary<string,string?>[]
+            {
+                new() {["EmailDkim:Enabled"]="false"},
+                new() {["Administration:Enabled"]="false"},
+                new() {["EmailSmtp:Tls"]="Auto"},
+                new() {["ConnectionStrings:PostgresOutboxWorker"]=ScopedConnection},
+                new() {["ConnectionStrings:PostgresDkimSigning"]=workerConnection},
+                new() {["ConnectionStrings:PostgresDkimSigning"]=""}
+            })
+            {
+                await using var invalid=Host(overrides);
+                Assert.ThrowsAny<Exception>(()=>invalid.CreateClient());
+            }
+            // Empty schema outbox: no SMTP socket is opened. Verify startup/stop with real restricted roles.
+            await using(var host=Host(new()))
+            {
+                using var client=Client(host);
+                Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+                Assert.Single(host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                    .OfType<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>());
+            }
+        }
+        finally
+        {
+            await using var cleanup=new NpgsqlCommand($"DROP OWNED BY {worker},{signer}; DROP ROLE {worker},{signer}",db);
+            await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
     private const string TenantInitial = "tenant-initial-secret-123";
     private const string TenantReplacement = "tenant-replacement-password-123";
 

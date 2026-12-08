@@ -341,3 +341,21 @@ Disabled by default, no connection resolution while disabled. Enabled requires i
 ### Schema 35: DKIM revision handoff fence (#90)
 
 Offline migration drops the unsigned three-argument begin function. Grant `EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint)` only to rystem_outbox_worker. Existing claim/complete and dedicated signing role grants remain. No direct key grants. Worker guard requires new arity; see ADR 0056.
+
+### Hosted SMTP dispatch (#92)
+
+Schema 35 unchanged. Explicitly enable only after provisioning worker/signing execute-only roles, DKIM secret, trusted TLS relay, DNS refresh and retention operations:
+
+```text
+EmailOutbox__DispatchEnabled=true
+EmailDkim__Enabled=true
+EmailDkim__WrappingKeyId=<configured identifier>
+EmailDkim__WrappingKeyBase64=<secret 32-byte key encoded as base64>
+ConnectionStrings__PostgresOutboxWorker=<dedicated worker connection>
+ConnectionStrings__PostgresDkimSigning=<dedicated signing connection>
+EmailSmtp__Host=<trusted relay hostname>
+EmailSmtp__Port=<explicit port>
+EmailSmtp__Tls=StartTls
+```
+
+ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 35 worker / schema 17 signing execute grants; no table access. Disabled by default; no SMTP connection before confirmed handoff. One dispatch at a time per instance, 1s active / 5s idle / 30s recovery delay. See ADR 0058.

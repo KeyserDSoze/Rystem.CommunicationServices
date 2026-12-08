@@ -98,3 +98,5 @@ Postfix lab (#89, ADR 0055) uses an internal Docker network, no published SMTP p
 DKIM handoff (#90, ADR 0056): exact signing revision checked atomically with current authorization, suppression and lease; old unsigned begin removed. Post-commit revocation race remains explicit.
 
 Dispatch orchestration (#91, ADR 0057): transport only on confirmed fenced begin; ambiguous begin leaves durable recovery, post-begin failures never retry, completion is token-fenced. Cooperative budgets and redacted operational results.
+
+Hosted dispatch (#92, ADR 0058): explicit opt-in, independent least-privilege worker/signing roles, strict TLS relay configuration, existing DKIM key protector and enum-only cycle logs. Production deployment trust and monitoring remain required.

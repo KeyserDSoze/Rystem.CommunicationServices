@@ -1,0 +1,11 @@
+# ADR 0058 — Opt-in hosted SMTP dispatch
+
+Status: accepted (#92, parents #5/#62).
+
+Register an internal hosted service, disabled by default (EmailOutbox:DispatchEnabled). Offline initialize-only returns before hosted startup; disabled service resolves no worker/signing/relay settings. Enabled requires initialized administration and EmailDkim:Enabled plus explicit wrapping key. Use existing host-owned key protector, no separate key copy or production default. Fixed trusted SMTP host, explicit port and exact StartTls/ImplicitTls mode, optional paired credentials; no automatic TLS mode, fallback or caller override. No connection to SMTP until a message passes durable begin.
+
+Validate dedicated PostgresOutboxWorker and PostgresDkimSigning roles before starting, same database/schema as existing administration/tenant, no direct data privileges or extra function grants. Disjoint exact function allowlists prevent using one role for both; signing guard now rejects replication, sequences and incorrect arity as worker already does. No runtime owner fallback for either role, even testing/development. Keep credentials and key material in secret providers, not committed settings. Production trust and relay/network restrictions remain deployment requirements.
+
+One sequential single-message dispatch per instance. Delay one second after work, five seconds when idle, thirty seconds on recovery/error; no busy spin or retry inside SMTP handoff. Cross-instance correctness relies on durable leases and tenant locking, not a local mutex. Shutdown propagates cancellation; separate bounded completion token from #91 remains. Log only enum operational outcomes and fixed warnings, no raw exception or message data. No external send from startup itself; actual database backlog will dispatch if explicitly enabled. Production must separately enable/monitor DNS refresh, retention and provision DKIM proofs, verified domains, a trusted TLS relay and operational monitoring before enabling. No public API or bounce ingestion. Schema 35 unchanged.
+
+Tests cover explicit relay configuration, default-disabled host, missing/unsafe settings, invalid/combined roles, and startup/shutdown with dedicated PostgreSQL roles and empty outbox. End-to-end hosted delivery from a real queued row remains a separate acceptance task. CI tracked in #92.
