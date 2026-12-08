@@ -1,0 +1,109 @@
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using MimeKit;
+using Rystem.CommunicationServices.Business.Email;
+
+namespace Rystem.CommunicationServices.Infrastructures.Email;
+
+/// <summary>Internal relay adapter. Caller must already hold the durable dispatch fence and trusted signature.</summary>
+public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTransport
+{
+    public static readonly TimeSpan HandoffTimeout=TimeSpan.FromSeconds(45);
+
+    public async Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail,CancellationToken ct)
+    {
+        byte[]? bytes=null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(signedEmail);
+            bytes=signedEmail.CopyMime();
+            if (!IsSevenBitWire(bytes)) return EmailTransportOutcome.Uncertain;
+            using var input=new MemoryStream(bytes,writable:false);
+            using var message=MimeMessage.Load(input);
+            if (!MatchesEnvelope(message,signedEmail.Envelope)) return EmailTransportOutcome.Uncertain;
+            var format=FormatOptions.Default.Clone();
+            format.NewLineFormat=NewLineFormat.Dos;
+            format.EnsureNewLine=true;
+            // Do not hand a representation to SMTP that already changed during parsing.
+            using (var roundtrip=new MemoryStream())
+            {
+                message.WriteTo(format,roundtrip);
+                if (!roundtrip.ToArray().AsSpan().SequenceEqual(bytes)) return EmailTransportOutcome.Uncertain;
+            }
+            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(HandoffTimeout);
+            using var client=new SmtpClient
+            {
+                Timeout=(int)HandoffTimeout.TotalMilliseconds,
+                SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
+                CheckCertificateRevocation=true
+            };
+            var tls=options.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect;
+            await client.ConnectAsync(options.Host,options.Port,tls,deadline.Token);
+            if (!client.IsSecure) return EmailTransportOutcome.Uncertain;
+            if (options.Username is not null)
+                await client.AuthenticateAsync(options.Username,options.Password!,deadline.Token);
+            // Default MailKit recipient rejection throws; do not override it to allow partial acceptance.
+            await client.SendAsync(format,message,new MailboxAddress(string.Empty,signedEmail.Envelope.From),
+                signedEmail.Envelope.Recipients.Select(address=>new MailboxAddress(string.Empty,address)),deadline.Token);
+            // Positive DATA acceptance is final for this adapter; QUIT failure cannot undo it.
+            try { await client.DisconnectAsync(true,deadline.Token); }
+            catch (Exception) { }
+            return EmailTransportOutcome.Accepted;
+        }
+        catch (Exception)
+        {
+            // No exception details, protocol logger, addresses, credentials or raw SMTP replies.
+            return EmailTransportOutcome.Uncertain;
+        }
+        finally { if(bytes is not null) CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static bool IsSevenBitWire(byte[] bytes)
+    {
+        if(bytes.Length<2 || bytes[^2]!=13 || bytes[^1]!=10) return false;
+        var lineLength=0;
+        for(var i=0;i<bytes.Length;i++)
+        {
+            var b=bytes[i];
+            if(b==13)
+            {
+                if(i+1>=bytes.Length || bytes[i+1]!=10 || lineLength>998) return false;
+                lineLength=0;
+                i++;
+            }
+            else
+            {
+                if(b!=9 && b is <32 or >126) return false;
+                lineLength++;
+            }
+        }
+        return true;
+    }
+
+    private static bool MatchesEnvelope(MimeMessage message,OutboundEnvelope envelope)
+    {
+        // A signature header is required, not independently verified here.
+        // The trusted current-key signer and authorization/lease gate are separate prerequisites.
+        string[] required=["From","To","Subject","Date","Message-Id","MIME-Version","DKIM-Signature"];
+        if(required.Any(name=>message.Headers.Count(h=>h.Field.Equals(name,StringComparison.OrdinalIgnoreCase))!=1) ||
+            message.Headers.Any(h=>!required.Contains(h.Field,StringComparer.OrdinalIgnoreCase)) ||
+            message.From.Count!=1 || message.From[0] is not MailboxAddress from ||
+            !string.Equals(from.Address,envelope.From,StringComparison.Ordinal) ||
+            !string.Equals(message.MessageId,envelope.InternetMessageId,StringComparison.Ordinal) ||
+            message.To.Count!=envelope.Recipients.Count ||
+            message.To.Any(address=>address is not MailboxAddress) ||
+            !message.To.Mailboxes.Select(x=>x.Address).SequenceEqual(envelope.Recipients,StringComparer.Ordinal) ||
+            message.Body is not TextPart body || !body.IsPlain ||
+            body.ContentTransferEncoding!=ContentEncoding.Base64 ||
+            !string.Equals(body.ContentType.Charset,"utf-8",StringComparison.OrdinalIgnoreCase) ||
+            body.Headers.Any(h=>!h.Field.Equals("Content-Type",StringComparison.OrdinalIgnoreCase) &&
+                !h.Field.Equals("Content-Transfer-Encoding",StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return body.Headers.Count(h=>h.Id==HeaderId.ContentType)==1 &&
+            body.Headers.Count(h=>h.Id==HeaderId.ContentTransferEncoding)==1;
+    }
+}

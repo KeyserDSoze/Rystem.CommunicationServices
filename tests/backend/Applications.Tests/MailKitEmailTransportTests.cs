@@ -1,0 +1,104 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class MailKitEmailTransportTests
+{
+    [Theory]
+    [InlineData("",587,1)]
+    [InlineData("smtp://relay.example.net",587,1)]
+    [InlineData("relay.example.net\r\n",587,1)]
+    [InlineData("relay.example.net",0,1)]
+    [InlineData("relay.example.net",65536,1)]
+    [InlineData("relay.example.net",587,0)]
+    public void Invalid_relay_options_are_rejected(string host,int port,int tls)
+        => Assert.Throws<ArgumentException>(()=>new SmtpRelayOptions(host,port,(SmtpRelayTls)tls));
+
+    [Fact]
+    public void Relay_credentials_are_paired_and_redacted()
+    {
+        Assert.Throws<ArgumentException>(()=>new SmtpRelayOptions("relay.example.net",587,SmtpRelayTls.StartTls,"secret-user"));
+        Assert.Throws<ArgumentException>(()=>new SmtpRelayOptions("relay.example.net",587,SmtpRelayTls.StartTls,password:"secret-password"));
+        var options=new SmtpRelayOptions("relay.example.net",465,SmtpRelayTls.ImplicitTls,"secret-user","secret-password");
+        foreach(var text in new[] {options.ToString(),JsonSerializer.Serialize(options)})
+        {
+            Assert.DoesNotContain("secret-user",text,StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-password",text,StringComparison.Ordinal);
+            Assert.DoesNotContain("relay.example.net",text,StringComparison.Ordinal);
+        }
+    }
+
+    private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage()
+    {
+        var tenant=Guid.NewGuid();
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.example.net",
+            "mail.example.net",0,0,0,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic test","Synthetic body","test")!;
+        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,DateTimeOffset.UtcNow)!;
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=new DkimKeyIdentity(tenant,fence.DomainId,Guid.NewGuid(),fence.DomainName);
+        var signed=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),protector.Generate(identity),identity,fence.Address);
+        return (unsigned,unsigned.WithSignedMime(signed));
+    }
+
+    [Fact]
+    public async Task Unsigned_mismatched_and_noncanonical_wire_are_rejected_before_connection()
+    {
+        var (unsigned,signed)=CreateMessage();
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        var wire=Encoding.ASCII.GetString(signed.CopyMime());
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach(var invalid in new[] { unsigned,
+            signed.WithSignedMime(Encoding.ASCII.GetBytes(wire.Replace("recipient@example.org","other@example.org",StringComparison.Ordinal))),
+            signed.WithSignedMime(Encoding.ASCII.GetBytes("Bcc: hidden@example.org\r\n"+wire)),
+            signed.WithSignedMime(Encoding.ASCII.GetBytes(wire.Replace("\r\n","\n",StringComparison.Ordinal))) })
+        {
+            Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(invalid,timeout.Token));
+            Assert.False(listener.Pending());
+        }
+    }
+
+    [Fact]
+    public async Task Mandatory_starttls_refuses_plaintext_relay_without_sending_message_or_credentials()
+    {
+        var (_,signed)=CreateMessage();
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,
+            SmtpRelayTls.StartTls,"synthetic-user","synthetic-password"));
+        var send=transport.SendAsync(signed,timeout.Token);
+        using var peer=await listener.AcceptTcpClientAsync(timeout.Token);
+        await using var stream=peer.GetStream();
+        using var reader=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
+        using var writer=new StreamWriter(stream,Encoding.ASCII,leaveOpen:true){NewLine="\r\n",AutoFlush=true};
+        await writer.WriteLineAsync("220 localhost ESMTP".AsMemory(),timeout.Token);
+        var hello=await reader.ReadLineAsync(timeout.Token);
+        Assert.StartsWith("EHLO ",hello,StringComparison.OrdinalIgnoreCase);
+        await writer.WriteLineAsync("250 localhost".AsMemory(),timeout.Token);
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send.WaitAsync(timeout.Token));
+        Assert.Null(await reader.ReadLineAsync(timeout.Token));
+    }
+
+    [Fact]
+    public async Task Cancelled_transport_is_uncertain()
+    {
+        var (_,signed)=CreateMessage();
+        using var cancellation=new CancellationTokenSource();
+        cancellation.Cancel();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",465,SmtpRelayTls.ImplicitTls));
+        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(signed,cancellation.Token));
+    }
+}

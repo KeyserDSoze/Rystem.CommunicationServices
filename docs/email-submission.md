@@ -19,3 +19,5 @@ Update (#81): internal maintenance purges terminal recipients/subject/body after
 Update (#85): opt-in hosted retention runs bounded maintenance cycles using a dedicated role. See database-runtime.md for settings; disabled by default.
 
 Update (#86): MimeKit builds bounded UTF-8 plain-text MIME with server Date, stable Message-ID from persisted UUID and authorized sender domain, and exact From/To envelope. Internal transport contract only; actual SMTP and dispatch fence remain pending.
+
+Update (#87): internal MailKit adapter requires configured trusted relay and mandatory TLS, exact signed MIME/envelope, accepted/uncertain result. No hosted dispatch, public endpoint or positive relay acceptance yet.
