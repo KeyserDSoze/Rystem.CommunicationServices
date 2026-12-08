@@ -90,3 +90,5 @@ Hosted retention (#85, ADR 0051): explicit opt-in, dedicated role validation, bo
 MIME preparation (#86, ADR 0052): immutable exact envelope, bounded seven-bit plain-text wire and redacted defaults; composition/signature alone is not permission to send. Transport outcomes are accepted or uncertain after durable handoff.
 
 SMTP adapter (#87, ADR 0053): fixed deployment relay, mandatory TLS and platform certificate validation, exact signed MIME/envelope validation, bounded deadline, no protocol logs; ambiguous outcomes never auto-retry.
+
+SMTP TLS lab (#88, ADR 0054) uses only an ephemeral trusted loopback certificate in an isolated CI runner; production certificate validation unchanged. Captured synthetic wire is independently DKIM-verified; real relay deployment acceptance remains required.

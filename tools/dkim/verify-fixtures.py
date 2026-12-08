@@ -38,7 +38,35 @@ def check(directory):
         print(name + ": independent DKIM verification and tamper controls passed")
 
 
+def check_smtp(directory):
+    for name in ("smtp-starttls", "smtp-implicit"):
+        wire = (directory / (name + ".eml")).read_bytes()
+        owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
+        txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")
+
+        def dnsfunc(request, timeout=5):
+            return txt if request.lower() == owner.lower() else None
+
+        def verify(message):
+            return dkim.verify(message, dnsfunc=dnsfunc, minkey=2048)
+
+        if not verify(wire):
+            raise AssertionError(name + ": received wire failed independent DKIM verification")
+        subject = b"Synthetic SMTP acceptance"
+        if subject not in wire or verify(wire.replace(subject, b"Tampered SMTP acceptance", 1)):
+            raise AssertionError(name + ": subject tamper control failed")
+        # Alter a base64 body character without altering MIME framing.
+        headers, body = wire.split(b"\r\n\r\n", 1)
+        if not body or verify(headers + b"\r\n\r\n" + (b"A" if body[:1] != b"A" else b"B") + body[1:]):
+            raise AssertionError(name + ": body tamper control failed")
+        if dkim.verify(wire, dnsfunc=lambda *a, **k: None, minkey=2048):
+            raise AssertionError(name + ": missing DNS key accepted")
+        print(name + ": received wire independently verified; tamper controls passed")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    check(parser.parse_args().directory)
+    parser.add_argument("--smtp", action="store_true", help="require both TLS capture fixtures")
+    args = parser.parse_args()
+    (check_smtp if args.smtp else check)(args.directory)

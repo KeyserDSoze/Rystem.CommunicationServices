@@ -109,3 +109,5 @@ Opt-in hosted outbox retention (#85, ADR 0051): dedicated role validated at star
 Bounded MimeKit composition and explicit transport port (#86, ADR 0052). No SMTP connection or public send yet.
 
 Internal MailKit trusted TLS relay adapter (#87, ADR 0053). No hosted dispatch or public send yet.
+
+Positive loopback SMTP TLS and independent captured-wire DKIM acceptance lab (#88, ADR 0054), executed in backend CI.

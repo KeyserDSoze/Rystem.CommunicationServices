@@ -1,0 +1,117 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class SmtpTlsAcceptanceTests
+{
+    [Theory]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-starttls")]
+    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-implicit")]
+    public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture)
+    {
+        // The isolated lab installs an ephemeral trusted loopback certificate.
+        // Its independent verifier requires both exported fixtures, so CI cannot silently skip this test.
+        var certificatePath=Environment.GetEnvironmentVariable("SMTP_TLS_PFX");
+        if (certificatePath is null) return;
+        var directory=Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR")
+            ?? throw new InvalidOperationException("SMTP acceptance fixture directory is required.");
+        using var certificate=X509CertificateLoader.LoadPkcs12FromFile(certificatePath,"synthetic-lab");
+        var tenant=Guid.NewGuid();
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
+            "mail.test",0,0,0,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["first@example.org","second@example.net"],
+            "Synthetic SMTP acceptance","Synthetic body\n.Second line è","smtp-test")!;
+        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow);
+        Assert.NotNull(unsigned);
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=new DkimKeyIdentity(tenant,fence.DomainId,Guid.NewGuid(),fence.DomainName);
+        var key=protector.Generate(identity);
+        var signed=unsigned.WithSignedMime(new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),key,identity,fence.Address));
+
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var capture=ReceiveAsync(listener,certificate,mode,signed.Envelope,timeout.Token);
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,mode));
+        var send=transport.SendAsync(signed,timeout.Token);
+        await Task.WhenAll(send,capture);
+        Assert.Equal(EmailTransportOutcome.Accepted,await send);
+        var received=await capture;
+        Assert.Equal(signed.CopyMime(),received);
+        Directory.CreateDirectory(directory);
+        await File.WriteAllBytesAsync(Path.Combine(directory,fixture+".eml"),received,timeout.Token);
+        await File.WriteAllTextAsync(Path.Combine(directory,fixture+".owner"),identity.TxtName,timeout.Token);
+        await File.WriteAllTextAsync(Path.Combine(directory,fixture+".txt"),key.PublicKey.TxtValue,timeout.Token);
+    }
+
+    private static async Task<byte[]> ReceiveAsync(TcpListener listener,X509Certificate2 certificate,SmtpRelayTls mode,
+        OutboundEnvelope envelope,CancellationToken ct)
+    {
+        using var peer=await listener.AcceptTcpClientAsync(ct);
+        await using var network=peer.GetStream();
+        if (mode==SmtpRelayTls.StartTls)
+        {
+            using var reader=new StreamReader(network,Encoding.ASCII,leaveOpen:true);
+            using var writer=Writer(network);
+            await Reply(writer,"220 localhost ESMTP",ct);
+            Assert.StartsWith("EHLO ",await reader.ReadLineAsync(ct),StringComparison.OrdinalIgnoreCase);
+            await Reply(writer,"250-localhost\r\n250 STARTTLS",ct);
+            Assert.Equal("STARTTLS",await reader.ReadLineAsync(ct),ignoreCase:true);
+            await Reply(writer,"220 Ready to start TLS",ct);
+        }
+        await using var tls=new SslStream(network,leaveInnerStreamOpen:true);
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate=certificate,
+            EnabledSslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13
+        },ct);
+        Assert.True(tls.IsEncrypted);
+        using var secureReader=new StreamReader(tls,Encoding.ASCII,leaveOpen:true);
+        using var secureWriter=Writer(tls);
+        if(mode==SmtpRelayTls.ImplicitTls) await Reply(secureWriter,"220 localhost ESMTP",ct);
+        Assert.StartsWith("EHLO ",await secureReader.ReadLineAsync(ct),StringComparison.OrdinalIgnoreCase);
+        await Reply(secureWriter,"250 localhost",ct);
+        Assert.Equal("MAIL FROM:<"+envelope.From+">",await secureReader.ReadLineAsync(ct));
+        await Reply(secureWriter,"250 OK",ct);
+        foreach(var recipient in envelope.Recipients)
+        {
+            Assert.Equal("RCPT TO:<"+recipient+">",await secureReader.ReadLineAsync(ct));
+            await Reply(secureWriter,"250 OK",ct);
+        }
+        Assert.Equal("DATA",await secureReader.ReadLineAsync(ct),ignoreCase:true);
+        await Reply(secureWriter,"354 End data with <CRLF>.<CRLF>",ct);
+        using var data=new MemoryStream();
+        while(true)
+        {
+            var line=await secureReader.ReadLineAsync(ct);
+            Assert.NotNull(line);
+            if(line==".") break;
+            // Undo SMTP transparency dot-stuffing; capture actual MIME after DATA framing.
+            if(line.StartsWith("..",StringComparison.Ordinal)) line=line[1..];
+            var bytes=Encoding.ASCII.GetBytes(line+"\r\n");
+            await data.WriteAsync(bytes,ct);
+            Assert.InRange(data.Length,0L,OutboundEmail.MaximumMimeBytes);
+        }
+        await Reply(secureWriter,"250 Accepted",ct);
+        Assert.Equal("QUIT",await secureReader.ReadLineAsync(ct),ignoreCase:true);
+        await Reply(secureWriter,"221 Goodbye",ct);
+        return data.ToArray();
+    }
+
+    private static StreamWriter Writer(Stream stream) => new(stream,Encoding.ASCII,leaveOpen:true)
+        {NewLine="\r\n",AutoFlush=true};
+    private static Task Reply(StreamWriter writer,string value,CancellationToken ct) =>
+        writer.WriteLineAsync(value.AsMemory(),ct);
+}
