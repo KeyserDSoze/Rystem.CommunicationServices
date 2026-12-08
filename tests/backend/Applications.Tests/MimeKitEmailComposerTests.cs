@@ -1,0 +1,102 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using MimeKit;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+public sealed class MimeKitEmailComposerTests
+{
+    private static readonly DateTimeOffset ServerDate=new(2026,12,8,10,20,30,TimeSpan.FromHours(1));
+
+    private static OutboxLease Lease(string body="First line\nSecond line è")
+    {
+        var tenant=Guid.NewGuid();
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"Sales@mail.example.net",
+            "mail.example.net",0,0,0,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["A@example.org","b@example.net"],"Caffè",body,"private-key")!;
+        return new(new(tenant,Guid.NewGuid(),Guid.NewGuid()),ServerDate.AddMinutes(2),1,fence,submission);
+    }
+
+    [Fact]
+    public void Composes_only_canonical_headers_and_plain_text_with_stable_message_id()
+    {
+        var lease=Lease();
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy());
+        var composed=composer.Compose(lease,ServerDate)!;
+        Assert.Equal(lease.Reference.MessageId,composed.Envelope.MessageId);
+        Assert.Equal(lease.Submission.From,composed.Envelope.From);
+        Assert.Equal(lease.Submission.Recipients,composed.Envelope.Recipients);
+        var bytes=composed.CopyMime();
+        Assert.InRange(bytes.Length,1,OutboundEmail.MaximumMimeBytes);
+        Assert.All(bytes,b=>Assert.InRange((int)b,0,127));
+        var wire=Encoding.ASCII.GetString(bytes);
+        Assert.DoesNotContain("\n",wire.Replace("\r\n","",StringComparison.Ordinal));
+        using var message=MimeMessage.Load(new MemoryStream(bytes));
+        Assert.Equal(lease.Submission.From,Assert.Single(message.From.Mailboxes).Address);
+        Assert.Equal(lease.Submission.Recipients,message.To.Mailboxes.Select(x=>x.Address).ToArray());
+        Assert.Empty(message.Cc);
+        Assert.Empty(message.Bcc);
+        Assert.Null(message.Sender);
+        Assert.Equal(lease.Submission.Subject,message.Subject);
+        Assert.Equal(ServerDate.ToUniversalTime(),message.Date);
+        Assert.Equal(lease.Reference.MessageId.ToString("N")+"@mail.example.net",message.MessageId);
+        Assert.Equal(lease.Submission.TextBody,message.TextBody!.Replace("\r\n","\n",StringComparison.Ordinal).TrimEnd('\n'));
+        Assert.IsType<TextPart>(message.Body);
+        Assert.False(message.Headers.Any(h=>h.Field.Equals("DKIM-Signature",StringComparison.OrdinalIgnoreCase) ||
+            h.Field.Equals("Return-Path",StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain("private-key",wire,StringComparison.Ordinal);
+        var second=composer.Compose(lease with {AttemptCount=2},ServerDate.AddMinutes(1))!;
+        Assert.Equal(composed.Envelope.InternetMessageId,second.Envelope.InternetMessageId);
+        Assert.Equal(bytes,composer.Compose(lease,ServerDate)!.CopyMime());
+    }
+
+    [Fact]
+    public void Denies_invalid_lease_or_mismatched_sender_and_domain()
+    {
+        var lease=Lease();
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy());
+        Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {TenantId=Guid.NewGuid()}},ServerDate));
+        Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {MessageId=Guid.Empty}},ServerDate));
+        Assert.Null(composer.Compose(lease with {Reference=lease.Reference with {LeaseId=Guid.Empty}},ServerDate));
+        Assert.Null(composer.Compose(lease with {AttemptCount=0},ServerDate));
+        Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {Address="Other@mail.example.net"}},ServerDate));
+        Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {SenderId=Guid.NewGuid()}},ServerDate));
+        Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {DomainName="other.example.net"}},ServerDate));
+        Assert.Null(composer.Compose(lease,default));
+    }
+
+    [Fact]
+    public void Bounded_payload_is_immutable_redacted_and_compatible_with_dkim_signer()
+    {
+        var lease=Lease(new string('è',16384));
+        var composed=new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,ServerDate)!;
+        var original=composed.CopyMime();
+        var copy=composed.CopyMime();
+        Array.Clear(copy);
+        Assert.Equal(original,composed.CopyMime());
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=new DkimKeyIdentity(lease.Fence.TenantId,lease.Fence.DomainId,Guid.NewGuid(),lease.Fence.DomainName);
+        var signed=new DkimMimeSigner(protector).Sign(original,protector.Generate(identity),identity,lease.Submission.From);
+        var handoff=composed.WithSignedMime(signed);
+        Assert.Same(composed.Envelope,handoff.Envelope);
+        Assert.Contains("DKIM-Signature:",Encoding.ASCII.GetString(handoff.CopyMime()),StringComparison.OrdinalIgnoreCase);
+        using var parsed=MimeMessage.Load(new MemoryStream(handoff.CopyMime()));
+        Assert.Equal(composed.Envelope.InternetMessageId,parsed.MessageId);
+        Assert.Equal(lease.Submission.Recipients,parsed.To.Mailboxes.Select(x=>x.Address).ToArray());
+        Assert.Equal(lease.Submission.TextBody,parsed.TextBody!.TrimEnd('\r','\n'));
+        Assert.Throws<ArgumentException>(()=>composed.WithSignedMime([]));
+        Assert.Throws<ArgumentException>(()=>composed.WithSignedMime(new byte[OutboundEmail.MaximumMimeBytes+1]));
+        foreach(var text in new[] {JsonSerializer.Serialize(handoff),JsonSerializer.Serialize(handoff.Envelope),handoff.ToString(),handoff.Envelope.ToString()})
+        {
+            Assert.DoesNotContain(lease.Submission.From,text,StringComparison.Ordinal);
+            Assert.DoesNotContain("A@example.org",text,StringComparison.Ordinal);
+            Assert.DoesNotContain("private-key",text,StringComparison.Ordinal);
+        }
+    }
+}

@@ -17,3 +17,5 @@ Update (#80): status metadata adds aggregate temporary/hard bounce counts from t
 Update (#81): internal maintenance purges terminal recipients/subject/body after 30 days, retains status and idempotency until deletion after 90 days. After deletion the same key can create a new message; late feedback after payload purge is denied. No hosted maintenance schedule yet.
 
 Update (#85): opt-in hosted retention runs bounded maintenance cycles using a dedicated role. See database-runtime.md for settings; disabled by default.
+
+Update (#86): MimeKit builds bounded UTF-8 plain-text MIME with server Date, stable Message-ID from persisted UUID and authorized sender domain, and exact From/To envelope. Internal transport contract only; actual SMTP and dispatch fence remain pending.

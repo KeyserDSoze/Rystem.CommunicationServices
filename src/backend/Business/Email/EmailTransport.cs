@@ -1,0 +1,70 @@
+using System.Text.Json.Serialization;
+using Rystem.CommunicationServices.Domains.Email;
+
+namespace Rystem.CommunicationServices.Business.Email;
+
+// Derived only from the persisted lease. This is data, not permission to transmit.
+public sealed class OutboundEnvelope
+{
+    private OutboundEnvelope(Guid messageId,string from,string domain,IReadOnlyList<string> recipients)
+    {
+        MessageId=messageId;
+        From=from;
+        InternetMessageId=messageId.ToString("N")+"@"+domain;
+        Recipients=Array.AsReadOnly(recipients.ToArray());
+    }
+
+    public Guid MessageId { get; }
+    [JsonIgnore] public string From { get; }
+    [JsonIgnore] public string InternetMessageId { get; }
+    [JsonIgnore] public IReadOnlyList<string> Recipients { get; }
+    public override string ToString() => "OutboundEnvelope [redacted]";
+
+    public static OutboundEnvelope? TryCreate(OutboxLease lease,DomainAdmissionPolicy policy)
+    {
+        if (lease is null || lease.Reference.MessageId==Guid.Empty || lease.Reference.LeaseId==Guid.Empty ||
+            lease.Reference.TenantId!=lease.Fence.TenantId || lease.AttemptCount is <1 or >5 ||
+            lease.Submission.SenderId!=lease.Fence.SenderId ||
+            !string.Equals(lease.Submission.From,lease.Fence.Address,StringComparison.Ordinal) ||
+            !ApiKeySendAuthorizationService.IsEligible(lease.Fence,policy)) return null;
+        return new(lease.Reference.MessageId,lease.Fence.Address,lease.Fence.DomainName,lease.Submission.Recipients);
+    }
+}
+
+// Immutable bounded bytes. Only trusted internal composer/signer may construct or replace MIME.
+// No assertion that these bytes are signed or that authorization is current.
+public sealed class OutboundEmail
+{
+    public const int MaximumMimeBytes=128*1024;
+    private readonly byte[] mime;
+
+    public OutboundEmail(OutboundEnvelope envelope,byte[] mime)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(mime);
+        if(mime.Length is 0 or >MaximumMimeBytes) throw new ArgumentException("Invalid outbound MIME size.",nameof(mime));
+        Envelope=envelope;
+        this.mime=(byte[])mime.Clone();
+    }
+
+    [JsonIgnore] public OutboundEnvelope Envelope { get; }
+    public byte[] CopyMime() => (byte[])mime.Clone();
+    public OutboundEmail WithSignedMime(byte[] signedMime) => new(Envelope,signedMime);
+    public override string ToString() => "OutboundEmail [redacted]";
+}
+
+public interface IEmailMimeComposer
+{
+    OutboundEmail? Compose(OutboxLease lease,DateTimeOffset serverDate);
+}
+
+public enum EmailTransportOutcome { Uncertain=0, Accepted=1 }
+
+// The caller must sign and perform the durable begin-handoff transition before invoking this port.
+// Implementations must verify the exact envelope/header agreement, use a configured trusted relay,
+// preserve signed content, enforce TLS/timeouts and never log payload or raw SMTP diagnostics.
+// Once invoked, exceptions, cancellation or partial/ambiguous acceptance are uncertain, not retryable.
+public interface IEmailTransport
+{
+    Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail,CancellationToken ct);
+}
