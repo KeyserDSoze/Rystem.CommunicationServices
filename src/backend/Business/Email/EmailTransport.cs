@@ -38,16 +38,28 @@ public sealed class OutboundEmail
     public const int MaximumMimeBytes=128*1024;
     private readonly byte[] mime;
 
-    public OutboundEmail(OutboundEnvelope envelope,byte[] mime)
+    public OutboundEmail(OutboundEnvelope envelope,byte[] mime) : this(envelope,mime,null) { }
+
+    private OutboundEmail(OutboundEnvelope envelope,byte[] mime,Guid? feedbackToken)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(mime);
         if(mime.Length is 0 or >MaximumMimeBytes) throw new ArgumentException("Invalid outbound MIME size.",nameof(mime));
         Envelope=envelope;
         this.mime=(byte[])mime.Clone();
+        FeedbackToken=feedbackToken;
     }
 
     [JsonIgnore] public OutboundEnvelope Envelope { get; }
+    [JsonIgnore] public Guid? FeedbackToken {get;}
+    // Set only from the successful durable begin response; never from caller input.
+    public OutboundEmail WithFeedbackToken(Guid token)
+    {
+        if(token==Guid.Empty || token==Envelope.MessageId || FeedbackToken is not null)
+            throw new ArgumentException("Invalid feedback correlation.");
+        return new(Envelope,mime,token);
+    }
+
     public byte[] CopyMime() => (byte[])mime.Clone();
     public OutboundEmail WithSignedMime(byte[] signedMime) => new(Envelope,signedMime);
     public override string ToString() => "OutboundEmail [redacted]";

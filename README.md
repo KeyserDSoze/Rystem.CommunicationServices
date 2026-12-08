@@ -123,3 +123,5 @@ Opt-in hosted SMTP dispatch (#92, ADR 0058), disabled by default; see database-r
 Hosted outbox-to-Postfix end-to-end acceptance (#93, ADR 0059) in isolated CI lab.
 
 Bounded machine-readable DSN classification and trusted correlation contract (#94, ADR 0060); no live acquisition or public ingestion yet.
+
+Durable opaque feedback correlation (#95, ADR 0061; schema 36). No live DSN acquisition yet.

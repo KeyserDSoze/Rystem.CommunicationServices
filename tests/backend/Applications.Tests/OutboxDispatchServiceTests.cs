@@ -12,7 +12,11 @@ public sealed class OutboxDispatchServiceTests
         var f=new Fixture();
         Assert.Equal(DispatchCycleResult.AcceptedRecorded,await f.Run());
         Assert.Equal(new[]{"claim","compose","sign","begin","send","Accepted"},f.Events);
-        Assert.Same(f.Signed!.Email,f.Sent);
+        Assert.NotNull(f.Sent);
+        Assert.Same(f.Signed!.Email.Envelope,f.Sent.Envelope);
+        Assert.Equal(f.Signed.Email.CopyMime(),f.Sent.CopyMime());
+        Assert.Equal(f.FeedbackToken,f.Sent.FeedbackToken);
+        Assert.DoesNotContain(f.FeedbackToken.ToString(),System.Text.Json.JsonSerializer.Serialize(f.Sent),StringComparison.Ordinal);
         Assert.Equal(f.Signed.Revision,f.BegunRevision);
     }
 
@@ -140,14 +144,16 @@ public sealed class OutboxDispatchServiceTests
             return Task.FromResult<SignedOutboundEmail?>(Signed);
         }
 
-        public Task<bool> BeginHandoffAsync(OutboxLeaseReference reference,DkimHandoffRevision revision,CancellationToken ct)
+        public Guid FeedbackToken {get;}=Guid.NewGuid();
+
+        public Task<Guid?> BeginHandoffAsync(OutboxLeaseReference reference,DkimHandoffRevision revision,CancellationToken ct)
         {
             Events.Add("begin");
             Assert.Equal(lease.Reference,reference);
             BegunRevision=revision;
             if(Fault=="begin-throws") throw new InvalidOperationException();
             CancelAfterBegin?.Cancel();
-            return Task.FromResult(Fault!="begin-denied");
+            return Task.FromResult<Guid?>(Fault=="begin-denied"?null:FeedbackToken);
         }
 
         public Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail,CancellationToken ct)

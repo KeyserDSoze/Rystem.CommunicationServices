@@ -749,28 +749,65 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var retry=(await second.ClaimAsync(Ct))!;
             Assert.Equal(2,retry.AttemptCount);
             Assert.NotEqual(lease.Reference.LeaseId,retry.Reference.LeaseId);
-            Assert.False(await lifecycle.BeginHandoffAsync(lease,SigningRevision,Ct));
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {TenantId=foreignTenant},Ct));
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {KeyId=Guid.NewGuid()},Ct));
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(lease,SigningRevision,Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {TenantId=foreignTenant},Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {KeyId=Guid.NewGuid()},Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
             Assert.Equal("leased",await State(id));
             // Simulate publication refresh after signing; the same signed revision must not begin.
             await Execute($"UPDATE email_dkim_keys SET publication_version=1 WHERE id='{signingKey}'");
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
             Assert.Equal("leased",await State(id));
-            Assert.True(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            var feedbackToken=await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct);
+            Assert.NotNull(feedbackToken);
+            Assert.NotEqual(id,feedbackToken.Value);
+            Assert.NotEqual(retry.Reference.LeaseId,feedbackToken.Value);
+            await using (var early=source.CreateCommand($"SELECT count(*)::int FROM rystem_api_key_feedback_resolve('{feedbackToken}')"))
+                Assert.Equal(0,(int)(await early.ExecuteScalarAsync(Ct))!);
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
             // Advance rather than roll back the revision in the rest of the test.
             await Execute($"UPDATE email_dkim_keys SET publication_version=2 WHERE id='{signingKey}'");
-            Assert.False(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
             Assert.False(await lifecycle.CompleteAsync(retry,OutboxCompletion.Retry,Ct));
             Assert.True(await lifecycle.CompleteAsync(retry,OutboxCompletion.Accepted,Ct));
             Assert.Equal("sent",await State(id));
+            var resolverRole="feedback_"+Guid.NewGuid().ToString("N");
+            await Execute($"""
+                CREATE ROLE {resolverRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {resolverRole};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_feedback_resolve(uuid) TO {resolverRole};
+                """);
+            try
+            {
+                var resolverConnection=new NpgsqlConnectionStringBuilder(connection)
+                    {SearchPath=schema,Username=resolverRole,Password=password}.ConnectionString;
+                await using var resolver=new PostgresFeedbackCorrelationStore(resolverConnection);
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>resolver.ResolveAsync(feedbackToken.Value,Ct));
+                await resolver.ValidateAsync(source,database,Ct);
+                Assert.Null(await resolver.ResolveAsync(id,Ct));
+                Assert.Null(await resolver.ResolveAsync(Guid.NewGuid(),Ct));
+                var resolved=await resolver.ResolveAsync(feedbackToken.Value,Ct);
+                Assert.NotNull(resolved);
+                Assert.Equal(tenant,resolved.TenantId);
+                Assert.Equal(id,resolved.MessageId);
+                Assert.Equal("b@example.net",Assert.Single(resolved.Recipients));
+                Assert.DoesNotContain("b@example.net",JsonSerializer.Serialize(resolved),StringComparison.Ordinal);
+                await Execute($"UPDATE email_outbox SET completed_at=clock_timestamp()-interval '31 days' WHERE id='{id}'");
+                Assert.Null(await resolver.ResolveAsync(feedbackToken.Value,Ct));
+                await using (var retention=source.CreateCommand("SELECT * FROM rystem_api_key_outbox_retention()"))
+                    await retention.ExecuteNonQueryAsync(Ct);
+                await using (var scrubbed=source.CreateCommand($"SELECT feedback_token IS NULL AND payload_purged_at IS NOT NULL FROM email_outbox WHERE id='{id}'"))
+                    Assert.Equal(true,await scrubbed.ExecuteScalarAsync(Ct));
+                Assert.Null(await resolver.ResolveAsync(feedbackToken.Value,Ct));
+                await Execute($"GRANT SELECT ON email_outbox TO {resolverRole}");
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>resolver.ValidateAsync(source,database,Ct));
+            }
+            finally { await Execute($"DROP OWNED BY {resolverRole}; DROP ROLE {resolverRole}"); }
 
             var ambiguous=await Enqueue("ambiguous");
             var active=(await first.ClaimAsync(Ct))!;
             Assert.Equal(ambiguous,active.Reference.MessageId);
-            Assert.True(await lifecycle.BeginHandoffAsync(active,SigningRevision with {PublicationVersion=2},Ct));
+            Assert.NotNull(await lifecycle.BeginHandoffAsync(active,SigningRevision with {PublicationVersion=2},Ct));
             await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{ambiguous}'");
             Assert.Null(await second.ClaimAsync(Ct));
             Assert.Equal("uncertain",await State(ambiguous));
@@ -787,7 +824,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var revoked=await Enqueue("revoked");
             var revokedLease=(await first.ClaimAsync(Ct))!;
             await keys.RevokeAsync(Actor,key.Id,Ct);
-            Assert.False(await lifecycle.BeginHandoffAsync(revokedLease,SigningRevision with {PublicationVersion=2},Ct));
+            Assert.Null(await lifecycle.BeginHandoffAsync(revokedLease,SigningRevision with {PublicationVersion=2},Ct));
             Assert.Equal("failed",await State(revoked));
             await using (var db=new NpgsqlConnection(connectionString))
             {
@@ -857,7 +894,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             begin.Parameters.AddWithValue("message",original.Id!.Value);
             begin.Parameters.AddWithValue("lease",leaseId);
             begin.Parameters.AddWithValue("key",signingKey);
-            Assert.Equal(false,await begin.ExecuteScalarAsync(Ct));
+            Assert.Equal(DBNull.Value,await begin.ExecuteScalarAsync(Ct));
         }
         await using (var state=source.CreateCommand($"SELECT failure_code FROM email_outbox WHERE id='{original.Id}'"))
             Assert.Equal("recipient_suppressed",await state.ExecuteScalarAsync(Ct));
@@ -932,7 +969,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 begin.Parameters.AddWithValue("message",messageId);
                 begin.Parameters.AddWithValue("lease",leaseId);
             begin.Parameters.AddWithValue("key",signingKey);
-                Assert.Equal(true,await begin.ExecuteScalarAsync(Ct));
+                Assert.IsType<Guid>(await begin.ExecuteScalarAsync(Ct));
             }
             Assert.Equal(OutboxMessageState.HandingOff,(await service.ReadAsync(identity,messageId,Ct))!.State);
             await using (var complete=source.CreateCommand("SELECT rystem_api_key_outbox_worker_complete(@tenant,@message,@lease,3)"))

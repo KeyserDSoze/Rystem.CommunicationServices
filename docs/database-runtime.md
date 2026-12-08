@@ -359,3 +359,7 @@ EmailSmtp__Tls=StartTls
 ```
 
 ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 35 worker / schema 17 signing execute grants; no table access. Disabled by default; no SMTP connection before confirmed handoff. One dispatch at a time per instance, 1s active / 5s idle / 30s recovery delay. See ADR 0058.
+
+### Schema 36: feedback correlation (#95)
+
+Regrant worker execute on the recreated six-argument `rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint)` (now returns UUID or NULL). Dedicated feedback resolver role may execute only `rystem_api_key_feedback_resolve(uuid)`; no table access, no host registration yet. Tokens are internal sensitive correlation metadata, cleared with payload. Never log or expose them in status. See ADR 0061.

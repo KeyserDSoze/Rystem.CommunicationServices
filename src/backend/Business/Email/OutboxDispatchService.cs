@@ -56,11 +56,11 @@ public sealed class OutboxDispatchService(OutboxWorkerLifecycle lifecycle,IEmail
         var started=Stopwatch.GetTimestamp();
         using var handoff=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         handoff.CancelAfter(HandoffBudget);
-        bool began;
+        Guid? feedbackToken;
         try
         {
             handoff.Token.ThrowIfCancellationRequested();
-            began=await lifecycle.BeginHandoffAsync(lease,signed.Revision,handoff.Token);
+            feedbackToken=await lifecycle.BeginHandoffAsync(lease,signed.Revision,handoff.Token);
         }
         catch (Exception)
         {
@@ -68,7 +68,7 @@ public sealed class OutboxDispatchService(OutboxWorkerLifecycle lifecycle,IEmail
             // request a retry on ambiguous begin; expiry recovery decides from durable state.
             return DispatchCycleResult.RecoveryRequired;
         }
-        if (!began)
+        if (feedbackToken is null)
         {
             // SQL may already have finalized authorization/suppression failure. Only an
             // exact still-leased token can record Retry. Never overwrite terminal state.
@@ -80,7 +80,7 @@ public sealed class OutboxDispatchService(OutboxWorkerLifecycle lifecycle,IEmail
         try
         {
             if (!handoff.IsCancellationRequested && Stopwatch.GetElapsedTime(started)<HandoffBudget)
-                outcome=await transport.SendAsync(signed.Email,handoff.Token);
+                outcome=await transport.SendAsync(signed.Email.WithFeedbackToken(feedbackToken.Value),handoff.Token);
         }
         catch (Exception) { /* after begin, every unknown outcome is uncertain */ }
         return outcome==EmailTransportOutcome.Accepted
