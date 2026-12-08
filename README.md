@@ -95,3 +95,5 @@ Internal tenant recipient suppression enforced at enqueue and handoff (#78, ADR 
 Internal scoped outbox status metadata (#79, ADR 0045; schema 30). SMTP acceptance is not final delivery; no public status route yet.
 
 Internal trusted recipient bounce feedback and hard-bounce suppression (#80, ADR 0046; schema 31). No public feedback ingestion yet.
+
+Internal bounded outbox retention and idempotency horizon (#81, ADR 0047; schema 32). No hosted maintenance schedule yet.

@@ -13,3 +13,5 @@ Update (#77): persisted worker lifecycle supports exclusive claims, bounded retr
 Update (#79): internal status reads return only message UUID, state, attempts, timestamps and enumerated failure to the original currently active API key. AcceptedByTransport means SMTP acceptance, not delivery. No HTTP status or bounce ingestion yet.
 
 Update (#80): status metadata adds aggregate temporary/hard bounce counts from trusted per-recipient feedback. Transport acceptance is not final delivery; no public DSN or webhook ingestion yet.
+
+Update (#81): internal maintenance purges terminal recipients/subject/body after 30 days, retains status and idempotency until deletion after 90 days. After deletion the same key can create a new message; late feedback after payload purge is denied. No hosted maintenance schedule yet.

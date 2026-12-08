@@ -1037,6 +1037,96 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         finally { await Execute($"DROP OWNED BY {bounceRole}; DROP ROLE {bounceRole}"); }
     }
 
+    [Fact]
+    public async Task Retention_purges_only_terminal_payload_and_preserves_idempotency_until_delete()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Retention",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        async Task<(int Status,Guid? Id)> Enqueue(string idempotency,string body="Body")
+        {
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject",body,idempotency)!;
+            await using var cmd=source.CreateCommand("""
+                SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,ARRAY['b@example.net'],'Subject',@body)
+                """);
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",key.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("idempotency",idempotency);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            cmd.Parameters.AddWithValue("body",body);
+            await using var reader=await cmd.ExecuteReaderAsync(Ct);
+            Assert.True(await reader.ReadAsync(Ct));
+            return (reader.GetInt32(0),reader.IsDBNull(1)?null:reader.GetGuid(1));
+        }
+        var scrub=await Enqueue("scrub");
+        var remove=await Enqueue("remove");
+        var recent=await Enqueue("recent");
+        var pending=await Enqueue("pending");
+        Assert.All(new[] {scrub,remove,recent,pending},x=>Assert.Equal(1,x.Status));
+        await Execute($"""
+            UPDATE email_outbox SET state='sent',attempt_count=1,created_at=clock_timestamp()-interval '100 days',
+                completed_at=clock_timestamp()-interval '31 days' WHERE id='{scrub.Id}';
+            UPDATE email_outbox SET state='uncertain',attempt_count=1,failure_code='handoff_unknown',
+                created_at=clock_timestamp()-interval '100 days',completed_at=clock_timestamp()-interval '91 days' WHERE id='{remove.Id}';
+            UPDATE email_outbox SET state='failed',attempt_count=1,failure_code='permanent_failure',
+                completed_at=clock_timestamp()-interval '1 day' WHERE id='{recent.Id}';
+            UPDATE email_outbox SET created_at=clock_timestamp()-interval '100 days' WHERE id='{pending.Id}';
+            INSERT INTO email_recipient_bounces(tenant_id,message_id,recipient_index,kind)
+                VALUES ('{tenant}','{scrub.Id}',1,1),('{tenant}','{remove.Id}',1,2);
+            """);
+        var retentionRole="retention_"+Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {retentionRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {retentionRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {retentionRole};
+            """);
+        try
+        {
+            var retentionConnection=new NpgsqlConnectionStringBuilder(connection)
+                {SearchPath=schema,Username=retentionRole,Password=password}.ConnectionString;
+            await using var first=new PostgresOutboxRetentionStore(retentionConnection);
+            await using var second=new PostgresOutboxRetentionStore(retentionConnection);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.RunBatchAsync(Ct));
+            await first.ValidateAsync(source,database,Ct);
+            await second.ValidateAsync(source,database,Ct);
+            var race=await Task.WhenAll(first.RunBatchAsync(Ct),second.RunBatchAsync(Ct));
+            Assert.Equal(1,race.Sum(x=>x.Purged));
+            Assert.Equal(1,race.Sum(x=>x.Deleted));
+            Assert.Equal(new OutboxRetentionResult(0,0),await first.RunBatchAsync(Ct));
+            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_outbox WHERE id='{scrub.Id}' AND recipients IS NULL AND subject IS NULL AND text_body IS NULL AND payload_purged_at IS NOT NULL"))
+                Assert.Equal(1L,(long)(await command.ExecuteScalarAsync(Ct))!);
+            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_outbox WHERE id IN ('{recent.Id}','{pending.Id}') AND text_body='Body'"))
+                Assert.Equal(2L,(long)(await command.ExecuteScalarAsync(Ct))!);
+            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_recipient_bounces WHERE message_id IN ('{scrub.Id}','{remove.Id}')"))
+                Assert.Equal(1L,(long)(await command.ExecuteScalarAsync(Ct))!);
+            await using (var command=source.CreateCommand($"SELECT temporary_bounces FROM rystem_api_key_outbox_status('{tenant}','{key.Id}','{scrub.Id}')"))
+                Assert.Equal(1,(int)(await command.ExecuteScalarAsync(Ct))!);
+            await using (var command=source.CreateCommand($"SELECT rystem_api_key_bounce_record('{tenant}','{scrub.Id}','b@example.net',2)"))
+                Assert.Equal(0,(int)(await command.ExecuteScalarAsync(Ct))!);
+            Assert.Equal((2,scrub.Id),await Enqueue("scrub"));
+            Assert.Equal((3,(Guid?)null),await Enqueue("scrub","Different"));
+            await using (var command=source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
+                Assert.Equal(4,(int)(await command.ExecuteScalarAsync(Ct))!);
+            var reused=await Enqueue("remove");
+            Assert.Equal(1,reused.Status);
+            Assert.NotEqual(remove.Id,reused.Id);
+            await using (var db=new NpgsqlConnection(retentionConnection))
+            {
+                await db.OpenAsync(Ct);
+                await using var denied=new NpgsqlCommand("SELECT text_body FROM email_outbox",db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+            }
+            await Execute($"GRANT SELECT ON email_outbox TO {retentionRole}");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ValidateAsync(source,database,Ct));
+        }
+        finally { await Execute($"DROP OWNED BY {retentionRole}; DROP ROLE {retentionRole}"); }
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

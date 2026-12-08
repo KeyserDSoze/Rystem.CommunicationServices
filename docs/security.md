@@ -76,3 +76,5 @@ Recipient suppression (#78, ADR 0044): tenant-local immutable audited adds, case
 Outbox status (#79, ADR 0045): dedicated metadata-only role, current exact tenant/key/message scope, no payload or lease data. SMTP acceptance is not delivery.
 
 Trusted bounce feedback (#80, ADR 0046): exact message/recipient correlation, monotonic outcomes, automatic hard-bounce suppression, fail-closed tenant hold at capacity. No untrusted DSN ingestion or auto-resend.
+
+Outbox retention (#81, ADR 0047): terminal recipient/subject/body erasure after 30 days, row/metadata deletion after 90 days when maintenance executes; physical storage and backup lifecycle remain separate.

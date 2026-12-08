@@ -289,3 +289,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_status(uuid,uuid,uuid) TO
 ```
 
 No direct privileges on email_recipient_bounces or email_bounce_holds. Existing tenant suppression add/list grants remain. A hard bounce at suppression capacity records feedback and places a persistent tenant send hold, no automatic release. No public feedback ingress, DSN parser or SMTP registration. See ADR 0046.
+
+### Schema 32: outbox retention (#81)
+
+Apply offline migration. The separate maintenance role must have no direct table/column grants, memberships, elevated privileges or schema CREATE. Grant only:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_outbox_retention;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_retention() TO rystem_outbox_retention;
+```
+
+Each invocation processes at most 100 terminal messages in one tenant. At 720 hours from completion, null recipients/subject/body; at 2160 hours delete the row and cascade bounce outcomes. No caller-supplied cutoff. No hosted scheduler yet; run bounded maintenance and monitor backlog before production. Logical deletion is not secure physical erasure from WAL, snapshots or backups. See ADR 0047.
