@@ -315,3 +315,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_suppression_list(uuid,uuid,bigin
 ```
 
 No direct privileges on email_suppression_release_audit. Audit contains personal addresses; protect storage/backups and define retention before production. Existing exclusions and hard bounce exclusions are not releasable; overflow holds remain blocked pending reconciliation. See ADR 0049.
+
+### Schema 34: overflow bounce evidence and hold reconciliation (#84)
+
+Grant only the following additional functions to the scoped tenant role:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
+    rystem.rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid) TO rystem_tenant;
+```
+
+No direct privileges on email_bounce_overflow or email_bounce_hold_audit. Existing bounce-record execute grant remains unchanged. Overflow evidence is personal data independent of outbox retention; protect storage/backups and never log addresses. Incomplete legacy or overflow-cap holds cannot be released. See ADR 0050.

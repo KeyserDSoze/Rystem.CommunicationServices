@@ -69,6 +69,43 @@ public sealed class PostgresRecipientSuppressionStore(TenantDatabase database) :
         return new(DomainStatus.Success,entries);
     }
 
+    public async Task<BounceHoldStatus> ReadHoldAsync(MembershipActor actor,CancellationToken ct)
+    {
+        if (actor.TenantId==Guid.Empty || actor.AdministratorId==Guid.Empty) return new(DomainStatus.Invalid);
+        await using var scope=await database.OpenAsync(actor.TenantId,ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return new(DomainStatus.Forbidden);
+        await using var command=new NpgsqlCommand("SELECT * FROM rystem_api_key_bounce_hold_status(@tenant,@actor,@version)",scope.Connection,scope.Transaction);
+        Bind(command,actor);
+        await using var reader=await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(DomainStatus.Success,new(reader.GetGuid(0),reader.GetFieldValue<DateTimeOffset>(1),reader.GetBoolean(2),reader.GetInt32(3)))
+            : new(DomainStatus.Success);
+    }
+
+    public async Task<BounceHoldReconciliation> ReconcileHoldAsync(MembershipActor actor,Guid revision,CancellationToken ct)
+    {
+        if (actor.TenantId==Guid.Empty || actor.AdministratorId==Guid.Empty || revision==Guid.Empty) return new(DomainStatus.Invalid);
+        await using var scope=await database.OpenAsync(actor.TenantId,ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return new(DomainStatus.Forbidden);
+        await using var command=new NpgsqlCommand("SELECT * FROM rystem_api_key_bounce_hold_reconcile(@tenant,@actor,@version,@revision)",scope.Connection,scope.Transaction);
+        Bind(command,actor);
+        command.Parameters.AddWithValue("revision",revision);
+        BounceHoldReconciliation result;
+        await using (var reader=await command.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return new(DomainStatus.Forbidden);
+            result=reader.GetInt32(0) switch
+            {
+                1 => new(DomainStatus.Success,false,reader.GetInt32(1),reader.GetInt32(2)),
+                2 => new(DomainStatus.Success,true,reader.GetInt32(1),reader.GetInt32(2)),
+                3 => new(DomainStatus.Conflict),
+                _ => new(DomainStatus.Forbidden)
+            };
+        }
+        if (result.Status==DomainStatus.Success) await scope.Transaction.CommitAsync(ct);
+        return result;
+    }
+
     private static void Bind(NpgsqlCommand command,MembershipActor actor)
     {
         command.Parameters.AddWithValue("tenant",actor.TenantId);

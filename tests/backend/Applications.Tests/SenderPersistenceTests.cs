@@ -1194,6 +1194,74 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
     }
 
+    [Fact]
+    public async Task Overflow_evidence_survives_payload_purge_and_hold_requires_complete_reconciliation()
+    {
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        var keys=new PostgresApiKeyStore(database,policy);
+        var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
+        var key=(await keys.IssueAsync(Actor,"Overflow",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
+        var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["overflow@example.net"],"Subject","Body","overflow")!;
+        Guid message;
+        await using (var cmd=source.CreateCommand("""
+            SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
+                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'overflow',@fingerprint,ARRAY['overflow@example.net'],'Subject','Body')
+            """))
+        {
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",key.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            message=(Guid)(await cmd.ExecuteScalarAsync(Ct))!;
+        }
+        await Execute($"""
+            GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
+                rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
+                rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text),
+                rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
+                rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid) TO {role};
+            UPDATE email_outbox SET state='sent',attempt_count=1,completed_at=clock_timestamp()-interval '31 days' WHERE id='{message}';
+            INSERT INTO email_recipient_suppressions(tenant_id,address,actor_id)
+                SELECT '{tenant}','cap'||i||'@example.net','{admin}' FROM generate_series(1,10000) i;
+            """);
+        await using (var cmd=source.CreateCommand($"SELECT rystem_api_key_bounce_record('{tenant}','{message}','overflow@example.net',2)"))
+            Assert.Equal(3,(int)(await cmd.ExecuteScalarAsync(Ct))!);
+        var suppressions=new PostgresRecipientSuppressionStore(database);
+        var hold=(await suppressions.ReadHoldAsync(Actor,Ct)).Hold!;
+        Assert.True(hold.EvidenceComplete);
+        Assert.Equal(1,hold.Remaining);
+        Assert.Null((await suppressions.ReadHoldAsync(new(foreignTenant,otherAdmin,0),Ct)).Hold);
+        Assert.Equal(DomainStatus.Conflict,(await suppressions.ReconcileHoldAsync(new(foreignTenant,otherAdmin,0),hold.Revision,Ct)).Status);
+        Assert.Equal(DomainStatus.Forbidden,(await suppressions.ReconcileHoldAsync(Actor with {Version=1},hold.Revision,Ct)).Status);
+        var blocked=await suppressions.ReconcileHoldAsync(Actor,hold.Revision,Ct);
+        Assert.Equal(new BounceHoldReconciliation(DomainStatus.Success,false,0,1),blocked);
+        await using (var cmd=source.CreateCommand("SELECT * FROM rystem_api_key_outbox_retention()"))
+            await cmd.ExecuteNonQueryAsync(Ct);
+        var manual=Assert.Single((await suppressions.ListAsync(Actor,null,1,Ct)).Entries!);
+        Assert.Equal(DomainStatus.Success,await suppressions.ReleaseAsync(Actor,manual.Address,manual.Revision,"confirmed_error",Ct));
+        var race=await Task.WhenAll(suppressions.ReconcileHoldAsync(Actor,hold.Revision,Ct),
+            suppressions.ReconcileHoldAsync(Actor,hold.Revision,Ct));
+        var released=Assert.Single(race,x=>x.Released);
+        Assert.Equal(1,released.Moved);
+        Assert.Equal(0,released.Remaining);
+        Assert.Single(race,x=>x.Status==DomainStatus.Conflict);
+        Assert.Null((await suppressions.ReadHoldAsync(Actor,Ct)).Hold);
+        await using (var cmd=source.CreateCommand($"SELECT count(*) FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='overflow@example.net' AND source_message_id='{message}' AND NOT release_allowed"))
+            Assert.Equal(1L,(long)(await cmd.ExecuteScalarAsync(Ct))!);
+        await using (var cmd=source.CreateCommand($"SELECT count(*) FROM email_bounce_hold_audit WHERE tenant_id='{tenant}' AND revision='{hold.Revision}' AND released_by='{admin}'"))
+            Assert.Equal(1L,(long)(await cmd.ExecuteScalarAsync(Ct))!);
+        await Execute($"INSERT INTO email_bounce_holds(tenant_id,evidence_complete) VALUES ('{tenant}',false)");
+        var legacy=(await suppressions.ReadHoldAsync(Actor,Ct)).Hold!;
+        Assert.NotEqual(hold.Revision,legacy.Revision);
+        Assert.False((await suppressions.ReconcileHoldAsync(Actor,legacy.Revision,Ct)).Released);
+        Assert.NotNull((await suppressions.ReadHoldAsync(Actor,Ct)).Hold);
+        await using var scope=await database.OpenAsync(tenant,Ct);
+        await using var denied=new NpgsqlCommand("SELECT * FROM email_bounce_overflow",scope.Connection,scope.Transaction);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
     private async Task Execute(string sql)
     {
         await using var command = source.CreateCommand(sql);

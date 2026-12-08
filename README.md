@@ -101,3 +101,5 @@ Internal bounded outbox retention and idempotency horizon (#81, ADR 0047; schema
 Tenant suppression administration HTTP (#82, ADR 0048): [API guide](docs/recipient-suppression-administration.md). No removal or hold release.
 
 Audited manual suppression release (#83, ADR 0049; schema 33). Hard bounce/legacy exclusions and overflow holds remain protected.
+
+Durable overflow bounce evidence and explicit hold reconciliation (#84, ADR 0050; schema 34). Incomplete holds remain blocked.

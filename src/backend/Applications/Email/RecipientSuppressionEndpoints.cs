@@ -16,6 +16,8 @@ public static class RecipientSuppressionEndpoints
         // Keep address cursors out of URLs/access logs. Read-only, but still requires CSRF.
         group.MapPost("/list",List).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/release",Release).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/hold",ReadHold);
+        group.MapPost("/hold/reconcile",ReconcileHold).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static MembershipActor Actor(HttpContext http) => new(
@@ -40,6 +42,23 @@ public static class RecipientSuppressionEndpoints
         // An exactly full page can have an empty successor. No extra unbounded count query.
         return Results.Ok(new PageDto(items,items.Length==limit?items[^1].Address:null));
     }
+
+    private static async Task<IResult> ReadHold(HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
+    {
+        var result=await store.ReadHoldAsync(Actor(http),ct);
+        return result.Status==DomainStatus.Success ? Results.Ok(new { held=result.Hold is not null,hold=result.Hold }) : Status(result.Status);
+    }
+
+    private static async Task<IResult> ReconcileHold(ReconcileRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
+    {
+        var result=await store.ReconcileHoldAsync(Actor(http),request.Revision??Guid.Empty,ct);
+        return result.Status==DomainStatus.Success
+            ? Results.Ok(new { released=result.Released,moved=result.Moved,remaining=result.Remaining })
+            : Status(result.Status);
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record ReconcileRequest(Guid? Revision);
 
     private static IResult Status(DomainStatus status) => status switch
     {

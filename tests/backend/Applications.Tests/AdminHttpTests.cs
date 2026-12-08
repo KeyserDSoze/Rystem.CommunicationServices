@@ -576,7 +576,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     rystem_api_key_revoke(uuid,uuid,bigint,uuid),rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
                     rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
-                    rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text) TO {scoped};
+                    rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text),
+                    rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
+                    rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid) TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
@@ -685,6 +687,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal("production@example.net",suppression.GetProperty("address").GetString());
             Assert.Equal("manual",suppression.GetProperty("source").GetString());
             Assert.True(suppression.GetProperty("canRelease").GetBoolean());
+            Assert.False((await tenant.GetFromJsonAsync<JsonElement>(SuppressionsPath+"/hold")).GetProperty("held").GetBoolean());
+            Assert.Equal(HttpStatusCode.Conflict,(await SenderPost(tenant,SuppressionsPath+"/hold/reconcile",new { revision=Guid.NewGuid() },await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(tenant,SuppressionsPath+"/release",
                 new { address="production@example.net",revision=suppression.GetProperty("revision").GetGuid(),reason="confirmed_error" },await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
@@ -999,6 +1003,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(second,SuppressionsPath,new { address="other@example.net" },await Csrf(second))).StatusCode);
         using var own=await SenderPost(second,SuppressionsPath+"/list",new { },await Csrf(second));
         Assert.Equal("other@example.net",Assert.Single((await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray()).GetProperty("address").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized,(await Client(host).GetAsync(SuppressionsPath+"/hold")).StatusCode);
+        Assert.False((await first.GetFromJsonAsync<JsonElement>(SuppressionsPath+"/hold")).GetProperty("held").GetBoolean());
+        Assert.False((await second.GetFromJsonAsync<JsonElement>(SuppressionsPath+"/hold")).GetProperty("held").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/hold/reconcile",new { revision=Guid.NewGuid() },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await SenderPost(first,SuppressionsPath+"/hold/reconcile",new { revision=Guid.NewGuid() },await Csrf(first))).StatusCode);
         var revision=firstEntry.GetProperty("revision").GetGuid();
         var release=new { address="A@EXAMPLE.NET",revision,reason="confirmed_error" };
         Assert.True(firstEntry.GetProperty("canRelease").GetBoolean());
