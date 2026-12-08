@@ -97,3 +97,5 @@ Internal scoped outbox status metadata (#79, ADR 0045; schema 30). SMTP acceptan
 Internal trusted recipient bounce feedback and hard-bounce suppression (#80, ADR 0046; schema 31). No public feedback ingestion yet.
 
 Internal bounded outbox retention and idempotency horizon (#81, ADR 0047; schema 32). No hosted maintenance schedule yet.
+
+Tenant suppression administration HTTP (#82, ADR 0048): [API guide](docs/recipient-suppression-administration.md). No removal or hold release.

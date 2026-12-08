@@ -29,6 +29,7 @@ public static class AdminEndpoints
         app.MapDomainEndpoints();
         app.MapSenderEndpoints();
         app.MapApiKeyEndpoints();
+        app.MapRecipientSuppressionEndpoints();
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

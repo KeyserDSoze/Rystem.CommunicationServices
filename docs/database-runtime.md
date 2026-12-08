@@ -300,3 +300,7 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_retention() TO rystem_out
 ```
 
 Each invocation processes at most 100 terminal messages in one tenant. At 720 hours from completion, null recipients/subject/body; at 2160 hours delete the row and cascade bounce outcomes. No caller-supplied cutoff. No hosted scheduler yet; run bounded maintenance and monitor backlog before production. Logical deletion is not secure physical erasure from WAL, snapshots or backups. See ADR 0047.
+
+### Suppression administration HTTP (#82)
+
+Schema 32 unchanged. The admin host uses the schema 29 suppression add/list execute grants on the scoped tenant role; no direct suppression table privileges. See docs/recipient-suppression-administration.md and ADR 0048.

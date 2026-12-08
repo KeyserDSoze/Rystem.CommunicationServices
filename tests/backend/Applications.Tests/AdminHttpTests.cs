@@ -574,6 +574,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
                     rystem_api_key_revoke(uuid,uuid,bigint,uuid),rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_suppression_add(uuid,uuid,bigint,text),
+                    rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer) TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at,attempts) ON email_dkim_creation_windows TO {scoped};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
@@ -674,6 +676,13 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var rotatedId = rotatedKey.GetProperty("key").GetProperty("id").GetGuid();
             Assert.NotEqual(issuedId,rotatedId);
             Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(tenant,ApiKeysPath+"/"+rotatedId+"/revoke",new { },await Csrf(tenant))).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(tenant,SuppressionsPath,new { address="Production@EXAMPLE.NET" },await Csrf(tenant))).StatusCode);
+            using var suppressionPage=await SenderPost(tenant,SuppressionsPath+"/list",new { },await Csrf(tenant));
+            Assert.Equal(HttpStatusCode.OK,suppressionPage.StatusCode);
+            Assert.True(suppressionPage.Headers.CacheControl?.NoStore == true);
+            var suppression=Assert.Single((await suppressionPage.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray());
+            Assert.Equal("production@example.net",suppression.GetProperty("address").GetString());
+            Assert.Equal("manual",suppression.GetProperty("source").GetString());
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + domainId + "/diagnostics", new { }, await Csrf(tenant))).StatusCode);
             Assert.Equal(HttpStatusCode.Created, (await DomainPost(tenant, "/" + domainId + "/dkim", new { }, await Csrf(tenant))).StatusCode);
             var dkim = Assert.Single((await tenant.GetFromJsonAsync<JsonElement>(DomainsPath + "/" + domainId + "/dkim")).EnumerateArray());
@@ -931,6 +940,61 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, memberPath, new { included = false, expectedVersion = 1 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, memberPath, new { included = true, expectedVersion = 2 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, groupPath + "/enabled", new { enabled = false, expectedVersion = 2 }, await Csrf(first))).StatusCode);
+    }
+
+    private const string SuppressionsPath = "/api/admin/email/suppressions";
+
+    [Fact]
+    public async Task Suppression_http_enforces_session_csrf_tenant_and_private_pagination()
+    {
+        await using var host=MakeFactory(Initial);
+        using var platform=Client(host);
+        using var first=Client(host);
+        using var second=Client(host);
+        Assert.Equal(HttpStatusCode.Unauthorized,(await SenderPost(first,SuppressionsPath,new { address="a@example.net" },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,(await SenderPost(first,SuppressionsPath+"/list",new { },null)).StatusCode);
+        var firstTenant=await ReadyTenant(platform,first);
+        var secondTenant=await Provision(platform,"Other suppression tenant");
+        Assert.Equal(HttpStatusCode.OK,(await TenantLogin(second,secondTenant,TenantInitial)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await SenderPost(second,SuppressionsPath,new { address="a@example.net" },await Csrf(second))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await SenderPost(second,SuppressionsPath+"/list",new { },await Csrf(second))).StatusCode);
+        await CompleteFirstAccess(second,TenantInitial,TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK,(await TenantLogin(second,secondTenant,TenantReplacement)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath,new { address="a@example.net" },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/list",new { },null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath,new { address="invalid" },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath,new { address="a@example.net",tenantId=secondTenant },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/list",new { tenantId=secondTenant },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/list",new { limit=101 },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await SenderPost(first,SuppressionsPath+"/list",new { after="invalid" },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,SuppressionsPath,new { address="A@EXAMPLE.NET" },await Csrf(first))).StatusCode);
+        using var firstPage=await SenderPost(first,SuppressionsPath+"/list",new { limit=1 },await Csrf(first));
+        Assert.Equal(HttpStatusCode.OK,firstPage.StatusCode);
+        Assert.True(firstPage.Headers.CacheControl?.NoStore == true);
+        var original=await firstPage.Content.ReadFromJsonAsync<JsonElement>();
+        var firstEntry=Assert.Single(original.GetProperty("entries").EnumerateArray());
+        Assert.Equal("a@example.net",firstEntry.GetProperty("address").GetString());
+        Assert.Equal("manual",firstEntry.GetProperty("source").GetString());
+        Assert.NotEqual(Guid.Empty,firstEntry.GetProperty("actorId").GetGuid());
+        Assert.Equal("a@example.net",original.GetProperty("nextAfter").GetString());
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,SuppressionsPath,new { address="a@example.net" },await Csrf(first))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(first,SuppressionsPath,new { address="z@example.net" },await Csrf(first))).StatusCode);
+        using var secondPage=await SenderPost(first,SuppressionsPath+"/list",new { after="A@EXAMPLE.NET",limit=10 },await Csrf(first));
+        Assert.Equal(HttpStatusCode.OK,secondPage.StatusCode);
+        var page=await secondPage.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("z@example.net",Assert.Single(page.GetProperty("entries").EnumerateArray()).GetProperty("address").GetString());
+        Assert.Equal(JsonValueKind.Null,page.GetProperty("nextAfter").ValueKind);
+        using var all=await SenderPost(first,SuppressionsPath+"/list",new { },await Csrf(first));
+        var entries=(await all.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Equal(2,entries.Length);
+        Assert.Equal(firstEntry.GetProperty("createdAt").GetString(),entries[0].GetProperty("createdAt").GetString());
+        Assert.Equal(firstEntry.GetProperty("actorId").GetGuid(),entries[0].GetProperty("actorId").GetGuid());
+        using var foreign=await SenderPost(second,SuppressionsPath+"/list",new { },await Csrf(second));
+        Assert.Equal(HttpStatusCode.OK,foreign.StatusCode);
+        Assert.Empty((await foreign.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray());
+        Assert.Equal(HttpStatusCode.NoContent,(await SenderPost(second,SuppressionsPath,new { address="other@example.net" },await Csrf(second))).StatusCode);
+        using var own=await SenderPost(second,SuppressionsPath+"/list",new { },await Csrf(second));
+        Assert.Equal("other@example.net",Assert.Single((await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("entries").EnumerateArray()).GetProperty("address").GetString());
     }
 
     private const string ApiKeysPath = "/api/admin/email/api-keys";

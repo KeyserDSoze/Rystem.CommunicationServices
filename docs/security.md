@@ -78,3 +78,5 @@ Outbox status (#79, ADR 0045): dedicated metadata-only role, current exact tenan
 Trusted bounce feedback (#80, ADR 0046): exact message/recipient correlation, monotonic outcomes, automatic hard-bounce suppression, fail-closed tenant hold at capacity. No untrusted DSN ingestion or auto-resend.
 
 Outbox retention (#81, ADR 0047): terminal recipient/subject/body erasure after 30 days, row/metadata deletion after 90 days when maintenance executes; physical storage and backup lifecycle remain separate.
+
+Suppression HTTP (#82, ADR 0048): ready tenant administrator, CSRF, no-store, private POST pagination, explicit provenance DTO. No address cursors in URLs, no body logging or release capability.
