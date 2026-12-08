@@ -31,3 +31,5 @@ Update (#91): Business dispatcher coordinates one lease, MIME, current signing r
 Update (#92): hosted dispatch is available with explicit opt-in, dedicated role validation and trusted relay settings. Disabled by default; no public send API yet. See database-runtime.md.
 
 Update (#93): hosted dispatch acceptance exercises restricted authorization/enqueue, persisted signed dispatch, revocation/suppression after enqueue, restart and idempotent replay, plus independent DKIM verification of delivered Maildir copies.
+
+Update (#94): strict bounded RFC 3464 machine-part parser and internal provenance-correlated application; only failed 5.1.1 hard and delayed 4.x temporary. Actual trusted relay acquisition remains pending.

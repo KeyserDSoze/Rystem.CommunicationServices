@@ -1,0 +1,5 @@
+# Delivery status notifications (internal)
+
+The #94 parser accepts only a bounded, strict subset of the RFC 3464 message/delivery-status machine part, already extracted by a future trusted adapter. It does not accept arbitrary mail, infer recipient identity from human-readable text or trust an email header. The trusted adapter must independently verify provenance, original tenant/message/recipient correlation and the reported outcome before invoking TrustedDsnApplication. The current SMTP transport does not provide that acquisition or return-path mechanism.
+
+Only failed 5.1.1 is eligible for hard recipient suppression; delayed 4.x is temporary. Other valid outcomes are ignored. Invalid or ambiguous report rejects the entire application before writes. A valid report can still have denied records if outbox state or retention does not permit correlation; do not treat that as a successful acknowledgement. Duplicate processing is monotonic. Do not log addresses or raw DSN content. Unsupported encodings/folding, forwarding/alias ambiguity and unverified evidence need quarantine or review, not automatic suppression. No public endpoint. See ADR 0060.

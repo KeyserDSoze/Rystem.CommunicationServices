@@ -18,3 +18,5 @@ List entries now also include revision (UUID) and canRelease (boolean). POST /ap
 ## Overflow hold reconciliation (#84)
 
 GET /api/admin/email/suppressions/hold returns held and hold (null or revision, heldAt, evidenceComplete, remaining). POST /api/admin/email/suppressions/hold/reconcile with {"revision":"<current hold UUID>"} and CSRF returns released, moved, remaining. At most 100 entries move into permanent hard-bounce suppression per call. Free manual slots via reviewed release; a full list leaves the hold in place. Only complete holds with all evidence reconciled and audit capacity can clear. Older or evidence-cap-overflow holds remain blocked even when remaining is zero; no bypass. Stale/missing revision returns 409. No addresses in hold metadata. Schema 34 requires additional scoped function grants.
+
+Update (#94): internal DSN application only permits hard suppression from independently correlated, provenance-verified failed 5.1.1 evidence. Live feedback acquisition not yet enabled.

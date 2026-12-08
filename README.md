@@ -121,3 +121,5 @@ Trusted single-message dispatch orchestration (#91, ADR 0057): claim, compose, s
 Opt-in hosted SMTP dispatch (#92, ADR 0058), disabled by default; see database-runtime.md for role and relay configuration.
 
 Hosted outbox-to-Postfix end-to-end acceptance (#93, ADR 0059) in isolated CI lab.
+
+Bounded machine-readable DSN classification and trusted correlation contract (#94, ADR 0060); no live acquisition or public ingestion yet.
