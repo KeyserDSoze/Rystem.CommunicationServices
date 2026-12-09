@@ -27,3 +27,7 @@ Second CI correction (#104, ADR 0073): exact recipient map now points to a loopb
 Third CI correction (#104): CI 48190949349 passed the normal and deferred instance TLS/recipient probes but the internal sink probe subprocess failed without surfacing stderr. Install full python3 rather than python3-minimal; required smtplib/socketserver imports and actual protocol are tested on host and during image build using an ephemeral loopback port. Require bounded readiness before starting Postfix; probe verifies 450 4.2.0, unrelated sender/recipient denial and DATA refusal. Capture retains safe probe diagnostics. No change to production code or existing recipient checks. See ADR 0074.
 
 CI correction (#104, ADR 0075): actual deferred capture succeeded; parser now follows native unspaced name=value writer, requires exact original recipient or explicit exact DSN ORCPT with unchanged envelope pair, rejects contradictory fields. No heuristic or legacy-text fallback. Await dedicated acceptance in CI.
+
+## Actual permanent failure DSN (#106)
+
+After green deferred snapshot acceptance, switch only the controlled loopback sink to 550 5.1.1 and schedule the same original queue ID. Verify relay-owned permanent outcome and locally generated DSN, exact original ENVID/recipient/action/status and production parser/attestation. No retained bounce spool file or production provenance claim. See ADR 0076.

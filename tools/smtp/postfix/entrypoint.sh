@@ -42,6 +42,13 @@ postconf -e \
 if [ "${POSTFIX_LAB_DEFER:-0}" = 1 ]; then
   # The retry/error transport can reject at smtpd RCPT before enqueue.
   # Route one listed recipient to a separate, loopback-only SMTP failure sink.
+  # Dedicated local return path for the real permanent-failure DSN test.
+  mkdir -p /var/mail/lab/feedback
+  chown 10000:10000 /var/mail/lab/feedback
+  chmod 0700 /var/mail/lab/feedback
+  printf '%s\n' 'feedback@lab.test feedback/' >>/etc/postfix/lab-mailboxes
+  postmap /etc/postfix/lab-mailboxes
+  rm -f /run/rystem-lab-hard
   python3 /lab-defer-sink.py &
   # Fail before exposing the test SMTP listener if the sink cannot start.
   python3 /lab-defer-sink.py --probe

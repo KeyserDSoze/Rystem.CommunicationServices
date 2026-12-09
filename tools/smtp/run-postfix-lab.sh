@@ -95,3 +95,10 @@ mkdir -m 0700 "$work/snapshots"
 python3 tools/smtp/postfix/capture-deferred.py "$relay" "$work/cert/relay.crt" "$work/snapshots"
 POSTFIX_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
   --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_deferred_snapshot_is_correlated --logger trx
+
+# Advance the exact deferred queue generation to permanent failure. The original
+# deferred acceptance above remains mandatory and the only external SMTP target
+# is the same isolated relay; the downstream sink is loopback-only.
+python3 tools/smtp/postfix/capture-hard-bounce.py "$relay" "$work/snapshots"
+POSTFIX_HARD_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
+  --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_permanent_dsn_matches_independent_lab_outcome --logger trx

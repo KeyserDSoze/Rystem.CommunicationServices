@@ -117,6 +117,35 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Real_postfix_permanent_dsn_matches_independent_lab_outcome()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_HARD_SNAPSHOT_DIR") is not { } directory) return;
+        var identityFields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,identityFields.Length);
+        var token=Guid.ParseExact(identityFields[2],"N");
+        var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
+        var extractor=new DsnMimeExtractor();
+        var machine=extractor.ExtractMachineReport(wire);
+        Assert.NotNull(machine);
+        var report=new DeliveryStatusReportParser().Parse(machine);
+        Assert.NotNull(report);
+        Assert.Equal(token.ToString("N"),report.OriginalEnvelopeId);
+        Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Failed,"5.1.1"),Assert.Single(report.Recipients));
+        // The isolated lab independently observed the controlled 550 and exact
+        // original queue delivery-agent outcome before exposing this real DSN.
+        // Never derive this evidence from report. No production trust inference.
+        var evidence=new RelayOutcomeEvidence(token,[new("first@lab.test",DsnAction.Failed,"5.1.1")]);
+        var key=RandomNumberGenerator.GetBytes(32);
+        using var producer=new HmacRelayAttestationProducer("postfix-lab",key,TimeProvider.System);
+        using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+        var frame=producer.Create(evidence,wire);
+        Assert.NotNull(frame);
+        Assert.NotNull(verifier.Verify(frame));
+        Assert.Null(producer.Create(evidence with {FeedbackToken=Guid.NewGuid()},wire));
+        Assert.Null(producer.Create(new(token,[new("first@lab.test",DsnAction.Delayed,"4.2.0")]),wire));
+    }
+
+    [Fact]
     public void Envelope_only_postcat_content_marker_is_allowed_but_text_is_not()
     {
         var identity=Identity();

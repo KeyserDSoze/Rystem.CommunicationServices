@@ -27,3 +27,5 @@ Update (#105): private Linux spool retains authenticated frames, verifies freshn
 Lab correction (#104, ADR 0073): local loopback SMTP failure sink replaces retry transport to defer only after accepted submission; structured modern log configuration, no production transport change.
 
 Native Postfix log correction (#104): unspaced name=value, exact original_recipient or explicit matching DSN ORCPT with independently verified exact envelope pair. Conflicts and case differences rejected. See ADR 0075.
+
+Update (#106): actual permanent DSN lab capture after deferred acceptance, with controlled loopback failure and independently observed original queue outcome. Production parser/attestation tested against actual Maildir DSN normalized to CRLF. No production capture or arbitrary remote hard-bounce trust.
