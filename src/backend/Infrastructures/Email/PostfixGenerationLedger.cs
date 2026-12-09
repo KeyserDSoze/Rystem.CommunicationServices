@@ -11,6 +11,20 @@ public readonly record struct PostfixIncompletePublication(Guid Generation,Postf
     public override string ToString()=>"PostfixIncompletePublication [redacted]";
 }
 
+public sealed record PostfixLedgerUncertainFile(PostfixIncompletePublication Publication,bool Held,long Bytes)
+{
+    public override string ToString()=>"PostfixLedgerUncertainFile [redacted]";
+}
+
+public sealed record PostfixLedgerInventory(int OriginalBindings,int LegacyBindings,int OutcomeSnapshots,
+    long CommittedBytes,IReadOnlyList<PostfixLedgerUncertainFile> UncertainFiles)
+{
+    public int HeldFiles=>UncertainFiles.Count(x=>x.Held);
+    public int TemporaryFiles=>UncertainFiles.Count(x=>!x.Held);
+    public long UncertainBytes=>UncertainFiles.Sum(x=>x.Bytes);
+    public override string ToString()=>"PostfixLedgerInventory [redacted]";
+}
+
 /// <summary>Private immutable consistency ledger, not proof of source provenance.
 /// The caller independently verifies the original submission before registration.
 /// Operator controls the directory, ancestors, ownership and file replacement.
@@ -34,9 +48,9 @@ public sealed class PostfixGenerationLedger : IDisposable
     public PostfixGenerationLedger(string directory,string returnPath,int capacity=MaximumEntries):
         this(directory,returnPath,capacity,null) { }
 
-    // Only explicit offline recovery may exclude its selected temporary files.
+    // Only explicit offline recovery or inventory may exclude validated temporary files.
     // The exclusive owner is acquired before validation and held through the rename.
-    private PostfixGenerationLedger(string directory,string returnPath,int capacity,IReadOnlySet<string>? selectedTemporaries)
+    private PostfixGenerationLedger(string directory,string returnPath,int capacity,IReadOnlySet<string>? selectedTemporaries,InventoryBuilder? inventory=null)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix ledger requires Linux.");
         if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || capacity is <1 or >MaximumEntries)
@@ -54,7 +68,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         try
         {
             CheckFile(path);
-            ReadAll(selectedTemporaries);
+            ReadAll(selectedTemporaries,inventory);
         }
         catch { ownership.Dispose(); throw; }
     }
@@ -118,6 +132,37 @@ public sealed class PostfixGenerationLedger : IDisposable
             File.Move(move.Source,move.Destination,overwrite:false);
         ledger.ReadAll();
         return moves.Count;
+    }
+
+    /// <summary>Offline administrative inventory under the same exclusive owner lock.
+    /// Validate committed evidence; list canonical private temporary/held files without
+    /// interpreting their contents. No evidence mutation, promotion, deletion or
+    /// source trust inference. Generation selectors are private administrative data.
+    /// Stop other owners first; the ordinary lock file may be created.</summary>
+    public static PostfixLedgerInventory Inspect(string directory,string returnPath)
+    {
+        var inventory=new InventoryBuilder();
+        using var ledger=new PostfixGenerationLedger(directory,returnPath,MaximumEntries,null,inventory);
+        return inventory.Build();
+    }
+
+    private sealed class InventoryBuilder
+    {
+        public int OriginalBindings;
+        public int LegacyBindings;
+        public int OutcomeSnapshots;
+        public long CommittedBytes;
+        private readonly List<PostfixLedgerUncertainFile> uncertain=[];
+        public void Add(string name,bool held,long bytes)
+        {
+            if(!TryPublicationSelection(name,out var selection))
+                throw new InvalidOperationException("Unexpected uncertain publication.");
+            uncertain.Add(new(selection,held,bytes));
+        }
+
+        public PostfixLedgerInventory Build()=>new(OriginalBindings,LegacyBindings,OutcomeSnapshots,
+            CommittedBytes,Array.AsReadOnly(uncertain.OrderBy(x=>PublicationName(x.Publication),StringComparer.Ordinal)
+                .ThenBy(x=>x.Held).ToArray()));
     }
 
     private static string PublicationName(PostfixIncompletePublication selection)
@@ -353,13 +398,14 @@ public sealed class PostfixGenerationLedger : IDisposable
         File.Move(temporary,path,overwrite:false);
     }
 
-    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null)
+    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null,InventoryBuilder? inventory=null)
     {
         CheckDirectory();
         var entries=new List<Binding>();
         var outcomes=new List<string>();
         var held=0;
         var selectedFound=0;
+        var inspectedTemporaries=0;
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
             var name=Path.GetFileName(path);
@@ -370,11 +416,20 @@ public sealed class PostfixGenerationLedger : IDisposable
                 selectedFound++;
                 continue;
             }
+            if(inventory is not null && name.EndsWith(".tmp",StringComparison.Ordinal))
+            {
+                if(++inspectedTemporaries>MaximumHeldFiles || !CanonicalPublicationName(name[..^4]))
+                    throw new InvalidOperationException("Unexpected temporary publication.");
+                CheckHeldFile(path);
+                inventory.Add(name[..^4],false,new FileInfo(path).Length);
+                continue;
+            }
             if(name.EndsWith(".held",StringComparison.Ordinal))
             {
                 if(++held>MaximumHeldFiles || !CanonicalPublicationName(name[..^5]))
                     throw new InvalidOperationException("Unexpected held publication.");
                 CheckHeldFile(path);
+                inventory?.Add(name[..^5],true,new FileInfo(path).Length);
                 continue;
             }
             if(path.EndsWith(".outcome",StringComparison.Ordinal))
@@ -387,6 +442,12 @@ public sealed class PostfixGenerationLedger : IDisposable
             if(entries.Count>=MaximumEntries || !path.EndsWith(".binding",StringComparison.Ordinal))
                 throw new InvalidOperationException("Incomplete or unexpected generation ledger state.");
             var binding=ReadBinding(path,out var snapshot);
+            if(inventory is not null)
+            {
+                inventory.OriginalBindings++;
+                if(snapshot is null) inventory.LegacyBindings++;
+                inventory.CommittedBytes+=new FileInfo(path).Length;
+            }
             if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
             if(entries.Any(x=>Collides(x,binding)))
                 throw new InvalidOperationException("Conflicting generation ledger state.");
@@ -419,6 +480,11 @@ public sealed class PostfixGenerationLedger : IDisposable
                     if(!digests.Add((owner.Binding.Identity.Generation,owner.Kind,
                         Convert.ToHexString(SHA256.HashData(snapshot)))))
                         throw new InvalidOperationException("Duplicate generation outcome history.");
+                    if(inventory is not null)
+                    {
+                        inventory.OutcomeSnapshots++;
+                        inventory.CommittedBytes+=new FileInfo(path).Length;
+                    }
                 }
                 finally { CryptographicOperations.ZeroMemory(snapshot); }
             }
@@ -476,13 +542,26 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    private static bool CanonicalPublicationName(string name)
+    private static bool CanonicalPublicationName(string name)=>TryPublicationSelection(name,out _);
+
+    private static bool TryPublicationSelection(string name,out PostfixIncompletePublication selection)
     {
+        selection=default;
         var separator=name.IndexOf('.');
         if(separator!=32 || !Guid.TryParseExact(name[..separator],"N",out var generation) ||
             generation==Guid.Empty || name[..separator]!=generation.ToString("N")) return false;
-        return name[(separator+1)..] is "binding" or "bounce.outcome" or "defer.outcome" or
-            "bounce.1.outcome" or "bounce.2.outcome" or "defer.1.outcome" or "defer.2.outcome";
+        selection=name[(separator+1)..] switch
+        {
+            "binding"=>new(generation),
+            "bounce.outcome"=>new(generation,PostfixOutcomeLog.Bounce),
+            "defer.outcome"=>new(generation,PostfixOutcomeLog.Defer),
+            "bounce.1.outcome"=>new(generation,PostfixOutcomeLog.Bounce,1),
+            "bounce.2.outcome"=>new(generation,PostfixOutcomeLog.Bounce,2),
+            "defer.1.outcome"=>new(generation,PostfixOutcomeLog.Defer,1),
+            "defer.2.outcome"=>new(generation,PostfixOutcomeLog.Defer,2),
+            _=>default
+        };
+        return selection.Generation!=Guid.Empty;
     }
 
     private static void CheckHeldFile(string path)

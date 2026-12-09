@@ -173,3 +173,5 @@ Bounded append-only original-generation outcome history (#117, ADR 0089), legacy
 Explicit offline quarantine of interrupted generation ledger publications (#118, ADR 0090), never automatically promoted or deleted.
 
 Explicit bounded batch quarantine of interrupted ledger publications (#119, ADR 0091); no automatic promotion/deletion.
+
+Offline read-only Postfix ledger inventory (#120, ADR 0092), private recovery selectors and aggregate counts/bytes.

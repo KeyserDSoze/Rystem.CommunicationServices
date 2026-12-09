@@ -85,6 +85,108 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_inventory_validates_committed_state_and_lists_uncertain_selectors_without_mutation()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-inventory-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var other=identity with {Instance="other-relay",Generation=Guid.NewGuid()};
+            var legacyToken=Guid.NewGuid();
+            var legacy=Path.Combine(root.FullName,$"{other.Generation:N}.binding");
+            var legacyText=$"1\n{other.Instance}\n{other.QueueId}\n{other.Generation:N}\n{legacyToken:N}\n{Convert.ToHexString(SHA256.HashData(Bytes(Envelope(legacyToken))))}\n";
+            File.WriteAllText(legacy,legacyText);
+            File.SetUnixFileMode(legacy,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var selection=new PostfixIncompletePublication(identity.Generation,PostfixOutcomeLog.Defer,1);
+            var temporary=Path.Combine(root.FullName,$"{identity.Generation:N}.defer.1.outcome.tmp");
+            var held=temporary[..^4]+".held";
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,Bytes(Log(action:"delayed",status:"4.2.0"))));
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.Inspect(root.FullName,ReturnPath));
+            }
+            File.WriteAllBytes(temporary,[1,2,3]);
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.True(PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,identity.Generation,PostfixOutcomeLog.Defer,1));
+            // An operator conflict is reported, not silently resolved by inspection.
+            File.WriteAllBytes(temporary,[4,5]);
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var before=Directory.GetFiles(root.FullName).ToDictionary(x=>x,File.ReadAllBytes);
+            var inventory=PostfixGenerationLedger.Inspect(root.FullName,ReturnPath);
+            Assert.Equal(2,inventory.OriginalBindings);
+            Assert.Equal(1,inventory.LegacyBindings);
+            Assert.Equal(1,inventory.OutcomeSnapshots);
+            Assert.Equal(before.Where(x=>x.Key.EndsWith(".binding",StringComparison.Ordinal) ||
+                x.Key.EndsWith(".outcome",StringComparison.Ordinal)).Sum(x=>(long)x.Value.Length),inventory.CommittedBytes);
+            Assert.Equal(1,inventory.HeldFiles);
+            Assert.Equal(1,inventory.TemporaryFiles);
+            Assert.Equal(5L,inventory.UncertainBytes);
+            Assert.Collection(inventory.UncertainFiles,
+                x=>Assert.Equal(new PostfixLedgerUncertainFile(selection,false,2),x),
+                x=>Assert.Equal(new PostfixLedgerUncertainFile(selection,true,3),x));
+            var json=JsonSerializer.Serialize(inventory);
+            Assert.DoesNotContain(token.ToString("N"),json,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(token.ToString(),json,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(legacyToken.ToString(),json,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(identity.QueueId,json,StringComparison.Ordinal);
+            Assert.DoesNotContain(ReturnPath,json,StringComparison.Ordinal);
+            Assert.DoesNotContain(Convert.ToHexString(SHA256.HashData(envelope)),json,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(identity.Generation.ToString(),inventory.UncertainFiles[0].ToString(),StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(before.Count,Directory.GetFiles(root.FullName).Length);
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.True(File.Exists(held));
+            Assert.True(File.Exists(temporary));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
+    public void Generation_inventory_refuses_unknown_unsafe_and_corrupt_state()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-inventory-refusal-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,Bytes(Envelope(token))));
+            var committed=Assert.Single(Directory.GetFiles(root.FullName,"*.binding"));
+            var original=File.ReadAllBytes(committed);
+            var temporary=Path.Combine(root.FullName,$"{Guid.NewGuid():N}.binding.tmp");
+            File.CreateSymbolicLink(temporary,committed);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(root.FullName,ReturnPath));
+            File.Delete(temporary);
+            File.WriteAllBytes(temporary,[1]);
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(root.FullName,ReturnPath));
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var unknown=Path.Combine(root.FullName,"unknown.tmp");
+            File.WriteAllText(unknown,"unknown");
+            File.SetUnixFileMode(unknown,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(root.FullName,ReturnPath));
+            File.Delete(unknown); // Explicit fixture repair only.
+            File.WriteAllText(committed,"corrupt");
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(root.FullName,ReturnPath));
+            Assert.Equal("corrupt",File.ReadAllText(committed));
+            Assert.Equal(new byte[]{1},File.ReadAllBytes(temporary));
+            File.WriteAllBytes(committed,original);
+            var inventory=PostfixGenerationLedger.Inspect(root.FullName,ReturnPath);
+            Assert.Equal(1,inventory.OriginalBindings);
+            Assert.Equal(1,inventory.TemporaryFiles);
+            Assert.Equal(1L,inventory.UncertainBytes);
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_batch_recovery_validates_and_retries_explicit_selections()
     {
         if(!OperatingSystem.IsLinux()) return;
