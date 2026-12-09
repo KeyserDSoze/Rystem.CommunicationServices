@@ -552,7 +552,15 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await VerifyHostedDsnAsync(directory);
     }
 
-    private async Task VerifyHostedDsnAsync(string? labDirectory)
+    [Fact]
+    public async Task Native_postfix_dsn_preserves_fenced_outbox_envid()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_NATIVE_SNAPSHOT_DIR") is not { } directory) return;
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        await VerifyHostedDsnAsync(directory,native:true);
+    }
+
+    private async Task VerifyHostedDsnAsync(string? labDirectory,bool native=false)
     {
         if(!OperatingSystem.IsLinux()) return;
         using var initialized=Client();
@@ -629,7 +637,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             async Task<OutboxEnqueueResult> Queue(ApiKeySendFence fence,string idempotency,params string[] recipients)=>
                 await outbox.EnqueueAsync(fence,EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,
                     "Synthetic DSN acceptance","Synthetic body",idempotency)!,CancellationToken.None);
-            var original=await Queue(primary.Fence,"original",address,second);
+            var original=await Queue(primary.Fence,"original",native?[address]:[address,second]);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,original.Status);
             var id=original.MessageId!.Value;
             var lease=await lifecycle.ClaimAsync(CancellationToken.None);
@@ -638,7 +646,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var token=await lifecycle.BeginHandoffAsync(lease,primary.Revision,CancellationToken.None);
             Assert.NotNull(token);
             byte[]? realWire=null;
-            if(labDirectory is not null)
+            if(labDirectory is not null && !native)
             {
                 // Test-owner fixture bridge ONLY: the actual lab SMTP submission
                 // predates this isolated database. Bind its independently captured
@@ -699,8 +707,33 @@ public sealed class AdminHttpTests : IAsyncLifetime
             // Real fenced handoff is in progress. Do not acknowledge early feedback.
             Assert.Equal((byte)2,await Send(hard));
             Assert.Equal((0,0),await Counts());
-            // Synthetic acceptance, not actual delivery; SMTP acceptance is separately covered by #93.
+            if(native)
+            {
+                // Use the fenced database token without modifying the outbox row.
+                // Lab-only key and signed MIME; current-key signer acceptance is separate (#93).
+                var relay=Environment.GetEnvironmentVariable("POSTFIX_LAB_HOST");
+                Assert.Equal("172.30.234.10",relay);
+                var unsigned=new MimeKitEmailComposer(policy).Compose(lease,DateTimeOffset.UtcNow);
+                Assert.NotNull(unsigned);
+                using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+                var identity=new DkimKeyIdentity(primary.Fence.TenantId,primary.Fence.DomainId,
+                    primary.Revision.KeyId,primary.Fence.DomainName);
+                var signature=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),protector.Generate(identity),identity,primary.Fence.Address);
+                var message=unsigned.WithSignedMime(signature).WithFeedbackToken(token.Value);
+                var transport=new MailKitEmailTransport(new(relay!,25,SmtpRelayTls.StartTls,dsnReturnPath:"feedback@lab.test"));
+                using var sendDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(50));
+                Assert.Equal(EmailTransportOutcome.Accepted,await transport.SendAsync(message,sendDeadline.Token));
+            }
+            // Native branch requires positive actual SMTP acceptance; old scenarios remain synthetic.
             Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,CancellationToken.None));
+            if(native)
+            {
+                realWire=await CaptureNativePostfixDsnAsync(labDirectory!,token.Value);
+                await using var verify=new NpgsqlCommand("SELECT feedback_token FROM email_outbox WHERE id=@id AND tenant_id=@tenant",db);
+                verify.Parameters.AddWithValue("id",id);
+                verify.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
+                Assert.Equal(token.Value,(Guid)(await verify.ExecuteScalarAsync())!);
+            }
             var previouslyQueued=await Queue(primary.Fence,"queued-before-bounce",address);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,previouslyQueued.Status);
             var tampered=(byte[])hard.Clone();
@@ -777,6 +810,47 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
             dir.Delete(recursive:true);
         }
+    }
+
+    private static async Task<byte[]> CaptureNativePostfixDsnAsync(string directory,Guid token)
+    {
+        var container=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_CONTAINER")
+            ?? throw new InvalidOperationException("Native lab container required.");
+        var cert=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_CERT")
+            ?? throw new InvalidOperationException("Native lab certificate required.");
+        var scripts=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_SCRIPTS")
+            ?? throw new InvalidOperationException("Native lab scripts required.");
+        async Task Run(string script,params string[] args)
+        {
+            var start=new ProcessStartInfo("python3"){UseShellExecute=false};
+            start.ArgumentList.Add(Path.Combine(scripts,script));
+            foreach(var arg in args) start.ArgumentList.Add(arg);
+            using var process=Process.Start(start) ?? throw new InvalidOperationException("Lab capture process failed to start.");
+            try
+            {
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
+                Assert.Equal(0,process.ExitCode);
+            }
+            finally
+            {
+                if(!process.HasExited) process.Kill(entireProcessTree:true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        // Capture existing isolated single queue only. Token is from the database, never from DSN.
+        await Run("capture-deferred.py",container,cert,directory,token.ToString("N"));
+        var fields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,fields.Length);
+        Assert.Equal(token.ToString("N"),fields[2]);
+        var identity=new PostfixRecordIdentity("isolated-postfix-lab",fields[0],Guid.Parse(fields[1]));
+        var evidence=new PostfixSnapshotEvidence("feedback@lab.test").Derive(identity,
+            File.ReadAllBytes(Path.Combine(directory,"envelope.txt")),identity,PostfixOutcomeLog.Defer,
+            File.ReadAllBytes(Path.Combine(directory,"defer.txt")));
+        Assert.NotNull(evidence);
+        Assert.Equal(token,evidence.FeedbackToken);
+        Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Delayed,"4.2.0"),Assert.Single(evidence.Outcomes));
+        await Run("capture-hard-bounce.py",container,directory);
+        return File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
     }
 
     private static async Task DeliverCapturedDsnAsync(string socket,byte[] key,Guid token,string address,byte[] wire)

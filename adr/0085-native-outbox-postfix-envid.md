@@ -1,0 +1,7 @@
+# ADR 0085 — Native fenced outbox ENVID in the isolated Postfix lab
+
+Status: accepted (#113, parent #5; depends on #112/#96).
+
+Preserve earlier acceptance scenarios, including the explicit fixture bridge in #112. Add a separate fresh isolated relay with one recipient and empty queue. The restricted worker obtains a database-generated feedback token at fenced handoff. Compose actual leased MIME, sign with a test-owned key and send through real MailKit with required TLS and DSN ENVID. Require positive SMTP acceptance before recording Accepted. No rewrite of the feedback token in the native scenario; assert the stored token after capture.
+
+The capture-only mode of the lab script does not submit mail. It binds the unique deferred queue to the independently supplied token, checks exact envelope ENVID and unchanged stable relay-owned snapshots, then validates the native defer parser. Existing controlled local hard outcome and Maildir capture verifies the same generation. Actual wire then traverses the private spool and standalone collector to hosted PostgreSQL intake. Existing suppression, replay and tenant isolation assertions are retained. The test deliberately uses a test-owned signing key rather than the hosted current-key signer; original SMTP DATA queue ID is not exposed by the MailKit adapter, so uniqueness and exact ENVID on the fresh isolated relay are the lab-only binding, not a production provenance method. No new production API or schema, no deployment claim. Bounded process cleanup; CI required.
