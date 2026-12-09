@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Rystem.CommunicationServices.Applications.Email;
 using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -143,6 +145,128 @@ public sealed class PostfixSnapshotEvidenceTests
         Assert.NotNull(verifier.Verify(frame));
         Assert.Null(producer.Create(evidence with {FeedbackToken=Guid.NewGuid()},wire));
         Assert.Null(producer.Create(new(token,[new("first@lab.test",DsnAction.Delayed,"4.2.0")]),wire));
+    }
+
+    [Fact]
+    public async Task Real_postfix_permanent_dsn_matches_independent_lab_outcome_through_collector_process()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_HARD_SNAPSHOT_DIR") is not { } directory) return;
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
+            ?? throw new InvalidOperationException("Built collector executable required.");
+        Assert.True(Path.IsPathFullyQualified(executable));
+        var identityFields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,identityFields.Length);
+        // Only the independently verified isolated lab capture supplies this token
+        // and fixed local outcome. Never derive them from the DSN itself.
+        var token=Guid.ParseExact(identityFields[2],"N");
+        var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
+        var evidence=new RelayOutcomeEvidence(token,[new("first@lab.test",DsnAction.Failed,"5.1.1")]);
+        var key=RandomNumberGenerator.GetBytes(32);
+        var root=Directory.CreateTempSubdirectory("rystem-dsn-real-");
+        try
+        {
+            var spool=root.CreateSubdirectory("spool").FullName;
+            var socket=root.CreateSubdirectory("socket").FullName;
+            var secrets=root.CreateSubdirectory("keys").FullName;
+            var mode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+            var privateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
+            foreach(var dir in new[]{spool,socket,secrets}) File.SetUnixFileMode(dir,mode);
+            var keyPath=Path.Combine(secrets,"key");
+            await File.WriteAllBytesAsync(keyPath,key);
+            File.SetUnixFileMode(keyPath,privateFile);
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            byte[] original;
+            using(var pipeline=new DsnCollectorPipeline("postfix-lab",key,ReturnPath,spool,socket,TimeProvider.System))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageVerifiedAsync(
+                    evidence with {FeedbackToken=Guid.NewGuid()},wire,deadline.Token));
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(evidence,wire,deadline.Token));
+                original=await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(spool,"*.pending")),deadline.Token);
+            }
+            // Simulate an interrupted separate publication; it must not be sent.
+            var incomplete=Path.Combine(spool,$"{Guid.NewGuid():N}.0.0.tmp");
+            await File.WriteAllBytesAsync(incomplete,[1,2,3],deadline.Token);
+            File.SetUnixFileMode(incomplete,privateFile);
+
+            using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+            var store=new LabStore(token);
+            var parser=new DeliveryStatusReportParser();
+            var intake=new AuthenticatedDsnIntake(verifier,new CorrelatedDsnIntake(
+                new DsnMimeExtractor(),parser,store,new TrustedDsnApplication(parser,new RecipientBounceService(store))));
+            using var channel=DsnLocalChannel.Bind(socket);
+            var start=new ProcessStartInfo(executable){UseShellExecute=false};
+            foreach(var arg in new[]{"postfix-lab",ReturnPath,spool,socket,keyPath,"1"}) start.ArgumentList.Add(arg);
+            using var process=Process.Start(start) ?? throw new InvalidOperationException("Collector process failed to start.");
+            var listening=channel.AcceptOneAsync(intake.ApplyAsync,deadline.Token);
+            try
+            {
+                // Hold the receiver before persistence returns: no Applied acknowledgement
+                // is possible yet and the exact authenticated packet must still be retained.
+                await store.Entered.Task.WaitAsync(deadline.Token);
+                Assert.False(process.HasExited);
+                var pending=Assert.Single(Directory.GetFiles(spool,"*.1.*.pending"));
+                Assert.Equal(original,await File.ReadAllBytesAsync(pending,deadline.Token));
+                Assert.Empty(store.Writes);
+                store.Release.TrySetResult(true);
+                await listening;
+                while(Directory.GetFiles(spool,"*.pending").Length!=0)
+                    await Task.Delay(TimeSpan.FromMilliseconds(20),deadline.Token);
+                Assert.Equal((store.Tenant,store.Message,"first@lab.test",RecipientBounceKind.Hard),Assert.Single(store.Writes));
+                Assert.Equal(1,store.Lookups);
+                Assert.False(File.Exists(incomplete));
+                Assert.Equal(new byte[]{1,2,3},await File.ReadAllBytesAsync(
+                    Assert.Single(Directory.GetFiles(spool,"*.quarantine")),deadline.Token));
+                Assert.False(process.HasExited);
+            }
+            finally
+            {
+                deadline.Cancel();
+                store.Release.TrySetResult(true);
+                try
+                {
+                    if(!process.HasExited) process.Kill(entireProcessTree:true);
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                finally
+                {
+                    try { await listening; }
+                    catch(OperationCanceledException) when(deadline.IsCancellationRequested) { }
+                }
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            root.Delete(recursive:true);
+        }
+    }
+
+    private sealed class LabStore(Guid token) : IFeedbackCorrelationStore,IRecipientBounceStore
+    {
+        public Guid Tenant {get;}=Guid.NewGuid();
+        public Guid Message {get;}=Guid.NewGuid();
+        public int Lookups {get;private set;}
+        public List<(Guid,Guid,string,RecipientBounceKind)> Writes {get;}=[];
+        public TaskCompletionSource<bool> Entered {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Release {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<FeedbackCorrelation?> ResolveAsync(Guid requested,CancellationToken ct)
+        {
+            Lookups++;
+            Assert.Equal(token,requested);
+            return Task.FromResult<FeedbackCorrelation?>(new(Tenant,Message,["first@lab.test"]));
+        }
+
+        public async Task<BounceRecordStatus> RecordAsync(Guid tenant,Guid message,string recipient,RecipientBounceKind kind,CancellationToken ct)
+        {
+            Entered.TrySetResult(true);
+            await Release.Task.WaitAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            Writes.Add((tenant,message,recipient,kind));
+            return BounceRecordStatus.Recorded;
+        }
     }
 
     [Fact]

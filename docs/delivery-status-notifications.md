@@ -41,3 +41,5 @@ Update (#108, ADR 0080): explicit cancellable collector delivery pump, fixed 1â€
 Update (#109, ADR 0081): standalone Linux delivery-only host, private raw 32-byte credential and explicit nonsecret arguments, exclusive spool ownership, signal cancellation and redacted failures. No source acquisition or production registration.
 
 Update (#110, ADR 0082): backend CI runs actual built Linux collector apphost with disposable private configuration, checks process exclusion, SIGINT/SIGTERM, restart, quarantine retention and fail-closed redacted faults. No production source capture or deployment claim.
+
+Update (#111, ADR 0083): actual independently verified lab permanent DSN traverses persistent spool and standalone collector to real authenticated socket; hold stub persistence before ack to assert retention, then verify scoped hard outcome and applied-only removal. No production capture or PostgreSQL end-to-end claim.

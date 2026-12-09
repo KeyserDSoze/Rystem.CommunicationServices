@@ -101,5 +101,6 @@ POSTFIX_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Te
 # deferred acceptance above remains mandatory and the only external SMTP target
 # is the same isolated relay; the downstream sink is loopback-only.
 python3 tools/smtp/postfix/capture-hard-bounce.py "$relay" "$work/snapshots"
-POSTFIX_HARD_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
+POSTFIX_HARD_SNAPSHOT_DIR="$work/snapshots" \
+  POSTFIX_COLLECTOR_EXE="$(pwd)/src/backend/DsnCollector/bin/Release/net11.0/DsnCollector" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
   --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_permanent_dsn_matches_independent_lab_outcome --logger trx
