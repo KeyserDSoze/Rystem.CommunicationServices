@@ -849,7 +849,17 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.NotNull(evidence);
         Assert.Equal(token,evidence.FeedbackToken);
         Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Delayed,"4.2.0"),Assert.Single(evidence.Outcomes));
+        // Persist the original exact binding before advancing the isolated queue.
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var ledgerDirectory=Path.Combine(directory,"generation");
+        Directory.CreateDirectory(ledgerDirectory);
+        File.SetUnixFileMode(ledgerDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        var envelope=File.ReadAllBytes(Path.Combine(directory,"envelope.txt"));
+        using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
+            Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
         await Run("capture-hard-bounce.py",container,directory);
+        using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
+            Assert.True(ledger.Matches(identity,token,File.ReadAllBytes(Path.Combine(directory,"envelope.txt"))));
         return File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
     }
 

@@ -132,3 +132,5 @@ Update (#108, ADR 0080): explicit cancellable collector delivery pump, fixed 1â€
 Update (#109, ADR 0081): standalone Linux delivery-only host, private raw 32-byte credential and explicit nonsecret arguments, exclusive spool ownership, signal cancellation and redacted failures. No source acquisition or production registration.
 
 Update (#110, ADR 0082): backend CI runs actual built Linux collector apphost with disposable private configuration, checks process exclusion, SIGINT/SIGTERM, restart, quarantine retention and fail-closed redacted faults. No production source capture or deployment claim.
+
+Update (#114, ADR 0086): private bounded original-generation consistency ledger retains independently supplied identity, expected ENVID and SHA-256 of exact validated envelope; immutable bindings, collision denial, restart verification and fail-stop incomplete publication. No automatic eviction, provenance inference or production capture.

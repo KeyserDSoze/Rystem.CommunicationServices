@@ -47,3 +47,5 @@ Update (#111, ADR 0083): actual independently verified lab permanent DSN travers
 Update (#112, ADR 0084): separate actual lab DSN scenario uses standalone collector and hosted restricted PostgreSQL intake, scoped hard promotion, replay and suppression/tenant checks. Test-owner bridge binds the independent lab token to an isolated fenced outbox row; not original database-to-SMTP linkage or production capture.
 
 Update (#113, ADR 0085): separate native fenced ENVID scenario uses actual MailKit DSN submission on a fresh isolated relay, exact independent token/queue snapshot binding, real hard DSN through standalone collector to PostgreSQL without rewriting feedback_token. Test-owned signature and exclusive lab queue, not production capture or current-key signer acceptance.
+
+Update (#114, ADR 0086): private bounded original-generation consistency ledger retains independently supplied identity, expected ENVID and SHA-256 of exact validated envelope; immutable bindings, collision denial, restart verification and fail-stop incomplete publication. No automatic eviction, provenance inference or production capture.

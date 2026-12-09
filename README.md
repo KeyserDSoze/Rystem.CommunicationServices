@@ -161,3 +161,5 @@ Real Postfix permanent DSN through standalone collector and authenticated socket
 Hosted PostgreSQL intake with actual Postfix lab DSN and standalone collector (#112, ADR 0084); explicit isolated fixture token bridge, no production capture.
 
 Native outbox ENVID to Postfix and hosted PostgreSQL acceptance (#113, ADR 0085); no feedback-token rewrite in native lab scenario.
+
+Private Postfix original-generation consistency ledger (#114, ADR 0086); bounded immutable bindings, no production capture.

@@ -48,6 +48,14 @@ public sealed class PostfixSnapshotEvidence
         return recipients is null?null:new(original.Value.Token,recipients);
     }
 
+    // Consistency only: the caller must independently verify original submission provenance.
+    internal bool MatchesOriginalEnvelope(PostfixRecordIdentity identity,ReadOnlyMemory<byte> envelope,Guid expectedToken)
+    {
+        if(!ValidIdentity(identity) || expectedToken==Guid.Empty) return false;
+        var lines=Lines(envelope);
+        return lines is not null && ParseEnvelope(identity.QueueId,lines)?.Token==expectedToken;
+    }
+
     private (Guid Token,HashSet<string> Recipients)? ParseEnvelope(string queueId,string[] lines)
     {
         // Strict postcat -e -q envelope subset. No message-content section accepted.
@@ -195,7 +203,7 @@ public sealed class PostfixSnapshotEvidence
     private static bool CanonicalAddress(string address)=>
         address.Length is >=1 and <=254 && string.Equals(SenderAddress.Normalize(address),address,StringComparison.Ordinal);
 
-    private static bool ValidIdentity(PostfixRecordIdentity identity)=>
+    internal static bool ValidIdentity(PostfixRecordIdentity identity)=>
         identity is not null && identity.Generation!=Guid.Empty &&
         identity.Instance is {Length:>=1 and <=64} &&
         identity.Instance.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') &&
