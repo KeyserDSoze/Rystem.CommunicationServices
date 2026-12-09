@@ -859,7 +859,21 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
         await Run("capture-hard-bounce.py",container,directory);
         using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
-            Assert.True(ledger.Matches(identity,token,File.ReadAllBytes(Path.Combine(directory,"envelope.txt"))));
+        {
+            var retained=ledger.ReadOriginal(identity,token);
+            Assert.NotNull(retained);
+            try
+            {
+                Assert.Equal(envelope,retained);
+                Assert.True(ledger.Matches(identity,token,File.ReadAllBytes(Path.Combine(directory,"envelope.txt"))));
+                var restored=new PostfixSnapshotEvidence("feedback@lab.test").Derive(identity,retained,
+                    identity,PostfixOutcomeLog.Defer,File.ReadAllBytes(Path.Combine(directory,"defer.txt")));
+                Assert.NotNull(restored);
+                Assert.Equal(token,restored.FeedbackToken);
+                Assert.Equal(evidence.Outcomes,restored.Outcomes);
+            }
+            finally { CryptographicOperations.ZeroMemory(retained); }
+        }
         return File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
     }
 

@@ -1,0 +1,7 @@
+# ADR 0087 — Atomic original envelope retention
+
+Status: accepted (#115, parent #5; depends on #114).
+
+New ledger entries use version 2: the same canonical six-line ASCII header with version 2 followed immediately by the exact original validated envelope bytes (maximum 64 KiB). Validate token, identity and strict parser against a defensive snapshot before publication. Flush and rename a single file with no replacement; no two-file publication window. On every read validate canonical header and exact digest plus envelope grammar and token; retain malformed/partial state and fail closed. Bound entry count to 256 and per-file size to 256+65536 bytes. Explicit ReadOriginal requires exact identity and token and returns a defensive caller-owned byte array or null for unknown/legacy entries. Clear temporary byte buffers; managed parser strings are not guaranteed erasable.
+
+Version 1 digest-only records remain readable and reserve identity; exact duplicates do not upgrade or rewrite them. No retention deletion or recovery policy, automatic re-attestation, provenance inference, filesystem tamper-resistance claim, or power-loss durability claim. Private file and directory permissions do not replace trusted UID and ancestor custody. Stored envelope contains sensitive recipient metadata; no logging or public exposure. Tests cover restart, defensive copies, exact token/generation lookup, valid-grammar tamper, legacy compatibility, and native lab evidence reconstruction. No schema or runtime registration change.

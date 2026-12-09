@@ -85,6 +85,74 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_ledger_retains_exact_original_and_detects_snapshot_tampering()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-original-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var supplied=(byte[])envelope.Clone();
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,supplied));
+                supplied[0]^=1;
+                Assert.Equal(envelope,ledger.ReadOriginal(identity,token));
+                Assert.Null(ledger.ReadOriginal(identity,Guid.NewGuid()));
+                Assert.Null(ledger.ReadOriginal(identity with {Generation=Guid.NewGuid()},token));
+            }
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                var retained=ledger.ReadOriginal(identity,token);
+                Assert.NotNull(retained);
+                Assert.Equal(envelope,retained);
+                retained[0]^=1;
+                Assert.Equal(envelope,ledger.ReadOriginal(identity,token));
+                Assert.True(ledger.Matches(identity,token,envelope));
+            }
+            var path=Assert.Single(Directory.GetFiles(root.FullName,"*.binding"));
+            Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(path));
+            var raw=File.ReadAllText(path);
+            Assert.StartsWith("2\n",raw,StringComparison.Ordinal);
+            // Change a syntactically valid but non-evidentiary envelope field.
+            var changed=raw.Replace("message_size: 1000","message_size: 2000",StringComparison.Ordinal);
+            Assert.NotEqual(raw,changed);
+            File.WriteAllText(path,changed);
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.Equal(changed,File.ReadAllText(path));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
+    public void Generation_ledger_legacy_binding_remains_digest_only_without_upgrade()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-legacy-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var path=Path.Combine(root.FullName,$"{identity.Generation:N}.binding");
+            var legacy=$"1\n{identity.Instance}\n{identity.QueueId}\n{identity.Generation:N}\n{token:N}\n{Convert.ToHexString(SHA256.HashData(envelope))}\n";
+            File.WriteAllText(path,legacy);
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            using var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath);
+            Assert.True(ledger.Matches(identity,token,envelope));
+            Assert.Null(ledger.ReadOriginal(identity,token));
+            Assert.Equal(PostfixGenerationRegistration.AlreadyRegistered,ledger.Register(identity,token,envelope));
+            Assert.Equal(legacy,File.ReadAllText(path));
+            Assert.Null(ledger.ReadOriginal(identity,token));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_ledger_incomplete_and_corrupt_state_fail_closed_without_deletion()
     {
         if(!OperatingSystem.IsLinux()) return;

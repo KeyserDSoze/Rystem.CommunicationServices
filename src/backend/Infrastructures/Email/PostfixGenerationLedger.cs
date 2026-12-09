@@ -12,6 +12,8 @@ public enum PostfixGenerationRegistration { Stored, AlreadyRegistered, Rejected,
 public sealed class PostfixGenerationLedger : IDisposable
 {
     public const int MaximumEntries=256;
+    private const int MaximumEnvelopeBytes=65536;
+    private const int MaximumHeaderBytes=256;
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
     private readonly string directory;
     private readonly int capacity;
@@ -48,14 +50,20 @@ public sealed class PostfixGenerationLedger : IDisposable
         lock(gate)
         {
             ObjectDisposedException.ThrowIf(disposed,this);
-            var proposed=Prepare(identity,token,envelope);
-            if(proposed is null) return PostfixGenerationRegistration.Rejected;
-            var entries=ReadAll();
-            if(entries.Contains(proposed)) return PostfixGenerationRegistration.AlreadyRegistered;
-            if(entries.Any(x=>Collides(x,proposed))) return PostfixGenerationRegistration.Conflict;
-            if(entries.Count>=capacity) return PostfixGenerationRegistration.Full;
-            Publish(proposed);
-            return PostfixGenerationRegistration.Stored;
+            if(envelope.Length is <1 or >MaximumEnvelopeBytes) return PostfixGenerationRegistration.Rejected;
+            var copy=envelope.ToArray();
+            try
+            {
+                var proposed=Prepare(identity,token,copy);
+                if(proposed is null) return PostfixGenerationRegistration.Rejected;
+                var entries=ReadAll();
+                if(entries.Contains(proposed)) return PostfixGenerationRegistration.AlreadyRegistered;
+                if(entries.Any(x=>Collides(x,proposed))) return PostfixGenerationRegistration.Conflict;
+                if(entries.Count>=capacity) return PostfixGenerationRegistration.Full;
+                Publish(proposed,copy);
+                return PostfixGenerationRegistration.Stored;
+            }
+            finally { CryptographicOperations.ZeroMemory(copy); }
         }
     }
 
@@ -69,11 +77,29 @@ public sealed class PostfixGenerationLedger : IDisposable
         }
     }
 
+    /// <summary>Returns a fresh caller-owned snapshot only for an exact retained identity
+    /// and token. Legacy digest-only entries return null; never upgrade or re-attest.
+    /// Caller must protect and erase returned bytes after use.</summary>
+    public byte[]? ReadOriginal(PostfixRecordIdentity identity,Guid token)
+    {
+        lock(gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(!PostfixSnapshotEvidence.ValidIdentity(identity) || token==Guid.Empty) return null;
+            var binding=ReadAll().SingleOrDefault(x=>x.Identity==identity && x.Token==token);
+            if(binding is null) return null;
+            var actual=ReadBinding(PathFor(binding),out var snapshot);
+            if(actual==binding) return snapshot;
+            if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
+            throw new InvalidOperationException("Generation binding changed.");
+        }
+    }
+
     private sealed record Binding(PostfixRecordIdentity Identity,Guid Token,string Digest);
 
     private Binding? Prepare(PostfixRecordIdentity identity,Guid token,ReadOnlyMemory<byte> envelope)
     {
-        if(envelope.Length is <1 or >65536) return null;
+        if(envelope.Length is <1 or >MaximumEnvelopeBytes) return null;
         var copy=envelope.ToArray();
         try
         {
@@ -87,12 +113,12 @@ public sealed class PostfixGenerationLedger : IDisposable
         a.Identity.Generation==b.Identity.Generation || a.Token==b.Token ||
         (a.Identity.Instance==b.Identity.Instance && a.Identity.QueueId==b.Identity.QueueId);
 
-    private static string Encode(Binding binding)=>
-        $"1\n{binding.Identity.Instance}\n{binding.Identity.QueueId}\n{binding.Identity.Generation:N}\n{binding.Token:N}\n{binding.Digest}\n";
+    private static string Encode(Binding binding,int version)=>
+        $"{version}\n{binding.Identity.Instance}\n{binding.Identity.QueueId}\n{binding.Identity.Generation:N}\n{binding.Token:N}\n{binding.Digest}\n";
 
     private string PathFor(Binding binding)=>Path.Combine(directory,$"{binding.Identity.Generation:N}.binding");
 
-    private void Publish(Binding binding)
+    private void Publish(Binding binding,byte[] envelope)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         var path=PathFor(binding);
@@ -103,7 +129,8 @@ public sealed class PostfixGenerationLedger : IDisposable
             UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
         }))
         {
-            file.Write(Encoding.ASCII.GetBytes(Encode(binding)));
+            file.Write(Encoding.ASCII.GetBytes(Encode(binding,2)));
+            file.Write(envelope);
             file.Flush(flushToDisk:true);
         }
         // Interrupted publication is retained and blocks reopening. Never silently
@@ -120,31 +147,62 @@ public sealed class PostfixGenerationLedger : IDisposable
             if(Path.GetFileName(path)==".generation.lock") continue;
             if(entries.Count>=MaximumEntries || !path.EndsWith(".binding",StringComparison.Ordinal))
                 throw new InvalidOperationException("Incomplete or unexpected generation ledger state.");
-            CheckFile(path);
-            string raw;
-            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
+            var binding=ReadBinding(path,out var snapshot);
+            if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
+            if(entries.Any(x=>Collides(x,binding)))
+                throw new InvalidOperationException("Conflicting generation ledger state.");
+            entries.Add(binding);
+        }
+        return entries;
+    }
+
+    private Binding ReadBinding(string path,out byte[]? snapshot)
+    {
+        snapshot=null;
+        CheckFile(path);
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
+        if(file.Length is <1 or >MaximumHeaderBytes+MaximumEnvelopeBytes)
+            throw new InvalidOperationException("Invalid generation binding.");
+        var bytes=new byte[(int)file.Length];
+        try
+        {
+            file.ReadExactly(bytes);
+            if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid generation binding.");
+            var headerEnd=0;
+            for(var i=0;i<6;i++)
             {
-                if(file.Length is <1 or >256) throw new InvalidOperationException("Invalid generation binding.");
-                var bytes=new byte[(int)file.Length];
-                file.ReadExactly(bytes);
-                if(file.ReadByte()!=-1 || bytes.Any(b=>b!=10 && (b<32 || b>126)))
-                    throw new InvalidOperationException("Invalid generation binding.");
-                raw=Encoding.ASCII.GetString(bytes);
+                var next=Array.IndexOf(bytes,(byte)10,headerEnd);
+                if(next<0 || next>=MaximumHeaderBytes)
+                    throw new InvalidOperationException("Invalid generation binding header.");
+                headerEnd=next+1;
             }
+            foreach(var b in bytes.AsSpan(0,headerEnd))
+                if(b!=10 && (b<32 || b>126))
+                    throw new InvalidOperationException("Invalid generation binding header.");
+            var raw=Encoding.ASCII.GetString(bytes,0,headerEnd);
             var fields=raw.Split('\n');
-            if(fields.Length!=7 || fields[0]!="1" || fields[6]!="" ||
+            if(fields.Length!=7 || fields[0] is not ("1" or "2") || fields[6]!="" ||
                 !Guid.TryParseExact(fields[3],"N",out var generation) ||
                 !Guid.TryParseExact(fields[4],"N",out var token) || token==Guid.Empty ||
                 fields[5].Length!=64 || fields[5].Any(c=>c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
                 throw new InvalidOperationException("Invalid generation binding.");
             var identity=new PostfixRecordIdentity(fields[1],fields[2],generation);
             var binding=new Binding(identity,token,fields[5]);
-            if(!PostfixSnapshotEvidence.ValidIdentity(identity) || raw!=Encode(binding) ||
-                path!=PathFor(binding) || entries.Any(x=>Collides(x,binding)))
-                throw new InvalidOperationException("Conflicting generation ledger state.");
-            entries.Add(binding);
+            var version=fields[0]=="1"?1:2;
+            if(!PostfixSnapshotEvidence.ValidIdentity(identity) || raw!=Encode(binding,version) || path!=PathFor(binding))
+                throw new InvalidOperationException("Invalid generation binding identity.");
+            var envelope=bytes.AsMemory(headerEnd);
+            if(version==1)
+            {
+                if(!envelope.IsEmpty) throw new InvalidOperationException("Unexpected legacy binding content.");
+                return binding;
+            }
+            if(Prepare(identity,token,envelope)!=binding)
+                throw new InvalidOperationException("Invalid retained original envelope.");
+            snapshot=envelope.ToArray();
+            return binding;
         }
-        return entries;
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private void CheckDirectory()

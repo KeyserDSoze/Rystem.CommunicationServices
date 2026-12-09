@@ -134,3 +134,5 @@ Update (#109, ADR 0081): standalone Linux delivery-only host, private raw 32-byt
 Update (#110, ADR 0082): backend CI runs actual built Linux collector apphost with disposable private configuration, checks process exclusion, SIGINT/SIGTERM, restart, quarantine retention and fail-closed redacted faults. No production source capture or deployment claim.
 
 Update (#114, ADR 0086): private bounded original-generation consistency ledger retains independently supplied identity, expected ENVID and SHA-256 of exact validated envelope; immutable bindings, collision denial, restart verification and fail-stop incomplete publication. No automatic eviction, provenance inference or production capture.
+
+Update (#115, ADR 0087): new version-2 immutable generation bindings retain exact validated original envelope bytes in the same private file as identity, ENVID and digest. Reopening validates canonical header, digest and strict envelope; explicit retrieval returns caller-owned bytes. Legacy v1 remains digest-only, no automatic upgrade. Sensitive envelope custody and retention remain operator responsibilities.

@@ -163,3 +163,5 @@ Hosted PostgreSQL intake with actual Postfix lab DSN and standalone collector (#
 Native outbox ENVID to Postfix and hosted PostgreSQL acceptance (#113, ADR 0085); no feedback-token rewrite in native lab scenario.
 
 Private Postfix original-generation consistency ledger (#114, ADR 0086); bounded immutable bindings, no production capture.
+
+Atomic original envelope retention in private generation ledger (#115, ADR 0087), compatible with legacy digest-only bindings.
