@@ -171,3 +171,5 @@ Original-generation-bound structured outcome retention (#116, ADR 0088); private
 Bounded append-only original-generation outcome history (#117, ADR 0089), legacy slot zero preserved.
 
 Explicit offline quarantine of interrupted generation ledger publications (#118, ADR 0090), never automatically promoted or deleted.
+
+Explicit bounded batch quarantine of interrupted ledger publications (#119, ADR 0091); no automatic promotion/deletion.

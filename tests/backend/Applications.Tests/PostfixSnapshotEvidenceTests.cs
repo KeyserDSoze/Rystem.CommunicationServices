@@ -85,6 +85,99 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_batch_recovery_validates_and_retries_explicit_selections()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-batch-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var original=Bytes(Envelope(token));
+            var other=identity with {Generation=Guid.NewGuid(),Instance="other-relay"};
+            PostfixIncompletePublication[] selections=[new(identity.Generation,PostfixOutcomeLog.Defer,1),new(other.Generation)];
+            var outcome=Path.Combine(root.FullName,$"{identity.Generation:N}.defer.1.outcome.tmp");
+            var binding=Path.Combine(root.FullName,$"{other.Generation:N}.binding.tmp");
+            void WritePartial(string path,byte[] content)
+            {
+                File.WriteAllBytes(path,content);
+                if(OperatingSystem.IsLinux())
+                    File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            }
+            var delayed=Bytes(Log(action:"delayed",status:"4.2.0"));
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,original));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,delayed));
+                WritePartial(outcome,[1,2,3]);
+                WritePartial(binding,[4,5]);
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            }
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,[selections[0]]));
+            Assert.True(File.Exists(outcome));
+            Assert.True(File.Exists(binding));
+            Assert.Equal(2,PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            Assert.Equal(0,PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            Assert.Equal(new byte[]{1,2,3},File.ReadAllBytes(outcome[..^4]+".held"));
+            Assert.Equal(new byte[]{4,5},File.ReadAllBytes(binding[..^4]+".held"));
+            // Simulate prior partial progress with one already-held selection.
+            var extra=Path.Combine(root.FullName,$"{identity.Generation:N}.bounce.outcome.tmp");
+            WritePartial(extra,[6]);
+            Assert.Equal(1,PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,
+                [..selections,new(identity.Generation,PostfixOutcomeLog.Bounce)]));
+            using var reopened=new PostfixGenerationLedger(root.FullName,ReturnPath);
+            Assert.Equal(original,reopened.ReadOriginal(identity,token));
+            Assert.Equal(delayed,reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Defer));
+            Assert.Null(reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Bounce));
+            Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+            var otherToken=Guid.NewGuid();
+            Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.Register(other,otherToken,Bytes(Envelope(otherToken))));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
+    public void Generation_batch_recovery_preflight_does_not_move_any_file_on_refusal()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-batch-refusal-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var first=Guid.NewGuid();
+            var second=Guid.NewGuid();
+            PostfixIncompletePublication[] selections=[new(first),new(second)];
+            var a=Path.Combine(root.FullName,$"{first:N}.binding.tmp");
+            var b=Path.Combine(root.FullName,$"{second:N}.binding.tmp");
+            File.WriteAllBytes(a,[1]);
+            File.SetUnixFileMode(a,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            Assert.True(File.Exists(a));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,[selections[0],selections[0]]));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,[]));
+            var oversized=Enumerable.Range(0,PostfixGenerationLedger.MaximumRecoveryBatch+1)
+                .Select(_=>new PostfixIncompletePublication(Guid.NewGuid())).ToArray();
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,oversized));
+            File.WriteAllBytes(b,[2]);
+            File.SetUnixFileMode(b,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            Assert.True(File.Exists(a));
+            Assert.True(File.Exists(b));
+            File.SetUnixFileMode(b,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var collision=b[..^4]+".held";
+            File.WriteAllBytes(collision,[3]);
+            File.SetUnixFileMode(collision,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncompleteBatch(root.FullName,ReturnPath,selections));
+            Assert.Equal(new byte[]{1},File.ReadAllBytes(a));
+            Assert.Equal(new byte[]{2},File.ReadAllBytes(b));
+            Assert.Equal(new byte[]{3},File.ReadAllBytes(collision));
+            Assert.False(File.Exists(a[..^4]+".held"));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_recovery_holds_selected_interrupted_outcome_and_reserves_target()
     {
         if(!OperatingSystem.IsLinux()) return;
