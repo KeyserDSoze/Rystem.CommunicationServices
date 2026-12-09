@@ -153,3 +153,5 @@ Collector pipeline composition (#107, ADR 0079): independently verified evidence
 Supervised bounded collector delivery pump (#108, ADR 0080); explicit scheduling only, no executable daemon or live capture.
 
 Standalone delivery-only collector (#109, ADR 0081): build/run `src/backend/DsnCollector` with six positional arguments: collector ID, return path, absolute spool directory, absolute socket directory, absolute credential file, delay seconds (1–30). Provision three separate private directories (0700) and a raw 32-byte high-entropy key file (0600) matching the receiver. The operator must protect ownership, ancestors and file replacement. No input ingestion or deployment registration; do not run a competing spool owner.
+
+Collector process lifecycle acceptance (#110, ADR 0082) is included in backend CI; synthetic private configuration only.

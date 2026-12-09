@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Exercise the actual Linux collector process with disposable synthetic data."""
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+
+TIMEOUT = 15
+ERROR = b"DSN delivery host failed; review private configuration and spool.\n"
+
+
+class CollectorLifecycle(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="rystem-dsn-process-")
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.spool, self.socket, self.secrets = (
+            root / name for name in ("spool", "socket", "keys")
+        )
+        for directory in (self.spool, self.socket, self.secrets):
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
+        self.key = self.secrets / "key"
+        self.key.write_bytes(os.urandom(32))
+        self.key.chmod(0o600)
+        self.args = [
+            str(EXECUTABLE), "process-lab", "feedback@lab.test",
+            str(self.spool), str(self.socket), str(self.key), "1",
+        ]
+
+    def launch(self, args=None):
+        process = subprocess.Popen(
+            self.args if args is None else args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        self.addCleanup(self.cleanup_process, process)
+        return process
+
+    @staticmethod
+    def cleanup_process(process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=TIMEOUT)
+
+    def complete(self, process, expected):
+        stdout, stderr = process.communicate(timeout=TIMEOUT)
+        # Compare booleans rather than echoing unexpected potentially sensitive output.
+        self.assertEqual(process.returncode, expected)
+        self.assertTrue(stdout == b"", "unexpected stdout")
+        self.assertTrue(stderr == (ERROR if expected else b""), "unexpected stderr")
+
+    def private_file(self, path, data):
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def start_ready(self):
+        # A fresh partial publication is quarantined only after acquiring the
+        # spool lock. This is a startup witness, not a sleep-based readiness guess.
+        stem = f"{uuid.uuid4().hex}.0.0"
+        temporary = self.spool / (stem + ".tmp")
+        quarantine = self.spool / (stem + ".quarantine")
+        marker = b"synthetic incomplete frame"
+        self.private_file(temporary, marker)
+        process = self.launch()
+        deadline = time.monotonic() + TIMEOUT
+        while not quarantine.exists():
+            self.assertIsNone(process.poll(), "collector exited before readiness")
+            self.assertLess(time.monotonic(), deadline, "collector startup timed out")
+            time.sleep(0.02)
+        self.assertIsNone(process.poll(), "collector exited after readiness")
+        self.assertFalse(temporary.exists())
+        self.assertTrue(quarantine.read_bytes() == marker)
+        self.assertEqual(quarantine.stat().st_mode & 0o777, 0o600)
+        return process, quarantine
+
+    def test_signals_exclusive_lock_and_restart(self):
+        first, retained = self.start_ready()
+        # A separate OS process must be denied, not merely a second in-process object.
+        self.complete(self.launch(), 1)
+        self.assertIsNone(first.poll())
+        first.send_signal(signal.SIGTERM)
+        self.complete(first, 0)
+        self.assertTrue(retained.exists())
+
+        second, second_retained = self.start_ready()
+        self.assertTrue(retained.exists())
+        second.send_signal(signal.SIGINT)
+        self.complete(second, 0)
+        self.assertTrue(second_retained.exists())
+        self.assertEqual(len(list(self.spool.glob("*.quarantine"))), 2)
+        self.assertEqual(list(self.spool.glob("*.pending")), [])
+
+    def test_invalid_key_fails_before_ownership(self):
+        self.private_file(self.key, os.urandom(31))
+        self.complete(self.launch(), 1)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.private_file(self.key, os.urandom(32))
+        self.key.chmod(0o640)
+        self.complete(self.launch(), 1)
+        self.assertEqual(list(self.spool.iterdir()), [])
+        self.key.chmod(0o600)
+        alias = self.secrets / "alias"
+        alias.symlink_to(self.key)
+        args = self.args.copy()
+        args[-2] = str(alias)
+        self.complete(self.launch(args), 1)
+        self.assertEqual(list(self.spool.iterdir()), [])
+
+    def test_running_spool_fault_fails_closed_and_retains_evidence(self):
+        process, retained = self.start_ready()
+        unexpected = self.spool / "unexpected"
+        self.private_file(unexpected, b"synthetic fault witness")
+        self.complete(process, 1)
+        self.assertTrue(unexpected.exists())
+        self.assertTrue(retained.exists())
+        # Only the test/operator resolves the fault. No automatic deletion or restart.
+        unexpected.unlink()
+        restarted, another = self.start_ready()
+        restarted.send_signal(signal.SIGTERM)
+        self.complete(restarted, 0)
+        self.assertTrue(retained.exists())
+        self.assertTrue(another.exists())
+
+
+if __name__ == "__main__":
+    if sys.platform != "linux" or len(sys.argv) != 2:
+        raise SystemExit("usage: run-lifecycle.py <built Linux collector executable>")
+    EXECUTABLE = Path(sys.argv.pop()).resolve(strict=True)
+    if not EXECUTABLE.is_file() or not os.access(EXECUTABLE, os.X_OK):
+        raise SystemExit("collector executable is not runnable")
+    unittest.main(verbosity=2)
