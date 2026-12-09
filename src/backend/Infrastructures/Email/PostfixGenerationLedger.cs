@@ -16,6 +16,7 @@ public sealed class PostfixGenerationLedger : IDisposable
     public const int MaximumOutcomesPerKind=3;
     private const int MaximumEnvelopeBytes=65536;
     private const int MaximumHeaderBytes=256;
+    private const int MaximumHeldFiles=MaximumEntries*(1+2*MaximumOutcomesPerKind);
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
     private readonly string directory;
     private readonly int capacity;
@@ -24,7 +25,12 @@ public sealed class PostfixGenerationLedger : IDisposable
     private readonly object gate=new();
     private bool disposed;
 
-    public PostfixGenerationLedger(string directory,string returnPath,int capacity=MaximumEntries)
+    public PostfixGenerationLedger(string directory,string returnPath,int capacity=MaximumEntries):
+        this(directory,returnPath,capacity,null) { }
+
+    // Only the explicit offline recovery operation may ignore its selected temporary.
+    // The exclusive owner is acquired before validation and held through the rename.
+    private PostfixGenerationLedger(string directory,string returnPath,int capacity,string? selectedTemporary)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix ledger requires Linux.");
         if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || capacity is <1 or >MaximumEntries)
@@ -42,9 +48,32 @@ public sealed class PostfixGenerationLedger : IDisposable
         try
         {
             CheckFile(path);
-            ReadAll();
+            ReadAll(selectedTemporary);
         }
         catch { ownership.Dispose(); throw; }
+    }
+
+    /// <summary>Explicit operator recovery, never a normal startup action.
+    /// Hold only one selected interrupted publication; validate all other state.
+    /// Does not infer provenance, complete an interrupted write, delete bytes or
+    /// authorize another capture for the held target. Stop all ledger owners first.
+    /// A null kind selects the original binding; otherwise select the exact slot.</summary>
+    public static bool HoldIncomplete(string directory,string returnPath,Guid generation,
+        PostfixOutcomeLog? kind=null,int slot=0)
+    {
+        if(generation==Guid.Empty || slot<0 || slot>=MaximumOutcomesPerKind ||
+            (kind is null && slot!=0) || (kind is not null && !Enum.IsDefined(kind.Value)))
+            throw new ArgumentException("Invalid incomplete publication identity.");
+        var name=kind is null?$"{generation:N}.binding":$"{generation:N}.{SlotName(kind.Value,slot)}.outcome";
+        using var ledger=new PostfixGenerationLedger(directory,returnPath,MaximumEntries,name+".tmp");
+        var target=Path.Combine(ledger.directory,name);
+        var temporary=target+".tmp";
+        if(!File.Exists(temporary)) return false;
+        CheckHeldFile(temporary);
+        // Same directory, no replacement, no parsing or promotion of uncertain bytes.
+        File.Move(temporary,target+".held",overwrite:false);
+        ledger.ReadAll();
+        return true;
     }
 
     public PostfixGenerationRegistration Register(PostfixRecordIdentity identity,Guid token,ReadOnlyMemory<byte> envelope)
@@ -60,7 +89,8 @@ public sealed class PostfixGenerationLedger : IDisposable
                 if(proposed is null) return PostfixGenerationRegistration.Rejected;
                 var entries=ReadAll();
                 if(entries.Contains(proposed)) return PostfixGenerationRegistration.AlreadyRegistered;
-                if(entries.Any(x=>Collides(x,proposed))) return PostfixGenerationRegistration.Conflict;
+                if(entries.Any(x=>Collides(x,proposed)) || File.Exists(PathFor(proposed)+".held"))
+                    return PostfixGenerationRegistration.Conflict;
                 if(entries.Count>=capacity) return PostfixGenerationRegistration.Full;
                 Publish(proposed,copy);
                 return PostfixGenerationRegistration.Stored;
@@ -133,6 +163,7 @@ public sealed class PostfixGenerationLedger : IDisposable
                     }
                     finally { CryptographicOperations.ZeroMemory(existing); }
                 }
+                if(File.Exists(path+".held")) return PostfixGenerationRegistration.Conflict;
                 for(var prior=0;prior<slot;prior++)
                 {
                     var priorPath=OutcomePath(binding,kind,prior);
@@ -269,14 +300,30 @@ public sealed class PostfixGenerationLedger : IDisposable
         File.Move(temporary,path,overwrite:false);
     }
 
-    private List<Binding> ReadAll()
+    private List<Binding> ReadAll(string? selectedTemporary=null)
     {
         CheckDirectory();
         var entries=new List<Binding>();
         var outcomes=new List<string>();
+        var held=0;
+        var selectedFound=false;
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
-            if(Path.GetFileName(path)==".generation.lock") continue;
+            var name=Path.GetFileName(path);
+            if(name==".generation.lock") continue;
+            if(name==selectedTemporary)
+            {
+                CheckHeldFile(path);
+                selectedFound=true;
+                continue;
+            }
+            if(name.EndsWith(".held",StringComparison.Ordinal))
+            {
+                if(++held>MaximumHeldFiles || !CanonicalPublicationName(name[..^5]))
+                    throw new InvalidOperationException("Unexpected held publication.");
+                CheckHeldFile(path);
+                continue;
+            }
             if(path.EndsWith(".outcome",StringComparison.Ordinal))
             {
                 if(outcomes.Count>=MaximumEntries*2*MaximumOutcomesPerKind)
@@ -292,6 +339,8 @@ public sealed class PostfixGenerationLedger : IDisposable
                 throw new InvalidOperationException("Conflicting generation ledger state.");
             entries.Add(binding);
         }
+        if(selectedFound && held>=MaximumHeldFiles)
+            throw new InvalidOperationException("Held publication capacity exceeded.");
         var expected=new Dictionary<string,(Binding Binding,PostfixOutcomeLog Kind,int Slot)>(StringComparer.Ordinal);
         foreach(var binding in entries)
             foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
@@ -372,6 +421,23 @@ public sealed class PostfixGenerationLedger : IDisposable
             return binding;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static bool CanonicalPublicationName(string name)
+    {
+        var separator=name.IndexOf('.');
+        if(separator!=32 || !Guid.TryParseExact(name[..separator],"N",out var generation) ||
+            generation==Guid.Empty || name[..separator]!=generation.ToString("N")) return false;
+        return name[(separator+1)..] is "binding" or "bounce.outcome" or "defer.outcome" or
+            "bounce.1.outcome" or "bounce.2.outcome" or "defer.1.outcome" or "defer.2.outcome";
+    }
+
+    private static void CheckHeldFile(string path)
+    {
+        CheckFile(path);
+        // Zero bytes is a possible interrupted creation. Do not interpret contents.
+        if(new FileInfo(path).Length>MaximumHeaderBytes+MaximumEnvelopeBytes)
+            throw new InvalidOperationException("Held publication exceeds supported size.");
     }
 
     private void CheckDirectory()

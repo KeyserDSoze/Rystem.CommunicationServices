@@ -1,0 +1,9 @@
+# ADR 0090 — Explicit interrupted-publication quarantine
+
+Status: accepted (#118, parent #5; depends on #117).
+
+Normal startup still fails on any temporary publication. Add explicit offline HoldIncomplete with generation and optional outcome kind/slot (no arbitrary path input). Acquire the same exclusive lock, validate all committed bindings, outcome history and existing held files, excluding only the selected canonical temporary from committed parsing. Refuse concurrent owners, unsafe permissions/symlink, oversized selected or held file, unrelated temporary/unknown file and corrupt committed state. Preserve selected bytes (including empty or partial) through same-directory non-overwriting rename to .held. Revalidate after rename. If the selection is absent and other state is valid, return false. Never promote, parse or delete uncertain bytes.
+
+Normal scans accept only canonical private bounded held files, with count limited to 1792 and each at most 65792 bytes. A held target without a committed counterpart is reserved against registration; it does not fill a required history slot. Already committed exact duplicates remain idempotent. A held original has no trusted token or queue identity, so only its generation filename is reserved; it does not prove anything about other submissions. No rollback/deletion policy or automatic re-attestation; manual investigation required. This is a conservative single-file recovery operation, not a bulk repair or privileged production CLI. Operator protects UID, file types and ancestors; no hostile filesystem or power-loss durability claim.
+
+Two tests exercise exclusive ownership, startup refusal, retained bytes, target reservation, wrong selection, symlinks, permission errors, unrelated files and corrupt committed state. No runtime registration or schema change.

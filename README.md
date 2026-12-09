@@ -169,3 +169,5 @@ Atomic original envelope retention in private generation ledger (#115, ADR 0087)
 Original-generation-bound structured outcome retention (#116, ADR 0088); private immutable defer/bounce snapshots, no production capture.
 
 Bounded append-only original-generation outcome history (#117, ADR 0089), legacy slot zero preserved.
+
+Explicit offline quarantine of interrupted generation ledger publications (#118, ADR 0090), never automatically promoted or deleted.

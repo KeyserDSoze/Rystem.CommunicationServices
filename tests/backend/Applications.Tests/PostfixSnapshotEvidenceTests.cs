@@ -85,6 +85,100 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_recovery_holds_selected_interrupted_outcome_and_reserves_target()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-recovery-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var delayed=Bytes(Log(action:"delayed",status:"4.2.0"));
+            var later=Bytes(Log(action:"delayed",status:"4.4.1"));
+            var temporary=Path.Combine(root.FullName,$"{identity.Generation:N}.defer.1.outcome.tmp");
+            var uncertain=new byte[]{0,1,2,255};
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,delayed));
+                File.WriteAllBytes(temporary,uncertain);
+                File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+                Assert.Throws<InvalidOperationException>(()=>ledger.ReadOriginal(identity,token));
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,
+                    identity.Generation,PostfixOutcomeLog.Defer,1));
+            }
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,Guid.NewGuid()));
+            Assert.True(File.Exists(temporary));
+            Assert.True(PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,identity.Generation,PostfixOutcomeLog.Defer,1));
+            var held=temporary[..^4]+".held";
+            Assert.False(File.Exists(temporary));
+            Assert.Equal(uncertain,File.ReadAllBytes(held));
+            Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(held));
+            Assert.False(PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,identity.Generation,PostfixOutcomeLog.Defer,1));
+            using var reopened=new PostfixGenerationLedger(root.FullName,ReturnPath);
+            Assert.Equal(envelope,reopened.ReadOriginal(identity,token));
+            Assert.Equal(delayed,reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Defer));
+            Assert.Null(reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Defer,1));
+            Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,1,later));
+            Assert.Equal(PostfixGenerationRegistration.Rejected,reopened.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,2,later));
+            Assert.Equal(PostfixGenerationRegistration.Stored,reopened.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+            Assert.Equal(uncertain,File.ReadAllBytes(held));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
+    public void Generation_recovery_refuses_unsafe_or_unrelated_state_and_holds_original_without_promotion()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-recovery-denied-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var other=identity with {Instance="other-relay",Generation=Guid.NewGuid()};
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+            var committed=Assert.Single(Directory.GetFiles(root.FullName,"*.binding"));
+            var original=File.ReadAllBytes(committed);
+            var temporary=Path.Combine(root.FullName,$"{other.Generation:N}.binding.tmp");
+            var held=temporary[..^4]+".held";
+            File.CreateSymbolicLink(temporary,committed);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,other.Generation));
+            Assert.Equal(original,File.ReadAllBytes(committed));
+            File.Delete(temporary);
+            File.WriteAllBytes(temporary,Array.Empty<byte>());
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,other.Generation));
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var unknown=Path.Combine(root.FullName,"unknown.tmp");
+            File.WriteAllText(unknown,"unrelated");
+            File.SetUnixFileMode(unknown,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,other.Generation));
+            Assert.False(File.Exists(held));
+            File.Delete(unknown); // Explicit fixture repair only.
+            File.WriteAllText(committed,"corrupt");
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,other.Generation));
+            Assert.True(File.Exists(temporary));
+            Assert.False(File.Exists(held));
+            File.WriteAllBytes(committed,original);
+            Assert.True(PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,other.Generation));
+            Assert.Empty(File.ReadAllBytes(held));
+            using var reopened=new PostfixGenerationLedger(root.FullName,ReturnPath);
+            var otherToken=Guid.NewGuid();
+            Assert.Null(reopened.ReadOriginal(other,otherToken));
+            Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.Register(other,otherToken,Bytes(Envelope(otherToken))));
+            Assert.Equal(envelope,reopened.ReadOriginal(identity,token));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_outcome_history_is_bounded_contiguous_and_preserves_legacy_slot()
     {
         if(!OperatingSystem.IsLinux()) return;
