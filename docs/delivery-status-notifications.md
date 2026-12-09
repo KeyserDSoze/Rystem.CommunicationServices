@@ -33,3 +33,5 @@ Update (#106): actual permanent DSN lab capture after deferred acceptance, with 
 Lab correction (#106): native Original-Recipient ORCPT serialization with or without one space after semicolon is verified without relaxing address identity or uniqueness; require exact notification queue delivery log. Production parser already supports both forms. See ADR 0077.
 
 Update (#106, ADR 0078): allow an outer multipart/report 8bit identity declaration only when complete wire is still strictly ASCII/CRLF within existing bounds; machine part remains default/explicit 7bit. No transfer decoding or provenance change. Real lab MIME structural diagnostics added; actual extractor rejection cause remains to be confirmed by CI.
+
+Update (#107): DsnCollectorPipeline composes independent evidence or protected snapshot input, matching HMAC producer/verifier, exclusive bounded spool and fixed local delivery. Stored is not applied; retain source records for recovery, no automatic re-attestation or deletion. Real socket restart/retry integration with stub stores; actual production source and scheduling remain pending. See ADR 0079.

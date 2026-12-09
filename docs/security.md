@@ -124,3 +124,5 @@ Collector primitives (#102, ADR 0068): evidence must be independently verified b
 Postfix snapshot evidence (#103): independent protected capture and generation binding are mandatory; parser consistency checks are not provenance verification. No arbitrary mail or queue-ID-only attestation. Live capture is not enabled.
 
 Collector spool (#105, ADR 0071): private bounded sensitive-frame storage, exclusive local owner, no auto re-attestation/eviction, strict ack and quarantine. Protected filesystem, retention/encryption and source evidence custody remain deployment requirements.
+
+Collector pipeline (#107): explicit trusted-source boundary, no public signer, shared producer/verifier configuration, fixed local client, bounded persistent attempts. Snapshot consistency is not provenance; source custody and deployment acceptance remain mandatory. See ADR 0079.

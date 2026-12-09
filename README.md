@@ -147,3 +147,5 @@ Real Postfix deferred queue snapshot acceptance lab (#104, ADR 0070); synthetic 
 Bounded collector packet spool with restart recovery, retry and quarantine (#105, ADR 0071); no live collector registration yet.
 
 Actual permanent DSN acceptance lab (#106, ADR 0076), production capture remains pending.
+
+Collector pipeline composition (#107, ADR 0079): independently verified evidence, bounded packet spool and private local delivery; live capture and executable host remain pending.
