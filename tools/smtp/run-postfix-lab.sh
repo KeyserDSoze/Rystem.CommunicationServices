@@ -28,6 +28,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 chmod 600 "$work/cert/relay.key"
 sudo install -m 0644 "$work/cert/relay.crt" "$trust"
 sudo update-ca-certificates >/dev/null
+# A fast isolated protocol check also runs on the host before Docker setup.
+python3 tools/smtp/postfix/defer-sink.py --self-test
 docker build -t "$image" tools/smtp/postfix
 # No published SMTP port, no external routing. A conflicting subnet fails closed.
 docker network create --internal --subnet 172.30.234.0/24 "$network" >/dev/null
@@ -80,12 +82,15 @@ docker cp "$relay:/var/mail/lab/." "$work/mail/"
 /usr/bin/python3 tools/smtp/postfix/verify-delivery.py "$work/fixtures" "$work/mail" --hosted
 
 # Fresh instance, same internal network/cert, no pre-existing messages or queue IDs.
-# The special virtual transport reports a deterministic local temporary failure.
+# The loopback sink reports a deterministic local temporary failure after enqueue.
 docker rm -f "$relay" >/dev/null
 docker run -d --name "$relay" --network "$network" --ip 172.30.234.10 \
   -e POSTFIX_LAB_DEFER=1 \
   --mount "type=bind,src=$work/cert,dst=/lab,readonly" "$image" >/dev/null
-python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"
+if ! python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"; then
+  docker logs --tail 40 "$relay" >&2
+  exit 1
+fi
 mkdir -m 0700 "$work/snapshots"
 python3 tools/smtp/postfix/capture-deferred.py "$relay" "$work/cert/relay.crt" "$work/snapshots"
 POSTFIX_SNAPSHOT_DIR="$work/snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \

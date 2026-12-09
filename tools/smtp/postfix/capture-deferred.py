@@ -42,10 +42,10 @@ def capture(container, cert, directory):
         raise RuntimeError("Unexpected lab transport")
     # Confirm the loopback sink is available and returns the intended response
     # before queueing anything. No DATA is accepted by the sink.
-    docker("python3", "-c",
-           "import smtplib; c=smtplib.SMTP('127.0.0.1',2526,timeout=5); "
-           "assert c.ehlo()[0]==250; assert c.mail('feedback@lab.test')[0]==250; "
-           "code, reply=c.rcpt('first@lab.test'); assert code==450 and reply.startswith(b'4.2.0 '); c.quit()")
+    # The probe emits only synthetic protocol-step diagnostics. Preserve stderr
+    # rather than hiding a dependency/startup failure in CalledProcessError.
+    subprocess.run(["docker", "exec", container, "python3", "/lab-defer-sink.py", "--probe"],
+                   check=True, timeout=20)
     if docker("postqueue", "-j").strip():
         raise RuntimeError("Expected empty lab queue")
     token = uuid.uuid4().hex

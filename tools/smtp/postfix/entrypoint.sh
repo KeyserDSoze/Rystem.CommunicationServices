@@ -43,6 +43,8 @@ if [ "${POSTFIX_LAB_DEFER:-0}" = 1 ]; then
   # The retry/error transport can reject at smtpd RCPT before enqueue.
   # Route one listed recipient to a separate, loopback-only SMTP failure sink.
   python3 /lab-defer-sink.py &
+  # Fail before exposing the test SMTP listener if the sink cannot start.
+  python3 /lab-defer-sink.py --probe
   printf '%s\n' 'first@lab.test smtp:[127.0.0.1]:2526' >/etc/postfix/lab-transport
   postmap /etc/postfix/lab-transport
   postconf -e \
