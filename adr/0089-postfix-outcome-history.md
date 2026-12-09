@@ -1,0 +1,7 @@
+# ADR 0089 — Bounded append-only outcome history
+
+Status: accepted (#117, parent #5; depends on #116).
+
+Keep the existing slot-zero API and on-disk version-1 outcome header unchanged. Add explicit slots 1 and 2 per kind and generation, with version-2 headers and canonical filenames binding the slot. Require contiguous slot history, distinct exact snapshot payloads within each generation/kind, idempotent exact replay in the same slot and conflict on changed content or duplicate payload in another slot. Invalid slot/gap at insertion is rejected. No implicit latest selection, event chronology inference, automatic re-attestation or eviction. A slot is a storage sequence, not a source-authenticated event time.
+
+Revalidate every retained file on scan, including original binding, strict parser, digest, slot and predecessor presence, duplicate payload digest rejection. Unexpected file, orphan, missing predecessor or partial publication fails closed and stays for explicit operator review. Maximum 256 generations with six outcome snapshots per generation (64 KiB each plus header; roughly 112 MiB total including originals). Full scan remains bounded but may be expensive; no production throughput claim. Private trusted owner custody and no power-loss durability claim remain unchanged. Tests cover gaps, capacity, same-slot idempotency, cross-slot replay, swapped headers, restart and legacy compatibility. No production capture, schema change or deployment registration.

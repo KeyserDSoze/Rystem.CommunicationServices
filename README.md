@@ -167,3 +167,5 @@ Private Postfix original-generation consistency ledger (#114, ADR 0086); bounded
 Atomic original envelope retention in private generation ledger (#115, ADR 0087), compatible with legacy digest-only bindings.
 
 Original-generation-bound structured outcome retention (#116, ADR 0088); private immutable defer/bounce snapshots, no production capture.
+
+Bounded append-only original-generation outcome history (#117, ADR 0089), legacy slot zero preserved.
