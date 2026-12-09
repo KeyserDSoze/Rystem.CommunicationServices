@@ -85,6 +85,84 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_ledger_retains_bound_outcomes_and_rejects_replacement()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-outcome-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var delayed=Bytes(Log(action:"delayed",status:"4.2.0"));
+            var bounce=Bytes(Log());
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Rejected,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,delayed));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Rejected,ledger.RegisterOutcome(identity,token,identity with {Generation=Guid.NewGuid()},PostfixOutcomeLog.Defer,delayed));
+                Assert.Equal(PostfixGenerationRegistration.Rejected,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,delayed));
+                Assert.Equal(PostfixGenerationRegistration.Rejected,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log("outsider@example.net"))));
+                var copy=(byte[])delayed.Clone();
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,copy));
+                copy[0]^=1;
+                Assert.Equal(PostfixGenerationRegistration.AlreadyRegistered,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,delayed));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,Bytes(Log(action:"delayed",status:"4.4.1"))));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,bounce));
+                Assert.Null(ledger.ReadOutcome(identity,Guid.NewGuid(),PostfixOutcomeLog.Bounce));
+            }
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                var retained=ledger.ReadOutcome(identity,token,PostfixOutcomeLog.Defer);
+                Assert.NotNull(retained);
+                Assert.Equal(delayed,retained);
+                retained[0]^=1;
+                Assert.Equal(delayed,ledger.ReadOutcome(identity,token,PostfixOutcomeLog.Defer));
+                Assert.Equal(bounce,ledger.ReadOutcome(identity,token,PostfixOutcomeLog.Bounce));
+            }
+            var path=Assert.Single(Directory.GetFiles(root.FullName,"*.defer.outcome"));
+            Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(path));
+            var raw=File.ReadAllText(path);
+            var changed=raw.Replace("status=4.2.0","status=4.4.1",StringComparison.Ordinal);
+            Assert.NotEqual(raw,changed);
+            File.WriteAllText(path,changed);
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.Equal(changed,File.ReadAllText(path));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
+    public void Generation_ledger_orphan_and_partial_outcomes_fail_closed()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-orphan-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,Bytes(Envelope(token))));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+            }
+            var path=Assert.Single(Directory.GetFiles(root.FullName,"*.outcome"));
+            var partial=path+".tmp";
+            File.WriteAllText(partial,"partial");
+            File.SetUnixFileMode(partial,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.True(File.Exists(partial));
+            File.Delete(partial); // Explicit fixture repair only.
+            File.Delete(Assert.Single(Directory.GetFiles(root.FullName,"*.binding")));
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(root.FullName,ReturnPath).Dispose());
+            Assert.True(File.Exists(path));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_ledger_retains_exact_original_and_detects_snapshot_tampering()
     {
         if(!OperatingSystem.IsLinux()) return;

@@ -1,3 +1,4 @@
+using Rystem.CommunicationServices.Business.Email;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -95,6 +96,107 @@ public sealed class PostfixGenerationLedger : IDisposable
         }
     }
 
+    /// <summary>Retain an independently verified structured outcome for an exact
+    /// registered original. Matching snapshots do not establish provenance.
+    /// One immutable snapshot per kind; conflicting replacements are denied.</summary>
+    public PostfixGenerationRegistration RegisterOutcome(PostfixRecordIdentity identity,Guid token,
+        PostfixRecordIdentity outcomeIdentity,PostfixOutcomeLog kind,ReadOnlyMemory<byte> outcome)
+    {
+        lock(gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(identity!=outcomeIdentity || !Enum.IsDefined(kind) ||
+                outcome.Length is <1 or >MaximumEnvelopeBytes) return PostfixGenerationRegistration.Rejected;
+            var envelope=ReadOriginal(identity,token);
+            if(envelope is null) return PostfixGenerationRegistration.Rejected;
+            var copy=outcome.ToArray();
+            try
+            {
+                if(parser.Derive(identity,envelope,outcomeIdentity,kind,copy)?.FeedbackToken!=token)
+                    return PostfixGenerationRegistration.Rejected;
+                var binding=Prepare(identity,token,envelope)!;
+                var path=OutcomePath(binding,kind);
+                if(File.Exists(path))
+                {
+                    var existing=ReadOutcomeFile(path,binding,kind,envelope);
+                    try
+                    {
+                        return existing.AsSpan().SequenceEqual(copy)?
+                            PostfixGenerationRegistration.AlreadyRegistered:PostfixGenerationRegistration.Conflict;
+                    }
+                    finally { CryptographicOperations.ZeroMemory(existing); }
+                }
+                PublishFile(path,Encoding.ASCII.GetBytes(OutcomeHeader(binding,kind,copy)),copy);
+                return PostfixGenerationRegistration.Stored;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(copy);
+                CryptographicOperations.ZeroMemory(envelope);
+            }
+        }
+    }
+
+    /// <summary>Returns a fresh caller-owned snapshot for the exact generation, token
+    /// and outcome kind. No attestation or source deletion. Caller must erase bytes.</summary>
+    public byte[]? ReadOutcome(PostfixRecordIdentity identity,Guid token,PostfixOutcomeLog kind)
+    {
+        lock(gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(!Enum.IsDefined(kind)) return null;
+            var envelope=ReadOriginal(identity,token);
+            if(envelope is null) return null;
+            try
+            {
+                var binding=Prepare(identity,token,envelope)!;
+                var path=OutcomePath(binding,kind);
+                return File.Exists(path)?ReadOutcomeFile(path,binding,kind,envelope):null;
+            }
+            finally { CryptographicOperations.ZeroMemory(envelope); }
+        }
+    }
+
+    private static string KindName(PostfixOutcomeLog kind)=>kind switch
+    {
+        PostfixOutcomeLog.Bounce=>"bounce",PostfixOutcomeLog.Defer=>"defer",
+        _=>throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    private string OutcomePath(Binding binding,PostfixOutcomeLog kind)=>
+        Path.Combine(directory,$"{binding.Identity.Generation:N}.{KindName(kind)}.outcome");
+
+    private static string OutcomeHeader(Binding binding,PostfixOutcomeLog kind,ReadOnlySpan<byte> outcome)=>
+        $"1\n{binding.Identity.Generation:N}\n{binding.Token:N}\n{binding.Digest}\n{KindName(kind)}\n{Convert.ToHexString(SHA256.HashData(outcome))}\n";
+
+    private byte[] ReadOutcomeFile(string path,Binding binding,PostfixOutcomeLog kind,byte[] envelope)
+    {
+        CheckFile(path);
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
+        if(file.Length is <1 or >MaximumHeaderBytes+MaximumEnvelopeBytes)
+            throw new InvalidOperationException("Invalid retained outcome.");
+        var bytes=new byte[(int)file.Length];
+        try
+        {
+            file.ReadExactly(bytes);
+            if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid retained outcome.");
+            var headerEnd=0;
+            for(var i=0;i<6;i++)
+            {
+                var next=Array.IndexOf(bytes,(byte)10,headerEnd);
+                if(next<0 || next>=MaximumHeaderBytes) throw new InvalidOperationException("Invalid retained outcome header.");
+                headerEnd=next+1;
+            }
+            var outcome=bytes.AsMemory(headerEnd);
+            if(outcome.Length is <1 or >MaximumEnvelopeBytes ||
+                !bytes.AsSpan(0,headerEnd).SequenceEqual(Encoding.ASCII.GetBytes(OutcomeHeader(binding,kind,outcome.Span))) ||
+                parser.Derive(binding.Identity,envelope,binding.Identity,kind,outcome)?.FeedbackToken!=binding.Token)
+                throw new InvalidOperationException("Invalid retained outcome binding.");
+            return outcome.ToArray();
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     private sealed record Binding(PostfixRecordIdentity Identity,Guid Token,string Digest);
 
     private Binding? Prepare(PostfixRecordIdentity identity,Guid token,ReadOnlyMemory<byte> envelope)
@@ -118,10 +220,12 @@ public sealed class PostfixGenerationLedger : IDisposable
 
     private string PathFor(Binding binding)=>Path.Combine(directory,$"{binding.Identity.Generation:N}.binding");
 
-    private void Publish(Binding binding,byte[] envelope)
+    private void Publish(Binding binding,byte[] envelope)=>
+        PublishFile(PathFor(binding),Encoding.ASCII.GetBytes(Encode(binding,2)),envelope);
+
+    private static void PublishFile(string path,byte[] header,byte[] payload)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var path=PathFor(binding);
         var temporary=path+".tmp";
         using(var file=new FileStream(temporary,new FileStreamOptions
         {
@@ -129,8 +233,8 @@ public sealed class PostfixGenerationLedger : IDisposable
             UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
         }))
         {
-            file.Write(Encoding.ASCII.GetBytes(Encode(binding,2)));
-            file.Write(envelope);
+            file.Write(header);
+            file.Write(payload);
             file.Flush(flushToDisk:true);
         }
         // Interrupted publication is retained and blocks reopening. Never silently
@@ -142,9 +246,17 @@ public sealed class PostfixGenerationLedger : IDisposable
     {
         CheckDirectory();
         var entries=new List<Binding>();
+        var outcomes=new List<string>();
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
             if(Path.GetFileName(path)==".generation.lock") continue;
+            if(path.EndsWith(".outcome",StringComparison.Ordinal))
+            {
+                if(outcomes.Count>=MaximumEntries*2)
+                    throw new InvalidOperationException("Generation outcome capacity exceeded.");
+                outcomes.Add(path);
+                continue;
+            }
             if(entries.Count>=MaximumEntries || !path.EndsWith(".binding",StringComparison.Ordinal))
                 throw new InvalidOperationException("Incomplete or unexpected generation ledger state.");
             var binding=ReadBinding(path,out var snapshot);
@@ -152,6 +264,24 @@ public sealed class PostfixGenerationLedger : IDisposable
             if(entries.Any(x=>Collides(x,binding)))
                 throw new InvalidOperationException("Conflicting generation ledger state.");
             entries.Add(binding);
+        }
+        var expected=new Dictionary<string,(Binding Binding,PostfixOutcomeLog Kind)>(StringComparer.Ordinal);
+        foreach(var binding in entries)
+            foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
+                expected.Add(OutcomePath(binding,kind),(binding,kind));
+        foreach(var path in outcomes)
+        {
+            if(!expected.TryGetValue(path,out var owner))
+                throw new InvalidOperationException("Orphan generation outcome.");
+            var actual=ReadBinding(PathFor(owner.Binding),out var envelope);
+            try
+            {
+                if(actual!=owner.Binding || envelope is null)
+                    throw new InvalidOperationException("Outcome requires a retained original envelope.");
+                var snapshot=ReadOutcomeFile(path,owner.Binding,owner.Kind,envelope);
+                CryptographicOperations.ZeroMemory(snapshot);
+            }
+            finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
         }
         return entries;
     }

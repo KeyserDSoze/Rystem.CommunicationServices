@@ -855,8 +855,12 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Directory.CreateDirectory(ledgerDirectory);
         File.SetUnixFileMode(ledgerDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         var envelope=File.ReadAllBytes(Path.Combine(directory,"envelope.txt"));
+        var deferred=File.ReadAllBytes(Path.Combine(directory,"defer.txt"));
         using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
+        {
             Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+            Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,deferred));
+        }
         await Run("capture-hard-bounce.py",container,directory);
         using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
         {
@@ -866,11 +870,18 @@ public sealed class AdminHttpTests : IAsyncLifetime
             {
                 Assert.Equal(envelope,retained);
                 Assert.True(ledger.Matches(identity,token,File.ReadAllBytes(Path.Combine(directory,"envelope.txt"))));
-                var restored=new PostfixSnapshotEvidence("feedback@lab.test").Derive(identity,retained,
-                    identity,PostfixOutcomeLog.Defer,File.ReadAllBytes(Path.Combine(directory,"defer.txt")));
-                Assert.NotNull(restored);
-                Assert.Equal(token,restored.FeedbackToken);
-                Assert.Equal(evidence.Outcomes,restored.Outcomes);
+                var retainedOutcome=ledger.ReadOutcome(identity,token,PostfixOutcomeLog.Defer);
+                Assert.NotNull(retainedOutcome);
+                try
+                {
+                    Assert.Equal(deferred,retainedOutcome);
+                    var restored=new PostfixSnapshotEvidence("feedback@lab.test").Derive(identity,retained,
+                        identity,PostfixOutcomeLog.Defer,retainedOutcome);
+                    Assert.NotNull(restored);
+                    Assert.Equal(token,restored.FeedbackToken);
+                    Assert.Equal(evidence.Outcomes,restored.Outcomes);
+                }
+                finally { CryptographicOperations.ZeroMemory(retainedOutcome); }
             }
             finally { CryptographicOperations.ZeroMemory(retained); }
         }
