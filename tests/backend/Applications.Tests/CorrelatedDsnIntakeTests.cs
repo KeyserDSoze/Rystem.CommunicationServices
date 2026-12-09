@@ -36,6 +36,29 @@ public sealed class CorrelatedDsnIntakeTests
     }
 
     [Fact]
+    public void Ascii_native_postfix_multipart_may_declare_outer_8bit_but_machine_must_be_seven_bit()
+    {
+        var token=Guid.NewGuid();
+        var extractor=new DsnMimeExtractor();
+        const string boundary="4XkQ2p1sGxz3dT9.1796776800/relay.lab.test";
+        var top=Top.Replace("boundary=synthetic-boundary","boundary=\""+boundary+"\"",StringComparison.Ordinal)
+            .Replace("MIME-Version: 1.0","MIME-Version: 1.0\r\nContent-Transfer-Encoding: 8bit",StringComparison.Ordinal);
+        var first=First.Replace("synthetic-boundary",boundary,StringComparison.Ordinal)
+            .Replace("Content-Type: text/plain","Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit",StringComparison.Ordinal);
+        var second=Second.Replace("synthetic-boundary",boundary,StringComparison.Ordinal);
+        var third="--"+boundary+"\r\nContent-Type: text/rfc822-headers\r\nContent-Transfer-Encoding: 8bit\r\n\r\nSubject: ignored\r\n";
+        var end=End.Replace("synthetic-boundary",boundary,StringComparison.Ordinal);
+        var machine=Machine(token);
+        var wire=top+"This is a MIME-encapsulated message.\r\n\r\n"+first+second+machine+third+end;
+        Assert.Equal(Encoding.ASCII.GetBytes(machine),extractor.ExtractMachineReport(Encoding.ASCII.GetBytes(wire)));
+        Assert.Null(extractor.ExtractMachineReport(Encoding.UTF8.GetBytes(wire.Replace("Untrusted human text.","Non-ASCII: è",StringComparison.Ordinal))));
+        foreach(var encoding in new[]{"base64","quoted-printable","binary","8bit; parameter=bad"})
+            Assert.Null(extractor.ExtractMachineReport(Encoding.ASCII.GetBytes(wire.Replace("Content-Transfer-Encoding: 8bit","Content-Transfer-Encoding: "+encoding,StringComparison.Ordinal))));
+        Assert.Null(extractor.ExtractMachineReport(Encoding.ASCII.GetBytes(wire.Replace("Content-Type: message/delivery-status","Content-Type: message/delivery-status\r\nContent-Transfer-Encoding: 8bit",StringComparison.Ordinal))));
+        Assert.Null(extractor.ExtractMachineReport(Encoding.ASCII.GetBytes(wire.Replace("MIME-Version: 1.0","MIME-Version: 1.0\r\nContent-Transfer-Encoding: 7bit",StringComparison.Ordinal))));
+    }
+
+    [Fact]
     public void Rejects_ambiguous_malformed_or_oversized_mime()
     {
         var token=Guid.NewGuid();

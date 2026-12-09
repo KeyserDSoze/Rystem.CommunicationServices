@@ -128,6 +128,35 @@ def capture(container, snapshot_directory):
             parts = list(message.iter_parts())
             if len(parts) != 3 or parts[1].get_content_type() != "message/delivery-status":
                 raise RuntimeError("Unexpected real DSN MIME layout")
+            # Only fixed structural categories, never field values, addresses,
+            # tokens, boundaries or human diagnostic content. Useful if strict
+            # production extraction rejects a supported Postfix package layout.
+            def encoding_category(entity):
+                values = entity.get_all("Content-Transfer-Encoding", [])
+                if not values:
+                    return "absent"
+                if len(values) != 1:
+                    return "duplicate"
+                value = str(values[0]).strip().lower()
+                return value if value in ("7bit", "8bit", "binary", "base64", "quoted-printable") else "other"
+
+            def type_category(entity):
+                value = entity.get_content_type()
+                return value if value in ("multipart/report", "text/plain", "message/delivery-status",
+                                          "text/rfc822-headers", "message/rfc822") else "other"
+
+            def duplicate_categories(entity):
+                names = [name.lower() for name in entity.keys()]
+                duplicates = set(name for name in names if names.count(name) > 1)
+                known = {"received", "return-path", "delivered-to", "x-original-to",
+                         "content-type", "content-transfer-encoding", "mime-version"}
+                return sorted((duplicates & known) | ({"other"} if duplicates - known else set()))
+
+            print("DSN MIME structure:",
+                  [(type_category(entity), encoding_category(entity), duplicate_categories(entity))
+                   for entity in [message, *parts]])
+            print("DSN wire strictly ASCII:", all(byte in (9, 10, 13) or 32 <= byte <= 126 for byte in wire))
+            print("DSN boundary length:", len(message.get_boundary() or ""))
             groups = parts[1].get_payload()
             if len(groups) != 2:
                 raise RuntimeError("Expected one recipient in actual DSN")

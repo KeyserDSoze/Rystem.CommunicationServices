@@ -1,0 +1,9 @@
+# ADR 0078 — ASCII multipart reports with outer 8bit identity encoding
+
+Status: accepted (#106 correction).
+
+CI 48197232337 passed ordinary backend tests, DNSSEC, prior deferred acceptance and independent permanent DSN verification, including the notification's exact local delivery log and original ORCPT. The production extractor returned null at PostfixSnapshotEvidenceTests line 129, before machine parsing. The previous lab did not record MIME transfer-encoding metadata, so the exact rejection reason is not yet confirmed.
+
+Upstream Postfix bounce_notify_util.c (https://github.com/vdukhovni/postfix/blob/master/postfix/src/bounce/bounce_notify_util.c) can propagate the original message's 8bit encoding to the multipart/report header even when its actual bytes are ASCII. Support the identity encoding 8bit on the outer multipart only, in addition to default/explicit 7bit, after the existing complete-wire ASCII, CRLF, size and line checks. No decoding; non-ASCII still fails even in ignored parts. Keep the machine message/delivery-status part strictly default/explicit 7bit; reject base64, quoted-printable, binary, duplicate transfer-encoding and unknown encodings on the outer multipart. Keep all existing part/marker, header and evidence correlation constraints.
+
+Add source-shaped unit fixture with slash-containing boundary, folded top Content-Type, preamble, ASCII 8bit outer wrapper, ignored original headers, and negative controls for non-ASCII, encoded outer, non-seven-bit machine and duplicate encoding. Preserve actual Postfix acceptance; add fixed safe structural MIME diagnostic categories in the isolated lab (encoding/type category, duplicate header category, ASCII flag, boundary length; no values of arbitrary fields). No schema change or trust expansion. No local .NET execution. Full CI remains required; if actual rejection has another cause the new diagnostics should narrow it.

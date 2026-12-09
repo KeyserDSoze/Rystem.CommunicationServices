@@ -37,7 +37,7 @@ public sealed class DsnMimeExtractor : IDsnMimeExtractor
             !string.Equals(type.Parameters["report-type"],"delivery-status",StringComparison.OrdinalIgnoreCase) ||
             type.Boundary is not {Length:>=1 and <=70} boundary ||
             !boundary.All(c=>char.IsAsciiLetterOrDigit(c) || "'()+_,-./:=?".Contains(c)) ||
-            !IsSevenBit(top)) return null;
+            !IsAsciiMultipartEncoding(top)) return null;
 
         var marker="--"+boundary;
         var parts=new List<string>();
@@ -86,6 +86,16 @@ public sealed class DsnMimeExtractor : IDsnMimeExtractor
         // Preserve the original machine part bytes; do not normalize malformed status fields.
         return Encoding.ASCII.GetBytes(machine);
     }
+
+    // Postfix can label the outer multipart/report 8bit based on the original
+    // envelope encoding, even when every actual byte is ASCII. Both 7bit and
+    // 8bit are identity encodings; the complete wire has already passed the
+    // strict ASCII/CRLF and size checks. Never decode an outer transfer encoding.
+    // The authoritative machine part still requires explicit/default 7bit.
+    private static bool IsAsciiMultipartEncoding(Dictionary<string,string> fields) =>
+        IsSevenBit(fields) ||
+        fields.TryGetValue("Content-Transfer-Encoding",out var encoding) &&
+        string.Equals(encoding,"8bit",StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSevenBit(Dictionary<string,string> fields) =>
         !fields.TryGetValue("Content-Transfer-Encoding",out var encoding) ||
