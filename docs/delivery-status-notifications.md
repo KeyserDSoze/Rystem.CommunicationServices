@@ -43,3 +43,5 @@ Update (#109, ADR 0081): standalone Linux delivery-only host, private raw 32-byt
 Update (#110, ADR 0082): backend CI runs actual built Linux collector apphost with disposable private configuration, checks process exclusion, SIGINT/SIGTERM, restart, quarantine retention and fail-closed redacted faults. No production source capture or deployment claim.
 
 Update (#111, ADR 0083): actual independently verified lab permanent DSN traverses persistent spool and standalone collector to real authenticated socket; hold stub persistence before ack to assert retention, then verify scoped hard outcome and applied-only removal. No production capture or PostgreSQL end-to-end claim.
+
+Update (#112, ADR 0084): separate actual lab DSN scenario uses standalone collector and hosted restricted PostgreSQL intake, scoped hard promotion, replay and suppression/tenant checks. Test-owner bridge binds the independent lab token to an isolated fenced outbox row; not original database-to-SMTP linkage or production capture.

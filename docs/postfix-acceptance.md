@@ -37,3 +37,5 @@ CI correction (#106, ADR 0077): actual permanent DSN reached independent verific
 CI correction (#106, ADR 0078): independent real permanent DSN verification passed, strict .NET MIME extraction still failed. Postfix may label ASCII reports with outer 8bit; support that bounded identity encoding while retaining ASCII wire and seven-bit machine checks. Log only safe structural categories in the lab to distinguish other format issues. Await full CI.
 
 Update (#111, ADR 0083): actual independently verified lab permanent DSN traverses persistent spool and standalone collector to real authenticated socket; hold stub persistence before ack to assert retention, then verify scoped hard outcome and applied-only removal. No production capture or PostgreSQL end-to-end claim.
+
+Update (#112, ADR 0084): separate actual lab DSN scenario uses standalone collector and hosted restricted PostgreSQL intake, scoped hard promotion, replay and suppression/tenant checks. Test-owner bridge binds the independent lab token to an isolated fenced outbox row; not original database-to-SMTP linkage or production capture.

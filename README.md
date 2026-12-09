@@ -157,3 +157,5 @@ Standalone delivery-only collector (#109, ADR 0081): build/run `src/backend/DsnC
 Collector process lifecycle acceptance (#110, ADR 0082) is included in backend CI; synthetic private configuration only.
 
 Real Postfix permanent DSN through standalone collector and authenticated socket (#111, ADR 0083); stub correlation/persistence, no production capture.
+
+Hosted PostgreSQL intake with actual Postfix lab DSN and standalone collector (#112, ADR 0084); explicit isolated fixture token bridge, no production capture.

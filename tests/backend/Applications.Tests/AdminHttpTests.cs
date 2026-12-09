@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -540,7 +541,18 @@ public sealed class AdminHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Hosted_dsn_intake_applies_authenticated_feedback_monotonically_and_only_to_correlated_tenant()
+    public Task Hosted_dsn_intake_applies_authenticated_feedback_monotonically_and_only_to_correlated_tenant() =>
+        VerifyHostedDsnAsync(null);
+
+    [Fact]
+    public async Task Real_postfix_permanent_dsn_matches_independent_lab_outcome_through_hosted_postgres()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_HARD_SNAPSHOT_DIR") is not { } directory) return;
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        await VerifyHostedDsnAsync(directory);
+    }
+
+    private async Task VerifyHostedDsnAsync(string? labDirectory)
     {
         if(!OperatingSystem.IsLinux()) return;
         using var initialized=Client();
@@ -612,7 +624,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var lifecycle=new OutboxWorkerLifecycle(workerStore,policy);
             var outbox=new EmailOutboxService(enqueueStore,policy);
             var statuses=new OutboxStatusService(statusStore);
-            const string address="Person@example.net";
+            var address=labDirectory is null?"Person@example.net":"first@lab.test";
             const string second="second@example.net";
             async Task<OutboxEnqueueResult> Queue(ApiKeySendFence fence,string idempotency,params string[] recipients)=>
                 await outbox.EnqueueAsync(fence,EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,
@@ -625,6 +637,26 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(id,lease.Reference.MessageId);
             var token=await lifecycle.BeginHandoffAsync(lease,primary.Revision,CancellationToken.None);
             Assert.NotNull(token);
+            byte[]? realWire=null;
+            if(labDirectory is not null)
+            {
+                // Test-owner fixture bridge ONLY: the actual lab SMTP submission
+                // predates this isolated database. Bind its independently captured
+                // token to this fenced handoff; do not infer a token from MIME.
+                var fields=File.ReadAllLines(Path.Combine(labDirectory,"identity.txt"));
+                Assert.Equal(3,fields.Length);
+                var captured=Guid.ParseExact(fields[2],"N");
+                Assert.NotEqual(Guid.Empty,captured);
+                await using var bridge=new NpgsqlCommand(
+                    "UPDATE email_outbox SET feedback_token=@captured WHERE id=@id AND tenant_id=@tenant AND feedback_token=@original",db);
+                bridge.Parameters.AddWithValue("captured",captured);
+                bridge.Parameters.AddWithValue("id",id);
+                bridge.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
+                bridge.Parameters.AddWithValue("original",token.Value);
+                Assert.Equal(1,await bridge.ExecuteNonQueryAsync());
+                token=captured;
+                realWire=File.ReadAllBytes(Path.Combine(labDirectory,"hard-dsn.eml"));
+            }
             var settings=new Dictionary<string,string?>
             {
                 ["EmailDsn:IntakeEnabled"]="true",["EmailDsn:CollectorId"]="synthetic",
@@ -639,8 +671,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
             using var producer=new HmacRelayAttestationProducer("synthetic",key,TimeProvider.System);
             var delivery=new DsnLocalDeliveryClient(dir.FullName);
-            byte[] Report(Guid correlation,string recipient=address,byte action=1,string enhanced="5.1.1",string? claimedStatus=null)
+            byte[] Report(Guid correlation,string? recipient=null,byte action=1,string enhanced="5.1.1",string? claimedStatus=null)
             {
+                recipient??=address;
                 var wire=RelayAttestationTests.Wire(correlation,recipient,action==2?"delayed":"failed",enhanced);
                 // Keep the independent fixture producer for the deliberately contradictory negative control.
                 if(claimedStatus is not null)
@@ -681,7 +714,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var delayed=Report(token.Value,action:2,enhanced:"4.2.0");
             Assert.Equal((byte)1,await Send(delayed));
             Assert.Equal((1,0),await Counts());
-            Assert.Equal((byte)1,await Send(hard));
+            if(realWire is null)
+                Assert.Equal((byte)1,await Send(hard));
+            else
+                await DeliverCapturedDsnAsync(dir.FullName,key,token.Value,address,realWire);
             Assert.Equal((0,1),await Counts());
             // Replaying older temporary and identical hard evidence cannot downgrade or repeat audit.
             async Task<DateTimeOffset> RecordedAt()
@@ -694,10 +730,16 @@ public sealed class AdminHttpTests : IAsyncLifetime
             }
             var recorded=await RecordedAt();
             Assert.Equal((byte)1,await Send(hard));
+            if(realWire is not null)
+            {
+                var actual=producer.Create(new(token.Value,[new(address,DsnAction.Failed,"5.1.1")]),realWire);
+                Assert.NotNull(actual);
+                Assert.Equal((byte)1,await Send(actual));
+            }
             Assert.Equal((byte)1,await Send(delayed));
             Assert.Equal((0,1),await Counts());
             Assert.Equal(recorded,await RecordedAt());
-            Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed,(await Queue(primary.Fence,"blocked","PERSON@example.net")).Status);
+            Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed,(await Queue(primary.Fence,"blocked",address.ToUpperInvariant())).Status);
             var blocked=await lifecycle.ClaimAsync(CancellationToken.None);
             Assert.NotNull(blocked);
             Assert.Equal(previouslyQueued.MessageId,blocked.Reference.MessageId);
@@ -718,7 +760,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             {
                 Assert.True(await reader.ReadAsync());
                 Assert.Equal(primary.Fence.TenantId,reader.GetGuid(0));
-                Assert.Equal("person@example.net",reader.GetString(1));
+                Assert.Equal(address.ToLowerInvariant(),reader.GetString(1));
                 Assert.Equal(id,reader.GetGuid(2));
                 Assert.False(reader.GetBoolean(3));
                 Assert.False(await reader.ReadAsync());
@@ -735,6 +777,54 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
             dir.Delete(recursive:true);
         }
+    }
+
+    private static async Task DeliverCapturedDsnAsync(string socket,byte[] key,Guid token,string address,byte[] wire)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux collector required.");
+        var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
+            ?? throw new InvalidOperationException("Built collector executable required.");
+        Assert.True(Path.IsPathFullyQualified(executable));
+        var root=Directory.CreateTempSubdirectory("rystem-dsn-db-");
+        try
+        {
+            var spool=root.CreateSubdirectory("spool").FullName;
+            var secrets=root.CreateSubdirectory("keys").FullName;
+            var mode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+            File.SetUnixFileMode(spool,mode);
+            File.SetUnixFileMode(secrets,mode);
+            var keyPath=Path.Combine(secrets,"key");
+            await File.WriteAllBytesAsync(keyPath,key);
+            File.SetUnixFileMode(keyPath,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using(var pipeline=new DsnCollectorPipeline("synthetic",key,"feedback@lab.test",spool,socket,TimeProvider.System))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageVerifiedAsync(
+                    new(Guid.NewGuid(),[new(address,DsnAction.Failed,"5.1.1")]),wire,timeout.Token));
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(
+                    new(token,[new(address,DsnAction.Failed,"5.1.1")]),wire,timeout.Token));
+                Assert.Single(Directory.GetFiles(spool,"*.pending"));
+            }
+            var start=new ProcessStartInfo(executable){UseShellExecute=false};
+            foreach(var arg in new[]{"synthetic","feedback@lab.test",spool,socket,keyPath,"1"}) start.ArgumentList.Add(arg);
+            using var process=Process.Start(start) ?? throw new InvalidOperationException("Collector process failed to start.");
+            try
+            {
+                while(Directory.GetFiles(spool,"*.pending").Length!=0)
+                {
+                    Assert.False(process.HasExited);
+                    await Task.Delay(TimeSpan.FromMilliseconds(20),timeout.Token);
+                }
+                Assert.False(process.HasExited);
+                Assert.Empty(Directory.GetFiles(spool,"*.quarantine"));
+            }
+            finally
+            {
+                if(!process.HasExited) process.Kill(entireProcessTree:true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        finally { root.Delete(recursive:true); }
     }
 
     private const string TenantInitial = "tenant-initial-secret-123";
