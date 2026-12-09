@@ -138,12 +138,20 @@ public sealed class PostfixSnapshotEvidence
         {
             if(fields.Count==0) return true;
             if(!fields.TryGetValue("recipient",out var address) || !original.Contains(address) ||
-                !fields.TryGetValue("original_recipient",out var before) || before!=address ||
                 !fields.TryGetValue("status",out var status) || !ValidStatus(status) ||
                 !fields.TryGetValue("action",out var action) ||
                 !seen.Add(address) || records.Count>=20) return false;
-            if(fields.TryGetValue("dsn_orig_rcpt",out var dsnOriginal) &&
-                dsnOriginal!="rfc822;"+address && dsnOriginal!="rfc822; "+address) return false;
+            // Postfix omits original_recipient when it compares equal ignoring case.
+            // Never infer exact identity from that omission: the independently captured
+            // envelope must contain the unchanged pair (checked above), and the log
+            // must supply at least one exact original-recipient field. If both are
+            // present they must both agree, even for local-part case differences.
+            var hasOriginal=fields.TryGetValue("original_recipient",out var before);
+            var hasDsnOriginal=fields.TryGetValue("dsn_orig_rcpt",out var dsnOriginal);
+            if(!hasOriginal && !hasDsnOriginal ||
+                hasOriginal && before!=address ||
+                hasDsnOriginal && dsnOriginal!="rfc822;"+address && dsnOriginal!="rfc822; "+address)
+                return false;
             var outcome=kind switch
             {
                 PostfixOutcomeLog.Bounce when action=="failed" && status[0]=='5'=>DsnAction.Failed,
@@ -162,14 +170,15 @@ public sealed class PostfixSnapshotEvidence
                 if(!Finish()) return null;
                 continue;
             }
-            // Postfix per-recipient status log uses "name = value" lines.
-            var equals=line.IndexOf(" = ",StringComparison.Ordinal);
+            // bounce_append_service writes exact name=value lines. Split only at
+            // the first delimiter; diagnostic text is never interpreted as fields.
+            var equals=line.IndexOf('=');
             if(equals<1 || fields.Count>=16) return null;
             var name=line[..equals];
             if(name is not ("recipient" or "original_recipient" or "dsn_orig_rcpt" or "offset" or
                 "notify_flags" or "status" or "action" or "diag_type" or "diag_text" or
                 "mta_type" or "mta_mname" or "reason")) return null;
-            if(!fields.TryAdd(name,line[(equals+3)..])) return null;
+            if(!fields.TryAdd(name,line[(equals+1)..])) return null;
         }
         if(!Finish() || records.Count==0) return null;
         return records.AsReadOnly();

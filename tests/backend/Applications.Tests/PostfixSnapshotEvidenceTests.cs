@@ -33,15 +33,59 @@ public sealed class PostfixSnapshotEvidenceTests
 
         """;
     private static string Log(string recipient=Recipient,string action="failed",string status="5.1.1")=>$"""
-        recipient = {recipient}
-        original_recipient = {recipient}
-        offset = 123
-        status = {status}
-        action = {action}
-        reason = synthetic reason, not evidence
+        recipient={recipient}
+        original_recipient={recipient}
+        offset=123
+        status={status}
+        action={action}
+        reason=synthetic reason, not evidence
 
 
         """;
+
+    [Fact]
+    public void Native_postfix_log_uses_unspaced_fields_and_may_omit_redundant_original_recipient()
+    {
+        var identity=Identity();
+        var token=Guid.NewGuid();
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var envelope=Bytes(Envelope(token));
+        // bounce_append_service omits original_recipient if case-insensitively
+        // equal. An exact DSN ORCPT plus the exact captured envelope pair is
+        // required instead; do not infer equality from a missing field.
+        var native=$"""
+            recipient={Recipient}
+            offset=123
+            dsn_orig_rcpt=rfc822;{Recipient}
+            notify_flags=6
+            status=4.2.0
+            action=delayed
+            diag_type=smtp
+            diag_text=450 4.2.0 synthetic status=5.1.1
+            mta_type=dns
+            mta_mname=loopback.lab.test
+            reason=synthetic reason=ignored
+
+
+            """;
+        var evidence=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Defer,Bytes(native));
+        Assert.NotNull(evidence);
+        Assert.Equal(token,evidence.FeedbackToken);
+        Assert.Equal(new DsnRecipient(Recipient,DsnAction.Delayed,"4.2.0"),Assert.Single(evidence.Outcomes));
+        foreach(var invalid in new[]
+        {
+            native.Replace($"dsn_orig_rcpt=rfc822;{Recipient}\n","",StringComparison.Ordinal),
+            native.Replace($"dsn_orig_rcpt=rfc822;{Recipient}",$"dsn_orig_rcpt=rfc822;{Other}",StringComparison.Ordinal),
+            native.Replace($"dsn_orig_rcpt=rfc822;{Recipient}","dsn_orig_rcpt=rfc822;Recipient@example.net",StringComparison.Ordinal),
+            native.Replace($"recipient={Recipient}\n",$"recipient={Recipient}\noriginal_recipient={Other}\n",StringComparison.Ordinal),
+            native.Replace("status=4.2.0","status=4.2.0\nstatus=5.1.1",StringComparison.Ordinal),
+            native.Replace("status=4.2.0","status = 4.2.0",StringComparison.Ordinal),
+            native.Replace("reason=synthetic reason=ignored","<recipient@example.net>: legacy diagnostic",StringComparison.Ordinal)
+        })
+            Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Defer,Bytes(invalid)));
+        var rewritten=Envelope(token).Replace($"original_recipient: {Recipient}", "original_recipient: Recipient@example.net",StringComparison.Ordinal);
+        Assert.Null(adapter.Derive(identity,Bytes(rewritten),identity,PostfixOutcomeLog.Defer,Bytes(native)));
+    }
 
     [Fact]
     public void Real_postfix_deferred_snapshot_is_correlated()
@@ -149,10 +193,10 @@ public sealed class PostfixSnapshotEvidenceTests
         foreach(var invalid in new[]
         {
             Log("outsider@example.net"),Log()+Log(),
-            Log().Replace($"original_recipient = {Recipient}",$"original_recipient = {Other}",StringComparison.Ordinal),
-            Log().Replace("status = 5.1.1","status = 5.1.1\nstatus = 5.7.1",StringComparison.Ordinal),
+            Log().Replace($"original_recipient={Recipient}",$"original_recipient={Other}",StringComparison.Ordinal),
+            Log().Replace("status=5.1.1","status=5.1.1\nstatus=5.7.1",StringComparison.Ordinal),
             Log(action:"delayed",status:"5.1.1"),Log(status:"5.01.1"),
-            Log().Replace("reason = synthetic reason, not evidence","reason = status = 5.1.1\nunknown = injected",StringComparison.Ordinal)
+            Log().Replace("reason=synthetic reason, not evidence","reason=status=5.1.1\nunknown=injected",StringComparison.Ordinal)
         })
             Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,Bytes(invalid)));
         var policy=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,Bytes(Log(status:"5.7.1")));

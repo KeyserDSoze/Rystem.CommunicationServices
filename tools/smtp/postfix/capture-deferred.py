@@ -112,8 +112,8 @@ def capture(container, cert, directory):
                     for line in envelope.splitlines() if line
                 ]
                 outcome_fields = [
-                    field_name(line, b" = ")
-                    if b" = " in line else "unrecognized-record"
+                    field_name(line, b"=")
+                    if b"=" in line else "unrecognized-record"
                     for line in outcome.splitlines() if line
                 ]
                 print("Captured one stable synthetic deferred queue generation")
