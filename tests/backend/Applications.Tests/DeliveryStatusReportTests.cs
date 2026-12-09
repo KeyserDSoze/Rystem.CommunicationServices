@@ -107,6 +107,20 @@ public sealed class DeliveryStatusReportTests
             Report(Recipient()),CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("rfc822;recipient@example.net")]
+    [InlineData("rfc822; recipient@example.net")]
+    public void Native_postfix_original_recipient_preserves_exact_orcpt_address(string original)
+    {
+        var parser=new DeliveryStatusReportParser();
+        var report=parser.Parse(Report(Recipient()+"\r\nOriginal-Recipient: "+original));
+        Assert.NotNull(report);
+        Assert.Equal(new DsnRecipient(Address,DsnAction.Failed,"5.1.1"),Assert.Single(report.Recipients));
+        Assert.Null(parser.Parse(Report(Recipient()+"\r\nOriginal-Recipient: rfc822;Recipient@example.net")));
+        Assert.Null(parser.Parse(Report(Recipient()+"\r\nOriginal-Recipient: rfc822;other@example.net")));
+        Assert.Null(parser.Parse(Report(Recipient()+"\r\nOriginal-Recipient: "+original+"\r\nOriginal-Recipient: "+original)));
+    }
+
     [Fact]
     public void Parser_rejects_overlong_noncanonical_and_excess_recipient_reports()
     {

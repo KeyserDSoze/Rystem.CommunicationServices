@@ -18,6 +18,41 @@ RECIPIENT = "first@lab.test"
 MAILDIR = "/var/mail/lab/feedback/new"
 
 
+def exact(group, name, *expected_values):
+    values = group.get_all(name, [])
+    if len(values) != 1 or str(values[0]).strip() not in expected_values:
+        raise RuntimeError("Unexpected actual DSN field: " + name)
+
+
+def exact_recipient(group, name):
+    # Postfix prints Final-Recipient with a space, but Original-Recipient can
+    # reproduce the exact SMTP ORCPT value (rfc822;address, without a space).
+    # No case folding, address rewriting or generic whitespace normalization.
+    exact(group, name, "rfc822;" + RECIPIENT, "rfc822; " + RECIPIENT)
+
+
+def self_test():
+    def group(value):
+        return BytesParser(policy=policy.default).parsebytes(value + b"\r\n\r\n")
+
+    for valid in (b"rfc822;first@lab.test", b"rfc822; first@lab.test"):
+        exact_recipient(group(b"Original-Recipient: " + valid), "Original-Recipient")
+    for invalid in (
+        b"Original-Recipient: rfc822;First@lab.test",
+        b"Original-Recipient: rfc822; second@lab.test",
+        b"Original-Recipient: x400;first@lab.test",
+        b"Original-Recipient: rfc822;  first@lab.test",
+        b"Original-Recipient: rfc822;first@lab.test\r\nOriginal-Recipient: rfc822;first@lab.test",
+        b"Final-Recipient: rfc822;first@lab.test",
+    ):
+        try:
+            exact_recipient(group(invalid), "Original-Recipient")
+        except RuntimeError:
+            continue
+        raise AssertionError("Invalid synthetic original recipient was accepted")
+    print("Permanent DSN exact recipient self-test passed")
+
+
 def capture(container, snapshot_directory):
     if not re.fullmatch(r"rystem-postfix-relay-[a-z0-9]+", container):
         raise RuntimeError("Not a disposable lab container name")
@@ -73,6 +108,13 @@ def capture(container, snapshot_directory):
                                   r": sender non-delivery notification: ([A-Za-z0-9]{5,40})", log)
             if len(notices) != 1 or notices[0] == queue_id:
                 raise RuntimeError("Expected a distinct locally generated notification ID")
+            delivered = [line for line in log.splitlines()
+                         if re.search(r"postfix/virtual\[\d+\]: " + re.escape(notices[0]) + r": ", line)
+                         and "to=<feedback@lab.test>" in line
+                         and "relay=virtual," in line
+                         and "dsn=2.0.0, status=sent" in line]
+            if len(delivered) != 1:
+                raise RuntimeError("Expected locally delivered notification with matching queue ID")
             raw = docker("cat", "--", path)
             if not 0 < len(raw) <= MAX_WIRE or b"\r" in raw or not raw.endswith(b"\n"):
                 raise RuntimeError("Unsupported lab Maildir line format")
@@ -90,14 +132,9 @@ def capture(container, snapshot_directory):
             if len(groups) != 2:
                 raise RuntimeError("Expected one recipient in actual DSN")
 
-            def exact(group, name, value):
-                values = group.get_all(name, [])
-                if len(values) != 1 or str(values[0]).strip() != value:
-                    raise RuntimeError("Unexpected actual DSN field: " + name)
-
             exact(groups[0], "Original-Envelope-Id", token)
-            exact(groups[1], "Final-Recipient", "rfc822; " + RECIPIENT)
-            exact(groups[1], "Original-Recipient", "rfc822; " + RECIPIENT)
+            exact_recipient(groups[1], "Final-Recipient")
+            exact_recipient(groups[1], "Original-Recipient")
             exact(groups[1], "Action", "failed")
             exact(groups[1], "Status", "5.1.1")
             # The separate local evidence above fixes token, recipient and outcome;
@@ -110,4 +147,7 @@ def capture(container, snapshot_directory):
 
 
 if __name__ == "__main__":
-    capture(*sys.argv[1:])
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    else:
+        capture(*sys.argv[1:])

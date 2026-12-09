@@ -29,3 +29,5 @@ Lab correction (#104, ADR 0073): local loopback SMTP failure sink replaces retry
 Native Postfix log correction (#104): unspaced name=value, exact original_recipient or explicit matching DSN ORCPT with independently verified exact envelope pair. Conflicts and case differences rejected. See ADR 0075.
 
 Update (#106): actual permanent DSN lab capture after deferred acceptance, with controlled loopback failure and independently observed original queue outcome. Production parser/attestation tested against actual Maildir DSN normalized to CRLF. No production capture or arbitrary remote hard-bounce trust.
+
+Lab correction (#106): native Original-Recipient ORCPT serialization with or without one space after semicolon is verified without relaxing address identity or uniqueness; require exact notification queue delivery log. Production parser already supports both forms. See ADR 0077.

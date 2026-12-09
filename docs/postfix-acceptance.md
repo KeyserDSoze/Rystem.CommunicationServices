@@ -31,3 +31,5 @@ CI correction (#104, ADR 0075): actual deferred capture succeeded; parser now fo
 ## Actual permanent failure DSN (#106)
 
 After green deferred snapshot acceptance, switch only the controlled loopback sink to 550 5.1.1 and schedule the same original queue ID. Verify relay-owned permanent outcome and locally generated DSN, exact original ENVID/recipient/action/status and production parser/attestation. No retained bounce spool file or production provenance claim. See ADR 0076.
+
+CI correction (#106, ADR 0077): actual permanent DSN reached independent verification, which rejected the Original-Recipient field. Postfix preserves supplied ORCPT, including absence of a space after the semicolon. Accept precisely both native forms with exact recipient and single field; verify the generated notification's local virtual delivery log as well. Standalone negative self-tests added. Full acceptance still pending.

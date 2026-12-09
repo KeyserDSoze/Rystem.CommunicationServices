@@ -30,6 +30,7 @@ sudo install -m 0644 "$work/cert/relay.crt" "$trust"
 sudo update-ca-certificates >/dev/null
 # A fast isolated protocol check also runs on the host before Docker setup.
 python3 tools/smtp/postfix/defer-sink.py --self-test
+python3 tools/smtp/postfix/capture-hard-bounce.py --self-test
 docker build -t "$image" tools/smtp/postfix
 # No published SMTP port, no external routing. A conflicting subnet fails closed.
 docker network create --internal --subnet 172.30.234.0/24 "$network" >/dev/null
