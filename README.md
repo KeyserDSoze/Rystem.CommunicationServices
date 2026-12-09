@@ -149,3 +149,5 @@ Bounded collector packet spool with restart recovery, retry and quarantine (#105
 Actual permanent DSN acceptance lab (#106, ADR 0076), production capture remains pending.
 
 Collector pipeline composition (#107, ADR 0079): independently verified evidence, bounded packet spool and private local delivery; live capture and executable host remain pending.
+
+Supervised bounded collector delivery pump (#108, ADR 0080); explicit scheduling only, no executable daemon or live capture.

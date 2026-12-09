@@ -17,6 +17,7 @@ public sealed class DsnCollectorPipeline : IDisposable
     private readonly DsnCollectorSpool spool;
     private readonly DsnLocalDeliveryClient delivery;
     private bool disposed;
+    private int deliveryActive;
 
     public DsnCollectorPipeline(string collectorId,byte[] key,string returnPath,
         string spoolDirectory,string socketDirectory,TimeProvider clock,int capacity=DsnCollectorSpool.MaximumEntries)
@@ -81,10 +82,42 @@ public sealed class DsnCollectorPipeline : IDisposable
     }
 
     // One persisted attempt only; no caller-supplied transport or acknowledgement.
-    public Task<DsnSpoolCycleResult> RunOneAsync(CancellationToken ct)
+    public async Task<DsnSpoolCycleResult> RunOneAsync(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(disposed,this);
-        return spool.RunOneAsync(delivery.SendAsync,ct);
+        ct.ThrowIfCancellationRequested();
+        EnterDelivery();
+        try { return await spool.RunOneAsync(delivery.SendAsync,ct); }
+        finally { Volatile.Write(ref deliveryActive,0); }
+    }
+
+    /// <summary>Run one delivery cycle immediately, then wait after every cycle.
+    /// The caller owns cancellation and must await termination before disposal.
+    /// Unexpected spool failures propagate to the supervisor; no auto-restart.</summary>
+    public async Task RunDeliveryPumpAsync(TimeSpan interval,CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(disposed,this);
+        if(interval<TimeSpan.FromSeconds(1) || interval>TimeSpan.FromSeconds(30))
+            throw new ArgumentOutOfRangeException(nameof(interval));
+        ct.ThrowIfCancellationRequested();
+        EnterDelivery();
+        try
+        {
+            while(true)
+            {
+                ct.ThrowIfCancellationRequested();
+                await spool.RunOneAsync(delivery.SendAsync,ct);
+                // Fixed delay, not a periodic timer: no catch-up burst after slow I/O.
+                await Task.Delay(interval,ct);
+            }
+        }
+        finally { Volatile.Write(ref deliveryActive,0); }
+    }
+
+    private void EnterDelivery()
+    {
+        if(Interlocked.CompareExchange(ref deliveryActive,1,0)!=0)
+            throw new InvalidOperationException("A collector delivery operation is already active.");
     }
 
     public override string ToString()=>"DsnCollectorPipeline [redacted]";

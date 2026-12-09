@@ -126,3 +126,5 @@ Postfix snapshot evidence (#103): independent protected capture and generation b
 Collector spool (#105, ADR 0071): private bounded sensitive-frame storage, exclusive local owner, no auto re-attestation/eviction, strict ack and quarantine. Protected filesystem, retention/encryption and source evidence custody remain deployment requirements.
 
 Collector pipeline (#107): explicit trusted-source boundary, no public signer, shared producer/verifier configuration, fixed local client, bounded persistent attempts. Snapshot consistency is not provenance; source custody and deployment acceptance remain mandatory. See ADR 0079.
+
+Update (#108, ADR 0080): explicit cancellable collector delivery pump, fixed 1–30 second delay after each cycle, exclusive delivery ownership and fail-stop spool errors. No automatic re-attestation, daemon or production capture.
