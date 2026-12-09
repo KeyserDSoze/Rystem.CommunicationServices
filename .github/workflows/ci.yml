@@ -65,6 +65,9 @@ jobs:
       - name: Verify standalone DSN collector lifecycle
         timeout-minutes: 3
         run: python3 tools/dsn-collector/run-lifecycle.py src/backend/DsnCollector/bin/Release/net11.0/DsnCollector
+      - name: Verify offline Postfix ledger administration
+        timeout-minutes: 3
+        run: python3 tools/dsn-collector/run-ledger-admin.py src/backend/PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-dkim
       - run: dotnet test Rystem.CommunicationServices.slnx --no-build --configuration Release --logger trx
         env:

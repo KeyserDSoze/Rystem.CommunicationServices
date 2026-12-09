@@ -175,3 +175,5 @@ Explicit offline quarantine of interrupted generation ledger publications (#118,
 Explicit bounded batch quarantine of interrupted ledger publications (#119, ADR 0091); no automatic promotion/deletion.
 
 Offline read-only Postfix ledger inventory (#120, ADR 0092), private recovery selectors and aggregate counts/bytes.
+
+Standalone offline Postfix ledger administration executable (#121, ADR 0093), aggregate inventory by default and explicit private hold selectors.
