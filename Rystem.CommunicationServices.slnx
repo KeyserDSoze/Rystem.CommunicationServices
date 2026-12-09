@@ -4,6 +4,7 @@
     <Project Path="src/backend/Business/Business.csproj" />
     <Project Path="src/backend/Infrastructures/Infrastructures.csproj" />
     <Project Path="src/backend/Applications/Applications.csproj" />
+    <Project Path="src/backend/DsnCollector/DsnCollector.csproj" />
   </Folder>
   <Folder Name="/tests/backend/">
     <Project Path="tests/backend/Domains.Tests/Domains.Tests.csproj" />

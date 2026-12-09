@@ -37,3 +37,5 @@ Update (#106, ADR 0078): allow an outer multipart/report 8bit identity declarati
 Update (#107): DsnCollectorPipeline composes independent evidence or protected snapshot input, matching HMAC producer/verifier, exclusive bounded spool and fixed local delivery. Stored is not applied; retain source records for recovery, no automatic re-attestation or deletion. Real socket restart/retry integration with stub stores; actual production source and scheduling remain pending. See ADR 0079.
 
 Update (#108, ADR 0080): explicit cancellable collector delivery pump, fixed 1–30 second delay after each cycle, exclusive delivery ownership and fail-stop spool errors. No automatic re-attestation, daemon or production capture.
+
+Update (#109, ADR 0081): standalone Linux delivery-only host, private raw 32-byte credential and explicit nonsecret arguments, exclusive spool ownership, signal cancellation and redacted failures. No source acquisition or production registration.
