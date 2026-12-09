@@ -149,9 +149,12 @@ public sealed class DsnCollectorPipelineTests
             var interval=TimeSpan.FromSeconds(1);
             var evidence=new RelayOutcomeEvidence(token,[new(Recipient,DsnAction.Failed,"5.1.1")]);
             var wire=RelayAttestationTests.Wire(token);
-            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(()=>pipeline.RunDeliveryPumpAsync(TimeSpan.Zero,Ct));
-            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(()=>pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(31),Ct));
+            var zeroInterval=pipeline.RunDeliveryPumpAsync(TimeSpan.Zero,Ct);
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(()=>zeroInterval);
+            var excessiveInterval=pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(31),Ct);
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(()=>excessiveInterval);
 
+            // Invoke Linux-only APIs in the guarded scope; assertion delegates only observe tasks.
             // Start empty, then stage while the single pump is waiting.
             using(var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
             {
@@ -159,8 +162,10 @@ public sealed class DsnCollectorPipelineTests
                 try
                 {
                     Assert.False(run.IsCompleted);
-                    await Assert.ThrowsAsync<InvalidOperationException>(()=>pipeline.RunDeliveryPumpAsync(interval,Ct));
-                    await Assert.ThrowsAsync<InvalidOperationException>(()=>pipeline.RunOneAsync(Ct));
+                    var concurrentPump=pipeline.RunDeliveryPumpAsync(interval,Ct);
+                    await Assert.ThrowsAsync<InvalidOperationException>(()=>concurrentPump);
+                    var concurrentCycle=pipeline.RunOneAsync(Ct);
+                    await Assert.ThrowsAsync<InvalidOperationException>(()=>concurrentCycle);
                     Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(evidence,wire,stop.Token));
                     await WaitUntilAsync(()=>Directory.GetFiles(spool,"*.1.*.pending").Length==1,stop.Token);
                 }
@@ -184,15 +189,17 @@ public sealed class DsnCollectorPipelineTests
             }
             Assert.Empty(Directory.GetFiles(spool,"*.pending"));
 
-            // A newly and independently staged report can be delivered after restart.
+            // A distinct independently verified report can be delivered after restart.
+            var nextToken=Guid.NewGuid();
             using var serverVerifier=new HmacRelayAttestationVerifier(Collector,key,clock);
-            var store=new Stub(token){Available=true};
+            var store=new Stub(nextToken){Available=true};
             var parser=new DeliveryStatusReportParser();
             var intake=new AuthenticatedDsnIntake(serverVerifier,new CorrelatedDsnIntake(
                 new DsnMimeExtractor(),parser,store,new TrustedDsnApplication(parser,new RecipientBounceService(store))));
             using var channel=DsnLocalChannel.Bind(socket);
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(evidence,wire,deadline.Token));
+            Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(
+                new(nextToken,[new(Recipient,DsnAction.Failed,"5.1.1")]),RelayAttestationTests.Wire(nextToken),deadline.Token));
             var listening=channel.AcceptOneAsync(intake.ApplyAsync,deadline.Token);
             var active=pipeline.RunDeliveryPumpAsync(interval,deadline.Token);
             try
@@ -228,13 +235,15 @@ public sealed class DsnCollectorPipelineTests
             await File.WriteAllTextAsync(invalid,"invalid");
             File.SetUnixFileMode(invalid,UnixFileMode.UserRead|UnixFileMode.UserWrite);
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await Assert.ThrowsAsync<InvalidOperationException>(()=>pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(1),deadline.Token));
+            var faultedPump=pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(1),deadline.Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>faultedPump);
             Assert.True(File.Exists(invalid));
             File.Delete(invalid);
             Assert.Equal(DsnSpoolCycleResult.Idle,await pipeline.RunOneAsync(deadline.Token));
             using var cancelled=new CancellationTokenSource();
             cancelled.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(1),cancelled.Token));
+            var cancelledPump=pipeline.RunDeliveryPumpAsync(TimeSpan.FromSeconds(1),cancelled.Token);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>cancelledPump);
             Assert.Equal(DsnSpoolCycleResult.Idle,await pipeline.RunOneAsync(deadline.Token));
         }
         finally { root.Delete(recursive:true); }
