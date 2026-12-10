@@ -113,7 +113,7 @@ public sealed class PostfixSnapshotEvidenceTests
             Assert.Equal(new PostfixArchiveVerification(1,2,expectedBytes),
                 PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
             Assert.Equal(original,File.ReadAllBytes(path));
-            Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,Guid.NewGuid()));
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,Guid.NewGuid()));
             var changed=(byte[])original.Clone();
             changed[^1]^=1;
             File.WriteAllBytes(path,changed);
