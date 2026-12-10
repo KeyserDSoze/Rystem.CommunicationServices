@@ -5,6 +5,7 @@ using System.Text;
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 public enum PostfixGenerationRegistration { Stored, AlreadyRegistered, Rejected, Conflict, Full }
+public enum PostfixArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 
 public readonly record struct PostfixIncompletePublication(Guid Generation,PostfixOutcomeLog? Kind=null,int Slot=0)
 {
@@ -195,6 +196,121 @@ public sealed class PostfixGenerationLedger : IDisposable
             bytes+=generation.Bytes;
         }
         return new(selected.Count,eligible,unknown,legacy,uncertain,tooRecent,bytes);
+    }
+
+    /// <summary>Copy one explicitly closed eligible generation to a private archive.
+    /// No source deletion, retirement or reuse. The operator verifies closure and
+    /// applicable holds independently and protects both directories and ancestors.
+    /// The archive is a deterministic consistency copy, not a proof of provenance.</summary>
+    public static PostfixArchiveResult ArchiveClosedGeneration(string directory,string returnPath,
+        string archiveDirectory,DateTimeOffset now,PostfixRetentionCandidate candidate)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix archive requires Linux.");
+        if(now.Offset!=TimeSpan.Zero || candidate.Generation==Guid.Empty ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now || string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory))
+            throw new ArgumentException("Invalid archive configuration.");
+        var source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var archive=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(source==archive || IsWithin(source,archive) || IsWithin(archive,source))
+            throw new ArgumentException("Separate non-nested archive directory required.");
+        var info=new DirectoryInfo(archive);
+        if(!info.Exists || info.LinkTarget is not null ||
+            File.GetUnixFileMode(archive)!=(PrivateFile|UnixFileMode.UserExecute))
+            throw new InvalidOperationException("Private archive directory required.");
+        var inventory=new InventoryBuilder();
+        using var ledger=new PostfixGenerationLedger(source,returnPath,MaximumEntries,null,inventory);
+        if(!inventory.Generations.TryGetValue(candidate.Generation,out var generation) ||
+            generation.Legacy || inventory.Build().UncertainFiles.Count!=0 ||
+            now-candidate.ClosedAt<MinimumRetention) return PostfixArchiveResult.Rejected;
+        var name=candidate.Generation.ToString("N");
+        var paths=new List<string>{Path.Combine(source,name+".binding")};
+        foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
+            for(var slot=0;slot<MaximumOutcomesPerKind;slot++)
+            {
+                var path=Path.Combine(source,$"{name}.{SlotName(kind,slot)}.outcome");
+                if(File.Exists(path)) paths.Add(path);
+            }
+        var target=Path.Combine(archive,name+".archive");
+        var temporary=target+".tmp";
+        // An interrupted archive is never overwritten or implicitly promoted.
+        if(File.Exists(temporary) || Directory.Exists(temporary) || new FileInfo(temporary).LinkTarget is not null)
+            throw new InvalidOperationException("Incomplete archive publication.");
+        using var buffer=new MemoryStream();
+        try
+        {
+            using(var writer=new BinaryWriter(buffer,Encoding.ASCII,leaveOpen:true))
+            {
+                // BinaryWriter little-endian lengths, ASCII names, raw committed bytes.
+                writer.Write(Encoding.ASCII.GetBytes("RCSARCH1"));
+                writer.Write(Encoding.ASCII.GetBytes(name));
+                writer.Write(candidate.ClosedAt.UtcDateTime.Ticks);
+                writer.Write(paths.Count);
+                long total=0;
+                foreach(var path in paths)
+                {
+                    var bytes=ReadBoundedFile(path,MaximumHeaderBytes+MaximumEnvelopeBytes);
+                    try
+                    {
+                        var filename=Encoding.ASCII.GetBytes(Path.GetFileName(path));
+                        writer.Write(filename.Length);
+                        writer.Write(filename);
+                        writer.Write(bytes.Length);
+                        writer.Write(bytes);
+                        total+=bytes.Length;
+                    }
+                    finally { CryptographicOperations.ZeroMemory(bytes); }
+                }
+                if(total!=generation.Bytes) throw new InvalidOperationException("Archive source changed.");
+                writer.Flush();
+                var digest=SHA256.HashData(buffer.GetBuffer().AsSpan(0,checked((int)buffer.Length)));
+                writer.Write(digest);
+                writer.Flush();
+            }
+            var length=checked((int)buffer.Length);
+            var contents=buffer.GetBuffer().AsSpan(0,length);
+            if(File.Exists(target) || Directory.Exists(target) || new FileInfo(target).LinkTarget is not null)
+            {
+                CheckFile(target);
+                if(new FileInfo(target).Length!=length) return PostfixArchiveResult.Conflict;
+                var existing=ReadBoundedFile(target,length);
+                try { return existing.AsSpan().SequenceEqual(contents)?
+                    PostfixArchiveResult.AlreadyArchived:PostfixArchiveResult.Conflict; }
+                finally { CryptographicOperations.ZeroMemory(existing); }
+            }
+            using(var file=new FileStream(temporary,new FileStreamOptions
+            {
+                Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+                UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
+            }))
+            {
+                file.Write(contents);
+                file.Flush(flushToDisk:true);
+            }
+            File.Move(temporary,target,overwrite:false);
+            return PostfixArchiveResult.Stored;
+        }
+        finally { CryptographicOperations.ZeroMemory(buffer.GetBuffer()); }
+    }
+
+    private static bool IsWithin(string child,string parent)=>
+        child.StartsWith(Path.EndsInDirectorySeparator(parent)?parent:parent+Path.DirectorySeparatorChar,StringComparison.Ordinal);
+
+    private static byte[] ReadBoundedFile(string path,int maximum)
+    {
+        CheckFile(path);
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
+        if(file.Length is <1 || file.Length>maximum)
+            throw new InvalidOperationException("Invalid archive source size.");
+        var bytes=new byte[(int)file.Length];
+        try
+        {
+            file.ReadExactly(bytes);
+            if(file.ReadByte()!=-1) throw new InvalidOperationException("Archive source changed.");
+            return bytes;
+        }
+        catch { CryptographicOperations.ZeroMemory(bytes); throw; }
     }
 
     private sealed class InventoryBuilder

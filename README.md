@@ -179,3 +179,5 @@ Offline read-only Postfix ledger inventory (#120, ADR 0092), private recovery se
 Standalone offline Postfix ledger administration executable (#121, ADR 0093), aggregate inventory by default and explicit private hold selectors.
 
 Conservative offline retention assessment (#122, ADR 0094); dry-run only, independently verified closure and minimum hold.
+
+Protected deterministic archive copy of eligible Postfix generations (#123, ADR 0095), source unchanged.

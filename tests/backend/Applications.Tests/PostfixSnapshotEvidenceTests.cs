@@ -85,6 +85,78 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_archive_copies_exact_committed_bytes_and_never_retires_source()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-archive-");
+        try
+        {
+            var source=root.CreateSubdirectory("source").FullName;
+            var archive=root.CreateSubdirectory("archive").FullName;
+            foreach(var path in new[]{source,archive})
+                File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,now-PostfixGenerationLedger.MinimumRetention);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,Bytes(Log(action:"delayed",status:"4.2.0"))));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            }
+            var before=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock")
+                .ToDictionary(x=>Path.GetFileName(x),File.ReadAllBytes);
+            Assert.Equal(PostfixArchiveResult.Rejected,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,
+                candidate with {ClosedAt=candidate.ClosedAt.AddTicks(1)}));
+            Assert.Empty(Directory.GetFiles(archive));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,source,now,candidate));
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            var path=Assert.Single(Directory.GetFiles(archive));
+            Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(path));
+            var stored=File.ReadAllBytes(path);
+            Assert.Equal(SHA256.HashData(stored.AsSpan(0,stored.Length-32)),stored[^32..]);
+            using(var stream=new MemoryStream(stored,0,stored.Length-32))
+            using(var reader=new BinaryReader(stream,Encoding.ASCII))
+            {
+                Assert.Equal("RCSARCH1",Encoding.ASCII.GetString(reader.ReadBytes(8)));
+                Assert.Equal(identity.Generation.ToString("N"),Encoding.ASCII.GetString(reader.ReadBytes(32)));
+                Assert.Equal(candidate.ClosedAt.UtcDateTime.Ticks,reader.ReadInt64());
+                Assert.Equal(before.Count,reader.ReadInt32());
+                for(var i=0;i<before.Count;i++)
+                {
+                    var filename=Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadInt32()));
+                    var payload=reader.ReadBytes(reader.ReadInt32());
+                    Assert.Equal(before[filename],payload);
+                }
+                Assert.Equal(stream.Length,stream.Position);
+            }
+            Assert.Equal(PostfixArchiveResult.AlreadyArchived,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveResult.Conflict,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,
+                candidate with {ClosedAt=candidate.ClosedAt.AddDays(-1)}));
+            Assert.Equal(stored,File.ReadAllBytes(path));
+            var tampered=(byte[])stored.Clone();
+            tampered[0]^=1;
+            File.WriteAllBytes(path,tampered);
+            Assert.Equal(PostfixArchiveResult.Conflict,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(tampered,File.ReadAllBytes(path));
+            File.WriteAllBytes(path,stored); // Explicit fixture repair only.
+            var partial=path+".tmp";
+            File.WriteAllBytes(partial,[1,2]);
+            File.SetUnixFileMode(partial,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(new byte[]{1,2},File.ReadAllBytes(partial));
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(Path.Combine(source,pair.Key)));
+            using var reopened=new PostfixGenerationLedger(source,ReturnPath);
+            Assert.Equal(envelope,reopened.ReadOriginal(identity,token));
+            Assert.Equal(PostfixGenerationRegistration.AlreadyRegistered,reopened.Register(identity,token,envelope));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_retention_assessment_requires_explicit_closure_and_full_hold_period()
     {
         if(!OperatingSystem.IsLinux()) return;

@@ -44,6 +44,15 @@ try
             };
             break;
         }
+        case "archive-copy" when args.Length==5:
+        {
+            var result=PostfixGenerationLedger.ArchiveClosedGeneration(directory,returnPath,args[3],
+                DateTimeOffset.UtcNow,ParseRetention(args[4]));
+            if(result is PostfixArchiveResult.Rejected or PostfixArchiveResult.Conflict)
+                throw new InvalidOperationException("Archive copy refused.");
+            output=new {stored=result==PostfixArchiveResult.Stored,alreadyArchived=result==PostfixArchiveResult.AlreadyArchived};
+            break;
+        }
         case "retention-plan" when args.Length>=4 &&
             args.Length<=3+PostfixGenerationLedger.MaximumRecoveryBatch:
         {

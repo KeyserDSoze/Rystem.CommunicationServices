@@ -78,6 +78,54 @@ class LedgerAdmin(unittest.TestCase):
         self.assertEqual(legacy.read_bytes(), before[legacy.name])
         self.assertEqual(self.invoke("inspect")["heldFiles"], 2)
 
+    def test_archive_copy_process_roundtrip(self):
+        import hashlib
+        import struct
+        generation = uuid.uuid4().hex
+        token = uuid.uuid4().hex
+        queue = "SYNTHETIC123"
+        envelope = (
+            f"*** ENVELOPE RECORDS deferred/{queue} ***\n"
+            f"named_attribute: envelope_id={token}\n"
+            "sender: feedback@lab.test\n"
+            "original_recipient: first@lab.test\n"
+            "recipient: first@lab.test\n"
+            f"*** HEADER EXTRACTED deferred/{queue} ***\n"
+            f"*** MESSAGE FILE END deferred/{queue} ***\n"
+        ).encode()
+        digest = hashlib.sha256(envelope).hexdigest().upper()
+        binding = self.root / (generation + ".binding")
+        self.write_private(binding, f"2\nlab\n{queue}\n{generation}\n{token}\n{digest}\n".encode() + envelope)
+        with tempfile.TemporaryDirectory(prefix="rystem-archive-") as directory:
+            archive = Path(directory)
+            archive.chmod(0o700)
+            candidate = generation + "@2020-01-01T00:00:00Z"
+            before = self.snapshot()
+            self.assertEqual(self.invoke("archive-copy", str(archive), candidate),
+                             {"stored": True, "alreadyArchived": False})
+            target = archive / (generation + ".archive")
+            data = target.read_bytes()
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(hashlib.sha256(data[:-32]).digest(), data[-32:])
+            self.assertEqual(data[:8], b"RCSARCH1")
+            self.assertEqual(data[8:40], generation.encode())
+            self.assertEqual(struct.unpack_from("<i", data, 48)[0], 1)
+            offset = 52
+            name_size = struct.unpack_from("<i", data, offset)[0]
+            offset += 4
+            self.assertEqual(data[offset:offset + name_size], binding.name.encode())
+            offset += name_size
+            size = struct.unpack_from("<i", data, offset)[0]
+            offset += 4
+            self.assertEqual(data[offset:offset + size], before[binding.name])
+            self.assertEqual(offset + size, len(data) - 32)
+            self.assertEqual(self.invoke("archive-copy", str(archive), candidate),
+                             {"stored": False, "alreadyArchived": True})
+            self.invoke("archive-copy", str(archive), generation + "@2019-01-01T00:00:00Z", success=False)
+            self.invoke("archive-copy", str(self.root), candidate, success=False)
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(before, self.snapshot())
+
     def test_retention_plan_is_aggregate_only_and_read_only(self):
         generation = uuid.uuid4().hex
         token = uuid.uuid4().hex
