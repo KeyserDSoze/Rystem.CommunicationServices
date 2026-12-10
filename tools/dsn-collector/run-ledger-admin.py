@@ -78,6 +78,28 @@ class LedgerAdmin(unittest.TestCase):
         self.assertEqual(legacy.read_bytes(), before[legacy.name])
         self.assertEqual(self.invoke("inspect")["heldFiles"], 2)
 
+    def test_retention_plan_is_aggregate_only_and_read_only(self):
+        generation = uuid.uuid4().hex
+        token = uuid.uuid4().hex
+        legacy = self.root / (generation + ".binding")
+        self.write_private(legacy, f"1\nlab\nSYNTHETIC123\n{generation}\n{token}\n{'A' * 64}\n".encode())
+        unknown = uuid.uuid4().hex
+        first = generation + "@2020-01-01T00:00:00Z"
+        second = unknown + "@2020-01-01T00:00:00Z"
+        before = self.snapshot()
+        plan = self.invoke("retention-plan", first, second)
+        self.assertEqual(plan, {
+            "requested": 2, "eligible": 0, "unknown": 1, "legacy": 1,
+            "uncertain": 0, "tooRecent": 0, "eligibleLogicalBytes": 0,
+            "minimumRetentionDays": 30,
+        })
+        self.invoke("retention-plan", first, first, success=False)
+        self.invoke("retention-plan", generation + "@9999-12-31T23:59:59Z", success=False)
+        self.invoke("retention-plan", generation + "@2020-01-01T00:00:00+00:00", success=False)
+        self.invoke("retention-plan", generation + "@2020-02-30T00:00:00Z", success=False)
+        self.invoke("retention-plan", success=False)
+        self.assertEqual(before, self.snapshot())
+
     def test_single_and_refusals(self):
         generation = uuid.uuid4().hex
         selection = generation + ":bounce:0"

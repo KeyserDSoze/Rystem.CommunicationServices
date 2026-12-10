@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using Rystem.CommunicationServices.Infrastructures.Email;
 
 if(!OperatingSystem.IsLinux())
@@ -40,6 +41,20 @@ try
                 {
                     selector=Format(x.Publication),held=x.Held,bytes=x.Bytes
                 }).ToArray()
+            };
+            break;
+        }
+        case "retention-plan" when args.Length>=4 &&
+            args.Length<=3+PostfixGenerationLedger.MaximumRecoveryBatch:
+        {
+            var candidates=args.Skip(3).Select(ParseRetention).ToArray();
+            var plan=PostfixGenerationLedger.AssessRetention(directory,returnPath,DateTimeOffset.UtcNow,candidates);
+            output=new
+            {
+                requested=plan.Requested,eligible=plan.Eligible,unknown=plan.Unknown,
+                legacy=plan.Legacy,uncertain=plan.Uncertain,tooRecent=plan.TooRecent,
+                eligibleLogicalBytes=plan.EligibleLogicalBytes,
+                minimumRetentionDays=(int)PostfixGenerationLedger.MinimumRetention.TotalDays
             };
             break;
         }
@@ -110,4 +125,19 @@ static PostfixIncompletePublication Parse(string value)
     else throw new ArgumentException("Invalid publication selector.");
     if(Format(selection)!=value) throw new ArgumentException("Noncanonical publication selector.");
     return selection;
+}
+
+static PostfixRetentionCandidate ParseRetention(string value)
+{
+    // Exact lower-case generation N + @ + UTC seconds. No offsets, paths or
+    // user-controlled assessment clock. Closure is an operator assertion.
+    const string format="yyyy-MM-dd'T'HH:mm:ss'Z'";
+    if(value.Length!=53 || value[32]!='@' ||
+        !Guid.TryParseExact(value[..32],"N",out var generation) || generation==Guid.Empty ||
+        value[..32]!=generation.ToString("N") ||
+        !DateTimeOffset.TryParseExact(value[33..],format,CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var closed) ||
+        closed.ToString(format,CultureInfo.InvariantCulture)!=value[33..])
+        throw new ArgumentException("Invalid retention candidate.");
+    return new(generation,closed);
 }

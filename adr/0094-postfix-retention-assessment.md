@@ -1,0 +1,9 @@
+# ADR 0094 — Conservative offline retention assessment
+
+Status: accepted (#122, parent #5; depends on #121).
+
+No automatic deletion or retention by filesystem timestamps, queue IDs, DSN action or outcome slots. Introduce a dry-run for at most 16 distinct explicitly supplied generation IDs with independently verified closure times (whole generation, no remaining delivery/feedback work, no applicable hold). Require UTC timestamps not in the future and after Unix epoch. Minimum hold 30 days after operator-verified closure; conservative design default, not a legal policy or proof of expiry. CLI uses UTC system clock and exact canonical timestamp grammar; library takes an explicit UTC assessment clock for testing.
+
+Validate entire ledger under the existing exclusive offline lock. Inventory builder tracks private per-generation logical bytes and legacy flag without exposing them via inspection. Disjoint counts in precedence order: unknown, legacy, uncertainty, too recent, eligible. Any temporary or held state blocks all known nonlegacy candidates, since uncertain content may conceal unknown identity. At the exact 30-day boundary a known nonlegacy generation without uncertainty is eligible for further review only. Sum original and outcome file lengths, not guaranteed reclaimable disk blocks. Aggregate-only CLI output, no identities, dates, token or payload. No evidence mutation (ordinary lock may be created), retirement, deletion, tombstone, reuse, re-attestation, or inference that operator assertions are true.
+
+Tests exercise exact boundary, one tick too early, unknown/legacy, duplicate/future/non-UTC, lock exclusion, global uncertainty, corrupted committed state, logical bytes and unchanged files; process acceptance covers strict grammar and aggregate-only output. Production closure verification, legal policy, safe archival/retirement design and capacity reclamation remain separate. No runtime registration or schema change.

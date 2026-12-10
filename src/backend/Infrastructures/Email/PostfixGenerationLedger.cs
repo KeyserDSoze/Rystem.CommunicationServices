@@ -25,6 +25,18 @@ public sealed record PostfixLedgerInventory(int OriginalBindings,int LegacyBindi
     public override string ToString()=>"PostfixLedgerInventory [redacted]";
 }
 
+// ClosedAt is an independently verified operator input, not a ledger-derived fact.
+public readonly record struct PostfixRetentionCandidate(Guid Generation,DateTimeOffset ClosedAt)
+{
+    public override string ToString()=>"PostfixRetentionCandidate [redacted]";
+}
+
+public sealed record PostfixRetentionAssessment(int Requested,int Eligible,int Unknown,int Legacy,
+    int Uncertain,int TooRecent,long EligibleLogicalBytes)
+{
+    public override string ToString()=>"PostfixRetentionAssessment [redacted]";
+}
+
 /// <summary>Private immutable consistency ledger, not proof of source provenance.
 /// The caller independently verifies the original submission before registration.
 /// Operator controls the directory, ancestors, ownership and file replacement.
@@ -34,6 +46,7 @@ public sealed class PostfixGenerationLedger : IDisposable
     public const int MaximumEntries=256;
     public const int MaximumOutcomesPerKind=3;
     public const int MaximumRecoveryBatch=16;
+    public static readonly TimeSpan MinimumRetention=TimeSpan.FromDays(30);
     private const int MaximumEnvelopeBytes=65536;
     private const int MaximumHeaderBytes=256;
     private const int MaximumHeldFiles=MaximumEntries*(1+2*MaximumOutcomesPerKind);
@@ -146,12 +159,51 @@ public sealed class PostfixGenerationLedger : IDisposable
         return inventory.Build();
     }
 
+    /// <summary>Dry-run only. Caller must independently verify closure of the entire
+    /// generation, no remaining delivery/feedback work and applicable legal holds.
+    /// No timestamp is inferred from filenames, file times, reports or outcome slots.
+    /// Never authorizes deletion, retirement or reuse; no evidence bytes returned.</summary>
+    public static PostfixRetentionAssessment AssessRetention(string directory,string returnPath,
+        DateTimeOffset now,IReadOnlyList<PostfixRetentionCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        if(now.Offset!=TimeSpan.Zero || candidates.Count is <1 or >MaximumRecoveryBatch)
+            throw new ArgumentException("Invalid retention assessment configuration.");
+        var selected=new Dictionary<Guid,DateTimeOffset>();
+        for(var i=0;i<candidates.Count;i++)
+        {
+            var candidate=candidates[i];
+            if(candidate.Generation==Guid.Empty || candidate.ClosedAt.Offset!=TimeSpan.Zero ||
+                candidate.ClosedAt<=DateTimeOffset.UnixEpoch || candidate.ClosedAt>now ||
+                !selected.TryAdd(candidate.Generation,candidate.ClosedAt))
+                throw new ArgumentException("Invalid retention candidate.");
+        }
+        var inventory=new InventoryBuilder();
+        using var ledger=new PostfixGenerationLedger(directory,returnPath,MaximumEntries,null,inventory);
+        var summary=inventory.Build();
+        int eligible=0,unknown=0,legacy=0,uncertain=0,tooRecent=0;
+        long bytes=0;
+        foreach(var candidate in selected)
+        {
+            if(!inventory.Generations.TryGetValue(candidate.Key,out var generation)) { unknown++; continue; }
+            if(generation.Legacy) { legacy++; continue; }
+            // Uncertain records may contain an unknown identity/token. Conservatively
+            // block all known current generations until all uncertainty is resolved.
+            if(summary.UncertainFiles.Count!=0) { uncertain++; continue; }
+            if(now-candidate.Value<MinimumRetention) { tooRecent++; continue; }
+            eligible++;
+            bytes+=generation.Bytes;
+        }
+        return new(selected.Count,eligible,unknown,legacy,uncertain,tooRecent,bytes);
+    }
+
     private sealed class InventoryBuilder
     {
         public int OriginalBindings;
         public int LegacyBindings;
         public int OutcomeSnapshots;
         public long CommittedBytes;
+        public readonly Dictionary<Guid,(bool Legacy,long Bytes)> Generations=[];
         private readonly List<PostfixLedgerUncertainFile> uncertain=[];
         public void Add(string name,bool held,long bytes)
         {
@@ -442,15 +494,20 @@ public sealed class PostfixGenerationLedger : IDisposable
             if(entries.Count>=MaximumEntries || !path.EndsWith(".binding",StringComparison.Ordinal))
                 throw new InvalidOperationException("Incomplete or unexpected generation ledger state.");
             var binding=ReadBinding(path,out var snapshot);
+            if(entries.Any(x=>Collides(x,binding)))
+            {
+                if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
+                throw new InvalidOperationException("Conflicting generation ledger state.");
+            }
             if(inventory is not null)
             {
                 inventory.OriginalBindings++;
                 if(snapshot is null) inventory.LegacyBindings++;
-                inventory.CommittedBytes+=new FileInfo(path).Length;
+                var length=new FileInfo(path).Length;
+                inventory.CommittedBytes+=length;
+                inventory.Generations.Add(binding.Identity.Generation,(snapshot is null,length));
             }
             if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
-            if(entries.Any(x=>Collides(x,binding)))
-                throw new InvalidOperationException("Conflicting generation ledger state.");
             entries.Add(binding);
         }
         if(selectedFound+held>MaximumHeldFiles)
@@ -483,7 +540,11 @@ public sealed class PostfixGenerationLedger : IDisposable
                     if(inventory is not null)
                     {
                         inventory.OutcomeSnapshots++;
-                        inventory.CommittedBytes+=new FileInfo(path).Length;
+                        var length=new FileInfo(path).Length;
+                        inventory.CommittedBytes+=length;
+                        var generation=owner.Binding.Identity.Generation;
+                        var totals=inventory.Generations[generation];
+                        inventory.Generations[generation]=(totals.Legacy,totals.Bytes+length);
                     }
                 }
                 finally { CryptographicOperations.ZeroMemory(snapshot); }

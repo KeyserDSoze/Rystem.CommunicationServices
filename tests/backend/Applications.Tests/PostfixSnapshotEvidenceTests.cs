@@ -85,6 +85,61 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_retention_assessment_requires_explicit_closure_and_full_hold_period()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-retention-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var recent=identity with {Instance="recent-relay",Generation=Guid.NewGuid()};
+            var recentToken=Guid.NewGuid();
+            var legacy=identity with {Instance="legacy-relay",Generation=Guid.NewGuid()};
+            var legacyToken=Guid.NewGuid();
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var boundary=now-PostfixGenerationLedger.MinimumRetention;
+            var unknown=Guid.NewGuid();
+            PostfixRetentionCandidate[] candidates=[new(identity.Generation,boundary),
+                new(recent.Generation,boundary.AddTicks(1)),new(legacy.Generation,boundary),new(unknown,boundary)];
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,Bytes(Envelope(token))));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(recent,recentToken,Bytes(Envelope(recentToken))));
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,candidates));
+            }
+            var legacyPath=Path.Combine(root.FullName,$"{legacy.Generation:N}.binding");
+            File.WriteAllText(legacyPath,$"1\n{legacy.Instance}\n{legacy.QueueId}\n{legacy.Generation:N}\n{legacyToken:N}\n{Convert.ToHexString(SHA256.HashData(Bytes(Envelope(legacyToken))))}\n");
+            File.SetUnixFileMode(legacyPath,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var before=Directory.GetFiles(root.FullName).ToDictionary(x=>x,File.ReadAllBytes);
+            var expectedBytes=before.Where(x=>Path.GetFileName(x.Key).StartsWith(identity.Generation.ToString("N"),StringComparison.Ordinal)).Sum(x=>(long)x.Value.Length);
+            var plan=PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,candidates);
+            Assert.Equal(new PostfixRetentionAssessment(4,1,1,1,0,1,expectedBytes),plan);
+            Assert.Equal(before.Count,Directory.GetFiles(root.FullName).Length);
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,[new(identity.Generation,now.AddTicks(1))]));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,[candidates[0],candidates[0]]));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,[new(identity.Generation,boundary.ToOffset(TimeSpan.FromHours(1)))]));
+            Assert.Throws<ArgumentException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,[]));
+            var temporary=Path.Combine(root.FullName,$"{unknown:N}.binding.tmp");
+            File.WriteAllBytes(temporary,[1]);
+            File.SetUnixFileMode(temporary,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Equal(new PostfixRetentionAssessment(4,0,1,1,2,0,0),
+                PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,candidates));
+            Assert.True(PostfixGenerationLedger.HoldIncomplete(root.FullName,ReturnPath,unknown));
+            Assert.Equal(new PostfixRetentionAssessment(4,0,1,1,2,0,0),
+                PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,candidates));
+            Assert.True(File.Exists(temporary[..^4]+".held"));
+            var committed=Path.Combine(root.FullName,$"{identity.Generation:N}.binding");
+            File.WriteAllText(committed,"corrupt");
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.AssessRetention(root.FullName,ReturnPath,now,candidates));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_inventory_validates_committed_state_and_lists_uncertain_selectors_without_mutation()
     {
         if(!OperatingSystem.IsLinux()) return;
