@@ -93,8 +93,8 @@ public sealed class PostfixSnapshotEvidenceTests
         {
             var source=root.CreateSubdirectory("source").FullName;
             var archive=root.CreateSubdirectory("archive").FullName;
-            foreach(var path in new[]{source,archive})
-                File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            foreach(var privateDirectory in new[]{source,archive})
+                File.SetUnixFileMode(privateDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
             var identity=Identity();
             var token=Guid.NewGuid();
             var envelope=Bytes(Envelope(token));
