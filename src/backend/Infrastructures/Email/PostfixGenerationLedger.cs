@@ -7,6 +7,11 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public enum PostfixGenerationRegistration { Stored, AlreadyRegistered, Rejected, Conflict, Full }
 public enum PostfixArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 
+public sealed record PostfixArchiveVerification(int OriginalBindings,int OutcomeSnapshots,long CommittedBytes)
+{
+    public override string ToString()=>"PostfixArchiveVerification [redacted]";
+}
+
 public readonly record struct PostfixIncompletePublication(Guid Generation,PostfixOutcomeLog? Kind=null,int Slot=0)
 {
     public override string ToString()=>"PostfixIncompletePublication [redacted]";
@@ -294,6 +299,108 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally { CryptographicOperations.ZeroMemory(buffer.GetBuffer()); }
     }
 
+    /// <summary>Independently verify one immutable archive without reading the source
+    /// ledger, extracting files or authorizing restoration/deletion. Digest and strict
+    /// record consistency are not proof of provenance or truth of closure assertions.</summary>
+    public static PostfixArchiveVerification VerifyArchive(string archiveDirectory,string returnPath,Guid generation)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix archive requires Linux.");
+        if(generation==Guid.Empty || string.IsNullOrWhiteSpace(archiveDirectory) ||
+            !Path.IsPathFullyQualified(archiveDirectory))
+            throw new ArgumentException("Invalid archive verification configuration.");
+        var archive=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        var info=new DirectoryInfo(archive);
+        if(!info.Exists || info.LinkTarget is not null ||
+            File.GetUnixFileMode(archive)!=(PrivateFile|UnixFileMode.UserExecute))
+            throw new InvalidOperationException("Private archive directory required.");
+        var parser=new PostfixSnapshotEvidence(returnPath);
+        var name=generation.ToString("N");
+        var path=Path.Combine(archive,name+".archive");
+        var temporary=path+".tmp";
+        if(File.Exists(temporary) || Directory.Exists(temporary) || new FileInfo(temporary).LinkTarget is not null)
+            throw new InvalidOperationException("Incomplete archive publication.");
+        const int maxRecords=1+2*MaximumOutcomesPerKind;
+        const int maxRecord=MaximumHeaderBytes+MaximumEnvelopeBytes;
+        const int maxArchive=52+maxRecords*(8+64+maxRecord)+32;
+        var bytes=ReadBoundedFile(path,maxArchive);
+        byte[]? envelope=null;
+        try
+        {
+            if(bytes.Length<84 || !CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(bytes.AsSpan(0,bytes.Length-32)),bytes.AsSpan(bytes.Length-32)))
+                throw new InvalidOperationException("Invalid archive digest.");
+            using var stream=new MemoryStream(bytes,0,bytes.Length-32,writable:false);
+            using var reader=new BinaryReader(stream,Encoding.ASCII);
+            if(!ReadExact(reader,8).AsSpan().SequenceEqual(Encoding.ASCII.GetBytes("RCSARCH1")) ||
+                !ReadExact(reader,32).AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(name)))
+                throw new InvalidOperationException("Invalid archive identity.");
+            var closure=reader.ReadInt64();
+            if(closure<=DateTime.UnixEpoch.Ticks || closure>DateTime.MaxValue.Ticks)
+                throw new InvalidOperationException("Invalid asserted closure time.");
+            var count=reader.ReadInt32();
+            if(count is <1 or >maxRecords) throw new InvalidOperationException("Invalid archive record count.");
+            Binding? binding=null;
+            long total=0;
+            var priorKind=-1;
+            var nextSlots=new int[2];
+            var digests=new HashSet<(PostfixOutcomeLog Kind,string Digest)>();
+            for(var i=0;i<count;i++)
+            {
+                var nameLength=reader.ReadInt32();
+                if(nameLength is <1 or >64) throw new InvalidOperationException("Invalid archive filename length.");
+                var filename=Encoding.ASCII.GetString(ReadExact(reader,nameLength));
+                if(!TryPublicationSelection(filename,out var selection) || selection.Generation!=generation)
+                    throw new InvalidOperationException("Invalid archive record identity.");
+                var size=reader.ReadInt32();
+                if(size is <1 or >maxRecord) throw new InvalidOperationException("Invalid archive record length.");
+                var payload=ReadExact(reader,size);
+                try
+                {
+                    if(i==0)
+                    {
+                        if(selection.Kind is not null) throw new InvalidOperationException("Missing original binding.");
+                        binding=ParseBindingRecord(filename,payload,parser,out envelope);
+                        if(envelope is null) throw new InvalidOperationException("Archive requires retained original.");
+                    }
+                    else
+                    {
+                        if(selection.Kind is not PostfixOutcomeLog kind || binding is null || envelope is null)
+                            throw new InvalidOperationException("Invalid archive outcome.");
+                        var kindOrder=kind==PostfixOutcomeLog.Bounce?0:1;
+                        if(kindOrder<priorKind || selection.Slot!=nextSlots[kindOrder])
+                            throw new InvalidOperationException("Invalid archive outcome history.");
+                        priorKind=kindOrder;
+                        nextSlots[kindOrder]++;
+                        var outcome=ParseOutcomeRecord(payload,binding,kind,selection.Slot,envelope,parser);
+                        try
+                        {
+                            if(!digests.Add((kind,Convert.ToHexString(SHA256.HashData(outcome)))))
+                                throw new InvalidOperationException("Duplicate archive outcome.");
+                        }
+                        finally { CryptographicOperations.ZeroMemory(outcome); }
+                    }
+                    total+=size;
+                }
+                finally { CryptographicOperations.ZeroMemory(payload); }
+            }
+            if(stream.Position!=stream.Length) throw new InvalidOperationException("Unexpected archive trailing bytes.");
+            return new(1,count-1,total);
+        }
+        finally
+        {
+            if(envelope is not null) CryptographicOperations.ZeroMemory(envelope);
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    private static byte[] ReadExact(BinaryReader reader,int length)
+    {
+        var bytes=reader.ReadBytes(length);
+        if(bytes.Length==length) return bytes;
+        CryptographicOperations.ZeroMemory(bytes);
+        throw new InvalidOperationException("Truncated archive record.");
+    }
+
     private static bool IsWithin(string child,string parent)=>
         child.StartsWith(Path.EndsInDirectorySeparator(parent)?parent:parent+Path.DirectorySeparatorChar,StringComparison.Ordinal);
 
@@ -495,30 +602,27 @@ public sealed class PostfixGenerationLedger : IDisposable
 
     private byte[] ReadOutcomeFile(string path,Binding binding,PostfixOutcomeLog kind,int slot,byte[] envelope)
     {
-        CheckFile(path);
-        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
-        if(file.Length is <1 or >MaximumHeaderBytes+MaximumEnvelopeBytes)
-            throw new InvalidOperationException("Invalid retained outcome.");
-        var bytes=new byte[(int)file.Length];
-        try
-        {
-            file.ReadExactly(bytes);
-            if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid retained outcome.");
-            var headerEnd=0;
-            for(var i=0;i<6;i++)
-            {
-                var next=Array.IndexOf(bytes,(byte)10,headerEnd);
-                if(next<0 || next>=MaximumHeaderBytes) throw new InvalidOperationException("Invalid retained outcome header.");
-                headerEnd=next+1;
-            }
-            var outcome=bytes.AsMemory(headerEnd);
-            if(outcome.Length is <1 or >MaximumEnvelopeBytes ||
-                !bytes.AsSpan(0,headerEnd).SequenceEqual(Encoding.ASCII.GetBytes(OutcomeHeader(binding,kind,slot,outcome.Span))) ||
-                parser.Derive(binding.Identity,envelope,binding.Identity,kind,outcome)?.FeedbackToken!=binding.Token)
-                throw new InvalidOperationException("Invalid retained outcome binding.");
-            return outcome.ToArray();
-        }
+        var bytes=ReadBoundedFile(path,MaximumHeaderBytes+MaximumEnvelopeBytes);
+        try { return ParseOutcomeRecord(bytes,binding,kind,slot,envelope,parser); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static byte[] ParseOutcomeRecord(byte[] bytes,Binding binding,PostfixOutcomeLog kind,int slot,
+        byte[] envelope,PostfixSnapshotEvidence parser)
+    {
+        var headerEnd=0;
+        for(var i=0;i<6;i++)
+        {
+            var next=Array.IndexOf(bytes,(byte)10,headerEnd);
+            if(next<0 || next>=MaximumHeaderBytes) throw new InvalidOperationException("Invalid retained outcome header.");
+            headerEnd=next+1;
+        }
+        var outcome=bytes.AsMemory(headerEnd);
+        if(outcome.Length is <1 or >MaximumEnvelopeBytes ||
+            !bytes.AsSpan(0,headerEnd).SequenceEqual(Encoding.ASCII.GetBytes(OutcomeHeader(binding,kind,slot,outcome.Span))) ||
+            parser.Derive(binding.Identity,envelope,binding.Identity,kind,outcome)?.FeedbackToken!=binding.Token)
+            throw new InvalidOperationException("Invalid retained outcome binding.");
+        return outcome.ToArray();
     }
 
     private sealed record Binding(PostfixRecordIdentity Identity,Guid Token,string Digest);
@@ -673,50 +777,48 @@ public sealed class PostfixGenerationLedger : IDisposable
     private Binding ReadBinding(string path,out byte[]? snapshot)
     {
         snapshot=null;
-        CheckFile(path);
-        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
-        if(file.Length is <1 or >MaximumHeaderBytes+MaximumEnvelopeBytes)
-            throw new InvalidOperationException("Invalid generation binding.");
-        var bytes=new byte[(int)file.Length];
-        try
+        var bytes=ReadBoundedFile(path,MaximumHeaderBytes+MaximumEnvelopeBytes);
+        try { return ParseBindingRecord(Path.GetFileName(path),bytes,parser,out snapshot); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static Binding ParseBindingRecord(string filename,byte[] bytes,PostfixSnapshotEvidence parser,out byte[]? snapshot)
+    {
+        snapshot=null;
+        var headerEnd=0;
+        for(var i=0;i<6;i++)
         {
-            file.ReadExactly(bytes);
-            if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid generation binding.");
-            var headerEnd=0;
-            for(var i=0;i<6;i++)
-            {
-                var next=Array.IndexOf(bytes,(byte)10,headerEnd);
-                if(next<0 || next>=MaximumHeaderBytes)
-                    throw new InvalidOperationException("Invalid generation binding header.");
-                headerEnd=next+1;
-            }
-            foreach(var b in bytes.AsSpan(0,headerEnd))
-                if(b!=10 && (b<32 || b>126))
-                    throw new InvalidOperationException("Invalid generation binding header.");
-            var raw=Encoding.ASCII.GetString(bytes,0,headerEnd);
-            var fields=raw.Split('\n');
-            if(fields.Length!=7 || fields[0] is not ("1" or "2") || fields[6]!="" ||
-                !Guid.TryParseExact(fields[3],"N",out var generation) ||
-                !Guid.TryParseExact(fields[4],"N",out var token) || token==Guid.Empty ||
-                fields[5].Length!=64 || fields[5].Any(c=>c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
-                throw new InvalidOperationException("Invalid generation binding.");
-            var identity=new PostfixRecordIdentity(fields[1],fields[2],generation);
-            var binding=new Binding(identity,token,fields[5]);
-            var version=fields[0]=="1"?1:2;
-            if(!PostfixSnapshotEvidence.ValidIdentity(identity) || raw!=Encode(binding,version) || path!=PathFor(binding))
-                throw new InvalidOperationException("Invalid generation binding identity.");
-            var envelope=bytes.AsMemory(headerEnd);
-            if(version==1)
-            {
-                if(!envelope.IsEmpty) throw new InvalidOperationException("Unexpected legacy binding content.");
-                return binding;
-            }
-            if(Prepare(identity,token,envelope)!=binding)
-                throw new InvalidOperationException("Invalid retained original envelope.");
-            snapshot=envelope.ToArray();
+            var next=Array.IndexOf(bytes,(byte)10,headerEnd);
+            if(next<0 || next>=MaximumHeaderBytes)
+                throw new InvalidOperationException("Invalid generation binding header.");
+            headerEnd=next+1;
+        }
+        foreach(var b in bytes.AsSpan(0,headerEnd))
+            if(b!=10 && (b<32 || b>126))
+                throw new InvalidOperationException("Invalid generation binding header.");
+        var raw=Encoding.ASCII.GetString(bytes,0,headerEnd);
+        var fields=raw.Split('\n');
+        if(fields.Length!=7 || fields[0] is not ("1" or "2") || fields[6]!="" ||
+            !Guid.TryParseExact(fields[3],"N",out var generation) ||
+            !Guid.TryParseExact(fields[4],"N",out var token) || token==Guid.Empty ||
+            fields[5].Length!=64 || fields[5].Any(c=>c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
+            throw new InvalidOperationException("Invalid generation binding.");
+        var identity=new PostfixRecordIdentity(fields[1],fields[2],generation);
+        var binding=new Binding(identity,token,fields[5]);
+        var version=fields[0]=="1"?1:2;
+        if(!PostfixSnapshotEvidence.ValidIdentity(identity) || raw!=Encode(binding,version) || filename!=$"{binding.Identity.Generation:N}.binding")
+            throw new InvalidOperationException("Invalid generation binding identity.");
+        var envelope=bytes.AsMemory(headerEnd);
+        if(version==1)
+        {
+            if(!envelope.IsEmpty) throw new InvalidOperationException("Unexpected legacy binding content.");
             return binding;
         }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        if(!parser.MatchesOriginalEnvelope(identity,envelope,token) ||
+            Convert.ToHexString(SHA256.HashData(envelope.Span))!=binding.Digest)
+            throw new InvalidOperationException("Invalid retained original envelope.");
+        snapshot=envelope.ToArray();
+        return binding;
     }
 
     private static bool CanonicalPublicationName(string name)=>TryPublicationSelection(name,out _);

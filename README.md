@@ -181,3 +181,5 @@ Standalone offline Postfix ledger administration executable (#121, ADR 0093), ag
 Conservative offline retention assessment (#122, ADR 0094); dry-run only, independently verified closure and minimum hold.
 
 Protected deterministic archive copy of eligible Postfix generations (#123, ADR 0095), source unchanged.
+
+Independent read-only archive verification (#124, ADR 0096), no source ledger or extraction.

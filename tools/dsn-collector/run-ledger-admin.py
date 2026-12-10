@@ -125,6 +125,20 @@ class LedgerAdmin(unittest.TestCase):
             self.invoke("archive-copy", str(self.root), candidate, success=False)
             self.assertEqual(target.read_bytes(), data)
             self.assertEqual(before, self.snapshot())
+            # Remove only the disposable fixture binding, then verify archive independently.
+            binding.unlink()
+            self.assertEqual(self.invoke("archive-verify", generation, directory=archive),
+                             {"originalBindings": 1, "outcomeSnapshots": 0,
+                              "committedBytes": len(before[binding.name])})
+            self.invoke("archive-verify", generation + ":binding", directory=archive, success=False)
+            corrupt = bytearray(data)
+            corrupt[48:52] = struct.pack("<i", 0)
+            corrupt[-32:] = hashlib.sha256(corrupt[:-32]).digest()
+            self.write_private(target, corrupt)
+            self.invoke("archive-verify", generation, directory=archive, success=False)
+            self.assertEqual(target.read_bytes(), corrupt)
+            self.write_private(target, data)
+            self.assertEqual(self.invoke("archive-verify", generation, directory=archive)["originalBindings"], 1)
 
     def test_retention_plan_is_aggregate_only_and_read_only(self):
         generation = uuid.uuid4().hex

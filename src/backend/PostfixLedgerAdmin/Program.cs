@@ -44,6 +44,19 @@ try
             };
             break;
         }
+        case "archive-verify" when args.Length==4:
+        {
+            if(!Guid.TryParseExact(args[3],"N",out var generation) ||
+                generation==Guid.Empty || args[3]!=generation.ToString("N"))
+                throw new ArgumentException("Invalid archive generation.");
+            var verified=PostfixGenerationLedger.VerifyArchive(directory,returnPath,generation);
+            output=new
+            {
+                originalBindings=verified.OriginalBindings,outcomeSnapshots=verified.OutcomeSnapshots,
+                committedBytes=verified.CommittedBytes
+            };
+            break;
+        }
         case "archive-copy" when args.Length==5:
         {
             var result=PostfixGenerationLedger.ArchiveClosedGeneration(directory,returnPath,args[3],

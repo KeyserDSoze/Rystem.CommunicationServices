@@ -85,6 +85,70 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_archive_verification_is_source_independent_and_rejects_rehashed_invalid_records()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-verify-");
+        try
+        {
+            var source=root.CreateSubdirectory("source").FullName;
+            var archive=root.CreateSubdirectory("archive").FullName;
+            foreach(var privateDirectory in new[]{source,archive})
+                File.SetUnixFileMode(privateDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,now-PostfixGenerationLedger.MinimumRetention);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,Bytes(Envelope(token))));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,1,Bytes(Log(status:"5.7.1"))));
+            }
+            var expectedBytes=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock").Sum(x=>new FileInfo(x).Length);
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Directory.Delete(source,recursive:true); // Disposable fixture proves independent verification.
+            var path=Assert.Single(Directory.GetFiles(archive));
+            var original=File.ReadAllBytes(path);
+            Assert.Equal(new PostfixArchiveVerification(1,2,expectedBytes),
+                PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            Assert.Equal(original,File.ReadAllBytes(path));
+            Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,Guid.NewGuid()));
+            var changed=(byte[])original.Clone();
+            changed[^1]^=1;
+            File.WriteAllBytes(path,changed);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            // Recompute the outer digest: a valid checksum cannot authorize invalid structure.
+            changed=(byte[])original.Clone();
+            changed[48]=0; // record count
+            SHA256.HashData(changed.AsSpan(0,changed.Length-32)).CopyTo(changed,changed.Length-32);
+            File.WriteAllBytes(path,changed);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            // Alter the embedded original payload, then recompute only the outer digest.
+            changed=(byte[])original.Clone();
+            var marker=Bytes("message_size: 1000");
+            var offset=changed.AsSpan().IndexOf(marker);
+            Assert.True(offset>=0);
+            changed[offset+marker.Length-4]=(byte)'2';
+            SHA256.HashData(changed.AsSpan(0,changed.Length-32)).CopyTo(changed,changed.Length-32);
+            File.WriteAllBytes(path,changed);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            Assert.Equal(changed,File.ReadAllBytes(path));
+            File.WriteAllBytes(path,original); // Explicit fixture repair only.
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,"other@lab.test",identity.Generation));
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.GroupRead);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            File.WriteAllBytes(path+".tmp",[1]);
+            File.SetUnixFileMode(path+".tmp",UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.VerifyArchive(archive,ReturnPath,identity.Generation));
+            Assert.Equal(original,File.ReadAllBytes(path));
+            Assert.Equal(new byte[]{1},File.ReadAllBytes(path+".tmp"));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_archive_copies_exact_committed_bytes_and_never_retires_source()
     {
         if(!OperatingSystem.IsLinux()) return;
