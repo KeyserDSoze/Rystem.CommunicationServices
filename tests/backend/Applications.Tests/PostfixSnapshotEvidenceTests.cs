@@ -85,6 +85,77 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_archive_reservation_requires_seal_and_preserves_identity_on_restart()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-reserve-");
+        try
+        {
+            var source=root.CreateSubdirectory("source").FullName;
+            var archive=root.CreateSubdirectory("archive").FullName;
+            foreach(var privateDirectory in new[]{source,archive})
+                File.SetUnixFileMode(privateDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,now-PostfixGenerationLedger.MinimumRetention);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+                Assert.ThrowsAny<IOException>(()=>PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            }
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveReservationResult.Rejected,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveSealResult.Stored,PostfixGenerationLedger.SealArchivedGeneration(source,ReturnPath,archive,now,candidate));
+            var archivePath=Assert.Single(Directory.GetFiles(archive));
+            var archiveBytes=File.ReadAllBytes(archivePath);
+            var corrupt=(byte[])archiveBytes.Clone();
+            corrupt[^1]^=1;
+            File.WriteAllBytes(archivePath,corrupt);
+            Assert.Equal(PostfixArchiveReservationResult.Conflict,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            Assert.Empty(Directory.GetFiles(source,"*.reservation"));
+            File.WriteAllBytes(archivePath,archiveBytes);
+            var before=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock").ToDictionary(x=>x,File.ReadAllBytes);
+            Assert.Equal(PostfixArchiveReservationResult.Stored,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveReservationResult.AlreadyReserved,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            var path=Assert.Single(Directory.GetFiles(source,"*.reservation"));
+            Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(path));
+            var original=File.ReadAllBytes(path);
+            var text=Encoding.ASCII.GetString(original);
+            Assert.Contains(identity.QueueId,text,StringComparison.Ordinal);
+            Assert.Contains(token.ToString("N"),text,StringComparison.Ordinal);
+            Assert.Contains(Convert.ToHexString(SHA256.HashData(archiveBytes)),text,StringComparison.Ordinal);
+            Assert.DoesNotContain(Recipient,text,StringComparison.Ordinal);
+            Assert.Equal(1,PostfixGenerationLedger.Inspect(source,ReturnPath).ReservedGenerations);
+            using(var reopened=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(envelope,reopened.ReadOriginal(identity,token));
+                Assert.Equal(PostfixGenerationRegistration.AlreadyRegistered,reopened.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.Register(identity with {Generation=Guid.NewGuid()},token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,1,Bytes(Log(status:"5.7.1"))));
+            }
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            Assert.Equal(archiveBytes,File.ReadAllBytes(archivePath));
+            File.WriteAllText(path,"corrupt");
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            File.WriteAllBytes(path,original);
+            var receipt=Assert.Single(Directory.GetFiles(source,"*.receipt"));
+            var receiptBytes=File.ReadAllBytes(receipt);
+            File.Delete(receipt); // Explicit fixture simulates lost receipt.
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(source,ReturnPath).Dispose());
+            File.WriteAllBytes(receipt,receiptBytes);
+            File.SetUnixFileMode(receipt,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            File.WriteAllBytes(path+".tmp",[1]);
+            File.SetUnixFileMode(path+".tmp",UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            Assert.Equal(original,File.ReadAllBytes(path));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_archive_receipt_seals_exact_source_and_survives_restart()
     {
         if(!OperatingSystem.IsLinux()) return;

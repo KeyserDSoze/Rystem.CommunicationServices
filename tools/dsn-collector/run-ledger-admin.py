@@ -56,7 +56,7 @@ class LedgerAdmin(unittest.TestCase):
         before = self.snapshot()
         aggregate = self.invoke("inspect")
         self.assertEqual(aggregate, {
-            "originalBindings": 1, "legacyBindings": 1, "sealedGenerations": 0, "outcomeSnapshots": 0,
+            "originalBindings": 1, "legacyBindings": 1, "sealedGenerations": 0, "reservedGenerations": 0, "outcomeSnapshots": 0,
             "committedBytes": legacy.stat().st_size, "heldFiles": 0,
             "temporaryFiles": 2, "uncertainBytes": 22,
         })
@@ -125,6 +125,7 @@ class LedgerAdmin(unittest.TestCase):
             self.invoke("archive-copy", str(self.root), candidate, success=False)
             self.assertEqual(target.read_bytes(), data)
             self.assertEqual(before, self.snapshot())
+            self.invoke("archive-reserve", str(archive), candidate, success=False)
             self.assertEqual(self.invoke("archive-seal", str(archive), candidate),
                              {"stored": True, "alreadySealed": False})
             self.assertEqual(self.invoke("archive-seal", str(archive), candidate),
@@ -134,9 +135,19 @@ class LedgerAdmin(unittest.TestCase):
             self.assertEqual(self.invoke("inspect")["sealedGenerations"], 1)
             self.assertIn(hashlib.sha256(data).hexdigest().upper().encode(), receipt.read_bytes())
             self.assertEqual(binding.read_bytes(), before[binding.name])
+            self.assertEqual(self.invoke("archive-reserve", str(archive), candidate),
+                             {"stored": True, "alreadyReserved": False})
+            self.assertEqual(self.invoke("archive-reserve", str(archive), candidate),
+                             {"stored": False, "alreadyReserved": True})
+            reservation = self.root / (generation + ".reservation")
+            self.assertEqual(reservation.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.invoke("inspect")["reservedGenerations"], 1)
+            self.assertIn(token.encode(), reservation.read_bytes())
+            self.assertEqual(binding.read_bytes(), before[binding.name])
             # Remove only the disposable source fixture files, then verify independently.
             binding.unlink()
             receipt.unlink()
+            reservation.unlink()
             self.assertEqual(self.invoke("archive-verify", generation, directory=archive),
                              {"originalBindings": 1, "outcomeSnapshots": 0,
                               "committedBytes": len(before[binding.name])})

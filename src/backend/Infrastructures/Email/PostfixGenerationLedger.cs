@@ -8,6 +8,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public enum PostfixGenerationRegistration { Stored, AlreadyRegistered, Rejected, Conflict, Full }
 public enum PostfixArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 public enum PostfixArchiveSealResult { Stored, AlreadySealed, Rejected, Conflict }
+public enum PostfixArchiveReservationResult { Stored, AlreadyReserved, Rejected, Conflict }
 
 public sealed record PostfixArchiveVerification(int OriginalBindings,int OutcomeSnapshots,long CommittedBytes)
 {
@@ -28,6 +29,7 @@ public sealed record PostfixLedgerInventory(int OriginalBindings,int LegacyBindi
     long CommittedBytes,IReadOnlyList<PostfixLedgerUncertainFile> UncertainFiles)
 {
     public int SealedGenerations { get; init; }
+    public int ReservedGenerations { get; init; }
     public int HeldFiles=>UncertainFiles.Count(x=>x.Held);
     public int TemporaryFiles=>UncertainFiles.Count(x=>!x.Held);
     public long UncertainBytes=>UncertainFiles.Sum(x=>x.Bytes);
@@ -294,6 +296,117 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally { CryptographicOperations.ZeroMemory(contents); }
     }
 
+    /// <summary>Reserve an already sealed identity before any future retirement.
+    /// Requires exact archive equality under the source owner lock. No source deletion,
+    /// retirement, source identity reuse or authorization to reclaim capacity.</summary>
+    public static PostfixArchiveReservationResult ReserveArchivedIdentity(string directory,string returnPath,
+        string archiveDirectory,DateTimeOffset now,PostfixRetentionCandidate candidate)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix archive requires Linux.");
+        if(now.Offset!=TimeSpan.Zero || candidate.Generation==Guid.Empty ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now || string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory))
+            throw new ArgumentException("Invalid archive reservation configuration.");
+        var source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var archive=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(source==archive || IsWithin(source,archive) || IsWithin(archive,source))
+            throw new ArgumentException("Separate non-nested archive directory required.");
+        var info=new DirectoryInfo(archive);
+        if(!info.Exists || info.LinkTarget is not null ||
+            File.GetUnixFileMode(archive)!=(PrivateFile|UnixFileMode.UserExecute))
+            throw new InvalidOperationException("Private archive directory required.");
+        var inventory=new InventoryBuilder();
+        using var ledger=new PostfixGenerationLedger(source,returnPath,MaximumEntries,null,inventory);
+        if(!inventory.Generations.TryGetValue(candidate.Generation,out var generation) ||
+            generation.Legacy || inventory.Build().UncertainFiles.Count!=0 ||
+            now-candidate.ClosedAt<MinimumRetention || !File.Exists(ledger.ReceiptPath(candidate.Generation)))
+            return PostfixArchiveReservationResult.Rejected;
+        var target=Path.Combine(archive,candidate.Generation.ToString("N")+".archive");
+        RejectPartialArchive(target+".tmp");
+        var contents=BuildArchive(source,candidate,generation.Bytes);
+        try
+        {
+            if(!ArchiveEquals(target,contents)) return PostfixArchiveReservationResult.Conflict;
+            var digest=Convert.ToHexString(SHA256.HashData(contents));
+            var receipt=ReadBoundedFile(ledger.ReceiptPath(candidate.Generation),MaximumHeaderBytes);
+            try
+            {
+                if(!receipt.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(ReceiptText(candidate,digest))))
+                    return PostfixArchiveReservationResult.Conflict;
+                var binding=ledger.ReadBinding(Path.Combine(source,$"{candidate.Generation:N}.binding"),out var envelope);
+                try
+                {
+                    if(envelope is null) throw new InvalidOperationException("Reservation requires retained original.");
+                }
+                finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
+                var reservation=ReservationBytes(binding,receipt);
+                try
+                {
+                    var path=ledger.ReservationPath(candidate.Generation);
+                    if(File.Exists(path))
+                    {
+                        var existing=ReadBoundedFile(path,2*MaximumHeaderBytes);
+                        try { return existing.AsSpan().SequenceEqual(reservation)?
+                            PostfixArchiveReservationResult.AlreadyReserved:PostfixArchiveReservationResult.Conflict; }
+                        finally { CryptographicOperations.ZeroMemory(existing); }
+                    }
+                    PublishFile(path,reservation,Array.Empty<byte>());
+                    ledger.ReadAll();
+                    return PostfixArchiveReservationResult.Stored;
+                }
+                finally { CryptographicOperations.ZeroMemory(reservation); }
+            }
+            finally { CryptographicOperations.ZeroMemory(receipt); }
+        }
+        finally { CryptographicOperations.ZeroMemory(contents); }
+    }
+
+    private string ReservationPath(Guid generation)=>Path.Combine(directory,$"{generation:N}.reservation");
+
+    // Canonical digest-only original header followed by the exact canonical receipt.
+    // These are private identity metadata, not retained envelope or outcome bytes.
+    private static byte[] ReservationBytes(Binding binding,byte[] receipt)
+    {
+        var header=Encoding.ASCII.GetBytes(Encode(binding,1));
+        try
+        {
+            var bytes=new byte[header.Length+receipt.Length];
+            header.CopyTo(bytes,0);
+            receipt.CopyTo(bytes,header.Length);
+            return bytes;
+        }
+        finally { CryptographicOperations.ZeroMemory(header); }
+    }
+
+    private void ValidateReservation(string path,List<Binding> entries)
+    {
+        var name=Path.GetFileName(path);
+        if(!Guid.TryParseExact(name[..^".reservation".Length],"N",out var generation) || generation==Guid.Empty ||
+            path!=ReservationPath(generation))
+            throw new InvalidOperationException("Invalid archive reservation identity.");
+        var owner=entries.SingleOrDefault(x=>x.Identity.Generation==generation);
+        if(owner is null) throw new InvalidOperationException("Orphan archive reservation.");
+        // ReadAll has already validated every receipt against its retained source.
+        var receipt=ReadBoundedFile(ReceiptPath(generation),MaximumHeaderBytes);
+        try
+        {
+            var expected=ReservationBytes(owner,receipt);
+            try
+            {
+                var actual=ReadBoundedFile(path,2*MaximumHeaderBytes);
+                try
+                {
+                    if(!actual.AsSpan().SequenceEqual(expected))
+                        throw new InvalidOperationException("Archive reservation source mismatch.");
+                }
+                finally { CryptographicOperations.ZeroMemory(actual); }
+            }
+            finally { CryptographicOperations.ZeroMemory(expected); }
+        }
+        finally { CryptographicOperations.ZeroMemory(receipt); }
+    }
+
     private static void RejectPartialArchive(string temporary)
     {
         if(File.Exists(temporary) || Directory.Exists(temporary) || new FileInfo(temporary).LinkTarget is not null)
@@ -522,6 +635,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         public int LegacyBindings;
         public int OutcomeSnapshots;
         public int SealedGenerations;
+        public int ReservedGenerations;
         public long CommittedBytes;
         public readonly Dictionary<Guid,(bool Legacy,long Bytes)> Generations=[];
         private readonly List<PostfixLedgerUncertainFile> uncertain=[];
@@ -534,7 +648,7 @@ public sealed class PostfixGenerationLedger : IDisposable
 
         public PostfixLedgerInventory Build()=>new(OriginalBindings,LegacyBindings,OutcomeSnapshots,
             CommittedBytes,Array.AsReadOnly(uncertain.OrderBy(x=>PublicationName(x.Publication),StringComparer.Ordinal)
-                .ThenBy(x=>x.Held).ToArray())) { SealedGenerations=SealedGenerations };
+                .ThenBy(x=>x.Held).ToArray())) { SealedGenerations=SealedGenerations,ReservedGenerations=ReservedGenerations };
     }
 
     private static string PublicationName(PostfixIncompletePublication selection)
@@ -774,6 +888,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         var entries=new List<Binding>();
         var outcomes=new List<string>();
         var receipts=new List<string>();
+        var reservations=new List<string>();
         var held=0;
         var selectedFound=0;
         var inspectedTemporaries=0;
@@ -801,6 +916,13 @@ public sealed class PostfixGenerationLedger : IDisposable
                     throw new InvalidOperationException("Unexpected held publication.");
                 CheckHeldFile(path);
                 inventory?.Add(name[..^5],true,new FileInfo(path).Length);
+                continue;
+            }
+            if(path.EndsWith(".reservation",StringComparison.Ordinal))
+            {
+                if(reservations.Count>=MaximumEntries)
+                    throw new InvalidOperationException("Archive reservation capacity exceeded.");
+                reservations.Add(path);
                 continue;
             }
             if(path.EndsWith(".receipt",StringComparison.Ordinal))
@@ -878,7 +1000,13 @@ public sealed class PostfixGenerationLedger : IDisposable
         }
         foreach(var receipt in receipts)
             ValidateReceipt(receipt,entries);
-        if(inventory is not null) inventory.SealedGenerations=receipts.Count;
+        foreach(var reservation in reservations)
+            ValidateReservation(reservation,entries);
+        if(inventory is not null)
+        {
+            inventory.SealedGenerations=receipts.Count;
+            inventory.ReservedGenerations=reservations.Count;
+        }
         return entries;
     }
 

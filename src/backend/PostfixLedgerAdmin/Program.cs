@@ -29,6 +29,7 @@ try
                 originalBindings=inventory.OriginalBindings,
                 legacyBindings=inventory.LegacyBindings,
                 sealedGenerations=inventory.SealedGenerations,
+                reservedGenerations=inventory.ReservedGenerations,
                 outcomeSnapshots=inventory.OutcomeSnapshots,
                 committedBytes=inventory.CommittedBytes,
                 heldFiles=inventory.HeldFiles,
@@ -56,6 +57,15 @@ try
                 originalBindings=verified.OriginalBindings,outcomeSnapshots=verified.OutcomeSnapshots,
                 committedBytes=verified.CommittedBytes
             };
+            break;
+        }
+        case "archive-reserve" when args.Length==5:
+        {
+            var result=PostfixGenerationLedger.ReserveArchivedIdentity(directory,returnPath,args[3],
+                DateTimeOffset.UtcNow,ParseRetention(args[4]));
+            if(result is PostfixArchiveReservationResult.Rejected or PostfixArchiveReservationResult.Conflict)
+                throw new InvalidOperationException("Archive reservation refused.");
+            output=new {stored=result==PostfixArchiveReservationResult.Stored,alreadyReserved=result==PostfixArchiveReservationResult.AlreadyReserved};
             break;
         }
         case "archive-seal" when args.Length==5:
