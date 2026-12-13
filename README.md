@@ -183,3 +183,5 @@ Conservative offline retention assessment (#122, ADR 0094); dry-run only, indepe
 Protected deterministic archive copy of eligible Postfix generations (#123, ADR 0095), source unchanged.
 
 Independent read-only archive verification (#124, ADR 0096), no source ledger or extraction.
+
+Persistent verified archive receipts and generation seals (#125, ADR 0097); source retained, no new outcome slots.

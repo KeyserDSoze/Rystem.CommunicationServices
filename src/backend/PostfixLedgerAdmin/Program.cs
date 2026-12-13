@@ -28,6 +28,7 @@ try
             {
                 originalBindings=inventory.OriginalBindings,
                 legacyBindings=inventory.LegacyBindings,
+                sealedGenerations=inventory.SealedGenerations,
                 outcomeSnapshots=inventory.OutcomeSnapshots,
                 committedBytes=inventory.CommittedBytes,
                 heldFiles=inventory.HeldFiles,
@@ -55,6 +56,15 @@ try
                 originalBindings=verified.OriginalBindings,outcomeSnapshots=verified.OutcomeSnapshots,
                 committedBytes=verified.CommittedBytes
             };
+            break;
+        }
+        case "archive-seal" when args.Length==5:
+        {
+            var result=PostfixGenerationLedger.SealArchivedGeneration(directory,returnPath,args[3],
+                DateTimeOffset.UtcNow,ParseRetention(args[4]));
+            if(result is PostfixArchiveSealResult.Rejected or PostfixArchiveSealResult.Conflict)
+                throw new InvalidOperationException("Archive seal refused.");
+            output=new {stored=result==PostfixArchiveSealResult.Stored,alreadySealed=result==PostfixArchiveSealResult.AlreadySealed};
             break;
         }
         case "archive-copy" when args.Length==5:
