@@ -30,6 +30,7 @@ try
                 legacyBindings=inventory.LegacyBindings,
                 sealedGenerations=inventory.SealedGenerations,
                 reservedGenerations=inventory.ReservedGenerations,
+                retiredGenerations=inventory.RetiredGenerations,
                 outcomeSnapshots=inventory.OutcomeSnapshots,
                 committedBytes=inventory.CommittedBytes,
                 heldFiles=inventory.HeldFiles,
@@ -57,6 +58,15 @@ try
                 originalBindings=verified.OriginalBindings,outcomeSnapshots=verified.OutcomeSnapshots,
                 committedBytes=verified.CommittedBytes
             };
+            break;
+        }
+        case "archive-retire" when args.Length==6 && args[5]=="--confirm-archive-custody":
+        {
+            var result=PostfixGenerationLedger.RetireArchivedGeneration(directory,returnPath,args[3],
+                DateTimeOffset.UtcNow,ParseRetention(args[4]),archiveCustodyConfirmed:true);
+            if(result is not (PostfixArchiveRetirementResult.Retired or PostfixArchiveRetirementResult.AlreadyRetired))
+                throw new InvalidOperationException("Archive retirement refused.");
+            output=new {retired=result==PostfixArchiveRetirementResult.Retired,alreadyRetired=result==PostfixArchiveRetirementResult.AlreadyRetired};
             break;
         }
         case "archive-reserve" when args.Length==5:

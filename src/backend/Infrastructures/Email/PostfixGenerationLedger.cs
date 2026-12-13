@@ -9,6 +9,7 @@ public enum PostfixGenerationRegistration { Stored, AlreadyRegistered, Rejected,
 public enum PostfixArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 public enum PostfixArchiveSealResult { Stored, AlreadySealed, Rejected, Conflict }
 public enum PostfixArchiveReservationResult { Stored, AlreadyReserved, Rejected, Conflict }
+public enum PostfixArchiveRetirementResult { Retired, AlreadyRetired, Rejected, Conflict, Full }
 
 public sealed record PostfixArchiveVerification(int OriginalBindings,int OutcomeSnapshots,long CommittedBytes)
 {
@@ -30,6 +31,7 @@ public sealed record PostfixLedgerInventory(int OriginalBindings,int LegacyBindi
 {
     public int SealedGenerations { get; init; }
     public int ReservedGenerations { get; init; }
+    public int RetiredGenerations { get; init; }
     public int HeldFiles=>UncertainFiles.Count(x=>x.Held);
     public int TemporaryFiles=>UncertainFiles.Count(x=>!x.Held);
     public long UncertainBytes=>UncertainFiles.Sum(x=>x.Bytes);
@@ -57,6 +59,8 @@ public sealed class PostfixGenerationLedger : IDisposable
     public const int MaximumEntries=256;
     public const int MaximumOutcomesPerKind=3;
     public const int MaximumRecoveryBatch=16;
+    public const int MaximumRetiredGenerations=4096;
+    private const int MaximumTombstoneBytes=2*256+65;
     public static readonly TimeSpan MinimumRetention=TimeSpan.FromDays(30);
     private const int MaximumEnvelopeBytes=65536;
     private const int MaximumHeaderBytes=256;
@@ -362,6 +366,142 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally { CryptographicOperations.ZeroMemory(contents); }
     }
 
+    /// <summary>Explicit offline retirement after independently verified closure and
+    /// durable archive custody. Revalidate exact archive and source, then persist a
+    /// fail-stop marker before removing only the selected live generation files.
+    /// No automatic recovery: an interrupted transition blocks normal startup.
+    /// Operator must protect both directories and ancestors and ensure backup custody.
+    /// No power-loss durability or legal-hold proof.</summary>
+    public static PostfixArchiveRetirementResult RetireArchivedGeneration(string directory,string returnPath,
+        string archiveDirectory,DateTimeOffset now,PostfixRetentionCandidate candidate,bool archiveCustodyConfirmed)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix archive requires Linux.");
+        if(now.Offset!=TimeSpan.Zero || candidate.Generation==Guid.Empty ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now || string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory))
+            throw new ArgumentException("Invalid archive retirement configuration.");
+        if(!archiveCustodyConfirmed) return PostfixArchiveRetirementResult.Rejected;
+        var source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var archive=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(source==archive || IsWithin(source,archive) || IsWithin(archive,source))
+            throw new ArgumentException("Separate non-nested archive directory required.");
+        var info=new DirectoryInfo(archive);
+        if(!info.Exists || info.LinkTarget is not null ||
+            File.GetUnixFileMode(archive)!=(PrivateFile|UnixFileMode.UserExecute))
+            throw new InvalidOperationException("Private archive directory required.");
+        var inventory=new InventoryBuilder();
+        using var ledger=new PostfixGenerationLedger(source,returnPath,MaximumEntries,null,inventory);
+        if(inventory.Build().UncertainFiles.Count!=0 || now-candidate.ClosedAt<MinimumRetention)
+            return PostfixArchiveRetirementResult.Rejected;
+        var name=candidate.Generation.ToString("N");
+        var target=Path.Combine(archive,name+".archive");
+        var retired=ledger.RetiredPath(candidate.Generation);
+        RejectPartialArchive(target+".tmp");
+        if(File.Exists(retired))
+        {
+            var tombstone=ledger.ReadTombstone(retired);
+            if(tombstone.Candidate!=candidate) return PostfixArchiveRetirementResult.Conflict;
+            // An exact repeat must still demonstrate the independently retained archive.
+            VerifyArchive(archive,returnPath,candidate.Generation);
+            var retained=ReadBoundedFile(target,MaximumArchiveBytes);
+            try { return Convert.ToHexString(SHA256.HashData(retained))==tombstone.ArchiveDigest?
+                PostfixArchiveRetirementResult.AlreadyRetired:PostfixArchiveRetirementResult.Conflict; }
+            finally { CryptographicOperations.ZeroMemory(retained); }
+        }
+        if(!inventory.Generations.TryGetValue(candidate.Generation,out var generation) ||
+            generation.Legacy || !File.Exists(ledger.ReservationPath(candidate.Generation)) ||
+            !File.Exists(ledger.ReceiptPath(candidate.Generation)))
+            return PostfixArchiveRetirementResult.Rejected;
+        if(inventory.RetiredGenerations>=MaximumRetiredGenerations) return PostfixArchiveRetirementResult.Full;
+        var contents=BuildArchive(source,candidate,generation.Bytes);
+        try
+        {
+            if(!ArchiveEquals(target,contents)) return PostfixArchiveRetirementResult.Conflict;
+            var digest=Convert.ToHexString(SHA256.HashData(contents));
+            var receipt=ReadBoundedFile(ledger.ReceiptPath(candidate.Generation),MaximumHeaderBytes);
+            try
+            {
+                if(!receipt.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(ReceiptText(candidate,digest))))
+                    return PostfixArchiveRetirementResult.Conflict;
+                var reservation=ReadBoundedFile(ledger.ReservationPath(candidate.Generation),2*MaximumHeaderBytes);
+                try
+                {
+                    var marker=Path.Combine(source,name+".retiring");
+                    var checksum=Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(reservation))+"\n");
+                    PublishFile(marker,reservation,checksum);
+                    // From this point any interruption leaves a fail-stop marker.
+                    // Archive was exactly compared before removal; never delete it.
+                    foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
+                        for(var slot=MaximumOutcomesPerKind-1;slot>=0;slot--)
+                            File.Delete(Path.Combine(source,$"{name}.{SlotName(kind,slot)}.outcome"));
+                    File.Delete(Path.Combine(source,name+".binding"));
+                    File.Delete(ledger.ReceiptPath(candidate.Generation));
+                    File.Delete(ledger.ReservationPath(candidate.Generation));
+                    File.Move(marker,retired,overwrite:false);
+                    ledger.ReadAll();
+                    return PostfixArchiveRetirementResult.Retired;
+                }
+                finally { CryptographicOperations.ZeroMemory(reservation); }
+            }
+            finally { CryptographicOperations.ZeroMemory(receipt); }
+        }
+        finally { CryptographicOperations.ZeroMemory(contents); }
+    }
+
+    private string RetiredPath(Guid generation)=>Path.Combine(directory,$"{generation:N}.retired");
+
+    private sealed record RetiredIdentity(Binding Binding,PostfixRetentionCandidate Candidate,string ArchiveDigest);
+
+    private RetiredIdentity ReadTombstone(string path)
+    {
+        var name=Path.GetFileName(path);
+        if(!Guid.TryParseExact(name[..^".retired".Length],"N",out var generation) ||
+            generation==Guid.Empty || path!=RetiredPath(generation))
+            throw new InvalidOperationException("Invalid retired identity name.");
+        var bytes=ReadBoundedFile(path,MaximumTombstoneBytes);
+        try
+        {
+            if(bytes.Length<=65 || !bytes.AsSpan(bytes.Length-65).SequenceEqual(
+                Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(bytes.AsSpan(0,bytes.Length-65)))+"\n")))
+                throw new InvalidOperationException("Invalid retired identity checksum.");
+            var headerEnd=0;
+            for(var i=0;i<6;i++)
+            {
+                var next=Array.IndexOf(bytes,(byte)10,headerEnd);
+                if(next<0 || next>=MaximumHeaderBytes)
+                    throw new InvalidOperationException("Invalid retired identity header.");
+                headerEnd=next+1;
+            }
+            if(headerEnd>=bytes.Length-65) throw new InvalidOperationException("Missing retired receipt.");
+            var header=bytes[..headerEnd];
+            Binding binding;
+            try
+            {
+                binding=ParseBindingRecord($"{generation:N}.binding",header,parser,out var snapshot);
+                if(snapshot is not null)
+                {
+                    CryptographicOperations.ZeroMemory(snapshot);
+                    throw new InvalidOperationException("Unexpected retired payload.");
+                }
+            }
+            finally { CryptographicOperations.ZeroMemory(header); }
+            var receipt=bytes.AsSpan(headerEnd,bytes.Length-65-headerEnd);
+            var fields=Encoding.ASCII.GetString(receipt).Split('\n');
+            if(fields.Length!=5 || fields[0]!="1" || fields[4]!="" ||
+                fields[1]!=generation.ToString("N") ||
+                !long.TryParse(fields[2],NumberStyles.None,CultureInfo.InvariantCulture,out var ticks) ||
+                ticks<=DateTime.UnixEpoch.Ticks || ticks>DateTime.MaxValue.Ticks ||
+                fields[3].Length!=64 || fields[3].Any(c=>c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
+                throw new InvalidOperationException("Invalid retired receipt.");
+            var candidate=new PostfixRetentionCandidate(generation,new DateTimeOffset(ticks,TimeSpan.Zero));
+            if(!receipt.SequenceEqual(Encoding.ASCII.GetBytes(ReceiptText(candidate,fields[3]))))
+                throw new InvalidOperationException("Noncanonical retired receipt.");
+            return new(binding,candidate,fields[3]);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     private string ReservationPath(Guid generation)=>Path.Combine(directory,$"{generation:N}.reservation");
 
     // Canonical digest-only original header followed by the exact canonical receipt.
@@ -636,6 +776,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         public int OutcomeSnapshots;
         public int SealedGenerations;
         public int ReservedGenerations;
+        public int RetiredGenerations;
         public long CommittedBytes;
         public readonly Dictionary<Guid,(bool Legacy,long Bytes)> Generations=[];
         private readonly List<PostfixLedgerUncertainFile> uncertain=[];
@@ -648,7 +789,7 @@ public sealed class PostfixGenerationLedger : IDisposable
 
         public PostfixLedgerInventory Build()=>new(OriginalBindings,LegacyBindings,OutcomeSnapshots,
             CommittedBytes,Array.AsReadOnly(uncertain.OrderBy(x=>PublicationName(x.Publication),StringComparer.Ordinal)
-                .ThenBy(x=>x.Held).ToArray())) { SealedGenerations=SealedGenerations,ReservedGenerations=ReservedGenerations };
+                .ThenBy(x=>x.Held).ToArray())) { SealedGenerations=SealedGenerations,ReservedGenerations=ReservedGenerations,RetiredGenerations=RetiredGenerations };
     }
 
     private static string PublicationName(PostfixIncompletePublication selection)
@@ -671,7 +812,9 @@ public sealed class PostfixGenerationLedger : IDisposable
             {
                 var proposed=Prepare(identity,token,copy);
                 if(proposed is null) return PostfixGenerationRegistration.Rejected;
-                var entries=ReadAll();
+                var retired=new List<Binding>();
+                var entries=ReadAll(retiredBindings:retired);
+                if(retired.Any(x=>Collides(x,proposed))) return PostfixGenerationRegistration.Conflict;
                 if(entries.Contains(proposed)) return PostfixGenerationRegistration.AlreadyRegistered;
                 if(entries.Any(x=>Collides(x,proposed)) || File.Exists(PathFor(proposed)+".held"))
                     return PostfixGenerationRegistration.Conflict;
@@ -882,13 +1025,14 @@ public sealed class PostfixGenerationLedger : IDisposable
         File.Move(temporary,path,overwrite:false);
     }
 
-    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null,InventoryBuilder? inventory=null)
+    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null,InventoryBuilder? inventory=null,List<Binding>? retiredBindings=null)
     {
         CheckDirectory();
         var entries=new List<Binding>();
         var outcomes=new List<string>();
         var receipts=new List<string>();
         var reservations=new List<string>();
+        var retired=new List<Binding>();
         var held=0;
         var selectedFound=0;
         var inspectedTemporaries=0;
@@ -916,6 +1060,13 @@ public sealed class PostfixGenerationLedger : IDisposable
                     throw new InvalidOperationException("Unexpected held publication.");
                 CheckHeldFile(path);
                 inventory?.Add(name[..^5],true,new FileInfo(path).Length);
+                continue;
+            }
+            if(path.EndsWith(".retired",StringComparison.Ordinal))
+            {
+                if(retired.Count>=MaximumRetiredGenerations)
+                    throw new InvalidOperationException("Retired identity capacity exceeded.");
+                retired.Add(ReadTombstone(path).Binding);
                 continue;
             }
             if(path.EndsWith(".reservation",StringComparison.Ordinal))
@@ -998,6 +1149,15 @@ public sealed class PostfixGenerationLedger : IDisposable
             }
             finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
         }
+        // Keep the retired identities outside the live capacity and read/attestation set.
+        var generations=new HashSet<Guid>();
+        var tokens=new HashSet<Guid>();
+        var queues=new HashSet<(string Instance,string Queue)>();
+        foreach(var binding in entries.Concat(retired))
+            if(!generations.Add(binding.Identity.Generation) || !tokens.Add(binding.Token) ||
+                !queues.Add((binding.Identity.Instance,binding.Identity.QueueId)))
+                throw new InvalidOperationException("Conflicting live or retired generation identity.");
+        retiredBindings?.AddRange(retired);
         foreach(var receipt in receipts)
             ValidateReceipt(receipt,entries);
         foreach(var reservation in reservations)
@@ -1006,6 +1166,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         {
             inventory.SealedGenerations=receipts.Count;
             inventory.ReservedGenerations=reservations.Count;
+            inventory.RetiredGenerations=retired.Count;
         }
         return entries;
     }

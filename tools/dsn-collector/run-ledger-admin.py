@@ -56,7 +56,7 @@ class LedgerAdmin(unittest.TestCase):
         before = self.snapshot()
         aggregate = self.invoke("inspect")
         self.assertEqual(aggregate, {
-            "originalBindings": 1, "legacyBindings": 1, "sealedGenerations": 0, "reservedGenerations": 0, "outcomeSnapshots": 0,
+            "originalBindings": 1, "legacyBindings": 1, "sealedGenerations": 0, "reservedGenerations": 0, "retiredGenerations": 0, "outcomeSnapshots": 0,
             "committedBytes": legacy.stat().st_size, "heldFiles": 0,
             "temporaryFiles": 2, "uncertainBytes": 22,
         })
@@ -144,10 +144,20 @@ class LedgerAdmin(unittest.TestCase):
             self.assertEqual(self.invoke("inspect")["reservedGenerations"], 1)
             self.assertIn(token.encode(), reservation.read_bytes())
             self.assertEqual(binding.read_bytes(), before[binding.name])
-            # Remove only the disposable source fixture files, then verify independently.
-            binding.unlink()
-            receipt.unlink()
-            reservation.unlink()
+            self.invoke("archive-retire", str(archive), candidate, success=False)
+            self.assertTrue(binding.exists())
+            self.assertEqual(self.invoke("archive-retire", str(archive), candidate, "--confirm-archive-custody"),
+                             {"retired": True, "alreadyRetired": False})
+            self.assertEqual(self.invoke("archive-retire", str(archive), candidate, "--confirm-archive-custody"),
+                             {"retired": False, "alreadyRetired": True})
+            self.assertFalse(binding.exists())
+            self.assertFalse(receipt.exists())
+            self.assertFalse(reservation.exists())
+            tombstone = self.root / (generation + ".retired")
+            self.assertEqual(tombstone.stat().st_mode & 0o777, 0o600)
+            self.assertIn(token.encode(), tombstone.read_bytes())
+            self.assertEqual(self.invoke("inspect")["retiredGenerations"], 1)
+            self.assertEqual(self.invoke("inspect")["committedBytes"], 0)
             self.assertEqual(self.invoke("archive-verify", generation, directory=archive),
                              {"originalBindings": 1, "outcomeSnapshots": 0,
                               "committedBytes": len(before[binding.name])})

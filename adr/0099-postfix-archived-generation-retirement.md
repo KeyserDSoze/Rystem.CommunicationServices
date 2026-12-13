@@ -1,0 +1,11 @@
+# ADR 0099 — Explicit archived generation retirement
+
+Status: accepted (#127, parent #5; depends on #126).
+
+Permit explicit offline archive-retire only with affirmative operator confirmation of independently verified durable archive custody, whole-generation closure, minimum hold and no applicable legal hold. Validate all source state under exclusive ownership; require current sealed and reserved generation, no uncertain records, exact existing private archive and matching receipt. No creation of archive during retirement. Retain the archive untouched. Reclamation concerns live ledger files only.
+
+Publish private 0600 <generationN>.retiring by existing flushed no-overwrite publication; contents are the canonical reservation plus uppercase SHA-256 of reservation bytes and LF (max 577 bytes). Then delete only canonical outcome paths for the selected generation, binding, receipt and reservation, and rename marker to <generationN>.retired without replacement. Marker or marker temporary blocks all ordinary and administrative scans. No automatic continuation, repair or rollback, and no transaction/power-loss durability guarantee: explicit recovery is separate. Trusted operator controls ancestors, file types and custody; stop other owners. Archive SHA-256 and tombstone checksum are not MACs.
+
+Retired records are bounded independently to 4096 and contain only private identity/receipt metadata; validate canonical name, original digest-only header, receipt and checksum on all scans. Enforce collision denial across active and retired identities for generation, token and instance+queue. Retired entries do not consume live capacity, return no original/outcome and cannot be re-registered or attested. A successful repeat requires identical asserted closure and verified archive digest. No automatic expiration or reuse of retired identities, including when tombstone capacity is reached. Inspect includes retiredGenerations; committedBytes excludes metadata. Archive existence is not checked at every startup; external backup policy required.
+
+Integration/process tests exercise lock, missing reservation, custody refusal, archive mismatch, preserved archive, retirement and repeat, reclaimed live slot with unrelated identity, collision denial, missing live evidence, marker fail-stop and checksum corruption. No schema/runtime registration change.

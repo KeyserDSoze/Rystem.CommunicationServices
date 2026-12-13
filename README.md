@@ -187,3 +187,5 @@ Independent read-only archive verification (#124, ADR 0096), no source ledger or
 Persistent verified archive receipts and generation seals (#125, ADR 0097); source retained, no new outcome slots.
 
 Persistent pre-retirement identity reservation (#126, ADR 0098); retained source and receipt required, no deletion.
+
+Explicit archived generation retirement with persistent identity tombstone (#127, ADR 0099); custody confirmation required, no automatic recovery.
