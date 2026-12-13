@@ -85,6 +85,102 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_full_density_scan_validates_every_outcome_and_never_mutates_evidence()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-density-");
+        try
+        {
+            var source=root.FullName;
+            File.SetUnixFileMode(source,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            void WritePrivate(string path,byte[] content)
+            {
+                File.WriteAllBytes(path,content);
+                if(OperatingSystem.IsLinux()) File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            }
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var closure=now-PostfixGenerationLedger.MinimumRetention;
+            var ticks=closure.UtcDateTime.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var first=Guid.NewGuid();
+            var firstToken=Guid.NewGuid();
+            // Disposable canonical fixtures: all current bindings and all six outcome
+            // slots, not thousands of repeated full-ledger registration operations.
+            for(var i=0;i<PostfixGenerationLedger.MaximumEntries;i++)
+            {
+                var generation=i==0?first:Guid.NewGuid();
+                var token=i==0?firstToken:Guid.NewGuid();
+                var envelope=Envelope(token);
+                var digest=Convert.ToHexString(SHA256.HashData(Bytes(envelope)));
+                WritePrivate(Path.Combine(source,$"{generation:N}.binding"),
+                    Bytes($"2\ndensity-live-{i}\n{QueueId}\n{generation:N}\n{token:N}\n{digest}\n"+envelope));
+                foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
+                    for(var slot=0;slot<PostfixGenerationLedger.MaximumOutcomesPerKind;slot++)
+                    {
+                        var kindName=kind==PostfixOutcomeLog.Bounce?"bounce":"defer";
+                        var slotName=slot==0?kindName:kindName+"."+slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        var action=kind==PostfixOutcomeLog.Bounce?"failed":"delayed";
+                        var status=(kind==PostfixOutcomeLog.Bounce?"5":"4")+".2."+slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        var outcome=Log(action:action,status:status);
+                        var outcomeDigest=Convert.ToHexString(SHA256.HashData(Bytes(outcome)));
+                        WritePrivate(Path.Combine(source,$"{generation:N}.{slotName}.outcome"),
+                            Bytes($"{(slot==0?"1":"2")}\n{generation:N}\n{token:N}\n{digest}\n{slotName}\n{outcomeDigest}\n"+outcome));
+                    }
+            }
+            var fixtureDigest=new string('A',64);
+            for(var i=0;i<PostfixGenerationLedger.MaximumRetiredGenerations;i++)
+            {
+                var generation=Guid.NewGuid();
+                var body=$"1\ndensity-retired-{i}\n{QueueId}\n{generation:N}\n{Guid.NewGuid():N}\n{fixtureDigest}\n"+
+                    $"1\n{generation:N}\n{ticks}\n{fixtureDigest}\n";
+                WritePrivate(Path.Combine(source,$"{generation:N}.retired"),
+                    Bytes(body+Convert.ToHexString(SHA256.HashData(Bytes(body)))+"\n"));
+            }
+            var before=Directory.GetFiles(source).ToDictionary(x=>x,File.ReadAllBytes);
+            var logicalBytes=before.Where(x=>x.Key.EndsWith(".binding",StringComparison.Ordinal) ||
+                x.Key.EndsWith(".outcome",StringComparison.Ordinal)).Sum(x=>(long)x.Value.Length);
+            var inventory=PostfixGenerationLedger.Inspect(source,ReturnPath);
+            Assert.Equal(PostfixGenerationLedger.MaximumEntries,inventory.OriginalBindings);
+            Assert.Equal(0,inventory.LegacyBindings);
+            Assert.Equal(PostfixGenerationLedger.MaximumEntries*2*PostfixGenerationLedger.MaximumOutcomesPerKind,inventory.OutcomeSnapshots);
+            Assert.Equal(PostfixGenerationLedger.MaximumRetiredGenerations,inventory.RetiredGenerations);
+            Assert.Equal(logicalBytes,inventory.CommittedBytes);
+            Assert.Empty(inventory.UncertainFiles);
+            var identity=new PostfixRecordIdentity("density-live-0",QueueId,first);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(Bytes(Envelope(firstToken)),ledger.ReadOriginal(identity,firstToken));
+                Assert.Equal(Bytes(Log(action:"delayed",status:"4.2.2")),ledger.ReadOutcome(identity,firstToken,PostfixOutcomeLog.Defer,2));
+            }
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            var selected=Path.Combine(source,$"{first:N}.defer.1.outcome");
+            var original=before[selected];
+            File.Delete(selected); // Synthetic fixture gap.
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            WritePrivate(selected,original);
+            // Recompute the inner digest for a duplicate payload in a different
+            // canonical slot; only the full history validation can reject it.
+            var payload=Log(action:"delayed",status:"4.2.0");
+            var digest0=Convert.ToHexString(SHA256.HashData(Bytes(Envelope(firstToken))));
+            var outcomeDigest0=Convert.ToHexString(SHA256.HashData(Bytes(payload)));
+            var duplicate=Bytes($"2\n{first:N}\n{firstToken:N}\n{digest0}\ndefer.1\n{outcomeDigest0}\n"+payload);
+            WritePrivate(selected,duplicate);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            Assert.Equal(duplicate,File.ReadAllBytes(selected));
+            WritePrivate(selected,original);
+            var corrupted=(byte[])original.Clone();
+            corrupted[^2]^=1;
+            WritePrivate(selected,corrupted);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            Assert.Equal(corrupted,File.ReadAllBytes(selected));
+            WritePrivate(selected,original);
+            Assert.Equal(logicalBytes,PostfixGenerationLedger.Inspect(source,ReturnPath).CommittedBytes);
+            Assert.Equal(before.Count+1,Directory.GetFiles(source).Length); // Only the owner lock was created.
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_capacity_boundaries_preserve_live_and_retired_identity_guards()
     {
         if(!OperatingSystem.IsLinux()) return;

@@ -20,6 +20,25 @@ try
     object output;
     switch(command)
     {
+        case "scan-diagnostics" when args.Length==3:
+        {
+            // Wall-clock observation of this offline validated scan, not a latency SLA.
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            var inventory=PostfixGenerationLedger.Inspect(directory,returnPath);
+            timer.Stop();
+            output=new
+            {
+                originalBindings=inventory.OriginalBindings,
+                outcomeSnapshots=inventory.OutcomeSnapshots,
+                retiredGenerations=inventory.RetiredGenerations,
+                sealedGenerations=inventory.SealedGenerations,
+                reservedGenerations=inventory.ReservedGenerations,
+                committedBytes=inventory.CommittedBytes,
+                hasUncertainState=inventory.UncertainFiles.Count!=0,
+                elapsedMilliseconds=timer.ElapsedMilliseconds
+            };
+            break;
+        }
         case "capacity" when args.Length==3:
         {
             var inventory=PostfixGenerationLedger.Inspect(directory,returnPath);

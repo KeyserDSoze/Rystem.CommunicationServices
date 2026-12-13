@@ -1218,7 +1218,8 @@ public sealed class PostfixGenerationLedger : IDisposable
                 for(var slot=0;slot<MaximumOutcomesPerKind;slot++)
                     expected.Add(OutcomePath(binding,kind,slot),(binding,kind,slot));
         var present=outcomes.ToHashSet(StringComparer.Ordinal);
-        var digests=new HashSet<(Guid Generation,PostfixOutcomeLog Kind,string Digest)>();
+        // Validate every name and slot before grouping. One fresh original read per
+        // generation with outcomes; never cache evidence across scans or operations.
         foreach(var path in outcomes)
         {
             if(!expected.TryGetValue(path,out var owner))
@@ -1226,28 +1227,36 @@ public sealed class PostfixGenerationLedger : IDisposable
             for(var prior=0;prior<owner.Slot;prior++)
                 if(!present.Contains(OutcomePath(owner.Binding,owner.Kind,prior)))
                     throw new InvalidOperationException("Incomplete generation outcome history.");
-            var actual=ReadBinding(PathFor(owner.Binding),out var envelope);
+        }
+        foreach(var group in outcomes.GroupBy(path=>expected[path].Binding))
+        {
+            var binding=group.Key;
+            var actual=ReadBinding(PathFor(binding),out var envelope);
             try
             {
-                if(actual!=owner.Binding || envelope is null)
+                if(actual!=binding || envelope is null)
                     throw new InvalidOperationException("Outcome requires a retained original envelope.");
-                var snapshot=ReadOutcomeFile(path,owner.Binding,owner.Kind,owner.Slot,envelope);
-                try
+                var digests=new HashSet<(PostfixOutcomeLog Kind,string Digest)>();
+                foreach(var path in group)
                 {
-                    if(!digests.Add((owner.Binding.Identity.Generation,owner.Kind,
-                        Convert.ToHexString(SHA256.HashData(snapshot)))))
-                        throw new InvalidOperationException("Duplicate generation outcome history.");
-                    if(inventory is not null)
+                    var owner=expected[path];
+                    var snapshot=ReadOutcomeFile(path,binding,owner.Kind,owner.Slot,envelope);
+                    try
                     {
-                        inventory.OutcomeSnapshots++;
-                        var length=new FileInfo(path).Length;
-                        inventory.CommittedBytes+=length;
-                        var generation=owner.Binding.Identity.Generation;
-                        var totals=inventory.Generations[generation];
-                        inventory.Generations[generation]=(totals.Legacy,totals.Bytes+length);
+                        if(!digests.Add((owner.Kind,Convert.ToHexString(SHA256.HashData(snapshot)))))
+                            throw new InvalidOperationException("Duplicate generation outcome history.");
+                        if(inventory is not null)
+                        {
+                            inventory.OutcomeSnapshots++;
+                            var length=new FileInfo(path).Length;
+                            inventory.CommittedBytes+=length;
+                            var generation=binding.Identity.Generation;
+                            var totals=inventory.Generations[generation];
+                            inventory.Generations[generation]=(totals.Legacy,totals.Bytes+length);
+                        }
                     }
+                    finally { CryptographicOperations.ZeroMemory(snapshot); }
                 }
-                finally { CryptographicOperations.ZeroMemory(snapshot); }
             }
             finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
         }

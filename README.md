@@ -193,3 +193,5 @@ Explicit archived generation retirement with persistent identity tombstone (#127
 Explicit verified recovery of interrupted Postfix generation retirement (#128, ADR 0100); committed marker and archive custody required.
 
 Offline ledger capacity reporting and full identity-slot boundary acceptance (#129, ADR 0101).
+
+Full-density ledger scan acceptance and diagnostics (#130, ADR 0102), no persistent evidence cache.

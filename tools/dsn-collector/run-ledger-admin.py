@@ -55,6 +55,16 @@ class LedgerAdmin(unittest.TestCase):
         self.write_private(second, b"partial-two")
         before = self.snapshot()
         aggregate = self.invoke("inspect")
+        diagnostics = self.invoke("scan-diagnostics")
+        elapsed = diagnostics.pop("elapsedMilliseconds")
+        self.assertIsInstance(elapsed, int)
+        self.assertGreaterEqual(elapsed, 0)
+        self.assertEqual(diagnostics, {
+            "originalBindings": 1, "outcomeSnapshots": 0, "retiredGenerations": 0,
+            "sealedGenerations": 0, "reservedGenerations": 0,
+            "committedBytes": legacy.stat().st_size, "hasUncertainState": True,
+        })
+        self.invoke("scan-diagnostics", "--private-selectors", success=False)
         self.assertEqual(self.invoke("capacity"), {
             "liveLimit": 256, "liveUsed": 1, "liveRemaining": 255,
             "retiredLimit": 4096, "retiredUsed": 0, "retiredRemaining": 4096,
