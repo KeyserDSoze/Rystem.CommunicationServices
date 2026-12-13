@@ -123,7 +123,7 @@ public sealed class PostfixSnapshotEvidenceTests
             Assert.Equal(PostfixArchiveRetirementResult.Retired,PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,now,candidate,true));
             Assert.Equal(PostfixArchiveRetirementResult.AlreadyRetired,PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,now,candidate,true));
             Assert.Equal(archiveBytes,File.ReadAllBytes(archivePath));
-            var retired=Assert.Single(Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock"));
+            var retired=Assert.Single(Directory.GetFiles(source),x=>Path.GetFileName(x)!=".generation.lock");
             Assert.EndsWith(".retired",retired,StringComparison.Ordinal);
             Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(retired));
             Assert.True(new FileInfo(retired).Length<before.Sum(x=>x.Value.Length));
