@@ -131,6 +131,140 @@ public sealed class DsnCollectorPipelineTests
     }
 
     [Fact]
+    public async Task Retained_outcome_staging_requires_exact_validated_slot_and_survives_restart()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-dsn-retained-");
+        try
+        {
+            var spool=root.CreateSubdirectory("spool").FullName;
+            var socket=root.CreateSubdirectory("socket").FullName;
+            var source=root.CreateSubdirectory("generation").FullName;
+            var otherSpool=root.CreateSubdirectory("other-spool").FullName;
+            var mode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+            var privateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
+            foreach(var path in new[]{spool,socket,source,otherSpool}) File.SetUnixFileMode(path,mode);
+            var token=Guid.NewGuid();
+            var clock=new Clock();
+            var key=RandomNumberGenerator.GetBytes(32);
+            var identity=new PostfixRecordIdentity("isolated-lab",QueueId,Guid.NewGuid());
+            var envelope=Encoding.ASCII.GetBytes($"*** ENVELOPE RECORDS deferred/{QueueId} ***\n"+
+                $"named_attribute: envelope_id={token:N}\nsender: {ReturnPath}\n"+
+                $"original_recipient: {Recipient}\nrecipient: {Recipient}\n"+
+                $"*** HEADER EXTRACTED deferred/{QueueId} ***\n*** MESSAGE FILE END deferred/{QueueId} ***\n");
+            byte[] Outcome(string status)=>Encoding.ASCII.GetBytes($"recipient={Recipient}\noriginal_recipient={Recipient}\n"+
+                $"status={status}\naction=failed\n\n");
+            var wire=RelayAttestationTests.Wire(token,Recipient,"failed","5.1.1");
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Outcome("5.7.1")));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,1,Outcome("5.1.1")));
+            }
+            var before=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock").ToDictionary(x=>x,File.ReadAllBytes);
+            using var verifier=new HmacRelayAttestationVerifier(Collector,key,clock);
+            using var storeLedger=new PostfixGenerationLedger(source,ReturnPath);
+            byte[] initial;
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock,capacity:1))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity with {Generation=Guid.NewGuid()},token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,Guid.NewGuid(),PostfixOutcomeLog.Bounce,1,wire,Ct));
+                foreach(var slot in new[]{-1,0,2,3})
+                    Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                        identity,token,PostfixOutcomeLog.Bounce,slot,wire,Ct));
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Defer,1,wire,Ct));
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,RelayAttestationTests.Wire(Guid.NewGuid(),Recipient,"failed","5.1.1"),Ct));
+                using(var wrongPath=new DsnCollectorPipeline(Collector,key,"other@lab.test",otherSpool,socket,clock))
+                {
+                    Assert.Equal(DsnSpoolEnqueueResult.Rejected,await wrongPath.StageRetainedOutcomeAsync(storeLedger,
+                        identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                    Assert.Empty(Directory.GetFiles(otherSpool,"*.pending"));
+                }
+                var temporary=Path.Combine(source,$"{Guid.NewGuid():N}.binding.tmp");
+                File.WriteAllBytes(temporary,[1]);
+                File.SetUnixFileMode(temporary,privateFile);
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.True(File.Exists(temporary));
+                var held=Path.ChangeExtension(temporary,".held");
+                File.Move(temporary,held);
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                File.Delete(held); // Synthetic fixture cleanup only.
+                var selected=Path.Combine(source,$"{identity.Generation:N}.bounce.1.outcome");
+                File.WriteAllBytes(selected,[1]);
+                var corrupt=pipeline.StageRetainedOutcomeAsync(storeLedger,identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct);
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>corrupt);
+                Assert.Equal(new byte[]{1},File.ReadAllBytes(selected));
+                File.WriteAllBytes(selected,before[selected]);
+                using(var stop=new CancellationTokenSource())
+                {
+                    stop.Cancel();
+                    var cancelled=pipeline.StageRetainedOutcomeAsync(storeLedger,identity,token,PostfixOutcomeLog.Bounce,1,wire,stop.Token);
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>cancelled);
+                }
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                initial=File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.pending")));
+                var authenticated=verifier.Verify(initial);
+                Assert.NotNull(authenticated);
+                Assert.Equal(wire,authenticated.Wire.ToArray());
+                Assert.Equal(new DsnRecipient(Recipient,DsnAction.Failed,"5.1.1"),Assert.Single(authenticated.Evidence.Outcomes));
+                Assert.Equal(DsnSpoolEnqueueResult.Full,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(initial,File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.pending"))));
+            }
+            storeLedger.Dispose();
+            var store=new Stub(token){Available=true};
+            var parser=new DeliveryStatusReportParser();
+            var intake=new AuthenticatedDsnIntake(verifier,new CorrelatedDsnIntake(
+                new DsnMimeExtractor(),parser,store,new TrustedDsnApplication(parser,new RecipientBounceService(store))));
+            using var channel=DsnLocalChannel.Bind(socket);
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock))
+            {
+                Assert.Equal(initial,File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.pending"))));
+                var listening=channel.AcceptOneAsync(intake.ApplyAsync,deadline.Token);
+                Assert.Equal(DsnSpoolCycleResult.Applied,await pipeline.RunOneAsync(deadline.Token));
+                await listening;
+                Assert.Equal((store.Tenant,store.Message,Recipient,RecipientBounceKind.Hard),Assert.Single(store.Writes));
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+            }
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            Assert.Equal(before.Count+1,Directory.GetFiles(source).Length);
+            // A retired identity is reserved, not available for fresh attestation.
+            var archive=root.CreateSubdirectory("archive").FullName;
+            File.SetUnixFileMode(archive,mode);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,clock.GetUtcNow()-PostfixGenerationLedger.MinimumRetention);
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,clock.GetUtcNow(),candidate));
+            Assert.Equal(PostfixArchiveSealResult.Stored,PostfixGenerationLedger.SealArchivedGeneration(source,ReturnPath,archive,clock.GetUtcNow(),candidate));
+            Assert.Equal(PostfixArchiveReservationResult.Stored,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,clock.GetUtcNow(),candidate));
+            Assert.Equal(PostfixArchiveRetirementResult.Retired,PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,clock.GetUtcNow(),candidate,true));
+            var legacyToken=Guid.NewGuid();
+            var legacyIdentity=identity with {Generation=Guid.NewGuid(),Instance="legacy-lab"};
+            var legacy=Path.Combine(source,$"{legacyIdentity.Generation:N}.binding");
+            File.WriteAllBytes(legacy,Encoding.ASCII.GetBytes($"1\n{legacyIdentity.Instance}\n{legacyIdentity.QueueId}\n{legacyIdentity.Generation:N}\n{legacyToken:N}\n{new string('A',64)}\n"));
+            File.SetUnixFileMode(legacy,privateFile);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(ledger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageRetainedOutcomeAsync(ledger,
+                    legacyIdentity,legacyToken,PostfixOutcomeLog.Bounce,0,RelayAttestationTests.Wire(legacyToken),Ct));
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+            }
+
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public async Task Delivery_pump_retries_quarantines_and_applies_without_parallel_cycles()
     {
         if(!OperatingSystem.IsLinux()) return;

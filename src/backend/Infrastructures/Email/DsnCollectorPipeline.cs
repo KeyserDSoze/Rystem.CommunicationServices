@@ -81,6 +81,22 @@ public sealed class DsnCollectorPipeline : IDisposable
         return evidence is null?Task.FromResult(DsnSpoolEnqueueResult.Rejected):StageVerifiedAsync(evidence,wire,ct);
     }
 
+    /// <summary>Explicitly stage a report using an exact retained outcome from an
+    /// already-owned private ledger. The caller must independently verify capture
+    /// provenance and select the identity, token, kind and slot without using the
+    /// report as authority. No implicit latest selection, automatic re-attestation
+    /// or source removal. Owner keeps the ledger alive through the operation.</summary>
+    public async Task<DsnSpoolEnqueueResult> StageRetainedOutcomeAsync(PostfixGenerationLedger ledger,
+        PostfixRecordIdentity identity,Guid token,PostfixOutcomeLog kind,int slot,
+        ReadOnlyMemory<byte> wire,CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(disposed,this);
+        ArgumentNullException.ThrowIfNull(ledger);
+        ct.ThrowIfCancellationRequested();
+        var evidence=ledger.ReadRetainedEvidence(identity,token,kind,slot,snapshots);
+        return evidence is null?DsnSpoolEnqueueResult.Rejected:await StageVerifiedAsync(evidence,wire,ct);
+    }
+
     // One persisted attempt only; no caller-supplied transport or acknowledgement.
     public async Task<DsnSpoolCycleResult> RunOneAsync(CancellationToken ct)
     {

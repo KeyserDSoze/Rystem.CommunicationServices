@@ -1028,6 +1028,41 @@ public sealed class PostfixGenerationLedger : IDisposable
         }
     }
 
+    // Internal collector bridge: select retained evidence under one owner gate.
+    // The independently trusted caller chooses the exact generation and slot,
+    // never from report fields. The collector parser enforces its own return path.
+    internal RelayOutcomeEvidence? ReadRetainedEvidence(PostfixRecordIdentity identity,Guid token,
+        PostfixOutcomeLog kind,int slot,PostfixSnapshotEvidence collectorParser)
+    {
+        lock(gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(!PostfixSnapshotEvidence.ValidIdentity(identity) || token==Guid.Empty ||
+                !Enum.IsDefined(kind) || slot<0 || slot>=MaximumOutcomesPerKind) return null;
+            var inventory=new InventoryBuilder();
+            var entries=ReadAll(inventory:inventory);
+            if(inventory.Build().UncertainFiles.Count!=0) return null;
+            var binding=entries.SingleOrDefault(x=>x.Identity==identity && x.Token==token);
+            if(binding is null) return null; // Includes retired and unknown generations.
+            var actual=ReadBinding(PathFor(binding),out var envelope);
+            try
+            {
+                if(actual!=binding) throw new InvalidOperationException("Generation binding changed.");
+                if(envelope is null) return null; // Legacy digest-only binding.
+                var path=OutcomePath(binding,kind,slot);
+                if(!File.Exists(path)) return null;
+                var outcome=ReadOutcomeFile(path,binding,kind,slot,envelope);
+                try
+                {
+                    var evidence=collectorParser.Derive(identity,envelope,identity,kind,outcome);
+                    return evidence?.FeedbackToken==token?evidence:null;
+                }
+                finally { CryptographicOperations.ZeroMemory(outcome); }
+            }
+            finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
+        }
+    }
+
     private static string KindName(PostfixOutcomeLog kind)=>kind switch
     {
         PostfixOutcomeLog.Bounce=>"bounce",PostfixOutcomeLog.Defer=>"defer",
