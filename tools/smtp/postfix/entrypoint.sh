@@ -53,6 +53,11 @@ if [ "${POSTFIX_LAB_DEFER:-0}" = 1 ]; then
   # Fail before exposing the test SMTP listener if the sink cannot start.
   python3 /lab-defer-sink.py --probe
   printf '%s\n' 'first@lab.test smtp:[127.0.0.1]:2526' >/etc/postfix/lab-transport
+  if [ "${POSTFIX_LAB_MIXED:-0}" = 1 ]; then
+    rm -f /run/rystem-lab-secondary-ready /run/rystem-lab-secondary-release
+    python3 /lab-defer-sink.py --secondary &
+    printf '%s\n' 'second@lab.test smtp:[127.0.0.1]:2527' >>/etc/postfix/lab-transport
+  fi
   postmap /etc/postfix/lab-transport
   postconf -e \
     'transport_maps = hash:/etc/postfix/lab-transport' \

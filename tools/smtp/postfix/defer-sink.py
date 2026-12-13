@@ -8,6 +8,8 @@ import time
 
 
 HARD_FLAG = pathlib.Path('/run/rystem-lab-hard')
+SECONDARY_READY = pathlib.Path('/run/rystem-lab-secondary-ready')
+SECONDARY_RELEASE = pathlib.Path('/run/rystem-lab-secondary-release')
 
 
 class FailureSink(socketserver.StreamRequestHandler):
@@ -42,7 +44,16 @@ class FailureSink(socketserver.StreamRequestHandler):
             elif greeted and upper == b"MAIL FROM:<FEEDBACK@LAB.TEST>":
                 sender = True
                 reply(b"250 2.1.0 sender ok")
-            elif sender and upper == b"RCPT TO:<FIRST@LAB.TEST>":
+            elif sender and self.server.secondary and upper == b"RCPT TO:<SECOND@LAB.TEST>":
+                if self.server.hard_failure():
+                    # Separate SMTP transport stays in flight while first recipient
+                    # gets a permanent failure. Always bounded, never accepts DATA.
+                    SECONDARY_READY.touch()
+                    deadline = time.monotonic() + 40
+                    while not SECONDARY_RELEASE.is_file() and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                reply(b"450 4.2.0 synthetic secondary temporary failure")
+            elif sender and not self.server.secondary and upper == b"RCPT TO:<FIRST@LAB.TEST>":
                 if self.server.hard_failure():
                     reply(b"550 5.1.1 synthetic permanent lab failure")
                 else:
@@ -54,6 +65,7 @@ class FailureSink(socketserver.StreamRequestHandler):
 
 class LocalServer(socketserver.TCPServer):
     allow_reuse_address = True
+    secondary = False
 
     def hard_failure(self):
         return HARD_FLAG.is_file()
@@ -116,6 +128,10 @@ if __name__ == "__main__":
         wait_ready()
     elif sys.argv[1:] == ["--hard-probe"]:
         wait_ready(hard=True)
+    elif sys.argv[1:] == ["--secondary"]:
+        with LocalServer(("127.0.0.1", 2527), FailureSink) as server:
+            server.secondary = True
+            server.serve_forever()
     elif not sys.argv[1:]:
         with LocalServer(("127.0.0.1", 2526), FailureSink) as server:
             server.serve_forever()

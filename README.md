@@ -195,3 +195,5 @@ Explicit verified recovery of interrupted Postfix generation retirement (#128, A
 Offline ledger capacity reporting and full identity-slot boundary acceptance (#129, ADR 0101).
 
 Full-density ledger scan acceptance and diagnostics (#130, ADR 0102), no persistent evidence cache.
+
+Isolated native permanent bounce spool capture acceptance (#131, ADR 0103), not production acquisition.

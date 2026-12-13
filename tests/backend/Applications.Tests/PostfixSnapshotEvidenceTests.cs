@@ -1367,6 +1367,52 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Real_postfix_native_bounce_snapshot_is_correlated()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_NATIVE_BOUNCE_DIR") is not { } directory) return;
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var fields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,fields.Length);
+        var identity=new PostfixRecordIdentity("isolated-mixed-postfix-lab",fields[0],Guid.Parse(fields[1]));
+        var token=Guid.ParseExact(fields[2],"N");
+        var envelope=File.ReadAllBytes(Path.Combine(directory,"envelope.txt"));
+        var bounce=File.ReadAllBytes(Path.Combine(directory,"bounce.txt"));
+        var adapter=new PostfixSnapshotEvidence(ReturnPath);
+        var evidence=adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Bounce,bounce);
+        Assert.NotNull(evidence);
+        Assert.Equal(token,evidence.FeedbackToken);
+        Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Failed,"5.1.1"),Assert.Single(evidence.Outcomes));
+        Assert.Null(adapter.Derive(identity,envelope,identity,PostfixOutcomeLog.Defer,bounce));
+        Assert.Null(adapter.Derive(identity,envelope,identity with {Generation=Guid.NewGuid()},PostfixOutcomeLog.Bounce,bounce));
+        var root=Directory.CreateTempSubdirectory("rystem-native-bounce-");
+        try
+        {
+            File.SetUnixFileMode(root.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            using(var ledger=new PostfixGenerationLedger(root.FullName,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,bounce));
+            }
+            using var reopened=new PostfixGenerationLedger(root.FullName,ReturnPath);
+            var retainedEnvelope=reopened.ReadOriginal(identity,token);
+            var retainedBounce=reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Bounce);
+            Assert.Equal(envelope,retainedEnvelope);
+            Assert.Equal(bounce,retainedBounce);
+            var retained=adapter.Derive(identity,retainedEnvelope!,identity,PostfixOutcomeLog.Bounce,retainedBounce!);
+            Assert.NotNull(retained);
+            // The report in this scenario is synthetic; the spool evidence is native.
+            var key=RandomNumberGenerator.GetBytes(32);
+            using var producer=new HmacRelayAttestationProducer("postfix-lab",key,TimeProvider.System);
+            using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+            var frame=producer.Create(retained,RelayAttestationTests.Wire(token,"first@lab.test"));
+            Assert.NotNull(frame);
+            Assert.NotNull(verifier.Verify(frame));
+            Assert.Null(producer.Create(retained,RelayAttestationTests.Wire(token,"second@lab.test")));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Real_postfix_deferred_snapshot_is_correlated()
     {
         if(Environment.GetEnvironmentVariable("POSTFIX_SNAPSHOT_DIR") is not { } directory) return;
