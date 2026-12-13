@@ -20,6 +20,22 @@ try
     object output;
     switch(command)
     {
+        case "capacity" when args.Length==3:
+        {
+            var inventory=PostfixGenerationLedger.Inspect(directory,returnPath);
+            // These are structural slot counts, not disk free space or authorization.
+            output=new
+            {
+                liveLimit=PostfixGenerationLedger.MaximumEntries,
+                liveUsed=inventory.OriginalBindings,
+                liveRemaining=PostfixGenerationLedger.MaximumEntries-inventory.OriginalBindings,
+                retiredLimit=PostfixGenerationLedger.MaximumRetiredGenerations,
+                retiredUsed=inventory.RetiredGenerations,
+                retiredRemaining=PostfixGenerationLedger.MaximumRetiredGenerations-inventory.RetiredGenerations,
+                hasUncertainState=inventory.UncertainFiles.Count!=0
+            };
+            break;
+        }
         case "inspect" when args.Length==3 || (args.Length==4 && args[3]=="--private-selectors"):
         {
             var inventory=PostfixGenerationLedger.Inspect(directory,returnPath);

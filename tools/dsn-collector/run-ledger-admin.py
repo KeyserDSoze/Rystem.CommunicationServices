@@ -55,6 +55,11 @@ class LedgerAdmin(unittest.TestCase):
         self.write_private(second, b"partial-two")
         before = self.snapshot()
         aggregate = self.invoke("inspect")
+        self.assertEqual(self.invoke("capacity"), {
+            "liveLimit": 256, "liveUsed": 1, "liveRemaining": 255,
+            "retiredLimit": 4096, "retiredUsed": 0, "retiredRemaining": 4096,
+            "hasUncertainState": True,
+        })
         self.assertEqual(aggregate, {
             "originalBindings": 1, "legacyBindings": 1, "sealedGenerations": 0, "reservedGenerations": 0, "retiredGenerations": 0, "outcomeSnapshots": 0,
             "committedBytes": legacy.stat().st_size, "heldFiles": 0,
@@ -158,6 +163,12 @@ class LedgerAdmin(unittest.TestCase):
             self.assertIn(token.encode(), tombstone.read_bytes())
             self.assertEqual(self.invoke("inspect")["retiredGenerations"], 1)
             self.assertEqual(self.invoke("inspect")["committedBytes"], 0)
+            self.assertEqual(self.invoke("capacity"), {
+                "liveLimit": 256, "liveUsed": 0, "liveRemaining": 256,
+                "retiredLimit": 4096, "retiredUsed": 1, "retiredRemaining": 4095,
+                "hasUncertainState": False,
+            })
+            self.invoke("capacity", "--private-selectors", success=False)
             # Simulate a committed retirement marker with a surviving binding.
             marker = tombstone.with_suffix(".retiring")
             tombstone.rename(marker)

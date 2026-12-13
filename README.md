@@ -191,3 +191,5 @@ Persistent pre-retirement identity reservation (#126, ADR 0098); retained source
 Explicit archived generation retirement with persistent identity tombstone (#127, ADR 0099); custody confirmation required, no automatic recovery.
 
 Explicit verified recovery of interrupted Postfix generation retirement (#128, ADR 0100); committed marker and archive custody required.
+
+Offline ledger capacity reporting and full identity-slot boundary acceptance (#129, ADR 0101).

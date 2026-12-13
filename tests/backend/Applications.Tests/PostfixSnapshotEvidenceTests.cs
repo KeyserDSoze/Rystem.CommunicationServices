@@ -85,6 +85,122 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_capacity_boundaries_preserve_live_and_retired_identity_guards()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-capacity-");
+        try
+        {
+            var source=root.CreateSubdirectory("source").FullName;
+            var archive=root.CreateSubdirectory("archive").FullName;
+            foreach(var privateDirectory in new[]{source,archive})
+                File.SetUnixFileMode(privateDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,now-PostfixGenerationLedger.MinimumRetention);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+            }
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveSealResult.Stored,PostfixGenerationLedger.SealArchivedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveReservationResult.Stored,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            var archivePath=Assert.Single(Directory.GetFiles(archive));
+            var archiveBytes=File.ReadAllBytes(archivePath);
+            var before=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock").ToDictionary(x=>x,File.ReadAllBytes);
+            // Synthetic canonical legacy records and tombstones only. Populate the
+            // real limits directly instead of doing thousands of quadratic scans.
+            var digest=new string('A',64);
+            for(var i=1;i<PostfixGenerationLedger.MaximumEntries;i++)
+            {
+                var generation=Guid.NewGuid();
+                var header=$"1\nlive-fixture-{i}\n{QueueId}\n{generation:N}\n{Guid.NewGuid():N}\n{digest}\n";
+                var path=Path.Combine(source,$"{generation:N}.binding");
+                File.WriteAllBytes(path,Bytes(header));
+                File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            }
+            var retiredToken=Guid.NewGuid();
+            var retiredGeneration=Guid.NewGuid();
+            var retiredIdentity=new PostfixRecordIdentity("retired-fixture-0",QueueId,retiredGeneration);
+            string WriteRetired(int index,Guid generation,Guid feedbackToken)
+            {
+                var path=Path.Combine(source,$"{generation:N}.retired");
+                var body=$"1\nretired-fixture-{index}\n{QueueId}\n{generation:N}\n{feedbackToken:N}\n{digest}\n"+
+                    $"1\n{generation:N}\n{candidate.ClosedAt.UtcDateTime.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n{digest}\n";
+                File.WriteAllBytes(path,Bytes(body+Convert.ToHexString(SHA256.HashData(Bytes(body)))+"\n"));
+                if(OperatingSystem.IsLinux()) File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+                return path;
+            }
+            WriteRetired(0,retiredGeneration,retiredToken);
+            string lastPath="";
+            for(var i=1;i<PostfixGenerationLedger.MaximumRetiredGenerations;i++)
+                lastPath=WriteRetired(i,Guid.NewGuid(),Guid.NewGuid());
+            var lastBytes=File.ReadAllBytes(lastPath);
+            var full=PostfixGenerationLedger.Inspect(source,ReturnPath);
+            Assert.Equal(PostfixGenerationLedger.MaximumEntries,full.OriginalBindings);
+            Assert.Equal(PostfixGenerationLedger.MaximumRetiredGenerations,full.RetiredGenerations);
+            Assert.Equal(PostfixGenerationLedger.MaximumEntries-1,full.LegacyBindings);
+            var nextToken=Guid.NewGuid();
+            var next=identity with {Generation=Guid.NewGuid(),Instance="new-relay"};
+            var nextEnvelope=Bytes(Envelope(nextToken));
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.AlreadyRegistered,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Full,ledger.Register(next,nextToken,nextEnvelope));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.Register(retiredIdentity,retiredToken,Bytes(Envelope(retiredToken))));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.Register(next,retiredToken,Bytes(Envelope(retiredToken))));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.Register(next with {Generation=retiredGeneration},nextToken,nextEnvelope));
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.Register(next with {Instance=retiredIdentity.Instance},nextToken,nextEnvelope));
+            }
+            Assert.Equal(PostfixArchiveRetirementResult.Full,
+                PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,now,candidate,true));
+            foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
+            Assert.Equal(archiveBytes,File.ReadAllBytes(archivePath));
+            var overflow=WriteRetired(PostfixGenerationLedger.MaximumRetiredGenerations,Guid.NewGuid(),Guid.NewGuid());
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(source,ReturnPath).Dispose());
+            Assert.True(File.Exists(overflow));
+            File.Delete(overflow); // Synthetic fixture cleanup, never production policy.
+            var excessGeneration=Guid.NewGuid();
+            var excess=Path.Combine(source,$"{excessGeneration:N}.binding");
+            File.WriteAllBytes(excess,Bytes($"1\nlive-overflow\n{QueueId}\n{excessGeneration:N}\n{Guid.NewGuid():N}\n{digest}\n"));
+            File.SetUnixFileMode(excess,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.Inspect(source,ReturnPath));
+            Assert.True(File.Exists(excess));
+            File.Delete(excess);
+            // Only remove an artificial fixture entry to exercise the exact boundary.
+            File.Delete(lastPath);
+            Assert.Equal(PostfixArchiveRetirementResult.Retired,
+                PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,now,candidate,true));
+            var retired=Path.Combine(source,$"{identity.Generation:N}.retired");
+            var marker=Path.ChangeExtension(retired,".retiring");
+            File.Move(retired,marker);
+            File.WriteAllBytes(lastPath,lastBytes);
+            File.SetUnixFileMode(lastPath,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            Assert.True(File.Exists(marker));
+            Assert.True(File.Exists(lastPath));
+            File.Delete(lastPath);
+            Assert.Equal(PostfixArchiveRetirementResult.Retired,
+                PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Conflict,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(next,nextToken,nextEnvelope));
+                var extraToken=Guid.NewGuid();
+                Assert.Equal(PostfixGenerationRegistration.Full,ledger.Register(next with {Generation=Guid.NewGuid(),Instance="another-relay"},extraToken,Bytes(Envelope(extraToken))));
+            }
+            var final=PostfixGenerationLedger.Inspect(source,ReturnPath);
+            Assert.Equal(PostfixGenerationLedger.MaximumEntries,final.OriginalBindings);
+            Assert.Equal(PostfixGenerationLedger.MaximumRetiredGenerations,final.RetiredGenerations);
+            Assert.Equal(archiveBytes,File.ReadAllBytes(archivePath));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_retirement_recovery_checks_all_residuals_and_unrelated_state_before_removal()
     {
         if(!OperatingSystem.IsLinux()) return;
