@@ -1367,7 +1367,7 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
-    public void Real_postfix_native_bounce_snapshot_is_correlated()
+    public async Task Real_postfix_native_bounce_snapshot_is_correlated()
     {
         if(Environment.GetEnvironmentVariable("POSTFIX_NATIVE_BOUNCE_DIR") is not { } directory) return;
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
@@ -1400,7 +1400,7 @@ public sealed class PostfixSnapshotEvidenceTests
             Assert.Equal(bounce,retainedBounce);
             var retained=adapter.Derive(identity,retainedEnvelope!,identity,PostfixOutcomeLog.Bounce,retainedBounce!);
             Assert.NotNull(retained);
-            // The report in this scenario is synthetic; the spool evidence is native.
+            // Keep the synthetic positive/negative checks, then correlate the actual report.
             var key=RandomNumberGenerator.GetBytes(32);
             using var producer=new HmacRelayAttestationProducer("postfix-lab",key,TimeProvider.System);
             using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
@@ -1408,6 +1408,19 @@ public sealed class PostfixSnapshotEvidenceTests
             Assert.NotNull(frame);
             Assert.NotNull(verifier.Verify(frame));
             Assert.Null(producer.Create(retained,RelayAttestationTests.Wire(token,"second@lab.test")));
+            var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
+            var machine=new DsnMimeExtractor().ExtractMachineReport(wire);
+            Assert.NotNull(machine);
+            var report=new DeliveryStatusReportParser().Parse(machine);
+            Assert.NotNull(report);
+            Assert.Equal(token.ToString("N"),report.OriginalEnvelopeId);
+            Assert.Equal(Assert.Single(retained.Outcomes),Assert.Single(report.Recipients));
+            var actual=producer.Create(retained,wire);
+            Assert.NotNull(actual);
+            Assert.NotNull(verifier.Verify(actual));
+            Assert.Null(producer.Create(retained with {FeedbackToken=Guid.NewGuid()},wire));
+            Assert.Null(producer.Create(new(token,[new("second@lab.test",DsnAction.Failed,"5.1.1")]),wire));
+            await VerifyCollectorProcessAsync(retained,wire,["first@lab.test","second@lab.test"]);
         }
         finally { root.Delete(recursive:true); }
     }
@@ -1475,9 +1488,6 @@ public sealed class PostfixSnapshotEvidenceTests
     {
         if(Environment.GetEnvironmentVariable("POSTFIX_HARD_SNAPSHOT_DIR") is not { } directory) return;
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
-        var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
-            ?? throw new InvalidOperationException("Built collector executable required.");
-        Assert.True(Path.IsPathFullyQualified(executable));
         var identityFields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
         Assert.Equal(3,identityFields.Length);
         // Only the independently verified isolated lab capture supplies this token
@@ -1485,6 +1495,16 @@ public sealed class PostfixSnapshotEvidenceTests
         var token=Guid.ParseExact(identityFields[2],"N");
         var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
         var evidence=new RelayOutcomeEvidence(token,[new("first@lab.test",DsnAction.Failed,"5.1.1")]);
+        await VerifyCollectorProcessAsync(evidence,wire,["first@lab.test"]);
+    }
+
+    private static async Task VerifyCollectorProcessAsync(RelayOutcomeEvidence evidence,byte[] wire,IReadOnlyList<string> originalRecipients)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
+            ?? throw new InvalidOperationException("Built collector executable required.");
+        Assert.True(Path.IsPathFullyQualified(executable));
+        var token=evidence.FeedbackToken;
         var key=RandomNumberGenerator.GetBytes(32);
         var root=Directory.CreateTempSubdirectory("rystem-dsn-real-");
         try
@@ -1514,7 +1534,7 @@ public sealed class PostfixSnapshotEvidenceTests
             File.SetUnixFileMode(incomplete,privateFile);
 
             using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
-            var store=new LabStore(token);
+            var store=new LabStore(token,originalRecipients);
             var parser=new DeliveryStatusReportParser();
             var intake=new AuthenticatedDsnIntake(verifier,new CorrelatedDsnIntake(
                 new DsnMimeExtractor(),parser,store,new TrustedDsnApplication(parser,new RecipientBounceService(store))));
@@ -1566,7 +1586,7 @@ public sealed class PostfixSnapshotEvidenceTests
         }
     }
 
-    private sealed class LabStore(Guid token) : IFeedbackCorrelationStore,IRecipientBounceStore
+    private sealed class LabStore(Guid token,IReadOnlyList<string> originalRecipients) : IFeedbackCorrelationStore,IRecipientBounceStore
     {
         public Guid Tenant {get;}=Guid.NewGuid();
         public Guid Message {get;}=Guid.NewGuid();
@@ -1579,7 +1599,7 @@ public sealed class PostfixSnapshotEvidenceTests
         {
             Lookups++;
             Assert.Equal(token,requested);
-            return Task.FromResult<FeedbackCorrelation?>(new(Tenant,Message,["first@lab.test"]));
+            return Task.FromResult<FeedbackCorrelation?>(new(Tenant,Message,originalRecipients));
         }
 
         public async Task<BounceRecordStatus> RecordAsync(Guid tenant,Guid message,string recipient,RecipientBounceKind kind,CancellationToken ct)

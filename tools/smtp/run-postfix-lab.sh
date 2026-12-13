@@ -129,5 +129,7 @@ docker run -d --name "$relay" --network "$network" --ip 172.30.234.10 \
 python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"
 mkdir -m 0700 "$work/bounce-snapshots"
 python3 tools/smtp/postfix/capture-native-bounce.py "$relay" "$work/cert/relay.crt" "$work/bounce-snapshots"
-POSTFIX_NATIVE_BOUNCE_DIR="$work/bounce-snapshots" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
+python3 tools/smtp/postfix/complete-native-bounce.py "$relay" "$work/bounce-snapshots"
+POSTFIX_NATIVE_BOUNCE_DIR="$work/bounce-snapshots" \
+  POSTFIX_COLLECTOR_EXE="$(pwd)/src/backend/DsnCollector/bin/Release/net11.0/DsnCollector" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
   --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_native_bounce_snapshot_is_correlated --logger trx
