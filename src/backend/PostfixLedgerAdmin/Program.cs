@@ -60,6 +60,15 @@ try
             };
             break;
         }
+        case "archive-recover-retirement" when args.Length==6 && args[5]=="--confirm-archive-custody":
+        {
+            var result=PostfixGenerationLedger.RecoverInterruptedRetirement(directory,returnPath,args[3],
+                DateTimeOffset.UtcNow,ParseRetention(args[4]),archiveCustodyConfirmed:true);
+            if(result!=PostfixArchiveRetirementResult.Retired)
+                throw new InvalidOperationException("Retirement recovery refused.");
+            output=new {retired=true};
+            break;
+        }
         case "archive-retire" when args.Length==6 && args[5]=="--confirm-archive-custody":
         {
             var result=PostfixGenerationLedger.RetireArchivedGeneration(directory,returnPath,args[3],

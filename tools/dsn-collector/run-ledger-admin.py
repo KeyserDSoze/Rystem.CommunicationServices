@@ -158,6 +158,18 @@ class LedgerAdmin(unittest.TestCase):
             self.assertIn(token.encode(), tombstone.read_bytes())
             self.assertEqual(self.invoke("inspect")["retiredGenerations"], 1)
             self.assertEqual(self.invoke("inspect")["committedBytes"], 0)
+            # Simulate a committed retirement marker with a surviving binding.
+            marker = tombstone.with_suffix(".retiring")
+            tombstone.rename(marker)
+            self.write_private(binding, before[binding.name])
+            self.invoke("inspect", success=False)
+            self.invoke("archive-recover-retirement", str(archive), candidate, success=False)
+            self.assertTrue(binding.exists())
+            self.assertEqual(self.invoke("archive-recover-retirement", str(archive), candidate,
+                                         "--confirm-archive-custody"), {"retired": True})
+            self.assertFalse(binding.exists())
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.invoke("inspect")["retiredGenerations"], 1)
             self.assertEqual(self.invoke("archive-verify", generation, directory=archive),
                              {"originalBindings": 1, "outcomeSnapshots": 0,
                               "committedBytes": len(before[binding.name])})

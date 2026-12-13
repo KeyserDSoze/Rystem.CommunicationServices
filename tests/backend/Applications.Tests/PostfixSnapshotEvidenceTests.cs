@@ -85,6 +85,74 @@ public sealed class PostfixSnapshotEvidenceTests
     }
 
     [Fact]
+    public void Generation_retirement_recovery_checks_all_residuals_and_unrelated_state_before_removal()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-generation-recovery-");
+        try
+        {
+            var source=root.CreateSubdirectory("source").FullName;
+            var archive=root.CreateSubdirectory("archive").FullName;
+            foreach(var privateDirectory in new[]{source,archive})
+                File.SetUnixFileMode(privateDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var identity=Identity();
+            var token=Guid.NewGuid();
+            var envelope=Bytes(Envelope(token));
+            var now=new DateTimeOffset(2026,12,10,0,0,0,TimeSpan.Zero);
+            var candidate=new PostfixRetentionCandidate(identity.Generation,now-PostfixGenerationLedger.MinimumRetention);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,Bytes(Log())));
+            }
+            Assert.Equal(PostfixArchiveResult.Stored,PostfixGenerationLedger.ArchiveClosedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveSealResult.Stored,PostfixGenerationLedger.SealArchivedGeneration(source,ReturnPath,archive,now,candidate));
+            Assert.Equal(PostfixArchiveReservationResult.Stored,PostfixGenerationLedger.ReserveArchivedIdentity(source,ReturnPath,archive,now,candidate));
+            var before=Directory.GetFiles(source).Where(x=>Path.GetFileName(x)!=".generation.lock").ToDictionary(x=>x,File.ReadAllBytes);
+            Assert.Equal(PostfixArchiveRetirementResult.Retired,PostfixGenerationLedger.RetireArchivedGeneration(source,ReturnPath,archive,now,candidate,true));
+            var retired=Assert.Single(Directory.GetFiles(source),x=>Path.GetFileName(x)!=".generation.lock");
+            var tombstone=File.ReadAllBytes(retired);
+            var marker=Path.ChangeExtension(retired,".retiring");
+            File.Move(retired,marker);
+            // Simulate interruption after deleting an outcome but before removing
+            // the remaining original, receipt and reservation.
+            foreach(var pair in before.Where(x=>!x.Key.EndsWith(".outcome",StringComparison.Ordinal)))
+            {
+                File.WriteAllBytes(pair.Key,pair.Value);
+                File.SetUnixFileMode(pair.Key,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            }
+            Assert.Throws<InvalidOperationException>(()=>new PostfixGenerationLedger(source,ReturnPath).Dispose());
+            Assert.Equal(PostfixArchiveRetirementResult.Rejected,
+                PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,false));
+            var binding=Assert.Single(Directory.GetFiles(source,"*.binding"));
+            File.WriteAllText(binding,"corrupt");
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            Assert.True(File.Exists(marker));
+            Assert.True(File.Exists(binding));
+            Assert.True(File.Exists(Path.Combine(source,$"{identity.Generation:N}.receipt")));
+            File.WriteAllBytes(binding,before[binding]);
+            var unknown=Path.Combine(source,"unknown");
+            File.WriteAllBytes(unknown,[1]);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            Assert.Equal(before[binding],File.ReadAllBytes(binding));
+            File.Delete(unknown);
+            var partial=marker+".tmp";
+            File.Move(marker,partial);
+            Assert.Throws<InvalidOperationException>(()=>PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            File.Move(partial,marker);
+            Assert.Equal(PostfixArchiveRetirementResult.Retired,
+                PostfixGenerationLedger.RecoverInterruptedRetirement(source,ReturnPath,archive,now,candidate,true));
+            Assert.Equal(tombstone,File.ReadAllBytes(retired));
+            Assert.False(File.Exists(marker));
+            Assert.False(File.Exists(binding));
+            Assert.Equal(1,PostfixGenerationLedger.Inspect(source,ReturnPath).RetiredGenerations);
+            using var reopened=new PostfixGenerationLedger(source,ReturnPath);
+            Assert.Equal(PostfixGenerationRegistration.Conflict,reopened.Register(identity,token,envelope));
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Generation_archive_retirement_reclaims_live_capacity_but_never_reuses_identity()
     {
         if(!OperatingSystem.IsLinux()) return;

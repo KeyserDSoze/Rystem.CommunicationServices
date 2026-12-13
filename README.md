@@ -189,3 +189,5 @@ Persistent verified archive receipts and generation seals (#125, ADR 0097); sour
 Persistent pre-retirement identity reservation (#126, ADR 0098); retained source and receipt required, no deletion.
 
 Explicit archived generation retirement with persistent identity tombstone (#127, ADR 0099); custody confirmation required, no automatic recovery.
+
+Explicit verified recovery of interrupted Postfix generation retirement (#128, ADR 0100); committed marker and archive custody required.

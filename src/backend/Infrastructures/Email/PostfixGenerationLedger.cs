@@ -79,7 +79,7 @@ public sealed class PostfixGenerationLedger : IDisposable
 
     // Only explicit offline recovery or inventory may exclude validated temporary files.
     // The exclusive owner is acquired before validation and held through the rename.
-    private PostfixGenerationLedger(string directory,string returnPath,int capacity,IReadOnlySet<string>? selectedTemporaries,InventoryBuilder? inventory=null)
+    private PostfixGenerationLedger(string directory,string returnPath,int capacity,IReadOnlySet<string>? selectedTemporaries,InventoryBuilder? inventory=null,RetirementRecovery? recovery=null)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix ledger requires Linux.");
         if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || capacity is <1 or >MaximumEntries)
@@ -97,7 +97,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         try
         {
             CheckFile(path);
-            ReadAll(selectedTemporaries,inventory);
+            ReadAll(selectedTemporaries,inventory,recovery:recovery);
         }
         catch { ownership.Dispose(); throw; }
     }
@@ -449,6 +449,89 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally { CryptographicOperations.ZeroMemory(contents); }
     }
 
+    // Only the explicit recovery entry point can supply this plan. The archive
+    // remains in private operator custody; no untrusted archive paths are extracted.
+    private sealed record RetirementRecovery(Binding Binding,string MarkerName,Dictionary<string,byte[]> Expected);
+
+    /// <summary>Finish an interrupted retirement only from a committed marker and
+    /// independently verified archive custody. All surviving selected files must
+    /// match the archive-derived plan; all unrelated state must validate first.
+    /// No implicit promotion of marker temporaries or automatic recovery.</summary>
+    public static PostfixArchiveRetirementResult RecoverInterruptedRetirement(string directory,string returnPath,
+        string archiveDirectory,DateTimeOffset now,PostfixRetentionCandidate candidate,bool archiveCustodyConfirmed)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Postfix archive requires Linux.");
+        if(now.Offset!=TimeSpan.Zero || candidate.Generation==Guid.Empty ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now || string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory))
+            throw new ArgumentException("Invalid retirement recovery configuration.");
+        if(!archiveCustodyConfirmed || now-candidate.ClosedAt<MinimumRetention)
+            return PostfixArchiveRetirementResult.Rejected;
+        var source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var archive=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(source==archive || IsWithin(source,archive) || IsWithin(archive,source))
+            throw new ArgumentException("Separate non-nested archive directory required.");
+        var info=new DirectoryInfo(archive);
+        if(!info.Exists || info.LinkTarget is not null ||
+            File.GetUnixFileMode(archive)!=(PrivateFile|UnixFileMode.UserExecute))
+            throw new InvalidOperationException("Private archive directory required.");
+        var name=candidate.Generation.ToString("N");
+        var target=Path.Combine(archive,name+".archive");
+        RejectPartialArchive(target+".tmp");
+        var bytes=ReadBoundedFile(target,MaximumArchiveBytes);
+        var expected=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        try
+        {
+            var parser=new PostfixSnapshotEvidence(returnPath);
+            VerifyArchiveBytes(bytes,parser,candidate.Generation,expected);
+            var closure=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(40,8));
+            if(closure!=candidate.ClosedAt.UtcDateTime.Ticks)
+                return PostfixArchiveRetirementResult.Conflict;
+            var binding=ParseBindingRecord(name+".binding",expected[name+".binding"],parser,out var envelope);
+            try
+            {
+                if(envelope is null) throw new InvalidOperationException("Recovery requires retained original.");
+            }
+            finally { if(envelope is not null) CryptographicOperations.ZeroMemory(envelope); }
+            var receipt=Encoding.ASCII.GetBytes(ReceiptText(candidate,Convert.ToHexString(SHA256.HashData(bytes))));
+            expected.Add(name+".receipt",receipt);
+            var reservation=ReservationBytes(binding,receipt);
+            expected.Add(name+".reservation",reservation);
+            var markerName=name+".retiring";
+            var checksum=Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(reservation))+"\n");
+            var markerBytes=new byte[reservation.Length+checksum.Length];
+            reservation.CopyTo(markerBytes,0);
+            checksum.CopyTo(markerBytes,reservation.Length);
+            expected.Add(markerName,markerBytes);
+            var recovery=new RetirementRecovery(binding,markerName,expected);
+            var inventory=new InventoryBuilder();
+            using var ledger=new PostfixGenerationLedger(source,returnPath,MaximumEntries,null,inventory,recovery);
+            if(inventory.Build().UncertainFiles.Count!=0)
+                return PostfixArchiveRetirementResult.Rejected;
+            // Recheck the archive immediately before mutation, while owning source.
+            RejectPartialArchive(target+".tmp");
+            if(!ArchiveEquals(target,bytes)) return PostfixArchiveRetirementResult.Conflict;
+            foreach(var kind in new[]{PostfixOutcomeLog.Bounce,PostfixOutcomeLog.Defer})
+                for(var slot=MaximumOutcomesPerKind-1;slot>=0;slot--)
+                {
+                    var filename=$"{name}.{SlotName(kind,slot)}.outcome";
+                    if(expected.ContainsKey(filename)) File.Delete(Path.Combine(source,filename));
+                }
+            File.Delete(Path.Combine(source,name+".binding"));
+            File.Delete(ledger.ReceiptPath(candidate.Generation));
+            File.Delete(ledger.ReservationPath(candidate.Generation));
+            File.Move(Path.Combine(source,markerName),ledger.RetiredPath(candidate.Generation),overwrite:false);
+            ledger.ReadAll();
+            return PostfixArchiveRetirementResult.Retired;
+        }
+        finally
+        {
+            foreach(var payload in expected.Values) CryptographicOperations.ZeroMemory(payload);
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
     private string RetiredPath(Guid generation)=>Path.Combine(directory,$"{generation:N}.retired");
 
     private sealed record RetiredIdentity(Binding Binding,PostfixRetentionCandidate Candidate,string ArchiveDigest);
@@ -669,9 +752,17 @@ public sealed class PostfixGenerationLedger : IDisposable
         var temporary=path+".tmp";
         if(File.Exists(temporary) || Directory.Exists(temporary) || new FileInfo(temporary).LinkTarget is not null)
             throw new InvalidOperationException("Incomplete archive publication.");
+        var bytes=ReadBoundedFile(path,MaximumArchiveBytes);
+        try { return VerifyArchiveBytes(bytes,parser,generation); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static PostfixArchiveVerification VerifyArchiveBytes(byte[] bytes,PostfixSnapshotEvidence parser,Guid generation,
+        Dictionary<string,byte[]>? records=null)
+    {
         const int maxRecords=1+2*MaximumOutcomesPerKind;
         const int maxRecord=MaximumHeaderBytes+MaximumEnvelopeBytes;
-        var bytes=ReadBoundedFile(path,MaximumArchiveBytes);
+        var name=generation.ToString("N");
         byte[]? envelope=null;
         try
         {
@@ -728,6 +819,7 @@ public sealed class PostfixGenerationLedger : IDisposable
                         }
                         finally { CryptographicOperations.ZeroMemory(outcome); }
                     }
+                    records?.Add(filename,payload.ToArray());
                     total+=size;
                 }
                 finally { CryptographicOperations.ZeroMemory(payload); }
@@ -738,7 +830,6 @@ public sealed class PostfixGenerationLedger : IDisposable
         finally
         {
             if(envelope is not null) CryptographicOperations.ZeroMemory(envelope);
-            CryptographicOperations.ZeroMemory(bytes);
         }
     }
 
@@ -1025,7 +1116,7 @@ public sealed class PostfixGenerationLedger : IDisposable
         File.Move(temporary,path,overwrite:false);
     }
 
-    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null,InventoryBuilder? inventory=null,List<Binding>? retiredBindings=null)
+    private List<Binding> ReadAll(IReadOnlySet<string>? selectedTemporaries=null,InventoryBuilder? inventory=null,List<Binding>? retiredBindings=null,RetirementRecovery? recovery=null)
     {
         CheckDirectory();
         var entries=new List<Binding>();
@@ -1033,6 +1124,8 @@ public sealed class PostfixGenerationLedger : IDisposable
         var receipts=new List<string>();
         var reservations=new List<string>();
         var retired=new List<Binding>();
+        if(recovery is not null) retired.Add(recovery.Binding);
+        var markerFound=false;
         var held=0;
         var selectedFound=0;
         var inspectedTemporaries=0;
@@ -1040,6 +1133,13 @@ public sealed class PostfixGenerationLedger : IDisposable
         {
             var name=Path.GetFileName(path);
             if(name==".generation.lock") continue;
+            if(recovery is not null && recovery.Expected.TryGetValue(name,out var expectedBytes))
+            {
+                if(!ArchiveEquals(path,expectedBytes))
+                    throw new InvalidOperationException("Retirement recovery residual mismatch.");
+                if(name==recovery.MarkerName) markerFound=true;
+                continue;
+            }
             if(selectedTemporaries?.Contains(name)==true)
             {
                 CheckHeldFile(path);
@@ -1108,6 +1208,8 @@ public sealed class PostfixGenerationLedger : IDisposable
             if(snapshot is not null) CryptographicOperations.ZeroMemory(snapshot);
             entries.Add(binding);
         }
+        if(recovery is not null && !markerFound)
+            throw new InvalidOperationException("Missing committed retirement marker.");
         if(selectedFound+held>MaximumHeldFiles)
             throw new InvalidOperationException("Held publication capacity exceeded.");
         var expected=new Dictionary<string,(Binding Binding,PostfixOutcomeLog Kind,int Slot)>(StringComparer.Ordinal);
