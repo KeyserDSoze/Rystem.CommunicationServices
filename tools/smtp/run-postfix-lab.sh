@@ -133,3 +133,19 @@ python3 tools/smtp/postfix/complete-native-bounce.py "$relay" "$work/bounce-snap
 POSTFIX_NATIVE_BOUNCE_DIR="$work/bounce-snapshots" \
   POSTFIX_COLLECTOR_EXE="$(pwd)/src/backend/DsnCollector/bin/Release/net11.0/DsnCollector" dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj \
   --no-build --configuration Release --filter FullyQualifiedName~Real_postfix_native_bounce_snapshot_is_correlated --logger trx
+
+# Separate native fenced two-recipient scenario. No pre-existing queue, no test
+# owner token rewrite. Real ledger-derived evidence enters hosted PostgreSQL.
+docker rm -f "$relay" >/dev/null
+docker run -d --name "$relay" --network "$network" --ip 172.30.234.10 \
+  -e POSTFIX_LAB_DEFER=1 -e POSTFIX_LAB_MIXED=1 \
+  --mount "type=bind,src=$work/cert,dst=/lab,readonly" "$image" >/dev/null
+python3 tools/smtp/postfix/probe.py "$work/cert/relay.crt"
+test -z "$(docker exec "$relay" postqueue -j)"
+mkdir -m 0700 "$work/native-mixed-snapshots"
+POSTFIX_NATIVE_MIXED_DIR="$work/native-mixed-snapshots" \
+  POSTFIX_NATIVE_CONTAINER="$relay" POSTFIX_NATIVE_CERT="$work/cert/relay.crt" \
+  POSTFIX_NATIVE_SCRIPTS="$(pwd)/tools/smtp/postfix" \
+  POSTFIX_COLLECTOR_EXE="$(pwd)/src/backend/DsnCollector/bin/Release/net11.0/DsnCollector" \
+  dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --no-build --configuration Release \
+  --filter FullyQualifiedName~Native_mixed_postfix_dsn_preserves_fenced_outbox_envid --logger trx

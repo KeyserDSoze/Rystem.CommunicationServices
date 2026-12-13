@@ -560,7 +560,15 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await VerifyHostedDsnAsync(directory,native:true);
     }
 
-    private async Task VerifyHostedDsnAsync(string? labDirectory,bool native=false)
+    [Fact]
+    public async Task Native_mixed_postfix_dsn_preserves_fenced_outbox_envid()
+    {
+        if(Environment.GetEnvironmentVariable("POSTFIX_NATIVE_MIXED_DIR") is not { } directory) return;
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        await VerifyHostedDsnAsync(directory,native:true,mixed:true);
+    }
+
+    private async Task VerifyHostedDsnAsync(string? labDirectory,bool native=false,bool mixed=false)
     {
         if(!OperatingSystem.IsLinux()) return;
         using var initialized=Client();
@@ -633,11 +641,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var outbox=new EmailOutboxService(enqueueStore,policy);
             var statuses=new OutboxStatusService(statusStore);
             var address=labDirectory is null?"Person@example.net":"first@lab.test";
-            const string second="second@example.net";
+            var second=mixed?"second@lab.test":"second@example.net";
             async Task<OutboxEnqueueResult> Queue(ApiKeySendFence fence,string idempotency,params string[] recipients)=>
                 await outbox.EnqueueAsync(fence,EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,
                     "Synthetic DSN acceptance","Synthetic body",idempotency)!,CancellationToken.None);
-            var original=await Queue(primary.Fence,"original",native?[address]:[address,second]);
+            var original=await Queue(primary.Fence,"original",native && !mixed?[address]:[address,second]);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,original.Status);
             var id=original.MessageId!.Value;
             var lease=await lifecycle.ClaimAsync(CancellationToken.None);
@@ -646,6 +654,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var token=await lifecycle.BeginHandoffAsync(lease,primary.Revision,CancellationToken.None);
             Assert.NotNull(token);
             byte[]? realWire=null;
+            RelayOutcomeEvidence? nativeEvidence=null;
             if(labDirectory is not null && !native)
             {
                 // Test-owner fixture bridge ONLY: the actual lab SMTP submission
@@ -728,7 +737,13 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,CancellationToken.None));
             if(native)
             {
-                realWire=await CaptureNativePostfixDsnAsync(labDirectory!,token.Value);
+                if(mixed)
+                {
+                    var capture=await CaptureNativeMixedPostfixDsnAsync(labDirectory!,token.Value);
+                    realWire=capture.Wire;
+                    nativeEvidence=capture.Evidence;
+                }
+                else realWire=await CaptureNativePostfixDsnAsync(labDirectory!,token.Value);
                 await using var verify=new NpgsqlCommand("SELECT feedback_token FROM email_outbox WHERE id=@id AND tenant_id=@tenant",db);
                 verify.Parameters.AddWithValue("id",id);
                 verify.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
@@ -750,22 +765,25 @@ public sealed class AdminHttpTests : IAsyncLifetime
             if(realWire is null)
                 Assert.Equal((byte)1,await Send(hard));
             else
-                await DeliverCapturedDsnAsync(dir.FullName,key,token.Value,address,realWire);
+                await DeliverCapturedDsnAsync(dir.FullName,key,nativeEvidence ?? new(token.Value,[new(address,DsnAction.Failed,"5.1.1")]),realWire);
             Assert.Equal((0,1),await Counts());
             // Replaying older temporary and identical hard evidence cannot downgrade or repeat audit.
             async Task<DateTimeOffset> RecordedAt()
             {
-                await using var command=new NpgsqlCommand("SELECT recorded_at FROM email_recipient_bounces WHERE message_id=@id",db);
+                await using var command=new NpgsqlCommand("SELECT recorded_at,address FROM email_recipient_bounces WHERE message_id=@id",db);
                 command.Parameters.AddWithValue("id",id);
                 await using var reader=await command.ExecuteReaderAsync();
                 Assert.True(await reader.ReadAsync());
-                return reader.GetFieldValue<DateTimeOffset>(0);
+                var value=reader.GetFieldValue<DateTimeOffset>(0);
+                Assert.Equal(address,reader.GetString(1),ignoreCase:true);
+                Assert.False(await reader.ReadAsync());
+                return value;
             }
             var recorded=await RecordedAt();
             Assert.Equal((byte)1,await Send(hard));
             if(realWire is not null)
             {
-                var actual=producer.Create(new(token.Value,[new(address,DsnAction.Failed,"5.1.1")]),realWire);
+                var actual=producer.Create(nativeEvidence ?? new(token.Value,[new(address,DsnAction.Failed,"5.1.1")]),realWire);
                 Assert.NotNull(actual);
                 Assert.Equal((byte)1,await Send(actual));
             }
@@ -818,27 +836,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             ?? throw new InvalidOperationException("Native lab container required.");
         var cert=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_CERT")
             ?? throw new InvalidOperationException("Native lab certificate required.");
-        var scripts=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_SCRIPTS")
-            ?? throw new InvalidOperationException("Native lab scripts required.");
-        async Task Run(string script,params string[] args)
-        {
-            var start=new ProcessStartInfo("python3"){UseShellExecute=false};
-            start.ArgumentList.Add(Path.Combine(scripts,script));
-            foreach(var arg in args) start.ArgumentList.Add(arg);
-            using var process=Process.Start(start) ?? throw new InvalidOperationException("Lab capture process failed to start.");
-            try
-            {
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
-                Assert.Equal(0,process.ExitCode);
-            }
-            finally
-            {
-                if(!process.HasExited) process.Kill(entireProcessTree:true);
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            }
-        }
         // Capture existing isolated single queue only. Token is from the database, never from DSN.
-        await Run("capture-deferred.py",container,cert,directory,token.ToString("N"));
+        await RunNativeCaptureAsync("capture-deferred.py",container,cert,directory,token.ToString("N"));
         var fields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
         Assert.Equal(3,fields.Length);
         Assert.Equal(token.ToString("N"),fields[2]);
@@ -861,7 +860,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
             Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Defer,deferred));
         }
-        await Run("capture-hard-bounce.py",container,directory);
+        await RunNativeCaptureAsync("capture-hard-bounce.py",container,directory);
         using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
         {
             var retained=ledger.ReadOriginal(identity,token);
@@ -888,7 +887,86 @@ public sealed class AdminHttpTests : IAsyncLifetime
         return File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
     }
 
-    private static async Task DeliverCapturedDsnAsync(string socket,byte[] key,Guid token,string address,byte[] wire)
+    private static async Task<(byte[] Wire,RelayOutcomeEvidence Evidence)> CaptureNativeMixedPostfixDsnAsync(string directory,Guid token)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var container=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_CONTAINER")
+            ?? throw new InvalidOperationException("Native lab container required.");
+        var cert=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_CERT")
+            ?? throw new InvalidOperationException("Native lab certificate required.");
+        await RunNativeCaptureAsync("capture-native-bounce.py",container,cert,directory,token.ToString("N"));
+        var fields=File.ReadAllLines(Path.Combine(directory,"identity.txt"));
+        Assert.Equal(3,fields.Length);
+        Assert.Equal(token.ToString("N"),fields[2]);
+        var identity=new PostfixRecordIdentity("isolated-mixed-postfix-lab",fields[0],Guid.Parse(fields[1]));
+        var envelope=File.ReadAllBytes(Path.Combine(directory,"envelope.txt"));
+        var outcome=File.ReadAllBytes(Path.Combine(directory,"bounce.txt"));
+        var ledgerDirectory=Path.Combine(directory,"generation");
+        Directory.CreateDirectory(ledgerDirectory);
+        File.SetUnixFileMode(ledgerDirectory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        try
+        {
+            using(var ledger=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test"))
+            {
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.Register(identity,token,envelope));
+                Assert.Equal(PostfixGenerationRegistration.Stored,ledger.RegisterOutcome(identity,token,identity,PostfixOutcomeLog.Bounce,outcome));
+            }
+            await RunNativeCaptureAsync("complete-native-bounce.py",container,directory);
+            using var reopened=new PostfixGenerationLedger(ledgerDirectory,"feedback@lab.test");
+            var retainedEnvelope=reopened.ReadOriginal(identity,token);
+            var retainedOutcome=reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Bounce);
+            try
+            {
+                Assert.Equal(envelope,retainedEnvelope);
+                Assert.Equal(outcome,retainedOutcome);
+                var evidence=new PostfixSnapshotEvidence("feedback@lab.test").Derive(identity,retainedEnvelope!,
+                    identity,PostfixOutcomeLog.Bounce,retainedOutcome!);
+                Assert.NotNull(evidence);
+                Assert.Equal(token,evidence.FeedbackToken);
+                Assert.Equal(new DsnRecipient("first@lab.test",DsnAction.Failed,"5.1.1"),Assert.Single(evidence.Outcomes));
+                var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
+                var machine=new DsnMimeExtractor().ExtractMachineReport(wire);
+                Assert.NotNull(machine);
+                var report=new DeliveryStatusReportParser().Parse(machine);
+                Assert.NotNull(report);
+                Assert.Equal(token.ToString("N"),report.OriginalEnvelopeId);
+                Assert.Equal(Assert.Single(evidence.Outcomes),Assert.Single(report.Recipients));
+                return (wire,evidence);
+            }
+            finally
+            {
+                if(retainedEnvelope is not null) CryptographicOperations.ZeroMemory(retainedEnvelope);
+                if(retainedOutcome is not null) CryptographicOperations.ZeroMemory(retainedOutcome);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(envelope);
+            CryptographicOperations.ZeroMemory(outcome);
+        }
+    }
+
+    private static async Task RunNativeCaptureAsync(string script,params string[] args)
+    {
+        var scripts=Environment.GetEnvironmentVariable("POSTFIX_NATIVE_SCRIPTS")
+        ?? throw new InvalidOperationException("Native lab scripts required.");
+        var start=new ProcessStartInfo("python3"){UseShellExecute=false};
+        start.ArgumentList.Add(Path.Combine(scripts,script));
+        foreach(var arg in args) start.ArgumentList.Add(arg);
+        using var process=Process.Start(start) ?? throw new InvalidOperationException("Lab capture process failed to start.");
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
+            Assert.Equal(0,process.ExitCode);
+        }
+        finally
+        {
+            if(!process.HasExited) process.Kill(entireProcessTree:true);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    private static async Task DeliverCapturedDsnAsync(string socket,byte[] key,RelayOutcomeEvidence evidence,byte[] wire)
     {
         if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux collector required.");
         var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
@@ -909,9 +987,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             using(var pipeline=new DsnCollectorPipeline("synthetic",key,"feedback@lab.test",spool,socket,TimeProvider.System))
             {
                 Assert.Equal(DsnSpoolEnqueueResult.Rejected,await pipeline.StageVerifiedAsync(
-                    new(Guid.NewGuid(),[new(address,DsnAction.Failed,"5.1.1")]),wire,timeout.Token));
+                    evidence with {FeedbackToken=Guid.NewGuid()},wire,timeout.Token));
                 Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageVerifiedAsync(
-                    new(token,[new(address,DsnAction.Failed,"5.1.1")]),wire,timeout.Token));
+                    evidence,wire,timeout.Token));
                 Assert.Single(Directory.GetFiles(spool,"*.pending"));
             }
             var start=new ProcessStartInfo(executable){UseShellExecute=false};

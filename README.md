@@ -199,3 +199,5 @@ Full-density ledger scan acceptance and diagnostics (#130, ADR 0102), no persist
 Isolated native permanent bounce spool capture acceptance (#131, ADR 0103), not production acquisition.
 
 Actual mixed Postfix DSN correlated with retained native bounce through collector (#132, ADR 0104).
+
+Native mixed Postfix fenced outbox to hosted PostgreSQL acceptance (#133, ADR 0105), no native token rewrite.

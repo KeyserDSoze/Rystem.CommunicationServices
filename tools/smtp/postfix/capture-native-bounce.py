@@ -15,7 +15,7 @@ RECIPIENTS = ["first@lab.test", "second@lab.test"]
 MAX_BYTES = 65536
 
 
-def capture(container, cert, directory):
+def capture(container, cert, directory, existing_token=None):
     if not re.fullmatch(r"rystem-postfix-relay-[a-z0-9]+", container):
         raise RuntimeError("Not a disposable lab container")
     directory = pathlib.Path(directory)
@@ -34,34 +34,42 @@ def capture(container, cert, directory):
             file.write(data)
         (directory / name).chmod(0o600)
 
-    if rows():
+    if existing_token is None and rows():
         raise RuntimeError("Expected fresh isolated queue")
     for address, port in zip(RECIPIENTS, (2526, 2527)):
         if docker("postmap", "-q", address, "hash:/etc/postfix/lab-transport").strip() != f"smtp:[127.0.0.1]:{port}".encode():
             raise RuntimeError("Unexpected mixed lab transport")
     if docker("postconf", "-h", "backwards_bounce_logfile_compatibility").strip() != b"no":
         raise RuntimeError("Unexpected bounce format")
-    token = uuid.uuid4().hex
     generation = str(uuid.uuid4())
-    with smtplib.SMTP(HOST, 25, timeout=5) as client:
-        client.ehlo()
-        client.starttls(context=ssl.create_default_context(cafile=cert))
-        client.ehlo()
-        if not client.has_extn("dsn"):
-            raise RuntimeError("Expected DSN support")
-        if client.mail(RETURN_PATH, ["RET=HDRS", "ENVID=" + token])[0] != 250:
-            raise RuntimeError("Synthetic MAIL rejected")
-        for recipient in RECIPIENTS:
-            if client.rcpt(recipient, ["NOTIFY=FAILURE,DELAY", "ORCPT=rfc822;" + recipient])[0] != 250:
-                raise RuntimeError("Synthetic RCPT rejected")
-        code, response = client.data(
-            "From: sender@mail.test\r\nTo: first@lab.test, second@lab.test\r\n"
-            "Subject: Synthetic mixed permanent outcome\r\n"
-            "Message-ID: <" + uuid.uuid4().hex + "@mail.test>\r\n\r\nSynthetic content.\r\n")
-        match = re.fullmatch(rb"2\.0\.0 Ok: queued as ([A-Za-z0-9]{5,40})", response)
-        if code != 250 or match is None:
-            raise RuntimeError("Expected original DATA queue ID")
-        queue_id = match.group(1).decode("ascii")
+    if existing_token is not None:
+        # Positive SMTP acceptance and empty initial queue established by the
+        # native outbox test. No second submission or report-derived token.
+        if not re.fullmatch(r"[0-9a-f]{32}", existing_token):
+            raise RuntimeError("Invalid native lab token")
+        token = existing_token
+        queue_id = None
+    else:
+        token = uuid.uuid4().hex
+        with smtplib.SMTP(HOST, 25, timeout=5) as client:
+            client.ehlo()
+            client.starttls(context=ssl.create_default_context(cafile=cert))
+            client.ehlo()
+            if not client.has_extn("dsn"):
+                raise RuntimeError("Expected DSN support")
+            if client.mail(RETURN_PATH, ["RET=HDRS", "ENVID=" + token])[0] != 250:
+                raise RuntimeError("Synthetic MAIL rejected")
+            for recipient in RECIPIENTS:
+                if client.rcpt(recipient, ["NOTIFY=FAILURE,DELAY", "ORCPT=rfc822;" + recipient])[0] != 250:
+                    raise RuntimeError("Synthetic RCPT rejected")
+            code, response = client.data(
+                "From: sender@mail.test\r\nTo: first@lab.test, second@lab.test\r\n"
+                "Subject: Synthetic mixed permanent outcome\r\n"
+                "Message-ID: <" + uuid.uuid4().hex + "@mail.test>\r\n\r\nSynthetic content.\r\n")
+            match = re.fullmatch(rb"2\.0\.0 Ok: queued as ([A-Za-z0-9]{5,40})", response)
+            if code != 250 or match is None:
+                raise RuntimeError("Expected original DATA queue ID")
+            queue_id = match.group(1).decode("ascii")
 
     deadline = time.monotonic() + 40
     envelope = None
@@ -71,6 +79,10 @@ def capture(container, cert, directory):
             raise RuntimeError("Unexpected mixed lab queue")
         if len(pending) == 1 and pending[0]["queue_name"] == "deferred":
             row = pending[0]
+            if queue_id is None:
+                queue_id = row["queue_id"]
+                if not re.fullmatch(r"[A-Za-z0-9]{5,40}", queue_id):
+                    raise RuntimeError("Invalid native queue identity")
             if (row["queue_id"] != queue_id or row["sender"] != RETURN_PATH
                     or sorted(item["address"] for item in row["recipients"]) != RECIPIENTS):
                 raise RuntimeError("Unexpected initial queue identity")
