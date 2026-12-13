@@ -770,8 +770,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             // Replaying older temporary and identical hard evidence cannot downgrade or repeat audit.
             async Task<DateTimeOffset> RecordedAt()
             {
-                await using var command=new NpgsqlCommand("SELECT recorded_at,address FROM email_recipient_bounces WHERE message_id=@id",db);
+                await using var command=new NpgsqlCommand("SELECT b.recorded_at,o.recipients[b.recipient_index] FROM email_recipient_bounces b JOIN email_outbox o ON o.tenant_id=b.tenant_id AND o.id=b.message_id WHERE b.message_id=@id AND b.tenant_id=@tenant",db);
                 command.Parameters.AddWithValue("id",id);
+                command.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
                 await using var reader=await command.ExecuteReaderAsync();
                 Assert.True(await reader.ReadAsync());
                 var value=reader.GetFieldValue<DateTimeOffset>(0);
