@@ -73,3 +73,5 @@ Run `python3 tools/containers/preflight.py /private/paths.env --uid <reviewed-im
 ## TLS deployment acceptance probe (#160)
 
 From an authorized operator host run `python3 tools/containers/verify-deployment.py --backend https://private-backend.example:8443 --backend-ca /private/backend-ca.pem --edge https://mail.example.test --edge-ca /private/edge-ca.pem`. Omit the edge arguments for direct backend-only acceptance, and omit CA options to use system trust. The probe verifies certificate/hostname, liveness and limited database readiness, and optionally checks the edge blocks private routes and requires Bearer authentication. No redirects, ambient HTTP proxy, credentials, SMTP, message creation or payload logging. One unauthenticated GET consumes normal ingress quota; a 429 is an inconclusive/failed acceptance, not bypassed. Per-operation timeouts and bounded response reads; no full delivery readiness, role audit, or production configuration changes.
+
+Use the [authenticated outbound relay security probe](postfix-acceptance.md#authenticated-outbound-relay-security-probe-162) before enabling real dispatch. It never submits message data.

@@ -82,6 +82,7 @@ jobs:
         env:
           DKIM_FIXTURE_DIR: ${{ runner.temp }}/dkim-fixtures
       - run: /usr/bin/python3 tools/dkim/verify-fixtures.py "${{ runner.temp }}/dkim-fixtures"
+      - run: python3 -m unittest discover -s tools/smtp -p test_relay_probe.py -v
       - run: bash tools/smtp/run-tls-lab.sh
       - run: bash tools/smtp/run-postfix-lab.sh
       - run: bash tools/smtp/run-mailpit-lab.sh

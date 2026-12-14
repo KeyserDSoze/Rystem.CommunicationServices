@@ -253,3 +253,5 @@ Explicit trusted public proxy (#158, ADR 0130) and optional NGINX HTTPS edge (#1
 Read-only TLS deployment acceptance probe (#160, ADR 0132).
 
 Bounded public API concurrent work and cooperative deadlines (#161, ADR 0133).
+
+Authenticated SMTP relay security acceptance without DATA (#162, ADR 0134).
