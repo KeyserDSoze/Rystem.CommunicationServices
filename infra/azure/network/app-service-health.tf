@@ -1,5 +1,5 @@
 variable "app_service_health" {
-  description = "Optional separate Linux App Service health-only acceptance candidate. No production service activation."
+  description = "Optional private Linux App Service acceptance candidate. No production service activation."
   type = object({
     name         = string
     image_digest = string
@@ -8,6 +8,10 @@ variable "app_service_health" {
     keyring_check = optional(object({
       suffix      = string
       key_version = string
+    }))
+    proxy_check = optional(object({
+      host  = string
+      peers = set(string)
     }))
   })
   default = null
@@ -33,9 +37,31 @@ variable "app_service_health" {
     )
     error_message = "KeyRingCheck requires a dedicated suffix, nonzero pinned key version and no simultaneous database check."
   }
+
+  validation {
+    condition = var.app_service_health == null ? true : var.app_service_health.proxy_check == null ? true : (
+      !var.app_service_health.database_check && var.app_service_health.keyring_check == null &&
+      (var.app_service_health.proxy_check.host == "${var.app_service_health.name}.azurewebsites.net" ||
+        can(regex("^${var.app_service_health.name}-[a-z0-9]{1,32}[.][a-z0-9]{2,40}[.]azurewebsites[.]net$",var.app_service_health.proxy_check.host))) &&
+      length(split(".",var.app_service_health.proxy_check.host)[0]) <= 63 &&
+      length(var.app_service_health.proxy_check.peers) >= 1 && length(var.app_service_health.proxy_check.peers) <= 8 &&
+      alltrue([for peer in var.app_service_health.proxy_check.peers :
+        try(cidrhost("${peer}/32",0)==peer && can(regex("^(10[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|192[.]168[.])",peer)),false)
+      ])
+    )
+    error_message = "ProxyCheck requires the reviewed platform hostname, 1–8 exact private IPv4 peers and no other acceptance mode."
+  }
 }
 
 locals {
+  app_service_proxy_requested = var.app_service_health == null ? false : var.app_service_health.proxy_check != null
+  app_service_proxy_create = local.app_service_health_create && local.app_service_proxy_requested
+  app_service_proxy_settings = local.app_service_proxy_create ? {
+    HostRuntime__Profile = "ProxyCheck"
+    HostRuntime__ProxyHost = var.app_service_health.proxy_check.host
+    HostRuntime__ProxyPeers = join(",",sort(tolist(var.app_service_health.proxy_check.peers)))
+    ASPNETCORE_FORWARDEDHEADERS_ENABLED = "false"
+  } : {}
   app_service_database_requested = var.app_service_health == null ? false : var.app_service_health.database_check
   app_service_database_ready = var.postgres != null && contains(var.database_capabilities,"Postgres") && contains(var.database_capabilities,"PostgresTenant")
   app_service_health_create = var.app_service_health != null && var.registry_name != null && var.enable_workload_identities && (!local.app_service_database_requested || local.app_service_database_ready) && (!local.app_service_keyring_requested || local.app_service_keyring_ready)
@@ -53,7 +79,7 @@ locals {
     WEBSITES_ENABLE_APP_SERVICE_STORAGE = "false"
     WEBSITE_WARMUP_PATH               = "/api/health"
     WEBSITE_WARMUP_STATUSES           = "200"
-  },local.app_service_database_settings,local.app_service_keyring_settings)
+  },local.app_service_database_settings,local.app_service_keyring_settings,local.app_service_proxy_settings)
 }
 
 resource "terraform_data" "app_service_health_gate" {
@@ -157,6 +183,13 @@ resource "azurerm_linux_web_app" "health" {
     }
   }
 
+  lifecycle {
+    postcondition {
+      condition = local.app_service_proxy_create ? self.default_hostname == var.app_service_health.proxy_check.host : true
+      error_message = "The explicitly reviewed proxy hostname must match the actual platform default hostname."
+    }
+  }
+
   tags = local.tags
   depends_on = [
     azurerm_role_assignment.app_service_pull,
@@ -221,6 +254,6 @@ output "app_service_health_acceptance" {
     digest      = var.app_service_health.image_digest
     sku         = var.app_service_health.sku_name
     visibility  = "private-endpoint"
-    runtime_profile = local.app_service_keyring_create ? "KeyRingCheck" : local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
+    runtime_profile = local.app_service_proxy_create ? "ProxyCheck" : local.app_service_keyring_create ? "KeyRingCheck" : local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
   } : null
 }
