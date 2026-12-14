@@ -19,3 +19,7 @@ Set the nullable `postgres` object only after plan review. PostgreSQL 17 uses th
 ## Optional private registry (#202)
 
 Set `registry_name` and enable workload identities. Dedicated Premium ACR, private endpoint/DNS and no public access, anonymous pull or registry admin. The pull identity receives only AcrPull at this dedicated registry scope (legacy registry RBAC); runtime identity receives no registry grant. ARM audience authentication remains enabled for Container Apps pull. No push grant, image publication or private build runner is configured. Premium pricing and actual private login/data endpoint reachability require review. Use independently approved digest-pinned images; do not make registry public to work around connectivity. See ADR 0173.
+
+## Optional private Blob Storage (#203)
+
+Set `blob_storage` with a globally unique name and LRS/ZRS choice. StorageV2, private blob endpoint/DNS, minimum TLS 1.2, no public/anonymous/shared-key access, OAuth and no cross-tenant replication. Versioning and 30-day blob/container soft-delete retention. No containers, runtime grants or data migration. Review storage adapter and private data-plane operator access, then provision scoped containers separately. Terraform state can contain provider-computed account keys despite disabled shared-key authorization; protect state and never log it. Versioning/soft delete are not independent backup or deletion compliance. Validate provider behavior, costs and region support; see ADR 0174.
