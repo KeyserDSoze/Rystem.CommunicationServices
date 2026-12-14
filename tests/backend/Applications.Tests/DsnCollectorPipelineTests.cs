@@ -324,6 +324,10 @@ public sealed class DsnCollectorPipelineTests
                 Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageRetainedOutcomeAsync(ledger,
                     identity,token,PostfixOutcomeLog.Bounce,0,RelayAttestationTests.Wire(token,Recipient,"failed","5.7.1"),Ct));
             }
+            // The distinct pending report was deliberately staged to prove the
+            // released slot remains usable. Isolate that synthetic fixture from
+            // the subsequent retired-generation rejection checks.
+            File.Delete(Assert.Single(Directory.GetFiles(spool,"*.pending")));
             foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
             Assert.Equal(before.Count+1,Directory.GetFiles(source).Length);
             // A retired identity is reserved, not available for fresh attestation.
