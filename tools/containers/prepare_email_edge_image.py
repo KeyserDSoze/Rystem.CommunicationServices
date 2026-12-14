@@ -9,12 +9,12 @@ import re
 import shutil
 import sys
 import tempfile
-from render_edges import render_pair, replace_once
+from render_edges import render_pair, replace_once, azure_secret_volume
 
 def prepare(output, image, host, upstream, tls_name, upstream_port=10443):
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}", image):
         raise ValueError()
-    configs=render_pair("email",host,upstream,tls_name,upstream_port)
+    configs=azure_secret_volume(render_pair("email",host,upstream,tls_name,upstream_port))
     # ACA does not supply a stable, individually trusted proxy source address.
     # Do not claim original-client identity; use the actual backend peer bucket.
     proxy=replace_once(configs["email-proxy.conf"],
@@ -39,7 +39,7 @@ def prepare(output, image, host, upstream, tls_name, upstream_port=10443):
         (work/".dockerignore").write_text(
             "*\n!Dockerfile\n!nginx.conf\n!email-proxy.conf\n",encoding="ascii")
         receipt={"version":1,"baseImage":image,"host":host,"upstream":upstream,
-                 "upstreamPort":upstream_port,"tlsName":tls_name,"clientIdentity":"backend-peer-only",
+                 "upstreamPort":upstream_port,"tlsName":tls_name,"clientIdentity":"backend-peer-only","tlsLayout":"azure-secret-volume",
                  "sha256":{name:hashlib.sha256((work/name).read_bytes()).hexdigest()
                            for name in ("Dockerfile","nginx.conf","email-proxy.conf",".dockerignore")}}
         (work/"context-review.json").write_text(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n",encoding="ascii")

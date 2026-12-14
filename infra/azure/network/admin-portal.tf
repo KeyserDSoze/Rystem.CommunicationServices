@@ -27,7 +27,6 @@ locals {
   portal_enabled = var.admin_portal != null
   portal_create  = local.portal_enabled && local.db_tls_enabled
   portal_refs    = local.portal_create ? var.admin_portal.tls_secrets : {}
-  portal_files   = { edge-crt = "edge.crt", edge-key = "edge.key", upstream-ca = "upstream-ca.crt" }
 }
 
 resource "terraform_data" "portal_gate" {
@@ -111,13 +110,8 @@ resource "azurerm_container_app" "portal" {
       name         = "portal-tls"
       storage_type = "Secret"
 
-      dynamic "secrets" {
-        for_each = local.portal_refs
-        content {
-          secret_name = secrets.key
-          path        = local.portal_files[secrets.key]
-        }
-      }
+      # Mount exactly the three app-level TLS secrets by their native names.
+      # No per-secret path mapping is needed.
     }
 
     container {

@@ -111,5 +111,15 @@ def main():
     print(json.dumps(result,separators=(",",":")))
     return 0
 
+
+def azure_secret_volume(configs):
+    """Use native ACA Secret volume filenames; never add a secret value."""
+    result=dict(configs)
+    result["nginx.conf"]=replace_once(result["nginx.conf"],"/tls/edge.crt;","/tls/edge-crt;")
+    result["nginx.conf"]=replace_once(result["nginx.conf"],"/tls/edge.key;","/tls/edge-key;")
+    proxy=next(name for name in result if name!="nginx.conf")
+    result[proxy]=replace_once(result[proxy],"/tls/upstream-ca.crt;","/tls/upstream-ca;")
+    return result
+
 if __name__=="__main__":
     sys.exit(main())

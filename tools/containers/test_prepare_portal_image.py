@@ -46,6 +46,17 @@ class PortalImageTests(unittest.TestCase):
             self.assertEqual(sha,hashlib.sha256((self.target/name).read_bytes()).hexdigest())
         self.assertNotIn("!context-review.json",(self.target/".dockerignore").read_text())
 
+    def test_azure_native_secret_filenames(self):
+        import json
+        prepare(self.portal,self.manifest,COMMIT,IMAGE,self.target,"admin.example.org","rystem-lab-dbcheck","application.internal",8443,azure_volume=True)
+        config=(self.target/"admin-nginx.conf").read_text()
+        proxy=(self.target/"admin-proxy.conf").read_text()
+        self.assertIn("/tls/edge-crt;",config)
+        self.assertIn("/tls/edge-key;",config)
+        self.assertIn("/tls/upstream-ca;",proxy)
+        self.assertNotIn("/tls/edge.key;",config)
+        self.assertEqual("azure-secret-volume",json.loads((self.target/"context-review.json").read_text())["tlsLayout"])
+
     def test_partial_render_refused(self):
         with self.assertRaises(ValueError):
             prepare(self.portal,self.manifest,COMMIT,IMAGE,self.target,"admin.example.org")

@@ -1,0 +1,3 @@
+# ADR 0214 — Native Azure edge secret volumes
+
+Issue #243, related #230/#239. Use AzureRM Secret volume with no selective filename mappings: exactly three app-level secrets are mounted under their native names, edge-crt, edge-key and upstream-ca. The Azure image contexts render those filenames; the local administrative image remains on the original PEM names by default. Portal Azure packaging explicitly requires --azure-secret-volume. Correct email edge output to reference email_api rather than database and use a hyphenated volume name. No secret values in Terraform inputs or image. Actual AzureRM schema/permissions and startup need tagged acceptance. Do not mix older image contexts with the new volume layout. No deployment, tests or tag.

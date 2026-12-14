@@ -27,7 +27,6 @@ locals {
   email_edge_enabled = var.email_edge != null
   email_edge_create  = local.email_edge_enabled && local.email_api_create
   email_edge_refs    = local.email_edge_create ? var.email_edge.tls_secrets : {}
-  email_edge_files   = { edge-crt = "edge.crt", edge-key = "edge.key", upstream-ca = "upstream-ca.crt" }
 }
 
 resource "terraform_data" "email_edge_gate" {
@@ -112,16 +111,11 @@ resource "azurerm_container_app" "email_edge" {
     max_replicas = 1
 
     volume {
-      name         = "email_edge-tls"
+      name         = "email-edge-tls"
       storage_type = "Secret"
 
-      dynamic "secrets" {
-        for_each = local.email_edge_refs
-        content {
-          secret_name = secrets.key
-          path        = local.email_edge_files[secrets.key]
-        }
-      }
+      # Mount exactly the three app-level TLS secrets by their native names.
+      # No per-secret path mapping is needed.
     }
 
     container {
@@ -131,7 +125,7 @@ resource "azurerm_container_app" "email_edge" {
       memory = "0.5Gi"
 
       volume_mounts {
-        name = "email_edge-tls"
+        name = "email-edge-tls"
         path = "/tls"
       }
 
@@ -177,6 +171,6 @@ output "email_edge_acceptance" {
     app_name = azurerm_container_app.email_edge[0].name
     host     = var.email_edge.host
     port     = 11443
-    upstream = azurerm_container_app.database[0].name
+    upstream = azurerm_container_app.email_api[0].name
   } : null
 }

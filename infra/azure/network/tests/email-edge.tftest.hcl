@@ -82,6 +82,14 @@ run "private_email_edge" {
     condition = length(one(one(azurerm_container_app.email_edge[0].template).container).env) == 0 && length(azurerm_container_app.portal) == 0
     error_message = "No credential env or automatic portal."
   }
+  assert {
+    condition = output.email_edge_acceptance.upstream == azurerm_container_app.email_api[0].name
+    error_message = "Email edge must point only to its isolated email API."
+  }
+  assert {
+    condition = one(one(azurerm_container_app.email_edge[0].template).volume).name == "email-edge-tls" && toset([for item in azurerm_container_app.email_edge[0].secret : item.name]) == toset(["edge-crt","edge-key","upstream-ca"])
+    error_message = "Native secret filenames, no unrelated secrets."
+  }
 }
 
 run "reject_missing_api" {

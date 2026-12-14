@@ -11,18 +11,22 @@ import stat
 import sys
 import tempfile
 from portal_release import verify, load, revision
-from render_edges import render_pair
+from render_edges import render_pair, azure_secret_volume
 
 ROOT=Path(__file__).resolve().parents[2]
 CONFIGS=("admin-nginx.conf","admin-proxy.conf")
 
-def prepare(portal, manifest, commit, image, target, admin_host=None, upstream=None, tls_name=None, upstream_port=8443):
+def prepare(portal, manifest, commit, image, target, admin_host=None, upstream=None, tls_name=None, upstream_port=8443, azure_volume=False):
     settings=(admin_host,upstream,tls_name)
     if any(v is not None for v in settings) and not all(v is not None for v in settings):
         raise ValueError()
     if admin_host is None and upstream_port!=8443:
         raise ValueError()
     rendered=render_pair('admin',admin_host,upstream,tls_name,upstream_port) if admin_host is not None else None
+    if azure_volume:
+        if rendered is None:
+            raise ValueError()
+        rendered=azure_secret_volume(rendered)
     revision(commit)
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}",image):
         raise ValueError()
@@ -68,6 +72,7 @@ def prepare(portal, manifest, commit, image, target, admin_host=None, upstream=N
             (work/name).write_bytes(data)
         # Review metadata stays outside the actual Docker context.
         receipt={"version":1,"portalCommit":commit,"baseImage":image,
+                 "tlsLayout":"azure-secret-volume" if azure_volume else "pem-files",
                  "portalManifestSha256":hashlib.sha256(copied.read_bytes()).hexdigest(),
                  "configs":{name:hashlib.sha256((work/name).read_bytes()).hexdigest() for name in CONFIGS}}
         (work/"context-review.json").write_text(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n",encoding="ascii")
@@ -100,9 +105,10 @@ def main():
     parser.add_argument("--upstream")
     parser.add_argument("--tls-name")
     parser.add_argument("--upstream-port",type=int,default=8443)
+    parser.add_argument("--azure-secret-volume",action="store_true")
     args=parser.parse_args()
     try:
-        print(json.dumps(prepare(args.portal,args.manifest,args.commit,args.nginx_image,args.output,args.admin_host,args.upstream,args.tls_name,args.upstream_port),separators=(",",":")))
+        print(json.dumps(prepare(args.portal,args.manifest,args.commit,args.nginx_image,args.output,args.admin_host,args.upstream,args.tls_name,args.upstream_port,args.azure_secret_volume),separators=(",",":")))
     except (OSError,ValueError,TypeError,UnicodeError):
         print("Portal build context preparation failed; review local artifact.",file=sys.stderr)
         return 1

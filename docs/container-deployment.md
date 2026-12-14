@@ -151,3 +151,7 @@ For an Azure portal image, add `--admin-host admin.example.org --upstream rystem
 ## Dedicated email edge image context (#238)
 
 Run `python3 tools/containers/prepare_email_edge_image.py --output /private/new-email-edge --nginx-image <reviewed-nginx@sha256:digest> --host mail.example.org --upstream rystem-lab-emailapi --tls-name email-api.internal --upstream-port 10443` to prepare an independent email-only context. The strict route, method, size and upstream TLS policies remain. The ACA variant strips forwarded client IP; backend peer-based rate buckets may aggregate many callers, so validate capacity and do not claim client-IP attribution. The original fixed-peer on-prem configuration is unchanged. Review hashes in `context-review.json` independently of the final image digest; no TLS files, static portal, build, push or live ingress. See ADR 0209.
+
+### Azure edge images (#243)
+
+Azure portal packaging requires `--azure-secret-volume`, with explicit host/upstream/TLS name. The dedicated Azure email edge uses native Secret volume names automatically. Review the `tlsLayout` receipt field: `azure-secret-volume` uses hyphenated filenames, `pem-files` preserves local Compose dotted PEM filenames. Never reuse the wrong image for a deployment. No credentials enter image contexts.
