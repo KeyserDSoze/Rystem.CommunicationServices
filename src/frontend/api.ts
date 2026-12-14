@@ -221,3 +221,56 @@ export async function rotateKey(previous:KeyMetadata,lifetimeDays:number):Promis
     !previous.grants.every(g=>result.key.grants.some(x=>x.target===g.target&&x.targetId.toLowerCase()===g.targetId.toLowerCase()))) throw new ApiFailure(0);
   return result;
 }
+
+const suppressions="/api/admin/email/suppressions";
+export type ReleaseReason="confirmed_error"|"confirmed_reconsent";
+export interface Suppression {address:string;createdAt:string;source:"manual"|"hard_bounce";actorId:string|null;revision:string;canRelease:boolean}
+export interface SuppressionPage {entries:Suppression[];nextAfter:string|null}
+const validAddress=(x:unknown):x is string=>typeof x==="string"&&x.length>0&&x.length<=254&&!/[\s\u0000-\u001f\u007f]/.test(x)&&x.includes("@");
+function suppression(value:unknown):Suppression {
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<Suppression>;
+ if(!validAddress(x.address)||!validDate(x.createdAt)||(x.source!=="manual"&&x.source!=="hard_bounce")||
+   !(x.actorId===null||nonemptyId(x.actorId))||!nonemptyId(x.revision)||typeof x.canRelease!=="boolean"||
+   (x.source==="hard_bounce"&&x.canRelease))throw new ApiFailure(0);
+ return {address:x.address,createdAt:x.createdAt,source:x.source,actorId:x.actorId,revision:x.revision,canRelease:x.canRelease};
+}
+export async function listSuppressions(after:string|null=null):Promise<SuppressionPage>{
+ if(after!==null&&!validAddress(after))throw new ApiFailure(400);
+ const v=await request(suppressions+"/list","POST",{after,limit:50},await token());
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as Partial<SuppressionPage>;
+ if(!Array.isArray(x.entries)||x.entries.length>50||!(x.nextAfter===null||validAddress(x.nextAfter)))throw new ApiFailure(0);
+ const entries=x.entries.map(suppression);
+ if(x.nextAfter!==null&&(entries.length!==50||entries[49].address!==x.nextAfter||x.nextAfter===after))throw new ApiFailure(0);
+ return {entries,nextAfter:x.nextAfter};
+}
+export async function addSuppression(address:string):Promise<void>{
+ if(!validAddress(address))throw new ApiFailure(400);
+ await request(suppressions,"POST",{address},await token());
+}
+export async function releaseSuppression(entry:Suppression,reason:ReleaseReason):Promise<void>{
+ if(!entry.canRelease||entry.source!=="manual"||!validAddress(entry.address)||!nonemptyId(entry.revision)||
+    (reason!=="confirmed_error"&&reason!=="confirmed_reconsent"))throw new ApiFailure(400);
+ await request(suppressions+"/release","POST",{address:entry.address,revision:entry.revision,reason},await token());
+}
+export interface BounceHold {revision:string;heldAt:string;evidenceComplete:boolean;remaining:number}
+const nonnegative=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;
+export async function readHold():Promise<BounceHold|null>{
+ const v=await request(suppressions+"/hold","GET");
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as {held?:unknown;hold?:Partial<BounceHold>|null};
+ if(x.held===false&&x.hold===null)return null;
+ const hold=x.hold;
+ if(x.held!==true||!hold||!nonemptyId(hold.revision)||!validDate(hold.heldAt)||
+    typeof hold.evidenceComplete!=="boolean"||!nonnegative(hold.remaining))throw new ApiFailure(0);
+ return {revision:hold.revision,heldAt:hold.heldAt,evidenceComplete:hold.evidenceComplete,remaining:hold.remaining};
+}
+export async function reconcileHold(revision:string):Promise<void>{
+ if(!nonemptyId(revision))throw new ApiFailure(400);
+ const v=await request(suppressions+"/hold/reconcile","POST",{revision},await token());
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as {released?:unknown;moved?:unknown;remaining?:unknown};
+ if(typeof x.released!=="boolean"||!nonnegative(x.moved)||x.moved>100||!nonnegative(x.remaining)||
+    (x.released&&x.remaining!==0))throw new ApiFailure(0);
+}
