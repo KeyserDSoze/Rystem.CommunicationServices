@@ -50,3 +50,12 @@ class AppServiceCandidateTests(unittest.TestCase):
         result=review(self.value,NAME,DIGEST,"P0v3","KeyRingCheck")
         self.assertEqual("KeyRingCheck",result["expectedProfile"])
         self.assertFalse(result["deploymentVerified"])
+
+    def test_proxy_check_requires_explicit_mode(self):
+        self.value["runtime_profile"]="ProxyCheck"
+        for profile in ("HealthOnly","DatabaseCheck","KeyRingCheck"):
+            with self.subTest(profile=profile),self.assertRaises(ValueError):
+                review(self.value,NAME,DIGEST,"P0v3",profile)
+        result=review(self.value,NAME,DIGEST,"P0v3","ProxyCheck")
+        self.assertEqual("ProxyCheck",result["expectedProfile"])
+        self.assertFalse(result["deploymentVerified"])

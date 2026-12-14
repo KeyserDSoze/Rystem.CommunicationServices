@@ -72,3 +72,24 @@ App Service terminates TLS before forwarding to the container (Microsoft: https:
 ## Optional private proxy acceptance mode (#275)
 
 The existing acceptance App Service also accepts `proxy_check = { host = "<actual-default-hostname>", peers = ["<reviewed-immediate-private-peer>"] }`. It is mutually exclusive with database and ring modes; use the actual default hostname and exact independently reviewed socket peers, never assume the VNet integration subnet or private endpoint address is the proxy peer. The site postcondition requires the configured hostname to match the resolved platform default hostname. This mode remains private HTTPS at the platform, with the pull identity only and ambient forwarding disabled. Peer discovery and stability are deployment-specific; if no trustworthy bounded peer set is available, this mode must remain unavailable. No operational routes, plan/apply, live probes, tests or tag. See ADR 0246.
+
+## Explicit proxy transport acceptance and operational gate (#276)
+
+Review the resolved candidate inventory with `review_app_service_candidate.py --profile ProxyCheck` and the existing independently reviewed name, digest and SKU. From the approved private network, after an independently authorized deployment, use:
+
+```sh
+python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-health-acceptance.azurewebsites.net \
+  --app-service-profile ProxyCheck
+```
+
+This GET-only probe requires 200 Healthy, exact no-store boolean readiness `{"ready":true,"proxyTransportVerified":true}` and denied admin/email routes. It does not submit credentials, mutate scheme/identity or infer actual network access. The reported proxy condition is independent from database and key-ring readiness. The inventory comparison verifies selected mode and image metadata, not peer addresses or network policy.
+
+Before considering an operational App Service administration mode, record independently reviewed evidence for each of the following, against the same pinned candidate and actual platform hostname:
+
+- Private endpoint approval, correct private DNS and denial from unapproved/external networks; no bypass via SCM, alternate hostnames, direct container access or other routes.
+- Actual immediate peer identity, bounded trusted set and behavior after restart/scale/replacement. A private IP alone is not evidence that the peer is a trusted platform proxy. If the set is not stable or verifiable, do not widen it to a whole subnet or enable trust-all forwarding.
+- Platform treatment of caller-supplied, duplicated and comma-separated scheme headers, wrong Host and HTTP requests. Require independent evidence that untrusted input cannot cause false HTTPS authorization. A successful response for an already encrypted request is not proof of header sanitization. Run negative cases only against the approved non-operational acceptance site, without credentials.
+- Separate successful database and key-ring acceptance, restricted role mapping, encrypted ring persistence across restart, and approved operational ring configuration. Do not copy the disposable acceptance key ring into the admin service.
+- A future reviewed application transport implementation that preserves secure cookies, CSRF, existing authentication/authorization, rate admission and fail-closed behavior. Do not set global ASPNETCORE_FORWARDEDHEADERS_ENABLED=true or infer a trusted client address from X-Forwarded-For.
+
+Keep the existing ACA direct-TLS operational topology unchanged until all evidence is reviewed. No operational App Service admin mode is introduced by this increment. No live probes, tests or tag. See ADR 0247.

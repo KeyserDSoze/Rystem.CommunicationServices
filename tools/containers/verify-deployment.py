@@ -103,13 +103,16 @@ def app_service_target(host):
     return host,443
 
 def verify_acceptance(target, context, profile):
-    if profile not in {"HealthOnly","DatabaseCheck","KeyRingCheck"}:
+    if profile not in {"HealthOnly","DatabaseCheck","KeyRingCheck","ProxyCheck"}:
         raise ValueError()
     database_ready=profile=="DatabaseCheck"
     keyring_ready=profile=="KeyRingCheck"
-    expected={"ready":database_ready or keyring_ready}
+    proxy_ready=profile=="ProxyCheck"
+    expected={"ready":database_ready or keyring_ready or proxy_ready}
     if keyring_ready:
         expected["keyRingStartupVerified"]=True
+    if proxy_ready:
+        expected["proxyTransportVerified"]=True
     status, _, data = get(target,context,"/api/health")
     if status != 200 or data.strip() != b"Healthy":
         raise ValueError()
@@ -124,7 +127,7 @@ def verify_acceptance(target, context, profile):
         status, _, _ = get(target,context,path)
         if status != 404:
             raise ValueError()
-    return {"platformTls":True,"liveness":True,"databaseReadiness":database_ready,"keyRingStartupVerified":keyring_ready,"expectedProfile":profile,
+    return {"platformTls":True,"liveness":True,"databaseReadiness":database_ready,"keyRingStartupVerified":keyring_ready,"proxyTransportVerified":proxy_ready,"expectedProfile":profile,
             "adminRoutesDenied":True,"emailRoutesDenied":True,"privateNetworkVerified":False}
 
 def verify_health_only(target, context):
@@ -183,7 +186,7 @@ def main():
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--backend", help="private HTTPS origin")
     mode.add_argument("--app-service-host", help="explicit reviewed App Service default DNS hostname, no URL")
-    parser.add_argument("--app-service-profile",choices=["HealthOnly","DatabaseCheck","KeyRingCheck"],help="expected acceptance profile; default HealthOnly")
+    parser.add_argument("--app-service-profile",choices=["HealthOnly","DatabaseCheck","KeyRingCheck","ProxyCheck"],help="expected acceptance profile; default HealthOnly")
     parser.add_argument("--backend-ca")
     parser.add_argument("--edge", help="optional public HTTPS origin")
     parser.add_argument("--edge-ca")

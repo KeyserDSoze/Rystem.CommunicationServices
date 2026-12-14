@@ -8,7 +8,7 @@ from release_rollback import read_json, exact, require, matches, sha
 
 def review(value,name,digest,sku,profile="HealthOnly"):
     exact(value,{"review_only","name","hostname","repository","digest","sku","visibility","runtime_profile"})
-    require(profile in {"HealthOnly","DatabaseCheck","KeyRingCheck"} and value["runtime_profile"]==profile)
+    require(profile in {"HealthOnly","DatabaseCheck","KeyRingCheck","ProxyCheck"} and value["runtime_profile"]==profile)
     require(value["review_only"] is True)
     require(matches(r"[a-z][a-z0-9-]{1,58}[a-z0-9]",name) and "--" not in name)
     require(matches(r"sha256:[0-9a-f]{64}",digest) and sha(digest[7:]))
@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--name",required=True)
     parser.add_argument("--digest",required=True)
     parser.add_argument("--sku",required=True)
-    parser.add_argument("--profile",choices=["HealthOnly","DatabaseCheck","KeyRingCheck"],default="HealthOnly")
+    parser.add_argument("--profile",choices=["HealthOnly","DatabaseCheck","KeyRingCheck","ProxyCheck"],default="HealthOnly")
     args=parser.parse_args()
     try:
         result=review(read_json(args.inventory),args.name,args.digest,args.sku,args.profile)

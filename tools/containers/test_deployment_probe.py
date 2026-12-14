@@ -18,6 +18,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "https://localhost:1/")
             body = b""
+        elif self.server.mode in ("proxy","proxy-invalid","proxy-refused","proxy-unsafe"):
+            if self.path == "/api/health":
+                self.send_response(200)
+                body = b"Healthy"
+            elif self.path == "/api/ready":
+                refused=self.server.mode=="proxy-refused"
+                self.send_response(400 if refused else 200)
+                self.send_header("Cache-Control","no-store")
+                body = (b'{"ready":false}' if refused else
+                        b'{"ready":true,"proxyTransportVerified":1}' if self.server.mode=="proxy-invalid"
+                        else b'{"ready":true,"proxyTransportVerified":true}')
+            elif self.server.mode == "proxy-unsafe" and self.path.startswith("/api/admin/"):
+                self.send_response(401)
+                body = b""
+            else:
+                self.send_response(404)
+                body = b""
         elif self.server.mode in ("keyring","keyring-invalid","keyring-unsafe"):
             if self.path == "/api/health":
                 self.send_response(200)
@@ -253,3 +270,24 @@ class DeploymentProbeTests(unittest.TestCase):
             with self.subTest(mode=mode),self.assertRaises(ValueError):
                 module.verify_acceptance(target,context,"KeyRingCheck")
         self.invoke("--app-service-profile","KeyRingCheck",success=False)
+
+    def test_proxy_transport_is_distinct_from_other_acceptance_modes(self):
+        spec=importlib.util.spec_from_file_location("deployment_probe",SCRIPT)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        context=ssl.create_default_context(cafile=str(self.cert))
+        target=module.origin(self.backend)
+        self.servers[0].mode="proxy"
+        report=module.verify_acceptance(target,context,"ProxyCheck")
+        self.assertTrue(report["proxyTransportVerified"])
+        self.assertFalse(report["databaseReadiness"])
+        self.assertFalse(report["keyRingStartupVerified"])
+        self.assertFalse(report["privateNetworkVerified"])
+        for profile in ("HealthOnly","DatabaseCheck","KeyRingCheck"):
+            with self.subTest(profile=profile),self.assertRaises(ValueError):
+                module.verify_acceptance(target,context,profile)
+        for mode in ("health-only","backend","keyring","proxy-invalid","proxy-refused","proxy-unsafe"):
+            self.servers[0].mode=mode
+            with self.subTest(mode=mode),self.assertRaises(ValueError):
+                module.verify_acceptance(target,context,"ProxyCheck")
+        self.invoke("--app-service-profile","ProxyCheck",success=False)
