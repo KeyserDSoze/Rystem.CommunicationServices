@@ -1,0 +1,3 @@
+# ADR 0170 — Azure private network foundation
+
+Issue #199, parent #9. Start with a standalone Terraform root for a resource group, explicitly supplied canonical 10/8 /20 VNet, three disjoint /24 subnets and PostgreSQL private DNS link. Use Container Apps workload-profile and PostgreSQL flexible server VNet integration delegations, reserve a nondelegated private endpoint subnet. No public IP, workload, database, role grant, secret, public DNS or apply. Provider registration is operator-managed. Mocked plan tests only in CI; provider lock candidate requires review. No production state backend yet; real plan, address conflict checks, region capacity, network rules, service dependencies and costs require explicit operator review. App Service alternative remains future work.

@@ -1,0 +1,34 @@
+name: Azure Terraform validation
+on:
+  push:
+    branches: [main]
+    paths: ['infra/azure/**', '.github/workflows/terraform.yml']
+  pull_request:
+    branches: [main]
+    paths: ['infra/azure/**', '.github/workflows/terraform.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/azure/network
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.12.2'
+          terraform_wrapper: false
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - run: terraform test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terraform-network-provider-lock-candidate
+          path: infra/azure/network/.terraform.lock.hcl
+          include-hidden-files: true
+          if-no-files-found: warn

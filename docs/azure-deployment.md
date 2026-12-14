@@ -1,0 +1,9 @@
+# Azure deployment foundation
+
+Issue #199, ADR 0170. The first Terraform root is `infra/azure/network`. It defines only the resource group, VNet, delegated workload subnets, reserved private endpoint subnet and linked private PostgreSQL DNS zone. No workload, secret, public IP, ingress, egress control, database or live infrastructure has been provisioned.
+
+Inputs: explicit subscription ID, region, short deployment prefix, and unused canonical 10/8 /20 chosen by the network operator. The /24 subnets at offsets 0, 1 and 2 are reserved for Container Apps workload profiles, PostgreSQL flexible server VNet integration and private endpoints. Confirm no conflict with peered networks or on-prem routes. The separate public email and private administrative ingress architecture must be enforced by future workload/network resources; a VNet alone is not isolation.
+
+Local validation without Azure credentials: `terraform init -backend=false -input=false`, `terraform validate`, `terraform test` in the network root. Tests use mock providers and plan only. The workflow never logs into Azure or applies. Provider lock candidate is uploaded for independent review; commit a reviewed lock and pin the CI supply chain before release. Do not apply this scaffold; first establish protected remote state with access/locking controls, provider registrations, permissions, approved naming/location/cost, private connectivity and explicit plan review. Keep credentials and state out of the repository. Managed database, registry, Key Vault, Blob, observability and workload layers, App Service alternative and authenticated relay are separate increments.
+
+Reference: [Container Apps VNet integration](https://learn.microsoft.com/en-us/azure/container-apps/vnet-custom), [PostgreSQL private networking](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private), [Terraform mock providers](https://developer.hashicorp.com/terraform/language/tests/mocking).
