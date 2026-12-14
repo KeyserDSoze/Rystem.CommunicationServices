@@ -61,3 +61,7 @@ docker compose --env-file /private/paths.env -f deploy/compose.yml --profile col
 ```
 
 Do not start a second collector for the same spool. Stop it before offline spool administration; ledger registration must be coordinated with acquisition. No raw Postfix capture or publicly reachable listener is enabled. CI checks the rendered topology using only synthetic files; actual configured deployment, certificate validation, Data Protection persistence and network acceptance remain separate.
+
+## Offline deployment preflight (#156)
+
+Run `python3 tools/containers/preflight.py /private/paths.env --uid <reviewed-image-uid>` before Compose. This deliberately strict ASCII paths-file subset accepts only documented keys, unquoted literal values (no interpolation or whitespace), private absolute paths and separate nonnested directories owned by the intended non-root UID. The paths/runtime env files must be mode 0600 owned by the invoking operator; TLS and key files must be private and bounded. No secrets or paths in results, no shell sourcing, no container startup or mutation. This checks structural configuration only, not certificate validity, credential correctness, actual Compose environment precedence, ancestor ownership or live service readiness. Protect ancestors and independently validate the deployment. Runtime env contents are not parsed or printed.
