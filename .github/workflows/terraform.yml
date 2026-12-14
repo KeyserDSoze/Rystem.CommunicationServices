@@ -14,14 +14,25 @@ jobs:
         working-directory: infra/azure/network
     steps:
       - uses: actions/checkout@v4
+      - name: Azure offline tool tests
+        run: python3 -m unittest discover -s ../../../tools/azure -v
       - uses: hashicorp/setup-terraform@v3
+        id: setup
+        if: ${{ !cancelled() }}
         with:
           terraform_version: '1.12.2'
           terraform_wrapper: false
-      - run: terraform init -backend=false -input=false
-      - run: python3 -m unittest discover -s ../../../tools/azure -v
-      - run: terraform validate
-      - run: terraform test
+      - name: Resolve provider candidate
+        id: init
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: terraform init -backend=false -input=false
+      - name: Validate provider configuration
+        id: validate
+        if: ${{ !cancelled() && steps.init.outcome == 'success' }}
+        run: terraform validate
+      - name: Run mocked Terraform scenarios
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' }}
+        run: terraform test
       - uses: actions/upload-artifact@v4
         if: always()
         with:

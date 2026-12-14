@@ -21,3 +21,7 @@ Creating a tag locally does not trigger GitHub Actions; publishing the matching 
 Already queued or running workflows are not cancelled by changing their triggers; cancel them separately in the GitHub Actions UI if desired. Keep workflows enabled so matching tags can run. Required status checks configured externally may need review because branch pushes no longer produce these checks. This policy does not disable GitHub Apps or external CI.
 
 No validation tag, manual execution, or test run was initiated by this change.
+
+## Independent diagnostics within the same tagged Azure job (#260)
+
+The existing Terraform workflow already discovers every Python test under `tools/azure`. Run that step before provider resolution, so provider download failures cannot hide offline tool diagnostics. Provider setup/init/validate/test still proceed after an offline test failure when their own prerequisites succeeded; any failing step still fails the job. No additional job, workflow or trigger. The offline suite includes a regression guard for the four canonical tag-only trigger stanzas; a changed workflow inventory requires explicit policy review. This is a source-level convention check, not a complete YAML security parser. No validation tag was published.
