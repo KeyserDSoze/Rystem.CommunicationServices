@@ -648,10 +648,8 @@ class CollectorLifecycle(unittest.TestCase):
             f"*** HEADER EXTRACTED deferred/{queue} ***\n"
             f"*** MESSAGE FILE END deferred/{queue} ***\n"
         ).encode()
-        # Canonical ledger fixtures are built through the actual admin executable
-        # when available in CI; registration is also covered by its own process lab.
-        admin = EXECUTABLE.parent.parent.parent.parent / "PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin"
-        self.assertTrue(admin.is_file(), "ledger admin executable missing")
+        # Use the explicitly supplied built administration executable.
+        admin = ADMIN_EXECUTABLE
         original = capture / "envelope.txt"
         outcome = capture / "bounce.txt"
         report = capture / "report.eml"
@@ -748,9 +746,12 @@ class CollectorLifecycle(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if sys.platform != "linux" or len(sys.argv) != 2:
-        raise SystemExit("usage: run-lifecycle.py <built Linux collector executable>")
-    EXECUTABLE = Path(sys.argv.pop()).resolve(strict=True)
-    if not EXECUTABLE.is_file() or not os.access(EXECUTABLE, os.X_OK):
-        raise SystemExit("collector executable is not runnable")
+    if sys.platform != "linux" or len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: run-lifecycle.py <built Linux collector executable> [built ledger admin executable]")
+    EXECUTABLE = Path(sys.argv[1]).resolve(strict=True)
+    ADMIN_EXECUTABLE = (Path(sys.argv[2]) if len(sys.argv) == 3 else
+                        EXECUTABLE.parents[4] / "PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin").resolve(strict=True)
+    del sys.argv[1:]
+    if any(not path.is_file() or not os.access(path, os.X_OK) for path in (EXECUTABLE, ADMIN_EXECUTABLE)):
+        raise SystemExit("collector or ledger admin executable is not runnable")
     unittest.main(verbosity=2)
