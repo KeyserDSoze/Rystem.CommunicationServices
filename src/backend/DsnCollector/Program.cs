@@ -21,6 +21,19 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="inspect-inbox")
+    {
+        if(args.Length!=2) throw new ArgumentException("Explicit capture inbox required.");
+        var inventory=DsnCaptureInbox.Inspect(args[1]);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            limit=DsnCaptureInbox.MaximumPackages,ready=inventory.Ready,staged=inventory.Staged,
+            temporary=inventory.Temporary,remaining=DsnCaptureInbox.MaximumPackages-inventory.Ready-inventory.Staged-inventory.Temporary,
+            completeBytes=inventory.CompleteBytes,temporaryBytes=inventory.TemporaryBytes,
+            hasUncertainState=inventory.Temporary!=0
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="publish-capture")
     {
         if(args.Length!=12 || args[11]!="--confirm-provenance")

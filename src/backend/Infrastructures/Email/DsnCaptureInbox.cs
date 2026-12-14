@@ -5,6 +5,11 @@ using System.Text;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
+public sealed record DsnCaptureInboxInventory(int Ready,int Staged,int Temporary,long CompleteBytes,long TemporaryBytes)
+{
+    public override string ToString()=>"DsnCaptureInboxInventory [redacted]";
+}
+
 /// <summary>Private producer-owned handoff, not proof of Postfix provenance.
 /// All ancestors and the producer must be trusted. No public mailbox is an inbox.</summary>
 [SupportedOSPlatform("linux")]
@@ -14,7 +19,7 @@ public static class DsnCaptureInbox
     private const int MaximumHeader=512;
     private const int MaximumPackage=HmacRelayAttestationVerifier.MaximumWireBytes+MaximumHeader;
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
-    private sealed record Entry(string Id,string Path,bool Staged);
+    private sealed record Entry(string Id,string Path,bool Staged,bool Temporary=false);
     private sealed record Capture(PostfixRecordIdentity Identity,Guid Token,PostfixOutcomeLog Kind,int Slot,int Offset);
 
     // Only the trusted producer publishes new immutable files. Publication uses
@@ -114,7 +119,31 @@ public static class DsnCaptureInbox
         catch { owner.Dispose(); throw; }
     }
 
-    private static List<Entry> Scan(string inbox)
+    /// <summary>Offline aggregate inspection under producer lock. No evidence
+    /// correlation, authentication, acknowledgement inference or source mutation.</summary>
+    public static DsnCaptureInboxInventory Inspect(string inbox)
+    {
+        inbox=ProtectedDsnCaptureInput.DirectoryPath(inbox);
+        using var owner=TryAcquireProducerLock(inbox) ??
+            throw new InvalidOperationException("Capture inbox owner unavailable.");
+        var entries=Scan(inbox,inspect:true);
+        long completeBytes=0,temporaryBytes=0;
+        foreach(var entry in entries)
+        {
+            if(entry.Temporary)
+            {
+                temporaryBytes+=new FileInfo(entry.Path).Length;
+                continue;
+            }
+            var bytes=ProtectedDsnCaptureInput.Read(entry.Path,1,MaximumPackage);
+            try { Parse(bytes); completeBytes+=bytes.Length; }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        return new(entries.Count(x=>!x.Staged && !x.Temporary),entries.Count(x=>x.Staged),
+            entries.Count(x=>x.Temporary),completeBytes,temporaryBytes);
+    }
+
+    private static List<Entry> Scan(string inbox,bool inspect=false)
     {
         var entries=new List<Entry>();
         var ids=new HashSet<string>(StringComparer.Ordinal);
@@ -123,14 +152,15 @@ public static class DsnCaptureInbox
             var name=Path.GetFileName(path);
             if(name==".producer.lock") { ProtectedDsnCaptureInput.FilePath(path); continue; }
             var parts=name.Split('.');
-            if(parts.Length!=2 || (parts[1]!="ready" && parts[1]!="staged") ||
+            if(parts.Length!=2 || (parts[1]!="ready" && parts[1]!="staged" && !(inspect && parts[1]=="tmp")) ||
                 entries.Count>=MaximumPackages || !ids.Add(parts[0]))
                 throw new InvalidOperationException("Invalid capture inbox state.");
             ProtectedDsnCaptureInput.ParseId(parts[0]);
             ProtectedDsnCaptureInput.FilePath(path);
             var size=new FileInfo(path).Length;
-            if(size is <1 or >MaximumPackage) throw new InvalidOperationException("Invalid capture package size.");
-            entries.Add(new(parts[0],path,parts[1]=="staged"));
+            if(size>MaximumPackage || (size==0 && parts[1]!="tmp"))
+                throw new InvalidOperationException("Invalid capture package size.");
+            entries.Add(new(parts[0],path,parts[1]=="staged",parts[1]=="tmp"));
         }
         return entries;
     }

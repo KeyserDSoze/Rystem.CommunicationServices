@@ -725,6 +725,11 @@ class CollectorLifecycle(unittest.TestCase):
         ready = inbox / (capture_id + ".ready")
         staged = inbox / (capture_id + ".staged")
         original_package = ready.read_bytes()
+        inspect = [str(EXECUTABLE), "inspect-inbox", str(inbox)]
+        self.assertEqual(stage(inspect), {
+            "limit": 64, "ready": 1, "staged": 0, "temporary": 0, "remaining": 63,
+            "completeBytes": len(original_package), "temporaryBytes": 0, "hasUncertainState": False
+        })
         self.assertEqual(stage(publish), {"stored": False, "alreadyPublished": True})
         run = [str(EXECUTABLE), "run-inbox", "process-lab", "feedback@lab.test",
                str(self.spool), str(self.socket), str(self.key), str(ledger), str(inbox),
@@ -759,12 +764,33 @@ class CollectorLifecycle(unittest.TestCase):
         self.private_file(partial, b"interrupted")
         self.complete(self.launch(run), 1)
         self.assertEqual(partial.read_bytes(), b"interrupted")
+        self.assertEqual(stage(inspect), {
+            "limit": 64, "ready": 0, "staged": 1, "temporary": 1, "remaining": 62,
+            "completeBytes": len(original_package), "temporaryBytes": 11, "hasUncertainState": True
+        })
         partial.unlink()
         malformed = inbox / (uuid.uuid4().hex + ".ready")
         self.private_file(malformed, original_package[:-1] + bytes([original_package[-1] ^ 1]))
         self.complete(self.launch(run), 1)
         self.assertTrue(malformed.exists())
+        stage(inspect, success=False)
         self.assertEqual(staged.read_bytes(), original_package)
+        malformed.unlink()
+        # Validate staged contents as well, even though no automatic replay is allowed.
+        self.private_file(staged, original_package[:-1] + bytes([original_package[-1] ^ 1]))
+        stage(inspect, success=False)
+        self.private_file(staged, original_package)
+        # Fill the structural bound with valid synthetic packages.
+        for i in range(63):
+            self.private_file(inbox / (uuid.uuid4().hex + ".staged"), original_package)
+        self.assertEqual(stage(inspect)["remaining"], 0)
+        new_publish = publish.copy()
+        new_publish[3] = uuid.uuid4().hex
+        stage(new_publish, success=False)
+        self.assertEqual(stage(publish), {"stored": False, "alreadyPublished": True})
+        overflow = inbox / (uuid.uuid4().hex + ".staged")
+        self.private_file(overflow, original_package)
+        stage(inspect, success=False)
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

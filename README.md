@@ -235,3 +235,5 @@ Supervised protected capture inbox (#149, ADR 0121).
 Limited runtime database readiness (#150, ADR 0122): `/api/ready` distinct from liveness.
 
 Private operator-provisioned Compose topology (#151, ADR 0123): see docs/container-deployment.md.
+
+Protected inbox diagnostics (#152, ADR 0124).
