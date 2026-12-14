@@ -13,3 +13,9 @@ postgres                          = null
 vault                             = null
 blob_storage                      = null
 monitoring                        = null
+
+# Runtime identities, scoped data access and health-only acceptance remain opt-in.
+database_capabilities      = []
+runtime_secret_names       = {}
+artifact_container_name    = null
+health_application_digest  = null

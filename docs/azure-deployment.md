@@ -67,3 +67,7 @@ From a separately approved deployment, export only the named `database_capabilit
 ## Health-only Container App (#215)
 
 Set `health_application_digest` to an independently reviewed sha256 digest of `rystem/application` in the dedicated private ACR. Requires the internal Container Apps environment and pull identity. One Consumption replica, no ingress, no runtime credentials, no database or mail/telemetry worker activation. Platform probes use `/api/health` on port 8080; this is liveness only and does not establish database readiness. The pull identity is the only assigned identity. No full application deployment, private portal or public edge yet. Verify digest provenance, private runner/image publication, role propagation and actual platform startup independently. See ADR 0186.
+
+## Runtime composition and rollout (#216)
+
+Combined mock plan covers all optional capability identities, scoped secret and artifact access and the health-only app together. Even when data services are selected, the health app attaches only the pull identity and has no ingress or data configuration. The synthetic example stays disabled by default. Follow [staged Azure runtime rollout gates](azure-runtime-rollout.md); no serving app, shared key-ring deployment, public email ingress, cloud apply or real acceptance yet.

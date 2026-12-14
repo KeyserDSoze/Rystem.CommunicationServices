@@ -1,0 +1,3 @@
+# ADR 0187 — Runtime composition contract and rollout gates
+
+Issue #216, parents #9/#10. Add a combined mocked plan selecting all thirteen database identities, explicit secret names, artifact container and the isolated health-only app. Assert identity names are distinct, grants remain scoped through separate resources and health app has no ingress or automatic database/artifact/secret configuration. Keep synthetic example disabled by default. Document staged acceptance and rollback; real cloud identities, RBAC, private routing, provider/schema compatibility, SQL grants, key persistence, serving workload and public edge are not proven by a mock plan. No apply or tests run.
