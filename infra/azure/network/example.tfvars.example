@@ -32,3 +32,6 @@ email_candidate_profiles = []
 email_api_application     = null
 email_worker_applications = {}
 dispatch_relay            = null
+
+# Email-only reverse proxy acceptance remains environment-private and opt-in.
+email_edge = null

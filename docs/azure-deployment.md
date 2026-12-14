@@ -139,3 +139,7 @@ Optional `email_api_application` requires reviewed image digest, trusted private
 ## Split workload composition (#236)
 
 The database acceptance app now explicitly selects the Administration profile. The expanded mock scenario includes 21 distinct identity resource names and seven workloads, three distinct internal TCP ports, separate API and worker profiles, exact dispatch secret slots and independently enabled DKIM publication refresh. Example keeps API and workers disabled. The email candidate contract remains review-only even when separate workloads are explicitly selected. Follow [split workload rollout and rollback gates](azure-runtime-rollout.md); no public ingress or DSN collector, cloud deployment, manual validation or production readiness. See ADR 0208.
+
+## Private email edge acceptance (#239)
+
+Optional `email_edge` uses the independently reviewed `rystem/email-edge` image from #238 with `image_digest`, `host` and exactly three `tls_secrets` (`edge-crt`, `edge-key`, `upstream-ca`, each name/version). Requires the isolated email API; use its actual app DNS name, port 10443 and TLS SAN `email-api.internal` when preparing the image. The edge has only pull and separate TLS identities, no database or worker credentials. Internal TCP 11443 remains environment-only; a public network boundary and independent acceptance are still required. Backend peer buckets may aggregate proxy traffic. Verify platform mount schema/permissions, real CA trust, rate admission and denial of admin routes before exposure. No cloud apply or tests. See ADR 0210.

@@ -1,0 +1,3 @@
+# ADR 0210 — Private email edge acceptance workload
+
+Issue #239, parents #9/#5. Opt-in digest-pinned email-only edge image from #238, separate certificate identity and three version-pinned PEM secret file references. Require isolated email API, distinct administrative origin and nonoverlapping secret names. Internal TCP 11443 to container 8443, no public or VNet-wide exposure, no database or mail dispatch identity. TCP probes only establish socket availability. Actual image configuration, ACA secret volume behavior, UID permissions, DNS, CA trust and rate admission need real acceptance. No claims of original client IP identity or public ingress. No manual validation or deployment.
