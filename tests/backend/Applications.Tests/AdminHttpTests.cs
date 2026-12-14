@@ -1781,6 +1781,16 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 }));
             });
             using var platform = Client(production);
+            var restoredConfiguration=production.Services.GetRequiredService<IConfiguration>();
+            Assert.Equal(2,await Rystem.CommunicationServices.Applications.Administration.RestoredDatabaseVerification.ValidateAsync(
+                production.Services,restoredConfiguration,CancellationToken.None));
+            var conflict=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["Administration:InitializeOnly"]="true"
+            }).Build();
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                Rystem.CommunicationServices.Applications.Administration.RestoredDatabaseVerification.ValidateAsync(
+                    production.Services,conflict,CancellationToken.None));
             using var tenant = Client(production);
             Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
             await CompleteFirstAccess(platform, Initial, Replacement);

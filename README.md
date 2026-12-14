@@ -263,3 +263,5 @@ Aggregate public API operational metrics and redacted failures (#165, ADR 0136).
 Production relay authentication and dedicated Postfix reference policy (#166–#167, ADR 0137–0138).
 
 Offline backup artifact manifests and disaster recovery preparation (#168, ADR 0139): [backup and recovery](docs/backup-recovery.md).
+
+Offline restored database capability verification (#169, ADR 0140).

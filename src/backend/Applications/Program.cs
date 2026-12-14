@@ -10,7 +10,9 @@ using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 
-var builder = WebApplication.CreateBuilder(args);
+var verifyRestoredDatabase = args.Length == 1 && args[0] == "--verify-restored-database";
+var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
+if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 builder.Services.AddHealthChecks();
 // Register lazy factories independently of late host configuration. The
 // capability connections are resolved only when the final opt-in is enabled.
@@ -117,6 +119,25 @@ builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((o
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
 var app = builder.Build();
+if (verifyRestoredDatabase)
+{
+    try
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var verified = await RestoredDatabaseVerification.ValidateAsync(app.Services,app.Configuration,deadline.Token);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            verified=true, schemaVersion=PostgresAdministratorStore.SchemaVersion, capabilityRoles=verified
+        }));
+    }
+    catch (Exception)
+    {
+        Console.Error.WriteLine("Restored database verification failed; review private configuration.");
+        Environment.ExitCode=1;
+    }
+    finally { await app.DisposeAsync(); }
+    return;
+}
 if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
 {
     try
