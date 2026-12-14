@@ -115,3 +115,7 @@ Run `python3 tools/containers/admin_preflight.py /private/paths.env /private/adm
 ### Private administrative TLS acceptance (#196)
 
 Extend the existing deployment probe with `--admin https://admin.example.test:9443 --admin-ca /private/admin-ca.pem` from an authorized operator host. Checks distinct HTTPS origin, bounded static shell/PWA metadata, security/no-store headers, anonymous admin denial, blocked public/readiness paths and ambiguous URI rejection. No authentication, redirects, cookies or writes. A 429 or mismatch fails acceptance; never bypass quotas. Not full browser or deployment readiness. Synthetic TLS fixtures pending.
+
+### Certificate material and renewal readiness (#197)
+
+See [administrative TLS renewal runbook](admin-tls-renewal.md) for staged offline chain, key, hostname and expiry validation and manual renewal/rollback. This is not automatic ACME issuance or deployment.

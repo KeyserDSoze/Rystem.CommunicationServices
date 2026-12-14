@@ -1,0 +1,3 @@
+# ADR 0168 — Offline TLS material and renewal readiness
+
+Issue #197, parents #7/#8. Validate a staged administrative certificate against an explicit independently trusted CA bundle using OpenSSL 3, hostname and DNS SAN, server purpose, matching private key, and minimum expiry margin for supplied certificates. Check upstream CA structure and expiry only; the live upstream hostname/chain requires the existing deployment probe. Redacted results, no ACME network activity or certificate installation. NGINX reference expects a protected unencrypted runtime key; encryption at rest and ACME account custody remain operator responsibilities. Synthetic tests pending.
