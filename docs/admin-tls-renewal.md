@@ -26,3 +26,19 @@ python3 tools/containers/stage_tls_generation.py \
 The destination parent must be owned by the operator, mode 0700, with no symlink ancestors or concurrent publisher. All three staged files are mode 0600. The tool verifies chain, hostname, matching key, expiry and backend CA properties before publishing a new directory. It does not replace an existing generation or activate any runtime mount. Failed staging removes its temporary directory; it cannot securely erase disk blocks. Review runtime UID ownership, actual upstream TLS and existing deployment preflight separately. Preserve the last reviewed unexpired generation for rollback.
 
 This is an offline post-renewal staging step, not ACME issuance, DNS mutation, automatic renewal scheduling, Key Vault upload or deployment. No test tag or test run initiated. See ADR 0213.
+
+## Certbot post-renewal staging hook (#259)
+
+For a dedicated, independently reviewed DNS-01 Certbot lineage with exactly one public DNS SAN, install an operator-owned executable wrapper outside the repository. Certbot supplies RENEWED_LINEAGE and RENEWED_DOMAINS after successful issuance/renewal (see https://eff-certbot.readthedocs.io/en/stable/using.html#renewal). Example wrapper body, with trusted absolute paths:
+
+```sh
+#!/bin/sh
+exec /usr/bin/python3 /opt/reviewed-rystem/tools/containers/certbot_stage_hook.py \
+  --certbot-root /etc/letsencrypt --lineage mail.example.org --host mail.example.org \
+  --output /private/email-generations --upstream-ca /private/backend-ca.pem \
+  --edge-trust /private/public-ca.pem --minimum-days 30
+```
+
+Register only for the intended lineage through Certbot's approved renewal configuration; use a staging account/configuration and separate staging trust and output before production. Review the wrapper, checkout and permissions as code executed by the Certbot operator (often root); do not run a writable checkout as root. The hook requires matching lineage and single domain, only the matching numbered archive fullchain/privkey files, owned private key and private output directory. It stages and verifies the certificate, exact SAN and separate trust before publishing generation-N. Repeating the same verified bytes is idempotent; an existing different generation is refused. No shell command is constructed from hook inputs. Quiescent protected paths and no concurrent publishers are required. The numeric generation is a local Certbot lineage counter, not a global release ID.
+
+The hook does not contact the CA, schedule renewals, update DNS, upload secrets, reload NGINX or activate a deployment. Configure DNS plugin credentials and renewal schedule independently; inspect successful staging and run the existing deployment acceptance before activation. A successful Certbot renewal is not evidence that the staging hook succeeded. No real hook run or validation tag. See ADR 0230.

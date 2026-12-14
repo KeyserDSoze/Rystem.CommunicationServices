@@ -1,0 +1,3 @@
+# ADR 0230 — Explicit Certbot post-renewal staging hook
+
+Issue #259. Consume only matching RENEWED_LINEAGE and single RENEWED_DOMAINS, resolve named fullchain/privkey symlinks to the same numbered regular archive generation, enforce ownership and private staging, verify exact SAN, chain/key/expiry and disjoint trust before publishing. Identical repeat is idempotent; changed existing generation refused. Trusted quiescent paths and operator-controlled wrapper required. No issuance, DNS, schedule, cloud upload or live activation. Synthetic tests prepared, not executed. Certbot hook documentation: https://eff-certbot.readthedocs.io/en/stable/using.html#renewal .
