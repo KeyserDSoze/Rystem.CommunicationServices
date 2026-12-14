@@ -43,7 +43,7 @@ resource "terraform_data" "health_app_gate" {
 
 resource "azurerm_container_app" "health" {
   count                        = local.health_app_enabled && local.health_app_ready ? 1 : 0
-  name                         = "${substr(var.prefix, 0, 23)}-health"
+  name                         = local.runtime_app_names["health"]
   resource_group_name          = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode                = "Single"
@@ -110,6 +110,7 @@ resource "azurerm_container_app" "health" {
   tags = local.tags
   depends_on = [
     terraform_data.health_app_gate,
+    terraform_data.runtime_image_gate,
     azurerm_role_assignment.registry_pull,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry

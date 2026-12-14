@@ -1,0 +1,3 @@
+# ADR 0225 — Central requested runtime workload contract
+
+Issue #254. Centralize deterministic app names, fixed repository review metadata, five distinct TCP ports and reject all-zero digests. Prefix must not contain consecutive hyphens; trim a trailing hyphen from truncated prefix so valid existing names remain unchanged. Combined mock scenario includes nine explicit workloads and 23 distinct identity resource names, isolated edge/collector TLS readers, API/dispatch-only metrics opt-in. Inventory is requested configuration, not actual deployment state, signed image evidence or a connectivity check. See Microsoft az containerapp naming constraints. No builds, tests, cloud operations or validation tag.

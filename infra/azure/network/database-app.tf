@@ -125,7 +125,7 @@ resource "azurerm_role_assignment" "backend_tls" {
 
 resource "azurerm_container_app" "database" {
   count                        = local.db_app_create ? 1 : 0
-  name                         = "${substr(var.prefix, 0, 23)}-dbcheck"
+  name                         = local.runtime_app_names["administration"]
   resource_group_name          = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode                = "Single"
@@ -161,7 +161,7 @@ resource "azurerm_container_app" "database" {
       external_enabled = false
       transport        = "tcp"
       target_port      = 8443
-      exposed_port     = 8443
+      exposed_port     = local.runtime_tcp_ports["administration"]
       traffic_weight {
         latest_revision = true
         percentage      = 100
@@ -229,6 +229,7 @@ resource "azurerm_container_app" "database" {
   tags = local.tags
   depends_on = [
     terraform_data.db_app_gate,
+    terraform_data.runtime_image_gate,
     azurerm_role_assignment.backend_tls,
     azurerm_role_assignment.registry_pull,
     azurerm_private_endpoint.registry,

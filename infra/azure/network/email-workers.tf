@@ -128,7 +128,7 @@ resource "terraform_data" "dispatch_config_gate" {
 
 resource "azurerm_container_app" "email_worker" {
   for_each = local.worker_create
-  name = "${substr(var.prefix,0,19)}-${each.key}"
+  name = local.runtime_app_names[each.key]
   resource_group_name = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode = "Single"
@@ -191,6 +191,7 @@ resource "azurerm_container_app" "email_worker" {
   tags = local.tags
   depends_on = [
     terraform_data.worker_gate,
+    terraform_data.runtime_image_gate,
     terraform_data.telemetry_gate,
     terraform_data.dispatch_config_gate,
     azurerm_role_assignment.registry_pull,

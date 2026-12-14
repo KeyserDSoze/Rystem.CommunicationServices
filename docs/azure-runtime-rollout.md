@@ -57,3 +57,7 @@ The combined mock plan cannot establish actual provider schema, identity, networ
 ## Image-only rollback review (#249)
 
 Use the strict offline [release comparison contract](azure-release-rollback.md) before considering an image-only rollback. Any metadata difference in topology, database lineage/schema, key ring, configuration hashes or secret pins blocks that path. An eligible comparison still requires approved real recovery evidence, quiescence and reconciliation; it performs no deployment.
+
+## Nine-workload composition (#254)
+
+The expanded synthetic plan now includes the email edge and private metrics collector alongside the prior seven workloads. The central review inventory records requested image/name/port/visibility only. Review actual identity attachments, separate TLS references, collector certificate SAN and selected publisher CA, service DNS, provider plan, all network boundaries, authenticated relay and recovery evidence before serving. No real deployment or validation was run.

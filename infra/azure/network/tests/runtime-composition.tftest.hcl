@@ -213,6 +213,24 @@ run "explicit_split_workloads" {
       dns-refresh = { image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", dns_resolver = "10.42.3.4", activate = true }
       retention = { image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", dns_resolver = "10.42.3.4", activate = true }
     }
+    email_edge = {
+      image_digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      host = "mail.example.org"
+      tls_secrets = {
+        edge-crt = { name = "synthetic-mail-crt", version = "33333333333333333333333333333333" }
+        edge-key = { name = "synthetic-mail-key", version = "44444444444444444444444444444444" }
+        upstream-ca = { name = "synthetic-mail-upstream", version = "55555555555555555555555555555555" }
+      }
+    }
+    metrics_collector = {
+      image_digest = "sha256:abababababababababababababababababababababababababababababababab"
+      tls_secrets = {
+        server-crt = { name = "synthetic-metrics-cert", version = "11111111111111111111111111111111" }
+        server-key = { name = "synthetic-metrics-key", version = "22222222222222222222222222222222" }
+      }
+    }
+    # Synthetic base64 shape only; the application must validate a real CA.
+    aggregate_telemetry = { collector_host = "rystem-lab-metrics", profiles = ["api", "dispatch"], collector_ca_base64 = "Y2VydA==" }
     dispatch_relay = {
       host = "smtp.example.test"
       port = 587
@@ -229,24 +247,24 @@ run "explicit_split_workloads" {
     condition = length(distinct(concat(
       [for identity in azurerm_user_assigned_identity.database : identity.name],
       [for identity in azurerm_user_assigned_identity.workload : identity.name],
-      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name, azurerm_user_assigned_identity.email_api_tls[0].name]
-    ))) == 21
-    error_message = "All 21 identity resource names are distinct."
+      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name, azurerm_user_assigned_identity.email_api_tls[0].name, azurerm_user_assigned_identity.email_edge_tls[0].name, azurerm_user_assigned_identity.metrics_tls[0].name]
+    ))) == 23
+    error_message = "All 23 identity resource names are distinct."
   }
 
   assert {
-    condition = length(azurerm_container_app.health) == 1 && length(azurerm_container_app.database) == 1 && length(azurerm_container_app.portal) == 1 && length(azurerm_container_app.email_api) == 1 && length(azurerm_container_app.email_worker) == 3
-    error_message = "Seven independent acceptance workloads only under explicit configuration."
+    condition = length(azurerm_container_app.health) == 1 && length(azurerm_container_app.database) == 1 && length(azurerm_container_app.portal) == 1 && length(azurerm_container_app.email_api) == 1 && length(azurerm_container_app.email_worker) == 3 && length(azurerm_container_app.email_edge) == 1 && length(azurerm_container_app.metrics) == 1
+    error_message = "Nine independent acceptance workloads only under explicit configuration."
   }
 
   assert {
-    condition = !one(azurerm_container_app.database[0].ingress).external_enabled && !one(azurerm_container_app.portal[0].ingress).external_enabled && !one(azurerm_container_app.email_api[0].ingress).external_enabled && length(azurerm_container_app.health[0].ingress) == 0 && alltrue([for app in azurerm_container_app.email_worker : length(app.ingress) == 0])
+    condition = !one(azurerm_container_app.database[0].ingress).external_enabled && !one(azurerm_container_app.portal[0].ingress).external_enabled && !one(azurerm_container_app.email_api[0].ingress).external_enabled && !one(azurerm_container_app.email_edge[0].ingress).external_enabled && !one(azurerm_container_app.metrics[0].ingress).external_enabled && length(azurerm_container_app.health[0].ingress) == 0 && alltrue([for app in azurerm_container_app.email_worker : length(app.ingress) == 0])
     error_message = "No public or VNet-wide app ingress; workers have none."
   }
 
   assert {
-    condition = length(toset([one(azurerm_container_app.database[0].ingress).exposed_port,one(azurerm_container_app.portal[0].ingress).exposed_port,one(azurerm_container_app.email_api[0].ingress).exposed_port])) == 3
-    error_message = "Three distinct internal TCP ports."
+    condition = length(toset([one(azurerm_container_app.database[0].ingress).exposed_port,one(azurerm_container_app.portal[0].ingress).exposed_port,one(azurerm_container_app.email_api[0].ingress).exposed_port,one(azurerm_container_app.email_edge[0].ingress).exposed_port,one(azurerm_container_app.metrics[0].ingress).exposed_port])) == 5
+    error_message = "Five distinct internal TCP ports."
   }
 
   assert {
@@ -267,5 +285,20 @@ run "explicit_split_workloads" {
   assert {
     condition = output.email_candidate_database_contract.review_only && alltrue([for value in values(output.email_candidate_database_contract.disabled_features) : value == "false"])
     error_message = "Review contract remains disabled independently of explicit app selection."
+  }
+
+  assert {
+    condition = length(one(azurerm_container_app.email_edge[0].identity).identity_ids) == 2 && length(one(azurerm_container_app.metrics[0].identity).identity_ids) == 2 && length(azurerm_role_assignment.email_edge_tls) == 3 && length(azurerm_role_assignment.metrics_tls) == 2
+    error_message = "Email edge and metrics collector attach only pull plus independent certificate identities."
+  }
+
+  assert {
+    condition = local.email_api_flags["Telemetry__MetricsEnabled"] == "true" && local.worker_flags["dispatch"]["Telemetry__MetricsEnabled"] == "true" && local.worker_flags["retention"]["Telemetry__MetricsEnabled"] == "false" && local.worker_flags["dns-refresh"]["Telemetry__MetricsEnabled"] == "false" && local.db_app_flags["Telemetry__MetricsEnabled"] == "false" && local.health_app_flags["Telemetry__MetricsEnabled"] == "false"
+    error_message = "Only selected existing publishers enable metrics."
+  }
+
+  assert {
+    condition = output.runtime_workload_inventory.review_only && length(output.runtime_workload_inventory.workloads) == 9 && length(distinct([for item in values(output.runtime_workload_inventory.workloads) : item.app_name])) == 9 && output.runtime_workload_inventory.workloads["metrics-collector"].repository == "rystem/metrics-collector" && output.runtime_workload_inventory.workloads["email-edge"].visibility == "environment"
+    error_message = "Nine distinct requested workload names and correct fixed repository/visibility metadata."
   }
 }

@@ -13,8 +13,8 @@ variable "prefix" {
   type        = string
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,22}[a-z0-9]$", var.prefix))
-    error_message = "Use 3 to 24 lowercase letters, digits and internal hyphens."
+    condition     = can(regex("^[a-z][a-z0-9-]{1,22}[a-z0-9]$", var.prefix)) && !strcontains(var.prefix, "--")
+    error_message = "Use 3 to 24 lowercase letters, digits and nonconsecutive internal hyphens."
   }
 }
 

@@ -70,7 +70,7 @@ resource "azurerm_role_assignment" "email_edge_tls" {
 
 resource "azurerm_container_app" "email_edge" {
   count                        = local.email_edge_create ? 1 : 0
-  name                         = "${substr(var.prefix, 0, 20)}-email-edge"
+  name                         = local.runtime_app_names["email-edge"]
   resource_group_name          = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode                = "Single"
@@ -99,7 +99,7 @@ resource "azurerm_container_app" "email_edge" {
     external_enabled = contains(var.private_edge_access, "email")
     transport        = "tcp"
     target_port      = 8443
-    exposed_port     = 11443
+    exposed_port     = local.runtime_tcp_ports["email-edge"]
     traffic_weight {
       latest_revision = true
       percentage      = 100
@@ -158,6 +158,7 @@ resource "azurerm_container_app" "email_edge" {
   tags = local.tags
   depends_on = [
     terraform_data.email_edge_gate,
+    terraform_data.runtime_image_gate,
     terraform_data.private_edge_access_gate,
     azurerm_container_app.email_api,
     azurerm_role_assignment.registry_pull,

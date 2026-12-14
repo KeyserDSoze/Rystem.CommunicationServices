@@ -9,7 +9,6 @@ variable "metrics_collector" {
   validation {
     condition = var.metrics_collector == null ? true : (
       can(regex("^sha256:[0-9a-f]{64}$", var.metrics_collector.image_digest)) &&
-      var.metrics_collector.image_digest != "sha256:${strrep("0",64)}" &&
       toset(keys(var.metrics_collector.tls_secrets)) == toset(["server-crt","server-key"]) &&
       alltrue([for item in values(var.metrics_collector.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$",item.name)) && can(regex("^[0-9a-f]{32}$",item.version))]) &&
       length(distinct([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)])) == 2
@@ -20,7 +19,7 @@ variable "metrics_collector" {
 
 locals {
   metrics_collector_create = var.metrics_collector != null && local.health_app_ready && var.vault != null
-  metrics_collector_name   = "${substr(var.prefix,0,23)}-metrics"
+  metrics_collector_name   = local.runtime_app_names["metrics-collector"]
   metrics_collector_refs   = local.metrics_collector_create ? var.metrics_collector.tls_secrets : {}
 }
 
@@ -96,7 +95,7 @@ resource "azurerm_container_app" "metrics" {
     external_enabled = false
     transport        = "tcp"
     target_port      = 4318
-    exposed_port     = 4318
+    exposed_port     = local.runtime_tcp_ports["metrics-collector"]
     traffic_weight {
       latest_revision = true
       percentage      = 100
@@ -152,6 +151,7 @@ resource "azurerm_container_app" "metrics" {
   tags = local.tags
   depends_on = [
     terraform_data.metrics_collector_gate,
+    terraform_data.runtime_image_gate,
     azurerm_role_assignment.registry_pull,
     azurerm_role_assignment.metrics_tls,
     azurerm_private_endpoint.registry,

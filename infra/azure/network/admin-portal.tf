@@ -66,7 +66,7 @@ resource "azurerm_role_assignment" "portal_tls" {
 
 resource "azurerm_container_app" "portal" {
   count                        = local.portal_create ? 1 : 0
-  name                         = "${substr(var.prefix, 0, 23)}-portal"
+  name                         = local.runtime_app_names["admin-portal"]
   resource_group_name          = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode                = "Single"
@@ -95,7 +95,7 @@ resource "azurerm_container_app" "portal" {
     external_enabled = contains(var.private_edge_access, "admin")
     transport        = "tcp"
     target_port      = 8443
-    exposed_port     = 9443
+    exposed_port     = local.runtime_tcp_ports["admin-portal"]
     traffic_weight {
       latest_revision = true
       percentage      = 100
@@ -154,6 +154,7 @@ resource "azurerm_container_app" "portal" {
   tags = local.tags
   depends_on = [
     terraform_data.portal_gate,
+    terraform_data.runtime_image_gate,
     terraform_data.private_edge_access_gate,
     azurerm_container_app.database,
     azurerm_role_assignment.registry_pull,

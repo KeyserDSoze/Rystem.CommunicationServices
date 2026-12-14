@@ -96,7 +96,7 @@ resource "azurerm_role_assignment" "email_api_tls" {
 
 resource "azurerm_container_app" "email_api" {
   count = local.email_api_create ? 1 : 0
-  name = "${substr(var.prefix,0,23)}-emailapi"
+  name = local.runtime_app_names["email-api"]
   resource_group_name = azurerm_resource_group.this.name
   container_app_environment_id = azurerm_container_app_environment.internal[0].id
   revision_mode = "Single"
@@ -125,7 +125,7 @@ resource "azurerm_container_app" "email_api" {
     external_enabled = false
     transport = "tcp"
     target_port = 8443
-    exposed_port = 10443
+    exposed_port = local.runtime_tcp_ports["email-api"]
     traffic_weight {
       latest_revision = true
       percentage = 100
@@ -182,6 +182,7 @@ resource "azurerm_container_app" "email_api" {
   tags = local.tags
   depends_on = [
     terraform_data.email_api_gate,
+    terraform_data.runtime_image_gate,
     terraform_data.telemetry_gate,
     azurerm_role_assignment.email_api_tls,
     azurerm_role_assignment.registry_pull,
