@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 
@@ -59,10 +60,14 @@ public static class PublicEmailEndpoints
                 count+=read;
             }
             if(count>MaximumRequestBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            // JsonDocument can defer string decoding; reject malformed UTF-8 before parsing.
+            _=new UTF8Encoding(false,true).GetCharCount(bytes.AsSpan(0,count));
             using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=8});
             submission=ParseSubmission(document.RootElement,key!);
         }
         catch(JsonException) { return Results.BadRequest(); }
+        catch(DecoderFallbackException) { return Results.BadRequest(); }
+        catch(InvalidOperationException) { return Results.BadRequest(); } // invalid JSON string decoding
         catch(BadHttpRequestException e) when(e.StatusCode==StatusCodes.Status413PayloadTooLarge)
         { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
         finally { CryptographicOperations.ZeroMemory(bytes); }

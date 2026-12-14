@@ -310,6 +310,207 @@ public sealed class AdminHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Public_email_api_requires_restricted_roles_and_enforces_fenced_idempotent_submission()
+    {
+        const string route="/api/email/messages";
+        using var initialized=Client();
+        Assert.Equal(HttpStatusCode.NotFound,(await initialized.GetAsync(route+"/"+Guid.NewGuid())).StatusCode);
+        var tenant=Guid.NewGuid();
+        var admin=Guid.NewGuid();
+        var domain=Guid.NewGuid();
+        var foreignTenant=Guid.NewGuid();
+        var foreignAdmin=Guid.NewGuid();
+        var foreignDomain=Guid.NewGuid();
+        var roles=new[]{"ingress_","keyauth_","sendauth_","enqueue_","status_"}.Select(prefix=>prefix+Guid.NewGuid().ToString("N")).ToArray();
+        var password=Guid.NewGuid().ToString("N");
+        var (ingress,auth,sendauth,enqueue,status)=(roles[0],roles[1],roles[2],roles[3],roles[4]);
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        async Task Execute(string sql)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        try
+        {
+            foreach(var role in roles)
+                await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
+            await Execute($"""
+                GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {auth};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
+                    rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
+                INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic public API'),('{foreignTenant}','Synthetic foreign tenant');
+                INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                    VALUES ('{tenant}','{admin}','publiclab','unused',false,0),
+                           ('{foreignTenant}','{foreignAdmin}','foreignlab','unused',false,0);
+                INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                    VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour'),
+                           ('{foreignTenant}','{foreignDomain}','other.test',repeat('y',84),true,clock_timestamp()+interval '1 hour');
+                """);
+            var scoped=factory.Services.GetRequiredService<TenantDatabase>();
+            var policy=factory.Services.GetRequiredService<DomainAdmissionPolicy>();
+            var actor=new MembershipActor(tenant,admin,0);
+            var foreignActor=new MembershipActor(foreignTenant,foreignAdmin,0);
+            var senders=new PostgresSenderStore(scoped,policy);
+            var sender=(await senders.CreateAsync(actor,domain,"sender@mail.test",CancellationToken.None)).Sender!.Identity.Id;
+            var foreignSender=(await senders.CreateAsync(foreignActor,foreignDomain,"sender@other.test",CancellationToken.None)).Sender!.Identity.Id;
+            var keys=new PostgresApiKeyStore(scoped,policy);
+            var active=await keys.IssueAsync(actor,"Active public API",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
+            var other=await keys.IssueAsync(actor,"Other public key",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
+            var foreign=await keys.IssueAsync(foreignActor,"Foreign public API",30,[new("email.send",GrantTarget.Sender,foreignSender)],CancellationToken.None);
+            Assert.Equal(DomainStatus.Success,active.Status);
+            Assert.Equal(DomainStatus.Success,other.Status);
+            Assert.Equal(DomainStatus.Success,foreign.Status);
+            var secret=active.Credential!.RevealOnce()!;
+            var otherSecret=other.Credential!.RevealOnce()!;
+            var foreignSecret=foreign.Credential!.RevealOnce()!;
+            var suppressions=new PostgresRecipientSuppressionStore(scoped);
+            Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(actor,"blocked@lab.test",CancellationToken.None));
+
+            string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            var settings=new Dictionary<string,string?>
+            {
+                ["EmailPublicApi:Enabled"]="true",
+                ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
+                ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(auth),
+                ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
+                ["ConnectionStrings:PostgresEmailOutbox"]=ConnectionFor(enqueue),
+                ["ConnectionStrings:PostgresOutboxStatus"]=ConnectionFor(status)
+            };
+            WebApplicationFactory<Program> Host(Dictionary<string,string?> overrides)
+            {
+                var values=new Dictionary<string,string?>(settings);
+                foreach(var pair in overrides) values[pair.Key]=pair.Value;
+                return MakeFactory(null).WithWebHostBuilder(builder=>
+                    builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(values)));
+            }
+            foreach(var overrides in new Dictionary<string,string?>[]
+            {
+                new(){["ConnectionStrings:PostgresApiKeyIngress"]=""},
+                new(){["ConnectionStrings:PostgresApiKeyAuthentication"]=ScopedConnection},
+                new(){["ConnectionStrings:PostgresEmailOutbox"]=ConnectionFor(status)},
+                new(){["Administration:Enabled"]="false"}
+            })
+            {
+                await using var invalid=Host(overrides);
+                Assert.ThrowsAny<Exception>(()=>invalid.CreateClient());
+            }
+            await using(var host=Host(new()))
+            {
+                using var client=Client(host);
+                using var insecure=host.CreateClient(new WebApplicationFactoryClientOptions
+                {BaseAddress=new Uri("http://localhost"),AllowAutoRedirect=false});
+                insecure.DefaultRequestHeaders.Add("X-Forwarded-Proto","https");
+                object Payload(Guid? selected=null,string recipient="first@lab.test",string text="Synthetic body")=>
+                    new {senderId=selected??sender,from="sender@mail.test",recipients=new[]{recipient},subject="Synthetic subject",textBody=text};
+                async Task<HttpResponseMessage> Submit(HttpClient target,string? credential,HttpContent content,string? idempotency="synthetic-key")
+                {
+                    using var request=new HttpRequestMessage(HttpMethod.Post,route){Content=content};
+                    if(credential is not null) request.Headers.Authorization=new("Bearer",credential);
+                    if(idempotency is not null) request.Headers.Add("Idempotency-Key",idempotency);
+                    return await target.SendAsync(request);
+                }
+                async Task<HttpResponseMessage> Read(Guid id,string? credential)
+                {
+                    using var request=new HttpRequestMessage(HttpMethod.Get,route+"/"+id.ToString("D"));
+                    if(credential is not null) request.Headers.Authorization=new("Bearer",credential);
+                    return await client.SendAsync(request);
+                }
+                using(var response=await Submit(insecure,secret,JsonContent.Create(Payload())))
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+                using(var response=await Submit(client,null,new StringContent("{invalid",System.Text.Encoding.UTF8,"application/json")))
+                {
+                    Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload()),null))
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+                using(var response=await Submit(client,secret,new StringContent("not json")))
+                    Assert.Equal(HttpStatusCode.UnsupportedMediaType,response.StatusCode);
+                using(var response=await Submit(client,secret,new StringContent(new string('x',65537),System.Text.Encoding.UTF8,"application/json")))
+                    Assert.Equal(HttpStatusCode.RequestEntityTooLarge,response.StatusCode);
+                var raw=JsonSerializer.Serialize(Payload());
+                foreach(var invalid in new[]{raw[..^1]+",\"tenantId\":\"ignored\"}",raw[..^1]+",\"subject\":\"duplicate\"}","{"})
+                {
+                    using var response=await Submit(client,secret,new StringContent(invalid,System.Text.Encoding.UTF8,"application/json"));
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+                }
+                using(var invalidUtf8=new ByteArrayContent([0x7b,0x22,0xff,0x22,0x7d]))
+                {
+                    invalidUtf8.Headers.ContentType=new("application/json");
+                    using var response=await Submit(client,secret,invalidUtf8);
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(selected:Guid.NewGuid()))))
+                    Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+                using(var response=await Submit(client,foreignSecret,JsonContent.Create(Payload())))
+                    Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(recipient:"blocked@lab.test")),"suppressed-key"))
+                    Assert.Equal(HttpStatusCode.Conflict,response.StatusCode);
+                Guid message;
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload())))
+                {
+                    Assert.Equal(HttpStatusCode.Accepted,response.StatusCode);
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    message=body.GetProperty("messageId").GetGuid();
+                    Assert.False(body.GetProperty("duplicate").GetBoolean());
+                    Assert.Equal(route+"/"+message.ToString("D"),response.Headers.Location?.OriginalString);
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload())))
+                {
+                    Assert.Equal(HttpStatusCode.Accepted,response.StatusCode);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    Assert.Equal(message,body.GetProperty("messageId").GetGuid());
+                    Assert.True(body.GetProperty("duplicate").GetBoolean());
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:"Changed"))))
+                    Assert.Equal(HttpStatusCode.Conflict,response.StatusCode);
+                using(var response=await Read(message,secret))
+                {
+                    Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    Assert.Equal("pending",body.GetProperty("state").GetString());
+                    Assert.Equal(message,body.GetProperty("messageId").GetGuid());
+                    Assert.Equal(0,body.GetProperty("attemptCount").GetInt32());
+                    Assert.Equal(new[]{"attemptCount","completedAt","createdAt","failure","hardBounces","messageId","state","temporaryBounces"},
+                        body.EnumerateObject().Select(x=>x.Name).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+                }
+                foreach(var credential in new[]{otherSecret,foreignSecret})
+                {
+                    using var response=await Read(message,credential);
+                    Assert.Equal(HttpStatusCode.NotFound,response.StatusCode);
+                }
+                using(var response=await Read(message,null))
+                    Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+                using(var response=await Read(Guid.NewGuid(),secret))
+                    Assert.Equal(HttpStatusCode.NotFound,response.StatusCode);
+                Assert.Equal(DomainStatus.Success,await keys.RevokeAsync(actor,active.Key!.Id,CancellationToken.None));
+                using(var response=await Read(message,secret))
+                    Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+                // Synthetic budget saturation, no dependence on timing or request count.
+                await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp(),attempts=30");
+                using(var response=await Read(message,otherSecret))
+                {
+                    Assert.Equal(HttpStatusCode.TooManyRequests,response.StatusCode);
+                    Assert.Equal("60",response.Headers.RetryAfter?.Delta?.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                await using var count=new NpgsqlCommand("SELECT count(*) FROM email_outbox",db);
+                Assert.Equal(1L,(long)(await count.ExecuteScalarAsync())!);
+            }
+        }
+        finally
+        {
+            foreach(var role in roles)
+                await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
+        }
+    }
+
+    [Fact]
     public async Task Hosted_postfix_lab_dispatches_queued_message_once_and_blocks_stale_or_suppressed_messages()
     {
         if(Environment.GetEnvironmentVariable("POSTFIX_LAB_HOST") is not { } relay) return;
