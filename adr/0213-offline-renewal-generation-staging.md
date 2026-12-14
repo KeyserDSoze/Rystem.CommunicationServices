@@ -1,0 +1,3 @@
+# ADR 0213 — Offline TLS renewal generation staging
+
+Issue #241, parents #8/#7. Stage externally issued regular-file PEM chain/key and independent upstream trust into new private directory, validate staged bytes with existing offline OpenSSL checker before publishing. Private owned parent, no symlinks or existing output, all three files 0600. No automatic issuance, DNS action, activation, overwrite or cloud secret upload. Quiescent trusted paths required; filesystem rollback does not securely erase blocks. Operator must review certificate source, runtime UID and actual upstream trust. No manual tests or validation tag.

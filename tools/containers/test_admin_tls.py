@@ -3,6 +3,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import stat
+from stage_tls_generation import stage
 
 SCRIPT=Path(__file__).with_name("check_admin_tls.py")
 
@@ -54,3 +56,34 @@ class AdminTlsTests(unittest.TestCase):
         key.write_bytes(original)
         (self.tls/"upstream-ca.crt").write_bytes((self.tls/"edge.crt").read_bytes())
         self.invoke(False)
+
+    def test_stage_new_generation_and_preserve_existing(self):
+        target=self.root/"generation"
+        upstream=self.root/"independent-upstream.pem"
+        upstream.write_bytes(self.ca.read_bytes())
+        args=(target,self.tls/"edge.crt",self.tls/"edge.key",upstream,self.ca,"admin.example.test")
+        result=stage(*args)
+        self.assertTrue(result["staged"])
+        self.assertFalse(result["activated"])
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o700)
+        self.assertEqual({p.name for p in target.iterdir()},{"edge.crt","edge.key","upstream-ca.crt"})
+        for path in target.iterdir():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+        previous=(target/"edge.key").read_bytes()
+        with self.assertRaises(ValueError):
+            stage(*args)
+        self.assertEqual((target/"edge.key").read_bytes(),previous)
+
+    def test_failed_stage_never_publishes_generation(self):
+        target=self.root/"generation"
+        upstream=self.root/"independent-upstream.pem"
+        upstream.write_bytes(self.ca.read_bytes())
+        with self.assertRaises(subprocess.SubprocessError):
+            stage(target,self.tls/"edge.crt",self.tls/"edge.key",upstream,self.ca,"wrong.example.test")
+        self.assertFalse(target.exists())
+        self.assertEqual(list(self.root.glob(".tls-generation-*")),[])
+        alias=self.root/"key-alias"
+        alias.symlink_to(self.tls/"edge.key")
+        with self.assertRaises(ValueError):
+            stage(target,self.tls/"edge.crt",alias,upstream,self.ca,"admin.example.test")
+        self.assertFalse(target.exists())
