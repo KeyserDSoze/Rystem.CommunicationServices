@@ -21,6 +21,16 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="receipt-archive-verify")
+    {
+        if(args.Length!=3) throw new ArgumentException("Explicit receipt archive selection required.");
+        var verified=DsnCollectorSpool.VerifyReceiptArchive(args[1],args[2]);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            receipts=verified.Receipts,receiptBytes=verified.ReceiptBytes,archiveBytes=verified.ArchiveBytes
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="receipt-archive-copy")
     {
         if(args.Length!=5 || args[3]!="--confirm-closed")

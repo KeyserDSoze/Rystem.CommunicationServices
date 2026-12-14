@@ -10,6 +10,11 @@ public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
 public enum DsnReceiptArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 
+public sealed record DsnReceiptArchiveVerification(int Receipts,int ReceiptBytes,int ArchiveBytes)
+{
+    public override string ToString()=>"DsnReceiptArchiveVerification [redacted]";
+}
+
 public sealed record DsnReceiptRetentionCandidate(string Id,DateTimeOffset ClosedAt)
 {
     public override string ToString()=>"DsnReceiptRetentionCandidate [redacted]";
@@ -268,9 +273,16 @@ public sealed class DsnCollectorSpool : IDisposable
         var bytes=new byte[AppliedReceiptBytes];
         file.ReadExactly(bytes);
         if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid applied receipt length.");
+        return ValidateReceiptBytes(bytes,id);
+    }
+
+    private static string ValidateReceiptBytes(ReadOnlySpan<byte> bytes,string id)
+    {
+        if(id.Length!=65 || !ValidId(id) || bytes.Length!=AppliedReceiptBytes)
+            throw new InvalidOperationException("Invalid applied receipt identity or length.");
         var fields=Encoding.ASCII.GetString(bytes).Split('\n');
         if(fields.Length!=5 || fields[0]!="1" || fields[1]!=id || !UpperDigest(fields[2]) ||
-            !bytes.AsSpan().SequenceEqual(ReceiptBytes(id,fields[2])))
+            !bytes.SequenceEqual(ReceiptBytes(id,fields[2])))
             throw new InvalidOperationException("Invalid applied receipt contents.");
         return fields[2];
     }
@@ -442,6 +454,50 @@ public sealed class DsnCollectorSpool : IDisposable
         }
         File.Move(temporary,target,overwrite:false);
         return DsnReceiptArchiveResult.Stored;
+    }
+
+    /// <summary>Verify the selected archive independently of its source spool.
+    /// This establishes structural integrity, not closure, custody or acknowledgement.</summary>
+    public static DsnReceiptArchiveVerification VerifyReceiptArchive(string archiveDirectory,string id)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        if(string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory) ||
+            id is not {Length:65} || !ValidId(id))
+            throw new ArgumentException("Explicit receipt archive selection required.");
+        archiveDirectory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        CheckDirectory(archiveDirectory);
+        var target=Path.Combine(archiveDirectory,id+".archive");
+        if(PathExists(target+".tmp")) throw new InvalidOperationException("Incomplete receipt archive publication.");
+        CheckFile(target);
+        var bytes=new byte[ReceiptArchiveBytes];
+        try
+        {
+            using(var file=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                if(file.Length!=ReceiptArchiveBytes) throw new InvalidOperationException("Invalid receipt archive length.");
+                file.ReadExactly(bytes);
+                if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid receipt archive length.");
+            }
+            ValidateArchiveBytes(bytes,id);
+            // Do not report a concurrently interrupted selected publication as verified.
+            if(PathExists(target+".tmp")) throw new InvalidOperationException("Incomplete receipt archive publication.");
+            return new(1,AppliedReceiptBytes,ReceiptArchiveBytes);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static void ValidateArchiveBytes(ReadOnlySpan<byte> bytes,string id)
+    {
+        if(bytes.Length!=ReceiptArchiveBytes || !bytes[..8].SequenceEqual("RDSNARC1"u8))
+            throw new InvalidOperationException("Invalid receipt archive format.");
+        Span<byte> checksum=stackalloc byte[32];
+        SHA256.HashData(bytes[..^32],checksum);
+        if(!CryptographicOperations.FixedTimeEquals(checksum,bytes[^32..]))
+            throw new InvalidOperationException("Invalid receipt archive checksum.");
+        var ticks=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.Slice(8,8));
+        if(ticks<=DateTimeOffset.UnixEpoch.Ticks || ticks>DateTimeOffset.MaxValue.Ticks)
+            throw new InvalidOperationException("Invalid archived closure time.");
+        ValidateReceiptBytes(bytes.Slice(16,AppliedReceiptBytes),id);
     }
 
     private static bool Nested(string parent,string child)=>

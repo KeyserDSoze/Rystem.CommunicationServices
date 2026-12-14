@@ -215,3 +215,5 @@ Offline collector spool capacity and interrupted receipt inventory (#138, ADR 01
 Conservative offline receipt retention assessment (#139, ADR 0111); no deletion or capacity release.
 
 Protected deterministic receipt archive copy (#140, ADR 0112); original dedup reservation retained.
+
+Independent read-only receipt archive verification (#141, ADR 0113); no retirement or capacity release.

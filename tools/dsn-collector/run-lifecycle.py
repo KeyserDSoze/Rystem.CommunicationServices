@@ -451,6 +451,100 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertTrue(retained.exists())
         self.assertEqual(target.read_bytes(), expected)
 
+    def test_receipt_archive_verification_is_independent_and_strict(self):
+        archive = self.spool.parent / "archive"
+        archive.mkdir(mode=0o700)
+        archive.chmod(0o700)
+        identity = "r" + os.urandom(32).hex().upper()
+        def receipt_for(value):
+            body = f"1\n{value}\n{'B' * 64}\n".encode("ascii")
+            return body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        source = self.spool / (identity + ".applied")
+        self.private_file(source, receipt_for(identity))
+        closed = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=31)
+        candidate = identity + "@" + closed.strftime("%Y-%m-%dT%H:%M:%SZ")
+        copied = subprocess.run([str(EXECUTABLE), "receipt-archive-copy", str(self.spool),
+                                 str(archive), "--confirm-closed", candidate],
+                                capture_output=True, timeout=TIMEOUT, check=False)
+        self.assertEqual(copied.returncode, 0)
+        self.assertEqual(json.loads(copied.stdout), {"stored": True, "alreadyArchived": False})
+        target = archive / (identity + ".archive")
+        original = target.read_bytes()
+        source.unlink()  # Synthetic fixture only: independent archive custody.
+        self.key.unlink()
+        self.spool.rename(self.spool.parent / "unavailable-spool")
+        def verify(value=identity, directory=archive, extra=(), success=True):
+            result = subprocess.run([str(EXECUTABLE), "receipt-archive-verify", str(directory), value, *extra],
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
+            self.assertEqual(result.returncode, 0 if success else 1)
+            if success:
+                self.assertEqual(result.stderr, b"")
+                self.assertEqual(json.loads(result.stdout),
+                                 {"receipts": 1, "receiptBytes": 198, "archiveBytes": 246})
+            else:
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr, ERROR)
+
+        before = (target.read_bytes(), target.stat().st_mtime_ns, target.stat().st_mode)
+        verify()
+        verify()
+        self.assertEqual((target.read_bytes(), target.stat().st_mtime_ns, target.stat().st_mode), before)
+        self.assertEqual(list(archive.iterdir()), [target])
+        verify(value=identity.lower(), success=False)
+        verify(value="../" + identity, success=False)
+        verify(value="r" + "0" * 64, success=False)
+        verify(extra=("unexpected",), success=False)
+        archive.chmod(0o755)
+        verify(success=False)
+        archive.chmod(0o700)
+        alias = archive.parent / "archive-alias"
+        alias.symlink_to(archive, target_is_directory=True)
+        verify(directory=alias, success=False)
+        alias.unlink()
+        temporary = target.with_suffix(".archive.tmp")
+        self.private_file(temporary, original)
+        verify(success=False)
+        self.assertEqual(temporary.read_bytes(), original)
+        temporary.unlink()
+        temporary.mkdir()
+        verify(success=False)
+        temporary.rmdir()
+        temporary.symlink_to(archive / "missing")
+        verify(success=False)
+        temporary.unlink()
+        def rehash(body):
+            return body + hashlib.sha256(body).digest()
+        wrong_id = "r" + "0" * 64
+        bad_inner = bytearray(original[:-32])
+        bad_inner[16 + 197] ^= 1
+        # The outer checksum is deliberately recomputed for semantic corruption.
+        for invalid in (
+            original[:-1], original + b"x",
+            original[:-1] + bytes([original[-1] ^ 1]),
+            rehash(b"WRONGMAG" + original[8:-32]),
+            rehash(original[:8] + (0).to_bytes(8, "little", signed=True) + original[16:-32]),
+            rehash(original[:8] + (2**63 - 1).to_bytes(8, "little", signed=True) + original[16:-32]),
+            rehash(original[:16] + receipt_for(wrong_id)),
+            rehash(bytes(bad_inner)),
+        ):
+            self.private_file(target, invalid)
+            verify(success=False)
+            self.assertEqual(target.read_bytes(), invalid)
+        self.private_file(target, original)
+        target.chmod(0o640)
+        verify(success=False)
+        target.chmod(0o600)
+        target.unlink()
+        elsewhere = archive.parent / "external"
+        self.private_file(elsewhere, original)
+        target.symlink_to(elsewhere)
+        verify(success=False)
+        self.assertTrue(target.is_symlink())
+        target.unlink()
+        self.private_file(target, original)
+        verify()
+        self.assertEqual(target.read_bytes(), original)
+
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))
         self.complete(self.launch(), 1)
