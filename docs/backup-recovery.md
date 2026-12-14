@@ -35,3 +35,31 @@ In the isolated restored environment, run the application with the single argume
 With all intake, dispatch, collectors and capture producers stopped, run `DsnCollector verify-restored-state <absolute-spool> <absolute-ledger> <absolute-inbox> <controlled-return-path> --confirm-offline`. Existing private structural inventories are checked sequentially under their individual locks (which may be created), not as a global snapshot. Require no outstanding packets, spool uncertainty, ledger temporary/held or legacy bindings, or ready/temporary capture packages. Report only counts of committed receipts, retained evidence, retired generations and staged packages. No keys, network, automatic repair, deletion or replay. Staged packages and receipts are structurally validated, not proof of delivery or cross-store consistency; independently reconcile restored database, external archives, relay evidence and ambiguous handoffs before enabling delivery. The command intentionally refuses even valid pending work until an operator establishes a safe recovery plan.
 
 Standalone acceptance (#171, ADR 0142): CI supplies the actual built application apphost to the existing isolated restricted PostgreSQL role fixture. The process must exit with only the expected aggregate JSON; owner, conflicting initialization and mixed arguments must exit nonzero with redacted diagnostics. Tests use synthetic credentials and do not restore a backup or prove real recovery readiness.
+
+## Offline Azure restore evidence review (#253)
+
+Use the version-1 split-topology [release manifest](azure-release-rollback.md), sealed encrypted backup generation and aggregate JSON from the existing restricted `--verify-restored-database` command, run independently in an isolated recovery environment. The review does not run that command, restore anything or contact Azure. The existing six backup artifacts remain required (document unused components inside their encrypted artifacts).
+
+The private evidence JSON has exactly the following fields:
+
+| Field | Required input |
+|---|---|
+| format | integer 1 |
+| release_sha256 | SHA-256 of canonical release JSON |
+| backup_generation | existing sealed 32-hex generation |
+| backup_manifest_sha256 | SHA-256 of exact canonical backup-manifest.json bytes |
+| restored_environment | distinct approved recovery environment identifier |
+| database_report_sha256 | SHA-256 of canonical aggregate database report JSON |
+| rpo_target_seconds, rto_target_seconds | positive reviewed objectives, max 31 days |
+| observed_rpo_seconds, observed_rto_seconds | measured nonnegative seconds, max 31 days |
+| checks | exact boolean attestation map |
+
+The check keys are network_isolated, intake_stopped, dispatch_stopped, relay_egress_blocked, roles_reviewed, tenant_isolation_reviewed, key_material_reviewed, outbox_reconciled, artifact_restore_reviewed. Record true only with independent evidence; false blocks the review. Canonical release/report JSON is ASCII, sorted keys, compact separators and exactly one trailing newline, using Python json.dumps(sort_keys=True,separators=(",",":"),ensure_ascii=True). The database report must be the exact three aggregate fields verified, schemaVersion and capabilityRoles. Expected count is auth+tenant (2), API (5), dispatch (2), DNS refresh (1), retention (1) when selected in the source release; no DSN profile in this split topology. The count alone cannot identify or authenticate individual checked roles.
+
+```sh
+python3 tools/azure/review_restore_evidence.py --release /private/releases/source.json \
+  --backup-directory /private/backup-generation --database-report /private/restore/db-report.json \
+  --evidence /private/restore/evidence.json
+```
+
+All inputs must be private, regular, owned files (0600) and the existing quiescent backup directory (0700). The tool recomputes all backup artifact hashes and compares the sealed manifest, release and database report digests; this can read large artifacts. Exit 0 means the supplied metadata is consistent and the review candidate has no listed blockers; exit 2 reports failed objectives/checks/schema/count, exit 1 refuses malformed or mismatched evidence. This does not prove that the report came from the restored database, the backup was encrypted, the attestations are true or a real restore was performed. Keep independently authenticated evidence and require operator approval before reopening service. No real restore or validation tag initiated. See ADR 0224.

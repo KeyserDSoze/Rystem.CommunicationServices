@@ -19,7 +19,8 @@ SLOTS={
     "email-edge":{"edge-crt","edge-key","upstream-ca"},
     "dispatch":{"DkimWrappingKey","SmtpPassword"},
     "dns-refresh":set(),
-    "retention":set()
+    "retention":set(),
+    "metrics-collector":{"server-crt","server-key"}
 }
 REQUIRES={"admin-portal":"administration","email-edge":"email-api"}
 
@@ -85,7 +86,7 @@ def validate(value):
             all_names.add(name.lower())
     return value
 
-def read(path):
+def read_json(path):
     require(path.is_absolute() and path==Path(os.path.normpath(path)))
     for parent in path.parents:
         require(parent.is_dir() and not parent.is_symlink())
@@ -98,7 +99,10 @@ def read(path):
         after=os.fstat(stream.fileno())
         require(len(raw)==info.st_size and (info.st_ino,info.st_dev,info.st_mtime_ns,info.st_ctime_ns,info.st_size)==
                 (after.st_ino,after.st_dev,after.st_mtime_ns,after.st_ctime_ns,after.st_size))
-    return validate(json.loads(raw.decode("ascii"),object_pairs_hook=unique_object))
+    return json.loads(raw.decode("ascii"),object_pairs_hook=unique_object)
+
+def read(path):
+    return validate(read_json(path))
 
 def compare(current,target):
     validate(current)

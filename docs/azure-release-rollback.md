@@ -26,3 +26,5 @@ python3 tools/azure/release_rollback.py --current /private/releases/current.json
 Exit 0 means only that supplied metadata admits an image-only candidate; exit 2 reports differences blocking that path, and exit 1 refuses invalid input. No changes are made. Topology, schema, database lineage, key ring, foundation, runtime config and secret-version differences block image-only rollback. The tool does not verify commit ancestry or deployment provenance.
 
 Before any actual rollback, require explicit operator approval, independent validation of image availability and trust, database compatibility and recovery evidence, worker quiescence and durable outbox reconciliation. Never automatically replay uncertain SMTP handoffs or restore expired/retired secrets. An image rollback cannot undo delivery, migrations or retention deletion. No deployment, tests or validation tag initiated.
+
+The optional `metrics-collector` workload (#252) uses the exact two slots `server-crt` and `server-key`. Record its image, reviewed runtime configuration and secret versions as for other workloads. Collector presence does not imply metrics publishing or recovery acceptance.
