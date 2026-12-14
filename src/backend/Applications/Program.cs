@@ -11,6 +11,12 @@ using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 
 var verifyRestoredDatabase = args.Length == 1 && args[0] == "--verify-restored-database";
+if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",StringComparer.Ordinal))
+{
+    Console.Error.WriteLine("Restored database verification requires exactly one argument.");
+    Environment.ExitCode=1;
+    return;
+}
 var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 builder.Services.AddHealthChecks();

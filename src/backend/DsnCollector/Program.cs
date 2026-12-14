@@ -21,6 +21,19 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="verify-restored-state")
+    {
+        if(args.Length!=6 || args[5]!="--confirm-offline")
+            throw new ArgumentException("Explicit offline restoration verification required.");
+        var verified=RestoredCollectorVerification.Validate(args[1],args[2],args[3],args[4],offlineConfirmed:true);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            verified=true,appliedReceipts=verified.AppliedReceipts,retiredReceipts=verified.RetiredReceipts,
+            originalBindings=verified.OriginalBindings,outcomeSnapshots=verified.OutcomeSnapshots,
+            retiredGenerations=verified.RetiredGenerations,stagedPackages=verified.StagedPackages
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="capture-archive-release")
     {
         if(args.Length!=5 || args[4]!="--confirm-archive-custody")

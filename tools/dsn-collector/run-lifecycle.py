@@ -846,6 +846,65 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertEqual(stage(new_publish), {"stored": True, "alreadyPublished": False})
         self.assertEqual(stage(inspect)["remaining"], 0)
 
+    def test_restored_collector_verification_never_replays_or_repairs(self):
+        ledger = self.spool.parent / "restored-ledger"
+        inbox = self.spool.parent / "restored-inbox"
+        for directory in (ledger, inbox):
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
+        args = [str(EXECUTABLE), "verify-restored-state", str(self.spool),
+                str(ledger), str(inbox), "feedback@lab.test", "--confirm-offline"]
+        def verify(command=args, success=True):
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=TIMEOUT, check=False)
+            self.assertEqual(result.returncode, 0 if success else 1)
+            if success:
+                self.assertEqual(result.stderr, b"")
+                return json.loads(result.stdout)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, ERROR)
+
+        self.assertEqual(verify(), {"verified": True, "appliedReceipts": 0,
+                                    "retiredReceipts": 0, "originalBindings": 0,
+                                    "outcomeSnapshots": 0, "retiredGenerations": 0,
+                                    "stagedPackages": 0})
+        verify(args[:-1], success=False)
+        same = args.copy()
+        same[4] = same[3]
+        verify(same, success=False)
+        pending = self.spool / (uuid.uuid4().hex + ".1.0.pending")
+        self.private_file(pending, b"ambiguous residual")
+        verify(success=False)
+        self.assertEqual(pending.read_bytes(), b"ambiguous residual")
+        pending.unlink()
+        partial = inbox / (uuid.uuid4().hex + ".tmp")
+        self.private_file(partial, b"partial")
+        verify(success=False)
+        self.assertEqual(partial.read_bytes(), b"partial")
+        partial.unlink()
+        generation = uuid.uuid4().hex
+        temporary = ledger / (generation + ".binding.tmp")
+        self.private_file(temporary, b"partial evidence")
+        verify(success=False)
+        self.assertEqual(temporary.read_bytes(), b"partial evidence")
+        temporary.unlink()
+        identity = "r" + os.urandom(32).hex().upper()
+        body = f"1\n{identity}\n{'B' * 64}\n".encode("ascii")
+        receipt = body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        applied = self.spool / (identity + ".applied")
+        self.private_file(applied, receipt)
+        self.assertEqual(verify()["appliedReceipts"], 1)
+        process, retained = self.start_ready()
+        verify(success=False)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        verify(success=False)
+        retained.unlink()  # Disposable fixture only.
+        self.key.unlink()
+        self.assertEqual(verify()["appliedReceipts"], 1)
+        self.assertEqual(applied.read_bytes(), receipt)
+        self.assertEqual(list(self.socket.iterdir()), [])
+
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))
         self.complete(self.launch(), 1)
