@@ -1,0 +1,3 @@
+# ADR 0212 — Explicit per-profile aggregate telemetry
+
+Issue #240, parents #9/#10. Fixed runtime-profile resource label, restrict isolated API to API meter and workers to worker meter, preserve combined legacy mode. Azure opt-in selects existing workloads and canonical internal collector DNS name on HTTPS 4318 /v1/metrics. No collector deployment, credentials, trace/log export, arbitrary labels or ambient OTEL overrides. Internal suffix is a configuration convention, not proof of private routing or collector authorization; require independently approved DNS, TLS trust, network isolation and downstream privacy review. Administrative and health-only acceptance remain disabled. No test tag, build, network calls or apply.

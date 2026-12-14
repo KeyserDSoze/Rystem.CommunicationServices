@@ -102,7 +102,7 @@ locals {
     },{
       for capability in local.worker_required[profile] :
       "DatabaseAuthentication__ManagedIdentityClientIds__${capability}" => azurerm_user_assigned_identity.database[capability].client_id
-    },profile == "dispatch" ? local.dispatch_flags : {})
+    },profile == "dispatch" ? local.dispatch_flags : {},lookup(local.telemetry_flags,profile,{}))
   }
 }
 
@@ -191,6 +191,7 @@ resource "azurerm_container_app" "email_worker" {
   tags = local.tags
   depends_on = [
     terraform_data.worker_gate,
+    terraform_data.telemetry_gate,
     terraform_data.dispatch_config_gate,
     azurerm_role_assignment.registry_pull,
     azurerm_role_assignment.runtime_secret,

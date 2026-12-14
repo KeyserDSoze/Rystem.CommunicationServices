@@ -37,6 +37,29 @@ public sealed class AggregateMetricsExporterTests
         Assert.DoesNotContain("secret",error.Message,StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("EmailApi","email_api",PublicEmailRequestBudget.MeterName)]
+    [InlineData("Dispatch","dispatch",WorkerTelemetry.MeterName)]
+    [InlineData("DnsRefresh","dns_refresh",WorkerTelemetry.MeterName)]
+    [InlineData("Retention","retention",WorkerTelemetry.MeterName)]
+    public void Isolated_profile_exports_only_its_meter(string profile,string label,string meter)
+    {
+        var config=Settings(true,"https://collector.internal:4318/v1/metrics");
+        config["HostRuntime:Profile"]=profile;
+        Assert.Equal(label,AggregateMetricsExporter.ProfileLabel(config));
+        Assert.Equal(new[]{meter},AggregateMetricsExporter.MeterNames(label));
+    }
+
+    [Fact]
+    public void Administrative_profile_has_no_email_export()
+    {
+        var config=Settings(true,"https://collector.internal:4318/v1/metrics");
+        config["HostRuntime:Profile"]="Administration";
+        Assert.Throws<InvalidOperationException>(()=>AggregateMetricsExporter.MeterNames(AggregateMetricsExporter.ProfileLabel(config)));
+        config["HostRuntime:Profile"]="tenant-specific-label";
+        Assert.Throws<InvalidOperationException>(()=>AggregateMetricsExporter.ProfileLabel(config));
+    }
+
     [Fact]
     public void Explicit_https_metrics_endpoint_only()
     {

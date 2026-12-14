@@ -56,7 +56,7 @@ locals {
   },{
     for capability in local.email_api_required :
     "DatabaseAuthentication__ManagedIdentityClientIds__${capability}" => azurerm_user_assigned_identity.database[capability].client_id
-  }) : {}
+  }, lookup(local.telemetry_flags,"api",{})) : {}
 }
 
 resource "terraform_data" "email_api_gate" {
@@ -182,6 +182,7 @@ resource "azurerm_container_app" "email_api" {
   tags = local.tags
   depends_on = [
     terraform_data.email_api_gate,
+    terraform_data.telemetry_gate,
     azurerm_role_assignment.email_api_tls,
     azurerm_role_assignment.registry_pull,
     azurerm_private_endpoint.registry,

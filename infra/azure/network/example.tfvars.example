@@ -35,3 +35,6 @@ dispatch_relay            = null
 
 # Email-only reverse proxy acceptance remains environment-private and opt-in.
 email_edge = null
+
+# No automatic telemetry export.
+aggregate_telemetry = null

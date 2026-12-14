@@ -23,6 +23,25 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         return uri;
     }
 
+    public static string ProfileLabel(IConfiguration configuration)=>configuration["HostRuntime:Profile"] switch
+    {
+        null or "Combined"=>"combined",
+        "Administration"=>"administration",
+        "EmailApi"=>"email_api",
+        "Dispatch"=>"dispatch",
+        "DnsRefresh"=>"dns_refresh",
+        "Retention"=>"retention",
+        _=>throw new InvalidOperationException("Unsupported metrics runtime profile.")
+    };
+
+    public static string[] MeterNames(string profile)=>profile switch
+    {
+        "combined"=>[PublicEmailRequestBudget.MeterName,WorkerTelemetry.MeterName],
+        "email_api"=>[PublicEmailRequestBudget.MeterName],
+        "dispatch" or "dns_refresh" or "retention"=>[WorkerTelemetry.MeterName],
+        _=>throw new InvalidOperationException("No email metrics for this runtime profile.")
+    };
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -33,15 +52,18 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         if(Environment.GetEnvironmentVariables().Keys.Cast<string>()
             .Any(name=>name.StartsWith("OTEL_",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Ambient telemetry overrides are not supported.");
+        var profile=ProfileLabel(configuration);
+        var meters=MeterNames(profile);
         try
         {
             provider=Sdk.CreateMeterProviderBuilder()
                 .SetResourceBuilder(ResourceBuilder.CreateEmpty().AddAttributes(new Dictionary<string,object>
                 {
                     ["service.name"]="Rystem.CommunicationServices",
+                    ["rystem.runtime.profile"]=profile,
                     ["service.instance.id"]=Guid.NewGuid().ToString("N")
                 }))
-                .AddMeter(PublicEmailRequestBudget.MeterName,WorkerTelemetry.MeterName)
+                .AddMeter(meters)
                 .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                 .AddOtlpExporter((options,reader)=>
                 {
