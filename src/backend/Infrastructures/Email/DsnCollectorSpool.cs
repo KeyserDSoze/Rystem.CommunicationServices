@@ -41,16 +41,9 @@ public sealed class DsnCollectorSpool : IDisposable
         this.verifier=verifier;
         this.clock=clock;
         this.capacity=capacity;
-        CheckDirectory();
-        var lockPath=Path.Combine(this.directory,".collector.lock");
-        if(new FileInfo(lockPath).LinkTarget is not null) throw new InvalidOperationException("Invalid private DSN spool lock.");
-        ownership=new FileStream(lockPath,new FileStreamOptions
-        {
-            Mode=FileMode.OpenOrCreate,Access=FileAccess.ReadWrite,Share=FileShare.None,UnixCreateMode=PrivateFile
-        });
+        ownership=AcquireOwnership(this.directory);
         try
         {
-            CheckFile(lockPath);
             // A crash before publishing a packet leaves a temporary file. Preserve it for
             // review; it was never acknowledged as stored and must not be sent.
             foreach(var entry in Scan().Entries.Where(x=>x.State=="tmp")) Move(entry,entry with {State="quarantine"});
@@ -188,7 +181,9 @@ public sealed class DsnCollectorSpool : IDisposable
         id.Length==65 && id[0]=='r' && id.Skip(1).All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F') ||
         Guid.TryParseExact(id,"N",out var guid) && guid!=Guid.Empty && id==guid.ToString("N");
 
-    private string PathFor(Entry entry)=>Path.Combine(directory,string.Create(CultureInfo.InvariantCulture,
+    private string PathFor(Entry entry)=>PathFor(directory,entry);
+
+    private static string PathFor(string directory,Entry entry)=>Path.Combine(directory,string.Create(CultureInfo.InvariantCulture,
         $"{entry.Id}.{entry.Attempts}.{entry.Due}.{entry.State}"));
 
     private void Move(Entry from,Entry to)=>File.Move(PathFor(from),PathFor(to),overwrite:false);
@@ -199,7 +194,9 @@ public sealed class DsnCollectorSpool : IDisposable
         return DsnSpoolCycleResult.Quarantined;
     }
 
-    private string AppliedPath(string id)=>Path.Combine(directory,id+".applied");
+    private string AppliedPath(string id)=>AppliedPath(directory,id);
+
+    private static string AppliedPath(string directory,string id)=>Path.Combine(directory,id+".applied");
 
     private static bool UpperDigest(string value)=>value.Length==64 &&
         value.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
@@ -230,9 +227,9 @@ public sealed class DsnCollectorSpool : IDisposable
         File.Move(temporary,target,overwrite:false);
     }
 
-    private void ValidateApplied(string path,string id)
+    private static string ValidateApplied(string directory,string path,string id)
     {
-        if(id.Length!=65 || !ValidId(id) || path!=AppliedPath(id))
+        if(id.Length!=65 || !ValidId(id) || path!=AppliedPath(directory,id))
             throw new InvalidOperationException("Invalid applied receipt identity.");
         using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
         if(file.Length!=AppliedReceiptBytes)
@@ -244,11 +241,59 @@ public sealed class DsnCollectorSpool : IDisposable
         if(fields.Length!=5 || fields[0]!="1" || fields[1]!=id || !UpperDigest(fields[2]) ||
             !bytes.AsSpan().SequenceEqual(ReceiptBytes(id,fields[2])))
             throw new InvalidOperationException("Invalid applied receipt contents.");
+        return fields[2];
     }
 
-    private (List<Entry> Entries,HashSet<string> Applied) Scan()
+    /// <summary>Offline completion of a committed receipt publication. The operator
+    /// must independently confirm Applied acknowledgement and trusted custody.
+    /// No receipt promotion, delivery, re-attestation or inference from a digest.
+    /// True means the exact residual packet was removed; false is a completed repeat.</summary>
+    public static bool RecoverApplied(string directory,string id,bool acknowledgementConfirmed)
     {
-        CheckDirectory();
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            id is not {Length:65} || !ValidId(id) || !acknowledgementConfirmed)
+            throw new ArgumentException("Explicit applied recovery configuration required.");
+        directory=Path.GetFullPath(directory);
+        using var owner=AcquireOwnership(directory);
+        var state=Scan(directory,id);
+        if(!state.Applied.Contains(id) || state.Entries.Any(x=>x.State=="tmp"))
+            throw new InvalidOperationException("Missing committed receipt or uncertain publication.");
+        var selected=state.Entries.SingleOrDefault(x=>x.Id==id);
+        if(selected is null) return false;
+        if(selected.State!="pending" || selected.Attempts==0)
+            throw new InvalidOperationException("Expected attempted retained packet.");
+        var receipt=AppliedPath(directory,id);
+        CheckFile(receipt);
+        var digest=ValidateApplied(directory,receipt,id);
+        var path=PathFor(directory,selected);
+        CheckFile(path);
+        byte[]? packet=null;
+        try
+        {
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                if(file.Length is <1 or >HmacRelayAttestationVerifier.MaximumPacketBytes)
+                    throw new InvalidOperationException("Invalid residual packet length.");
+                packet=new byte[(int)file.Length];
+                file.ReadExactly(packet);
+                if(file.ReadByte()!=-1 || Convert.ToHexString(SHA256.HashData(packet))!=digest)
+                    throw new InvalidOperationException("Residual packet does not match applied receipt.");
+            }
+            // Only the independently confirmed receipt and exact matching residual
+            // are eligible. No access to key, report parser, socket or delivery.
+            File.Delete(path);
+            Scan(directory);
+            return true;
+        }
+        finally { if(packet is not null) CryptographicOperations.ZeroMemory(packet); }
+    }
+
+    private (List<Entry> Entries,HashSet<string> Applied) Scan()=>Scan(directory);
+
+    private static (List<Entry> Entries,HashSet<string> Applied) Scan(string directory,string? recoveringId=null)
+    {
+        CheckDirectory(directory);
         var entries=new List<Entry>();
         var ids=new HashSet<string>(StringComparer.Ordinal);
         var applied=new HashSet<string>(StringComparer.Ordinal);
@@ -259,10 +304,9 @@ public sealed class DsnCollectorSpool : IDisposable
             var parts=Path.GetFileName(path).Split('.');
             if(parts.Length==2 && parts[1]=="applied")
             {
-                if(applied.Count>=MaximumAppliedReceipts || !ids.Add(parts[0]))
+                if(applied.Count>=MaximumAppliedReceipts || !applied.Add(parts[0]))
                     throw new InvalidOperationException("Applied receipt capacity or identity conflict.");
-                ValidateApplied(path,parts[0]);
-                applied.Add(parts[0]);
+                ValidateApplied(directory,path,parts[0]);
                 continue;
             }
             if(entries.Count>=MaximumEntries) throw new InvalidOperationException("Private DSN spool exceeds its supported capacity.");
@@ -272,14 +316,37 @@ public sealed class DsnCollectorSpool : IDisposable
                 parts[3] is not ("tmp" or "pending" or "quarantine") || !ids.Add(parts[0]))
                 throw new InvalidOperationException("Unexpected entry in private DSN spool.");
             var entry=new Entry(parts[0],attempts,due,parts[3]);
-            if(!string.Equals(path,PathFor(entry),StringComparison.Ordinal) || parts[3]=="tmp" && attempts!=0)
+            if(!string.Equals(path,PathFor(directory,entry),StringComparison.Ordinal) || parts[3]=="tmp" && attempts!=0)
                 throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
             entries.Add(entry);
         }
+        if(entries.Any(x=>applied.Contains(x.Id) && x.Id!=recoveringId))
+            throw new InvalidOperationException("Applied receipt overlaps a retained packet.");
         return (entries,applied);
     }
 
-    private void CheckDirectory()
+    private static FileStream AcquireOwnership(string directory)
+    {
+        CheckDirectory(directory);
+        var lockPath=Path.Combine(directory,".collector.lock");
+        if(new FileInfo(lockPath).LinkTarget is not null) throw new InvalidOperationException("Invalid private DSN spool lock.");
+        var owner=new FileStream(lockPath,new FileStreamOptions
+        {
+            Mode=FileMode.OpenOrCreate,Access=FileAccess.ReadWrite,Share=FileShare.None,UnixCreateMode=PrivateFile
+        });
+        try
+        {
+            CheckFile(lockPath);
+            return owner;
+        }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
+    }
+
+    private static void CheckDirectory(string directory)
     {
         var folder=new DirectoryInfo(directory);
         if(!folder.Exists || folder.LinkTarget is not null || File.GetUnixFileMode(directory)!=PrivateDirectory)

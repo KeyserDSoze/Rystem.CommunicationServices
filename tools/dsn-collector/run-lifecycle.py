@@ -2,6 +2,7 @@
 """Exercise the actual Linux collector process with disposable synthetic data."""
 import os
 import hashlib
+import json
 from pathlib import Path
 import signal
 import subprocess
@@ -126,6 +127,88 @@ class CollectorLifecycle(unittest.TestCase):
         self.complete(self.launch(), 1)
         self.assertTrue(applied.exists())
         self.assertTrue(retained.exists())
+
+    def recover(self, identity, success=True, confirm=True):
+        args = [str(EXECUTABLE), "recover-applied", str(self.spool), identity]
+        if confirm:
+            args.append("--confirm-applied")
+        completed = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                                   timeout=TIMEOUT, check=False)
+        self.assertEqual(completed.returncode, 0 if success else 1)
+        if not success:
+            self.assertTrue(completed.stdout == b"", "unexpected stdout")
+            self.assertTrue(completed.stderr == ERROR, "unexpected stderr")
+            return None
+        self.assertTrue(completed.stderr == b"", "unexpected stderr")
+        return json.loads(completed.stdout)
+
+    def test_explicit_recovery_of_committed_receipt_overlap(self):
+        # Synthetic exact bytes represent a residual packet; this offline command
+        # deliberately does not authenticate a frame or infer an acknowledgement.
+        # The independent operator confirmation is mandatory.
+        identity = "r" + os.urandom(32).hex().upper()
+        packet = b"synthetic acknowledged packet bytes"
+        body = f"1\n{identity}\n{hashlib.sha256(packet).hexdigest().upper()}\n".encode("ascii")
+        receipt = body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        applied = self.spool / (identity + ".applied")
+        self.private_file(applied, receipt)
+        process, retained = self.start_ready()
+        self.recover(identity, success=False)  # Exclusive owner is active.
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        pending = self.spool / (identity + ".1.0.pending")
+        self.private_file(pending, packet)
+        self.complete(self.launch(), 1)  # Normal delivery refuses overlap.
+        self.recover(identity, success=False, confirm=False)
+        self.recover(identity.lower(), success=False)
+        self.assertEqual(pending.read_bytes(), packet)
+        self.private_file(pending, packet + b"!")
+        self.recover(identity, success=False)
+        self.assertEqual(pending.read_bytes(), packet + b"!")
+        self.private_file(pending, packet)
+        unattempted = self.spool / (identity + ".0.0.pending")
+        pending.rename(unattempted)
+        self.recover(identity, success=False)
+        unattempted.rename(pending)
+        quarantined = pending.with_suffix(".quarantine")
+        pending.rename(quarantined)
+        self.recover(identity, success=False)
+        quarantined.rename(pending)
+        partial = self.spool / (identity + ".applied.tmp")
+        self.private_file(partial, receipt)
+        self.recover(identity, success=False)
+        self.assertEqual(partial.read_bytes(), receipt)
+        partial.unlink()
+        unrelated = self.spool / (uuid.uuid4().hex + ".0.0.tmp")
+        self.private_file(unrelated, b"uncertain")
+        self.recover(identity, success=False)
+        self.assertTrue(unrelated.exists())
+        unrelated.unlink()
+        second_id = "r" + os.urandom(32).hex().upper()
+        second_body = f"1\n{second_id}\n{'A' * 64}\n".encode("ascii")
+        second_receipt = self.spool / (second_id + ".applied")
+        self.private_file(second_receipt, second_body + hashlib.sha256(second_body).hexdigest().upper().encode("ascii") + b"\n")
+        second_packet = self.spool / (second_id + ".1.0.pending")
+        self.private_file(second_packet, b"other overlap")
+        self.recover(identity, success=False)
+        self.assertTrue(second_packet.exists())
+        second_packet.unlink()
+        self.private_file(applied, receipt[:-1] + b"X")
+        self.recover(identity, success=False)
+        self.assertEqual(pending.read_bytes(), packet)
+        self.private_file(applied, receipt)
+        self.assertEqual(self.recover(identity), {"removed": True})
+        self.assertFalse(pending.exists())
+        self.assertEqual(applied.read_bytes(), receipt)
+        self.assertEqual(self.recover(identity), {"removed": False})
+        self.assertTrue(retained.exists())
+        self.assertTrue(second_receipt.exists())
+        self.recover("r" + "0" * 64, success=False)
+        restarted, another = self.start_ready()
+        restarted.send_signal(signal.SIGTERM)
+        self.complete(restarted, 0)
+        self.assertTrue(another.exists())
+        self.assertEqual(applied.read_bytes(), receipt)
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

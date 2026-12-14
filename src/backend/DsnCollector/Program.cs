@@ -20,6 +20,14 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="recover-applied")
+    {
+        if(args.Length!=4 || args[3]!="--confirm-applied")
+            throw new ArgumentException("Explicit applied acknowledgement confirmation required.");
+        var removed=DsnCollectorSpool.RecoverApplied(args[1],args[2],acknowledgementConfirmed:true);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {removed}));
+        return 0;
+    }
     await DsnCollectorDeliveryHost.RunAsync(args,stop.Token);
     return 0;
 }
