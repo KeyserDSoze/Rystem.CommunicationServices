@@ -1421,6 +1421,10 @@ public sealed class PostfixSnapshotEvidenceTests
             Assert.Null(producer.Create(retained with {FeedbackToken=Guid.NewGuid()},wire));
             Assert.Null(producer.Create(new(token,[new("second@lab.test",DsnAction.Failed,"5.1.1")]),wire));
             await VerifyCollectorProcessAsync(retained,wire,["first@lab.test","second@lab.test"]);
+            // Release the ledger owner before the actual supervised collector
+            // independently reopens it to stage the captured report.
+            reopened.Dispose();
+            await VerifyInboxCollectorProcessAsync(root.FullName,identity,token,wire);
         }
         finally { root.Delete(recursive:true); }
     }
@@ -1496,6 +1500,145 @@ public sealed class PostfixSnapshotEvidenceTests
         var wire=File.ReadAllBytes(Path.Combine(directory,"hard-dsn.eml"));
         var evidence=new RelayOutcomeEvidence(token,[new("first@lab.test",DsnAction.Failed,"5.1.1")]);
         await VerifyCollectorProcessAsync(evidence,wire,["first@lab.test"]);
+    }
+
+    private static async Task VerifyInboxCollectorProcessAsync(string ledgerPath,PostfixRecordIdentity identity,Guid token,byte[] wire)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux Postfix lab required.");
+        var executable=Environment.GetEnvironmentVariable("POSTFIX_COLLECTOR_EXE")
+            ?? throw new InvalidOperationException("Built collector executable required.");
+        Assert.True(Path.IsPathFullyQualified(executable));
+        var key=RandomNumberGenerator.GetBytes(32);
+        var root=Directory.CreateTempSubdirectory("rystem-native-inbox-");
+        try
+        {
+            var spool=root.CreateSubdirectory("spool").FullName;
+            var socket=root.CreateSubdirectory("socket").FullName;
+            var keys=root.CreateSubdirectory("keys").FullName;
+            var inbox=root.CreateSubdirectory("inbox").FullName;
+            var capture=root.CreateSubdirectory("capture").FullName;
+            var mode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+            var privateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
+            foreach(var dir in new[]{spool,socket,keys,inbox,capture}) File.SetUnixFileMode(dir,mode);
+            var keyPath=Path.Combine(keys,"key");
+            var reportPath=Path.Combine(capture,"report.eml");
+            await File.WriteAllBytesAsync(keyPath,key);
+            await File.WriteAllBytesAsync(reportPath,wire);
+            File.SetUnixFileMode(keyPath,privateFile);
+            File.SetUnixFileMode(reportPath,privateFile);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            async Task<string> PublishAsync()
+            {
+                var id=Guid.NewGuid().ToString("N");
+                var start=new ProcessStartInfo(executable){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
+                foreach(var arg in new[]{"publish-capture",inbox,id,identity.Instance,identity.QueueId,
+                    identity.Generation.ToString("N"),token.ToString("N"),"bounce","0",reportPath,
+                    "--immutable-report","--confirm-provenance"}) start.ArgumentList.Add(arg);
+                using var process=Process.Start(start) ?? throw new InvalidOperationException("Capture publisher failed.");
+                try
+                {
+                    var output=await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                    var error=await process.StandardError.ReadToEndAsync(timeout.Token);
+                    await process.WaitForExitAsync(timeout.Token);
+                    Assert.Equal(0,process.ExitCode);
+                    Assert.True(error.Length==0,"Unexpected publisher stderr.");
+                    using var document=JsonDocument.Parse(output);
+                    Assert.True(document.RootElement.GetProperty("stored").GetBoolean());
+                    return id;
+                }
+                finally
+                {
+                    if(!process.HasExited) process.Kill(entireProcessTree:true);
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
+            Process Run()
+            {
+                var start=new ProcessStartInfo(executable){UseShellExecute=false};
+                foreach(var arg in new[]{"run-inbox","postfix-lab",ReturnPath,spool,socket,keyPath,ledgerPath,
+                    inbox,"1","--trust-protected-producer"}) start.ArgumentList.Add(arg);
+                return Process.Start(start) ?? throw new InvalidOperationException("Inbox collector failed.");
+            }
+            async Task StopAsync(Process process)
+            {
+                if(!process.HasExited) process.Kill(entireProcessTree:true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            var first=await PublishAsync();
+            var ready=Path.Combine(inbox,first+".ready");
+            var original=await File.ReadAllBytesAsync(ready,timeout.Token);
+            var staged=Path.Combine(inbox,first+".staged");
+            using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,TimeProvider.System);
+            var store=new LabStore(token,["first@lab.test","second@lab.test"]);
+            var parser=new DeliveryStatusReportParser();
+            var intake=new AuthenticatedDsnIntake(verifier,new CorrelatedDsnIntake(
+                new DsnMimeExtractor(),parser,store,new TrustedDsnApplication(parser,new RecipientBounceService(store))));
+            using var channel=DsnLocalChannel.Bind(socket);
+            using(var process=Run())
+            {
+                var listening=channel.AcceptOneAsync(intake.ApplyAsync,timeout.Token);
+                try
+                {
+                    await store.Entered.Task.WaitAsync(timeout.Token);
+                    Assert.False(process.HasExited);
+                    Assert.False(File.Exists(ready));
+                    Assert.Equal(original,await File.ReadAllBytesAsync(staged,timeout.Token));
+                    var pending=Assert.Single(Directory.GetFiles(spool,"*.1.*.pending"));
+                    var packet=await File.ReadAllBytesAsync(pending,timeout.Token);
+                    var authenticated=verifier.Verify(packet);
+                    Assert.NotNull(authenticated);
+                    Assert.Equal(wire,authenticated.Wire.ToArray());
+                    Assert.Equal(token,authenticated.Evidence.FeedbackToken);
+                    Assert.Empty(store.Writes);
+                    Assert.Empty(Directory.GetFiles(spool,"*.applied"));
+                    store.Release.TrySetResult(true);
+                    await listening;
+                    while(Directory.GetFiles(spool,"*.pending").Length!=0)
+                        await Task.Delay(TimeSpan.FromMilliseconds(20),timeout.Token);
+                    Assert.Equal((store.Tenant,store.Message,"first@lab.test",RecipientBounceKind.Hard),Assert.Single(store.Writes));
+                    Assert.Equal(1,store.Lookups);
+                    Assert.Single(Directory.GetFiles(spool,"*.applied"));
+                    Assert.Empty(Directory.GetFiles(spool,"*.quarantine"));
+                }
+                finally
+                {
+                    store.Release.TrySetResult(true);
+                    await StopAsync(process);
+                    if(!listening.IsCompleted) timeout.Cancel();
+                    try { await listening; }
+                    catch(OperationCanceledException) when(timeout.IsCancellationRequested) { }
+                }
+            }
+            var receipt=Assert.Single(Directory.GetFiles(spool,"*.applied"));
+            var receiptBytes=await File.ReadAllBytesAsync(receipt,timeout.Token);
+            var second=await PublishAsync();
+            var secondStaged=Path.Combine(inbox,second+".staged");
+            using(var process=Run())
+            {
+                try
+                {
+                    while(!File.Exists(secondStaged))
+                    {
+                        Assert.False(process.HasExited);
+                        await Task.Delay(TimeSpan.FromMilliseconds(20),timeout.Token);
+                    }
+                    Assert.Equal(original,await File.ReadAllBytesAsync(secondStaged,timeout.Token));
+                    Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+                    Assert.Equal(receiptBytes,await File.ReadAllBytesAsync(receipt,timeout.Token));
+                    Assert.Equal(1,store.Lookups);
+                }
+                finally { await StopAsync(process); }
+            }
+            Assert.Equal(wire,await File.ReadAllBytesAsync(reportPath,timeout.Token));
+            using var reopened=new PostfixGenerationLedger(ledgerPath,ReturnPath);
+            Assert.NotNull(reopened.ReadOriginal(identity,token));
+            Assert.NotNull(reopened.ReadOutcome(identity,token,PostfixOutcomeLog.Bounce));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            root.Delete(recursive:true);
+        }
     }
 
     private static async Task VerifyCollectorProcessAsync(RelayOutcomeEvidence evidence,byte[] wire,IReadOnlyList<string> originalRecipients)
