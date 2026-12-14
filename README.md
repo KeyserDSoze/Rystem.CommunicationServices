@@ -245,3 +245,5 @@ Protected staged capture archive copy and verification (#154, ADR 0126).
 Explicit release of archived capture inbox slots (#155, ADR 0127).
 
 Offline private deployment preflight (#156, ADR 0128).
+
+Isolated Mailpit compatibility acceptance (#157, ADR 0129).

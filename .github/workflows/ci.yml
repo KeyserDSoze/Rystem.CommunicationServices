@@ -83,6 +83,7 @@ jobs:
       - run: /usr/bin/python3 tools/dkim/verify-fixtures.py "${{ runner.temp }}/dkim-fixtures"
       - run: bash tools/smtp/run-tls-lab.sh
       - run: bash tools/smtp/run-postfix-lab.sh
+      - run: bash tools/smtp/run-mailpit-lab.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
