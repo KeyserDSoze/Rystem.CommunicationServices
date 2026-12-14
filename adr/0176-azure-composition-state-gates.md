@@ -1,0 +1,3 @@
+# ADR 0176 — Combined infrastructure contract and state gates
+
+Issue #205, parent #9, related #10. Keep all opt-in services in the original root so the network and dependencies compose without remote-state reads. Add a combined mocked plan fixture, fail closed when PostgreSQL and vault specify different Entra tenants, and guard resource group destruction in Terraform. Synthetic disabled-by-default input example and protected state/runner/approval runbook. No backend provisioning or live plan/apply. Actual subscription tenant, role ownership, provider schema, cost and connectivity require independent validation; mock tests have not run. Terraform prevent_destroy is not a cloud deletion lock.

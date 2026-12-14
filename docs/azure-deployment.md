@@ -27,3 +27,7 @@ Set `blob_storage` with a globally unique name and LRS/ZRS choice. StorageV2, pr
 ## Optional internal Container Apps and monitoring (#204)
 
 Enable `enable_container_apps_environment` for an internal load-balanced Consumption workload-profile environment in the delegated subnet, private DNS and no public access. No apps, no public email edge and no automatic log export. Optional `monitoring` supplies a reviewed Log Analytics quota; workspace/Insights reject public ingestion/query and local authentication, with 30-day workspace retention. They are intentionally disconnected: private Monitor Link Scope/DNS and authenticated redacted export remain prerequisites. The quota is not a hard spend cap. No live telemetry, workload or deployment; see ADR 0175.
+
+## Composition and state gates (#205)
+
+The single root composes optional services without remote-state reads. A combined mocked plan exercises all foundations together and rejects inconsistent PostgreSQL/vault Entra tenant inputs. The resource group also has a Terraform destruction guard. The synthetic `example.tfvars.example` leaves every optional service disabled. See [protected state and deployment gates](azure-terraform-state.md) before any real plan/apply. No state backend or live cloud resources are configured.

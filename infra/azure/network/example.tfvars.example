@@ -1,0 +1,15 @@
+# Synthetic documentation only. Do not copy unchanged into an apply.
+subscription_id = "11111111-1111-4111-8111-111111111111"
+prefix          = "rystem-lab"
+location        = "westeurope"
+vnet_cidr       = "10.42.0.0/20"
+
+# All additional services are opt-in. The example deliberately leaves them off.
+# See tests/combined.tftest.hcl for a fully composed mock plan.
+enable_workload_identities         = false
+enable_container_apps_environment = false
+registry_name                     = null
+postgres                          = null
+vault                             = null
+blob_storage                      = null
+monitoring                        = null

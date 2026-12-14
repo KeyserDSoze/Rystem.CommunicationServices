@@ -11,6 +11,14 @@ resource "azurerm_resource_group" "this" {
   name     = "${var.prefix}-rg"
   location = var.location
   tags     = local.tags
+
+  lifecycle {
+    prevent_destroy = true
+    precondition {
+      condition     = var.postgres == null || var.vault == null ? true : lower(var.postgres.tenant_id) == lower(var.vault.tenant_id)
+      error_message = "PostgreSQL and Key Vault must use the same explicitly reviewed Entra tenant."
+    }
+  }
 }
 
 resource "azurerm_virtual_network" "this" {
