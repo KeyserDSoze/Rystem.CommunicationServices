@@ -18,6 +18,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "forwarded": self.headers.get("Forwarded"),
             "proto": self.headers.get("X-Forwarded-Proto"),
             "cookie": self.headers.get("Cookie"),
+            "csrf": self.headers.get("X-CSRF-TOKEN"),
             "authorization": self.headers.get("Authorization"),
             "idempotency": self.headers.get("Idempotency-Key")
         }).encode()
