@@ -249,3 +249,5 @@ Offline private deployment preflight (#156, ADR 0128).
 Isolated Mailpit compatibility acceptance (#157, ADR 0129).
 
 Explicit trusted public proxy (#158, ADR 0130) and optional NGINX HTTPS edge (#159, ADR 0131).
+
+Read-only TLS deployment acceptance probe (#160, ADR 0132).
