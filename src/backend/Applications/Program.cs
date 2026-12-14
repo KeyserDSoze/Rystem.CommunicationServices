@@ -23,6 +23,24 @@ var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
     verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
+// The explicit acceptance host never registers database, mail, secret,
+// artifact, authentication, key-ring or aggregate telemetry services.
+if(runtimeProfile==RuntimeProfile.HealthOnly)
+{
+    builder.Services.AddHealthChecks();
+    var healthApp=builder.Build();
+    if(RuntimeProfiles.Read(healthApp.Configuration,healthApp.Environment.IsProduction())!=RuntimeProfile.HealthOnly)
+        throw new InvalidOperationException("Runtime profile changed during host construction.");
+    healthApp.MapHealthChecks("/api/health");
+    healthApp.MapGet("/api/ready",(HttpContext http)=>
+    {
+        http.Response.Headers.CacheControl="no-store";
+        return Results.Json(new {ready=false},statusCode:StatusCodes.Status503ServiceUnavailable);
+    });
+    await healthApp.RunAsync();
+    return;
+}
+
 // Only the serving host may load explicit version-pinned runtime secrets.
 if(!verifyRestoredDatabase && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
     builder.Configuration.GetValue("Administration:Enabled",true))

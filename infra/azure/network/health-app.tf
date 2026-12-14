@@ -13,6 +13,7 @@ locals {
   health_app_enabled = var.health_application_digest != null
   health_app_ready   = var.enable_container_apps_environment && var.registry_name != null && var.enable_workload_identities
   health_app_flags = {
+    HostRuntime__Profile                  = "HealthOnly"
     ASPNETCORE_ENVIRONMENT                = "Production"
     DOTNET_ENVIRONMENT                    = "Production"
     ASPNETCORE_HTTP_PORTS                 = "8080"

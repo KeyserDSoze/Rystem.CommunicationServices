@@ -43,7 +43,7 @@ run "private_health_only_independent_of_aca" {
     error_message = "Separate pull-only identity."
   }
   assert {
-    condition = azurerm_linux_web_app.health[0].app_settings["Administration__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailPublicApi__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailOutbox__DispatchEnabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["Telemetry__MetricsEnabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["KeyVaultSecrets__Mode"] == "Disabled"
+    condition = azurerm_linux_web_app.health[0].app_settings["HostRuntime__Profile"] == "HealthOnly" && azurerm_linux_web_app.health[0].app_settings["Administration__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailPublicApi__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailOutbox__DispatchEnabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["Telemetry__MetricsEnabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["KeyVaultSecrets__Mode"] == "Disabled"
     error_message = "Health-only flags; no secret values, mail or admin."
   }
   assert {

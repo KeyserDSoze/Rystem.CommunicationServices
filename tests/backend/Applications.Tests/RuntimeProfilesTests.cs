@@ -57,4 +57,40 @@ public sealed class RuntimeProfilesTests
         Assert.Equal(RuntimeProfile.Combined,RuntimeProfiles.Read(Config(),false,true));
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(Config("unknown"),true));
     }
+    [Fact]
+    public void HealthOnlyRequiresExplicitDisabledAdministrationAndProduction()
+    {
+        var config=Config("HealthOnly");
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+        config["Administration:Enabled"]="false";
+        Assert.Equal(RuntimeProfile.HealthOnly,RuntimeProfiles.Read(config,true));
+        Assert.False(RuntimeProfiles.MapsAdministration(RuntimeProfile.HealthOnly));
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,false));
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true,offline:true));
+    }
+
+    [Theory]
+    [InlineData("Administration:InitializeOnly","true")]
+    [InlineData("Administration:AllowDevelopmentDefaults","true")]
+    [InlineData("Administration:InitialPassword","synthetic")]
+    [InlineData("EmailPublicApi:Enabled","true")]
+    [InlineData("EmailOutbox:DispatchEnabled","true")]
+    [InlineData("EmailOutbox:RetentionEnabled","true")]
+    [InlineData("EmailDns:RefreshEnabled","true")]
+    [InlineData("EmailDns:RefreshDkim","true")]
+    [InlineData("EmailDns:AllowTestDomains","true")]
+    [InlineData("EmailDsn:IntakeEnabled","true")]
+    [InlineData("EmailDkim:Enabled","true")]
+    [InlineData("Telemetry:MetricsEnabled","true")]
+    [InlineData("DataProtection:VerifyOnStartup","true")]
+    [InlineData("DataProtection:Mode","AzureBlobKeyVault")]
+    [InlineData("BackendTls:Mode","ExplicitPfx")]
+    [InlineData("KeyVaultSecrets:Mode","VersionPinned")]
+    public void HealthOnlyRejectsConflictingConfiguration(string key,string value)
+    {
+        var config=Config("HealthOnly");
+        config["Administration:Enabled"]="false";
+        config[key]=value;
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
 }

@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly }
 
 public static class RuntimeProfiles
 {
@@ -18,9 +18,15 @@ public static class RuntimeProfiles
             "Dispatch"=>RuntimeProfile.Dispatch,
             "DnsRefresh"=>RuntimeProfile.DnsRefresh,
             "Retention"=>RuntimeProfile.Retention,
+            "HealthOnly"=>RuntimeProfile.HealthOnly,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
+        if(profile==RuntimeProfile.HealthOnly)
+        {
+            ValidateHealthOnly(config,production,offline);
+            return profile;
+        }
         if(!production || offline || !config.GetValue("Administration:Enabled",true) ||
             config.GetValue<bool>("Administration:InitializeOnly") ||
             config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
@@ -44,6 +50,25 @@ public static class RuntimeProfiles
         if(profile==RuntimeProfile.EmailApi && config["BackendTls:Mode"]!="ExplicitPfx")
             throw new InvalidOperationException("Isolated email API requires direct backend TLS.");
         return profile;
+    }
+
+    private static void ValidateHealthOnly(IConfiguration config,bool production,bool offline)
+    {
+        if(!production || offline || config.GetValue("Administration:Enabled",true) ||
+            config.GetValue<bool>("Administration:InitializeOnly") ||
+            config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
+            !string.IsNullOrEmpty(config["Administration:InitialPassword"]) ||
+            config["DataProtection:Mode"] is not (null or "Default") ||
+            config["BackendTls:Mode"] is not (null or "Default") ||
+            config["KeyVaultSecrets:Mode"] is not (null or "Disabled"))
+            throw new InvalidOperationException("Health-only runtime requires disabled production service configuration.");
+
+        foreach(var flag in new[]{
+            "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
+            "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
+            "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled",
+            "DataProtection:VerifyOnStartup"})
+            RequireFlag(config,flag,false);
     }
 
     private static void RequireFlag(IConfiguration config,string key,bool expected)

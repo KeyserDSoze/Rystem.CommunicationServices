@@ -64,4 +64,8 @@ run "private_health_only" {
     condition     = length(one(azurerm_container_app.health[0].identity).identity_ids) == 1 && alltrue([for setting in one(one(azurerm_container_app.health[0].template).container).env : !startswith(setting.name,"ConnectionStrings") && !startswith(setting.name,"DatabaseAuthentication")])
     error_message = "Only pull identity, no database configuration."
   }
+  assert {
+    condition = local.health_app_flags["HostRuntime__Profile"] == "HealthOnly"
+    error_message = "Health-only app selects the explicit minimal host."
+  }
 }

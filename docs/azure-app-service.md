@@ -20,3 +20,7 @@ python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-heal
 ```
 
 The dedicated mode uses standard system TLS trust and only bounded GETs: health must return Healthy, readiness must be 503 with ready=false and no-store, admin and email status routes must be absent. No credentials, submissions or redirects. It does not establish private DNS resolution, route provenance, public-network denial, SCM restrictions or image provenance. Check private endpoint approval, DNS addresses and negative access from an outside network separately. It is not a production readiness probe. No actual deployment or live probe run. See ADR 0237.
+
+## Explicit minimal host (#267)
+
+Both App Service and ACA health candidates now select `HostRuntime__Profile=HealthOnly`. This production-only branch requires administration and all email/telemetry flags disabled, no active Key Vault, direct TLS or persistent key-ring configuration, and no offline initialization. It registers only health checks and the fixed unavailable readiness response; it does not register application database, mail worker, artifact, admin/auth or aggregate telemetry services. Platform TLS remains external for App Service. Use an image built from a revision supporting this profile; older images will reject it. Existing combined mode and the explicit production service profiles retain their startup paths. This is not a guarantee about platform-injected diagnostics or OS/network policy. No runtime tests executed. See ADR 0238.

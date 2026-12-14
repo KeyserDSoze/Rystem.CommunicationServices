@@ -1,0 +1,3 @@
+# ADR 0238 — Explicit minimal health-only runtime
+
+Issue #267. Add production-only HealthOnly profile requiring explicit administration disablement, no worker/email/aggregate telemetry activation, no offline initialization, no direct backend TLS, persistent key ring or versioned runtime secrets. Branch before application service registration to map only health and fixed no-store unavailable readiness. Adopt profile in ACA/App Service health flags; existing isolated service profiles explicitly override the inherited value. Combined legacy path unchanged. Older images cannot use the new flag; require matching reviewed digest. Synthetic profile and Terraform fixtures prepared, no builds/tests, deployment or tag.
