@@ -23,3 +23,7 @@ health_application_digest  = null
 # Shared key ring and database-ready acceptance remain explicitly disabled.
 shared_data_protection = null
 database_application   = null
+
+# Private portal and review-only email capability contract remain opt-in.
+admin_portal             = null
+email_candidate_profiles = []

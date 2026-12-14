@@ -1,0 +1,3 @@
+# ADR 0203 — Private portal and email review composition
+
+Issue #232, parents #9/#10. Extend the existing combined mock scenario with separate backend and portal certificate identities, 20 distinct identity names, internal TCP ports, restricted attachment counts and review-only email profiles. Keep optional examples disabled. Explicit staged evidence distinguishes platform socket checks from real TLS/authorization and delivery acceptance. No public ingress, browser/VNet connectivity, actual worker deployment, SQL execution, image push or cloud apply. No manual validation; mock schema and actual mount/routing compatibility remain pending.

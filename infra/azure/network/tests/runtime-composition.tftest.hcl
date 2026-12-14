@@ -105,3 +105,70 @@ run "all_optional_runtime_foundations" {
     error_message = "All backing services remain private."
   }
 }
+
+
+run "tls_portal_and_email_review_remain_isolated" {
+  command = plan
+  variables {
+    database_application = {
+      image_digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      dns_resolver = "10.42.3.4"
+      require_dns_ad = true
+      tls = {
+        pfx_secret_name = "synthetic-backend-pfx"
+        pfx_secret_version = "11111111111111111111111111111111"
+        password_secret_name = "synthetic-backend-password"
+        password_secret_version = "22222222222222222222222222222222"
+      }
+    }
+    admin_portal = {
+      image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      host = "admin.example.org"
+      tls_secrets = {
+        edge-crt = { name = "synthetic-edge-crt", version = "33333333333333333333333333333333" }
+        edge-key = { name = "synthetic-edge-key", version = "44444444444444444444444444444444" }
+        upstream-ca = { name = "synthetic-upstream-ca", version = "55555555555555555555555555555555" }
+      }
+    }
+    email_candidate_profiles = ["api", "dispatch", "dns-refresh", "retention"]
+  }
+
+  assert {
+    condition = length(distinct(concat(
+      [for identity in azurerm_user_assigned_identity.database : identity.name],
+      [for identity in azurerm_user_assigned_identity.workload : identity.name],
+      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name]
+    ))) == 20
+    error_message = "All 20 identity names, including both certificate readers, remain distinct."
+  }
+
+  assert {
+    condition = length(azurerm_container_app.health[0].ingress) == 0 && !one(azurerm_container_app.database[0].ingress).external_enabled && !one(azurerm_container_app.portal[0].ingress).external_enabled
+    error_message = "No public or VNet-wide app ingress in the combined acceptance scenario."
+  }
+
+  assert {
+    condition = one(azurerm_container_app.database[0].ingress).exposed_port == 8443 && one(azurerm_container_app.portal[0].ingress).exposed_port == 9443
+    error_message = "Backend and portal have separate TCP ingress ports."
+  }
+
+  assert {
+    condition = length(one(azurerm_container_app.health[0].identity).identity_ids) == 1 && length(one(azurerm_container_app.database[0].identity).identity_ids) == 5 && length(one(azurerm_container_app.portal[0].identity).identity_ids) == 2
+    error_message = "Provisioning all optional roles does not attach them to acceptance apps."
+  }
+
+  assert {
+    condition = length(azurerm_role_assignment.backend_tls) == 2 && length(azurerm_role_assignment.portal_tls) == 3 && length(azurerm_container_app.database[0].secret) == 2 && length(azurerm_container_app.portal[0].secret) == 3
+    error_message = "Both certificate readers use only their explicitly selected secret references."
+  }
+
+  assert {
+    condition = length(local.email_candidate_required) == 11 && output.email_candidate_database_contract.review_only && alltrue([for value in values(output.email_candidate_database_contract.disabled_features) : value == "false"])
+    error_message = "All candidate email profiles are review-only and disabled."
+  }
+
+  assert {
+    condition = alltrue([for name, value in output.email_candidate_database_contract.disabled_features : local.db_app_flags[name] == value])
+    error_message = "The database acceptance app never activates candidate email features."
+  }
+}

@@ -115,3 +115,7 @@ Optional `admin_portal` requires database TLS acceptance. Supply `image_digest` 
 ## Email capability review contract (#231)
 
 Select optional `email_candidate_profiles` from `api`, `dispatch`, `dns-refresh`, `retention` to generate the review-only `email_candidate_database_contract` output. It requires the exact distinct identities for selected profiles plus auth/tenant and uses fixed SQL role aliases and TLS VerifyFull. All activation flags remain false; no app consumes this output automatically. Dispatch identifies DKIM and SMTP secret slots without loading them. Provision principals and exact grants independently; review authenticated SMTP relay, DKIM key, DNS, public admission and worker activation before serving. DSN intake remains separate due to its protected collector/socket topology. No live plan/apply or tests. See ADR 0202.
+
+## Combined private portal and email review (#232)
+
+The extended runtime mock plan includes 20 distinct identity names, two environment-internal TLS apps on separate ports, the health-only app without ingress and the review-only email profile contract. The example keeps both portal and email profiles disabled. Review [the private TLS portal and email rollout gates](azure-runtime-rollout.md) before any deployment. No real cloud resources or public access configured. See ADR 0203.
