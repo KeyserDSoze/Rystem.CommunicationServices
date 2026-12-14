@@ -11,6 +11,14 @@ public static class ApplicationReadiness
         http.Response.Headers.CacheControl="no-store";
         if(!http.RequestServices.GetRequiredService<IConfiguration>().GetValue("Administration:Enabled",true))
             return Unavailable();
+        return await CheckDatabaseAsync(http,ct);
+    }
+
+    // Only the explicit DatabaseCheck host maps this method directly, after
+    // the same startup role guard as the full service.
+    public static async Task<IResult> CheckDatabaseAsync(HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="no-store";
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try

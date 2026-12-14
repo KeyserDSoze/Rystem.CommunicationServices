@@ -1,0 +1,3 @@
+# ADR 0239 — Minimal managed database acceptance runtime
+
+Issue #268. Production DatabaseCheck shares the strict disabled-service gate with HealthOnly, requires exactly two managed connections with existing fixed auth/tenant aliases, same private Azure PostgreSQL host and database/schema, VerifyFull and distinct client IDs. Minimal startup registers only both pools and health, runs existing privilege/schema guard with a 60-second cancellation deadline and uses bounded schema readiness. No admin/worker/secret/key-ring services, bootstrap or migration. Existing operational SQL roles are not read-only; use isolated environment. No live database, build, tests or tag.

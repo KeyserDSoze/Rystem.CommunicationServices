@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck }
 
 public static class RuntimeProfiles
 {
@@ -19,12 +19,14 @@ public static class RuntimeProfiles
             "DnsRefresh"=>RuntimeProfile.DnsRefresh,
             "Retention"=>RuntimeProfile.Retention,
             "HealthOnly"=>RuntimeProfile.HealthOnly,
+            "DatabaseCheck"=>RuntimeProfile.DatabaseCheck,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
-        if(profile==RuntimeProfile.HealthOnly)
+        if(profile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck)
         {
             ValidateHealthOnly(config,production,offline);
+            if(profile==RuntimeProfile.DatabaseCheck) DatabaseCheckConfiguration.Validate(config);
             return profile;
         }
         if(!production || offline || !config.GetValue("Administration:Enabled",true) ||

@@ -23,20 +23,44 @@ var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
     verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
-// The explicit acceptance host never registers database, mail, secret,
-// artifact, authentication, key-ring or aggregate telemetry services.
-if(runtimeProfile==RuntimeProfile.HealthOnly)
+// Minimal acceptance hosts register no mail, secret, artifact, auth, key-ring
+// or telemetry services. Only DatabaseCheck registers the two guarded pools.
+if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck)
 {
     builder.Services.AddHealthChecks();
-    var healthApp=builder.Build();
-    if(RuntimeProfiles.Read(healthApp.Configuration,healthApp.Environment.IsProduction())!=RuntimeProfile.HealthOnly)
-        throw new InvalidOperationException("Runtime profile changed during host construction.");
-    healthApp.MapHealthChecks("/api/health");
-    healthApp.MapGet("/api/ready",(HttpContext http)=>
+    var databaseCheck=runtimeProfile==RuntimeProfile.DatabaseCheck;
+    if(databaseCheck)
     {
-        http.Response.Headers.CacheControl="no-store";
-        return Results.Json(new {ready=false},statusCode:StatusCodes.Status503ServiceUnavailable);
-    });
+        builder.Services.AddSingleton(sp=>DatabaseSources.Create(sp,"Postgres"));
+        builder.Services.AddSingleton(sp=>DatabaseSources.CreateTenant(sp));
+    }
+    await using var healthApp=builder.Build();
+    if(RuntimeProfiles.Read(healthApp.Configuration,healthApp.Environment.IsProduction())!=runtimeProfile)
+        throw new InvalidOperationException("Runtime profile changed during host construction.");
+    if(databaseCheck)
+    {
+        try
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await RuntimeDatabaseGuard.ValidateAsync(
+                healthApp.Services.GetRequiredService<NpgsqlDataSource>(),
+                healthApp.Services.GetRequiredService<TenantDatabase>(),deadline.Token);
+        }
+        catch(Exception)
+        {
+            throw new InvalidOperationException("Database acceptance startup validation failed.");
+        }
+        healthApp.MapGet("/api/ready",ApplicationReadiness.CheckDatabaseAsync);
+    }
+    else
+    {
+        healthApp.MapGet("/api/ready",(HttpContext http)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            return Results.Json(new {ready=false},statusCode:StatusCodes.Status503ServiceUnavailable);
+        });
+    }
+    healthApp.MapHealthChecks("/api/health");
     await healthApp.RunAsync();
     return;
 }
