@@ -41,3 +41,6 @@ aggregate_telemetry = null
 
 # Private Azure Monitor linkage remains opt-in.
 enable_monitor_private_link = false
+
+# No VNet client access unless explicitly selected.
+private_edge_access = []

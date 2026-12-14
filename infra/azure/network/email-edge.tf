@@ -96,7 +96,7 @@ resource "azurerm_container_app" "email_edge" {
   }
 
   ingress {
-    external_enabled = false
+    external_enabled = contains(var.private_edge_access, "email")
     transport        = "tcp"
     target_port      = 8443
     exposed_port     = 11443
@@ -158,6 +158,7 @@ resource "azurerm_container_app" "email_edge" {
   tags = local.tags
   depends_on = [
     terraform_data.email_edge_gate,
+    terraform_data.private_edge_access_gate,
     azurerm_container_app.email_api,
     azurerm_role_assignment.registry_pull,
     azurerm_role_assignment.email_edge_tls,

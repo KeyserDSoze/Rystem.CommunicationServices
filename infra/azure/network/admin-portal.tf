@@ -92,7 +92,7 @@ resource "azurerm_container_app" "portal" {
   }
 
   ingress {
-    external_enabled = false
+    external_enabled = contains(var.private_edge_access, "admin")
     transport        = "tcp"
     target_port      = 8443
     exposed_port     = 9443
@@ -154,6 +154,7 @@ resource "azurerm_container_app" "portal" {
   tags = local.tags
   depends_on = [
     terraform_data.portal_gate,
+    terraform_data.private_edge_access_gate,
     azurerm_container_app.database,
     azurerm_role_assignment.registry_pull,
     azurerm_role_assignment.portal_tls,

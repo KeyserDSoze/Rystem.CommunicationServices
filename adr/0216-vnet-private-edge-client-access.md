@@ -1,0 +1,3 @@
+# ADR 0216 — Explicit private VNet edge access
+
+Issue #245, parents #9/#7. Keep internal-only environment with public network access disabled. Explicit optional admin/email selection changes only the chosen edge ingress to outside-environment visibility, which on an internal ACA environment is through the private VNet load balancer, not the public internet. Backend and worker ingress unchanged. Exact client-host private DNS zone/link/apex A record for each selected edge; reject overlapping client zones and reserved backend names. Requires independent DNS conflict and network ACL review, private client connectivity and certificate validation. No VPN, public listener, firewall, per-client authorization or deployment. Default empty; no tests or validation tag.
