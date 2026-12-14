@@ -5,6 +5,7 @@ import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
 import { DomainPanel } from "./DomainPanel";
 import { SenderPanel } from "./SenderPanel";
+import { GroupPanel } from "./GroupPanel";
 import { KeyPanel } from "./KeyPanel";
 import { Language, TextKey, translate } from "./i18n";
 
@@ -53,7 +54,7 @@ export default function App() {
       const status = failure instanceof api.ApiFailure ? failure.status : 0;
       if (authenticated && status === 401) setSession(null);
       setError(status === 429 ? "throttled" : status === 403 ? "forbidden" :
-        status === 400 || status === 401 ? "invalid" : "unavailable");
+        status === 409 ? "conflict" : status === 400 || status === 401 ? "invalid" : "unavailable");
     } finally { clearPasswords(); running.current = false; setBusy(false); }
   }
   async function refresh() {
@@ -125,7 +126,7 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
-                {!session.isPlatformAdministrator && <><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} busy={busy} perform={perform}/></>}
+                {!session.isPlatformAdministrator && <><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} busy={busy} perform={perform}/></>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

@@ -149,3 +149,40 @@ export async function revokeKey(id:string):Promise<void> {
   if(!uuid.test(id)) throw new ApiFailure(400);
   await request(keys+"/"+id+"/revoke","POST",{},await token());
 }
+
+export const validAdminName=(name:string)=>name.length>=1&&name.length<=80&&/^[A-Za-z0-9](?:[A-Za-z0-9 ._-]*[A-Za-z0-9])?$/.test(name);
+const nonemptyId=(id:unknown):id is string=>typeof id==="string"&&uuid.test(id)&&id!=="00000000-0000-0000-0000-000000000000";
+export interface SenderGroup { id:string; name:string; enabled:boolean; version:number; senderIds:string[] }
+function senderGroup(value:unknown):SenderGroup {
+  if(!value||typeof value!=="object") throw new ApiFailure(0);
+  const x=value as Partial<SenderGroup>;
+  if(!nonemptyId(x.id)||typeof x.name!=="string"||!validAdminName(x.name)||
+    typeof x.enabled!=="boolean"||typeof x.version!=="number"||!Number.isSafeInteger(x.version)||x.version<0||
+    !Array.isArray(x.senderIds)||x.senderIds.length>100||!x.senderIds.every(nonemptyId)||
+    new Set(x.senderIds.map(id=>id.toLowerCase())).size!==x.senderIds.length) throw new ApiFailure(0);
+  return {id:x.id,name:x.name,enabled:x.enabled,version:x.version,senderIds:[...x.senderIds]};
+}
+const groups="/api/admin/email/sender-groups";
+export async function listGroups(after?:string):Promise<SenderGroup[]> {
+  if(after&&!nonemptyId(after)) throw new ApiFailure(400);
+  const x=await request(groups+"?limit=50"+(after?"&after="+after:""),"GET");
+  if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
+  return x.map(senderGroup);
+}
+export async function createGroup(name:string):Promise<SenderGroup> {
+  if(!validAdminName(name)) throw new ApiFailure(400);
+  return senderGroup(await request(groups,"POST",{name},await token()));
+}
+async function groupMutation(id:string,path:string,expectedVersion:number,body:object):Promise<SenderGroup> {
+  if(!nonemptyId(id)||!Number.isSafeInteger(expectedVersion)||expectedVersion<0) throw new ApiFailure(400);
+  const result=senderGroup(await request(groups+"/"+id+path,"POST",{...body,expectedVersion},await token()));
+  if(result.id!==id||result.version<expectedVersion) throw new ApiFailure(0);
+  return result;
+}
+export function enableGroup(id:string,enabled:boolean,expectedVersion:number):Promise<SenderGroup> {
+  return groupMutation(id,"/enabled",expectedVersion,{enabled});
+}
+export function setGroupMember(id:string,senderId:string,included:boolean,expectedVersion:number):Promise<SenderGroup> {
+  if(!nonemptyId(senderId)) throw new ApiFailure(400);
+  return groupMutation(id,"/members/"+senderId,expectedVersion,{included});
+}

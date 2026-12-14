@@ -11,3 +11,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #180: scoped API key metadata, bounded cursor pages, explicit revocation confirmation. No credential retrieval or issuance; no browser persistent storage.
 
 #181: intercepted browser acceptance of tenant domain registration and DNS verification, sender creation, and explicit key revocation. Synthetic routes only; real backend acceptance remains pending.
+
+#182: sender group list/create, explicit membership changes, enable/disable, server-returned expectedVersion and manual conflict reload. Synthetic coverage pending execution.

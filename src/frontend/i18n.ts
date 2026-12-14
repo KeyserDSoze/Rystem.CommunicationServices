@@ -2,6 +2,7 @@ import i18next from "i18next";
 
 export type Language = "en" | "it";
 const en = {
+  groups:"Sender groups",loadGroups:"Load sender groups",groupName:"Group name",createGroup:"Create group",groupSenderHelp:"Select an enabled sender to add to a group.",groupMembers:"Members",addMember:"Add selected sender",removeMember:"Remove member",noGroups:"No sender groups.",nextSenders:"Next sender page",nextGroups:"Next group page",conflict:"The state changed or the operation is not allowed. Reload before trying again.",
   title: "Communication Services", subtitle: "Administration portal", signIn: "Sign in",
   username: "Username", password: "Password", tenant: "Organization ID (optional)",
   tenantHelp: "Leave empty for the platform administrator.",
@@ -21,6 +22,7 @@ const en = {
   domains:"Domains",loadDomains:"Load domains",domainName:"Domain name",registerDomain:"Register domain",noDomains:"No domains registered.",verified:"Verified",notVerified:"Not verified",enabled:"Enabled",disabled:"Disabled",txtHelp:"Publish this exact TXT record in DNS.",verifyDomain:"Verify DNS",disable:"Disable",enable:"Enable",
 };
 const it: typeof en = {
+  groups:"Gruppi mittenti",loadGroups:"Carica gruppi mittenti",groupName:"Nome gruppo",createGroup:"Crea gruppo",groupSenderHelp:"Seleziona un mittente attivo da aggiungere a un gruppo.",groupMembers:"Membri",addMember:"Aggiungi mittente selezionato",removeMember:"Rimuovi membro",noGroups:"Nessun gruppo mittenti.",nextSenders:"Pagina mittenti successiva",nextGroups:"Pagina gruppi successiva",conflict:"Lo stato è cambiato o l’operazione non è consentita. Ricarica prima di riprovare.",
   title: "Communication Services", subtitle: "Portale amministrativo", signIn: "Accedi",
   username: "Nome utente", password: "Password", tenant: "ID organizzazione (facoltativo)",
   tenantHelp: "Lascia vuoto per l'amministratore di piattaforma.",
