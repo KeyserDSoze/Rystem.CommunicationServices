@@ -11,3 +11,7 @@ Reference: [Container Apps VNet integration](https://learn.microsoft.com/en-us/a
 ## Optional private PostgreSQL (#200)
 
 Set the nullable `postgres` object only after plan review. PostgreSQL 17 uses the delegated subnet and private DNS, no public access, an existing Entra administrator group and no password authentication. Explicit general-purpose SKU and storage; 35-day backups, auto-grow and prevent_destroy on server/database. No HA or geo-redundant backup in this increment. Native backup retention does not replace restore drills. The application cannot yet use this configuration as-is: implement renewable Entra authentication for Npgsql and the existing separate runtime roles, verify TLS, and initialize offline. Never assign the administrator group to the serving workload. No cloud apply or validation yet. See ADR 0171.
+
+## Optional private vault and identities (#201)
+
+`vault` accepts an existing tenant and secret-operator group ID, plus a globally unique name. Private endpoint and DNS link, RBAC, default-deny network, no trusted service bypass, purge protection and 90-day soft delete. No secret data in Terraform. `enable_workload_identities` creates distinct pull and runtime identities, with no secret or database grants. Provision secret values separately on an authorized private operator host; future secret references must grant only the needed scope and keep migration/bootstrap secrets separate. Provider minimum AzureRM 4.70; reviewed lock, plan and real connectivity remain pending. See ADR 0172.

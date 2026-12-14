@@ -1,0 +1,3 @@
+# ADR 0172 — Private vault and identity boundaries
+
+Issue #201, parent #9. Optional private RBAC Key Vault, no network bypass, purge protection/90-day soft delete and private endpoint DNS. Assign only a specified operator group Secrets Officer at vault scope; no secret values, data-plane reads, or workload secret access in Terraform. Separate opt-in user-assigned image-pull and future runtime identities. No database privilege or blanket subscription grant. Increase AzureRM 4.x minimum to 4.70 for reviewed resource schema; lock review remains pending. Operator must verify group membership, RBAC propagation, private DNS/endpoint and state custody. No apply or tests run.
