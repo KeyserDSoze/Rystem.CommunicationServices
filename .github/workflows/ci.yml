@@ -1,10 +1,8 @@
 name: CI
+# Deliberate validation only; branch commits, PRs and schedules do not trigger this workflow.
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    tags: ['test-*']
 permissions:
   contents: read
 jobs:

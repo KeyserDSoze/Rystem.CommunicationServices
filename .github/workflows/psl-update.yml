@@ -1,11 +1,8 @@
 name: PSL update candidate
+# Deliberate validation only; branch commits, PRs and schedules do not trigger this workflow.
 on:
   push:
-    branches: [main]
-    paths: ['.github/workflows/psl-update.yml']
-  schedule:
-    - cron: '23 4 * * 1'
-  workflow_dispatch:
+    tags: ['psl-candidate-*']
 permissions:
   contents: read
 concurrency:

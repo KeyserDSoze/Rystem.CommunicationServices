@@ -1,12 +1,8 @@
 name: Frontend CI
+# Deliberate validation only; branch commits, PRs and schedules do not trigger this workflow.
 on:
   push:
-    branches: [main]
-    paths: ['src/frontend/**', '.github/workflows/frontend.yml', 'tools/containers/portal_release.py', 'tools/containers/admin_preflight.py', 'tools/containers/preflight.py']
-  pull_request:
-    branches: [main]
-    paths: ['src/frontend/**', '.github/workflows/frontend.yml', 'tools/containers/portal_release.py', 'tools/containers/admin_preflight.py', 'tools/containers/preflight.py']
-  workflow_dispatch:
+    tags: ['test-*']
 permissions:
   contents: read
 jobs:

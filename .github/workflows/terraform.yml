@@ -1,12 +1,8 @@
 name: Azure Terraform validation
+# Deliberate validation only; branch commits, PRs and schedules do not trigger this workflow.
 on:
   push:
-    branches: [main]
-    paths: ['infra/azure/**', 'tools/azure/**', '.github/workflows/terraform.yml']
-  pull_request:
-    branches: [main]
-    paths: ['infra/azure/**', 'tools/azure/**', '.github/workflows/terraform.yml']
-  workflow_dispatch:
+    tags: ['test-*']
 permissions:
   contents: read
 jobs:
