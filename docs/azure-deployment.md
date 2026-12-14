@@ -95,3 +95,7 @@ The synthetic full plan includes the shared key-ring infrastructure and both iso
 ## Persistent key-ring startup gate (#222)
 
 `DataProtection__VerifyOnStartup=true` opts into a synthetic protect/unprotect roundtrip using the configured persistent provider. The isolated database acceptance workload sets it explicitly. It fails startup for a rejected mode or unsuccessful roundtrip, may initialize a key in the ring and performs no user-data operation. This is not a read-only probe or proof of cross-replica/history recovery; verify those independently, along with actual SDK diagnostics, startup timing and scope enforcement. Default off, skipped by offline initialization and restore verification.
+
+## Explicit backend TLS (#225)
+
+Optional `BackendTls__Mode=ExplicitPfx` uses `BackendTls__Host`, `BackendTls__PfxBase64` (maximum 16 KiB decoded) and protected `BackendTls__Password`. Exact DNS SAN, RSA private key, non-CA certificate, server-auth EKU and more than seven days validity required. Kestrel listens with TLS 1.2/1.3 on 8443; no forwarded identity or scheme trust. Use a private directly trusted issuing CA; intermediate chain delivery is not implemented. Remove alternate configured Kestrel endpoints, certificates and URLs. Supply credentials through approved secret injection, never Terraform values or logs. Actual chain/hostname verification by the upstream proxy remains mandatory. Default modes unchanged; no live listener or test execution. See ADR 0196.

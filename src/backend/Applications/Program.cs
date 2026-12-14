@@ -123,6 +123,10 @@ builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((o
 });
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
+// Optional direct TLS is independent of the Data Protection wrapping certificate.
+using var backendTlsCertificate = verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly")
+    ? null : PrivateBackendTls.Configure(builder);
+
 var app = builder.Build();
 if (verifyRestoredDatabase)
 {
