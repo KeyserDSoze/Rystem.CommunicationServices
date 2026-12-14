@@ -28,6 +28,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.send_response(404)
                 body = b""
+        elif self.server.mode in ("admin", "admin-unsafe"):
+            if self.path == "/":
+                self.send_response(200)
+                self.send_header("Content-Type","text/html")
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.send_header("X-Frame-Options","DENY")
+                self.send_header("Referrer-Policy","no-referrer")
+                body = b'<link href="/pwa/manifest.webmanifest"><script src="/pwa/register.js"></script>'
+            elif self.path == "/pwa/manifest.webmanifest":
+                self.send_response(200)
+                self.send_header("Content-Type","application/manifest+json")
+                body = b'{"id":"/","scope":"/","start_url":"/","display":"standalone"}'
+            elif self.path == "/sw.js":
+                self.send_response(200)
+                self.send_header("Content-Type","application/javascript")
+                body = b'// synthetic worker'
+            elif self.path in ("/api/admin/auth/me","/api/admin/profile","/api/admin/organizations/current"):
+                self.send_response(200 if self.server.mode=="admin-unsafe" else 401)
+                body = b""
+            elif "%" in self.path or "?" in self.path:
+                self.send_response(400)
+                body = b""
+            else:
+                self.send_response(404)
+                body = b""
+            self.send_header("Cache-Control","no-store")
         else:
             if self.path.startswith("/api/email/messages/"):
                 self.send_response(401)
@@ -55,7 +81,7 @@ class DeploymentProbeTests(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.cert, key)
         self.servers = []
-        for mode in ("backend", "edge"):
+        for mode in ("backend", "edge", "admin"):
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
             server.mode = mode
             server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -65,7 +91,7 @@ class DeploymentProbeTests(unittest.TestCase):
             self.addCleanup(thread.join)
             self.addCleanup(server.shutdown)
             self.servers.append(server)
-        self.backend, self.edge = ["https://localhost:" + str(s.server_port) for s in self.servers]
+        self.backend, self.edge, self.admin = ["https://localhost:" + str(s.server_port) for s in self.servers]
 
     def invoke(self, *extra, success=True, backend=None, ca=True):
         args = [sys.executable, str(SCRIPT), "--backend", backend or self.backend]
@@ -93,3 +119,10 @@ class DeploymentProbeTests(unittest.TestCase):
         self.invoke(success=False, backend=self.backend.replace("https:", "http:"))
         self.servers[0].mode = "redirect"
         self.invoke(success=False)
+
+    def test_private_admin_boundary(self):
+        result = self.invoke("--admin", self.admin, "--admin-ca", str(self.cert))
+        self.assertIn(b'"adminAuthenticationRequired":true', result.stdout)
+        self.servers[2].mode = "admin-unsafe"
+        self.invoke("--admin", self.admin, "--admin-ca", str(self.cert), success=False)
+        self.invoke("--admin", self.backend, "--admin-ca", str(self.cert), success=False)

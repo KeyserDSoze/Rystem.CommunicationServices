@@ -111,3 +111,7 @@ Review and replace example hostnames consistently in the NGINX reference before 
 ### Administrative overlay preflight (#195)
 
 Run `python3 tools/containers/admin_preflight.py /private/paths.env /private/admin.env` after the base preflight. Requires digest-pinned NGINX image, distinct paths/ports, dedicated UID-101 TLS directory mode 0700 with exactly the three mode-0600 files, and operator-owned reviewed static export directories 0755/files 0644. The bounded asset allowlist rejects links, source maps, unexpected files and missing PWA/bundle assets. Use a trusted quiescent tree; no certificate, integrity, actual Compose or ancestor ownership proof. No secrets or paths in results. Unit fixtures pending execution.
+
+### Private administrative TLS acceptance (#196)
+
+Extend the existing deployment probe with `--admin https://admin.example.test:9443 --admin-ca /private/admin-ca.pem` from an authorized operator host. Checks distinct HTTPS origin, bounded static shell/PWA metadata, security/no-store headers, anonymous admin denial, blocked public/readiness paths and ambiguous URI rejection. No authentication, redirects, cookies or writes. A 429 or mismatch fails acceptance; never bypass quotas. Not full browser or deployment readiness. Synthetic TLS fixtures pending.
