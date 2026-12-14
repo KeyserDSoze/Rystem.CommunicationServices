@@ -1,4 +1,5 @@
 using Npgsql;
+using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
@@ -12,11 +13,11 @@ public static class PublicEmailApiConfiguration
     public static void AddPublicEmailApi(this IServiceCollection services)
     {
         services.AddSingleton<PublicEmailRequestBudget>();
-        services.AddSingleton(sp=>new PostgresApiKeyIngressStore(Connection(sp,"PostgresApiKeyIngress")));
-        services.AddSingleton(sp=>new PostgresApiKeyAuthenticationStore(Connection(sp,"PostgresApiKeyAuthentication")));
-        services.AddSingleton(sp=>new PostgresApiKeySendAuthorizationStore(Connection(sp,"PostgresApiKeySendAuthorization")));
-        services.AddSingleton(sp=>new PostgresEmailOutboxStore(Connection(sp,"PostgresEmailOutbox")));
-        services.AddSingleton(sp=>new PostgresOutboxStatusStore(Connection(sp,"PostgresOutboxStatus")));
+        services.AddSingleton(sp=>new PostgresApiKeyIngressStore(DatabaseSources.Create(sp,"PostgresApiKeyIngress")));
+        services.AddSingleton(sp=>new PostgresApiKeyAuthenticationStore(DatabaseSources.Create(sp,"PostgresApiKeyAuthentication")));
+        services.AddSingleton(sp=>new PostgresApiKeySendAuthorizationStore(DatabaseSources.Create(sp,"PostgresApiKeySendAuthorization")));
+        services.AddSingleton(sp=>new PostgresEmailOutboxStore(DatabaseSources.Create(sp,"PostgresEmailOutbox")));
+        services.AddSingleton(sp=>new PostgresOutboxStatusStore(DatabaseSources.Create(sp,"PostgresOutboxStatus")));
         services.AddSingleton(sp=>new ApiKeyIngress(sp.GetRequiredService<PostgresApiKeyIngressStore>(),
             new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>()),
             sp.GetRequiredService<IConfiguration>()["EmailPublicApi:TrustedProxyAddress"] is { } proxy?
@@ -27,11 +28,6 @@ public static class PublicEmailApiConfiguration
             sp.GetRequiredService<DomainAdmissionPolicy>()));
         services.AddSingleton(sp=>new OutboxStatusService(sp.GetRequiredService<PostgresOutboxStatusStore>()));
     }
-
-    private static string Connection(IServiceProvider services,string name)=>
-        services.GetRequiredService<IConfiguration>().GetConnectionString(name) is { } connection &&
-            !string.IsNullOrWhiteSpace(connection)?connection:
-            throw new InvalidOperationException("Required public email database capability missing.");
 
     public static async Task ValidatePublicEmailApiAsync(this IServiceProvider services,CancellationToken ct=default)
     {

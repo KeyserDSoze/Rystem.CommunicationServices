@@ -5,9 +5,12 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresFeedbackCorrelationStore(string connectionString) : IFeedbackCorrelationStore, IAsyncDisposable
+public sealed class PostgresFeedbackCorrelationStore(NpgsqlDataSource dataSource) : IFeedbackCorrelationStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    // Ownership transfers to the store; callers must not share this pool.
+    private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+
+    public PostgresFeedbackCorrelationStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct = default)

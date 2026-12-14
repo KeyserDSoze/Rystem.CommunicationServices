@@ -27,15 +27,8 @@ builder.Services.AddHostedService<AggregateMetricsExporter>();
 builder.Services.AddPublicEmailApi();
 builder.Services.AddSingleton(sp => new AdminHttpOptions(
     sp.GetRequiredService<IConfiguration>().GetValue<bool>("Administration:AllowDevelopmentDefaults")));
-builder.Services.AddSingleton(sp =>
-{
-    var connection = sp.GetRequiredService<IConfiguration>().GetConnectionString("Postgres");
-    if (string.IsNullOrWhiteSpace(connection))
-        throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
-    return NpgsqlDataSource.Create(connection);
-});
-builder.Services.AddSingleton(sp => new TenantDatabase(sp.GetRequiredService<NpgsqlDataSource>(),
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresTenant")));
+builder.Services.AddSingleton(sp => DatabaseSources.Create(sp,"Postgres"));
+builder.Services.AddSingleton(sp => DatabaseSources.CreateTenant(sp));
 builder.Services.AddSingleton<PostgresAdministratorStore>();
 builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<PostgresAdministratorStore>());
 builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
@@ -82,27 +75,15 @@ builder.Services.AddSingleton<IDkimKeyStore, PostgresDkimKeyStore>();
 builder.Services.AddSingleton<IDkimKeyGenerator>(sp =>
     Rystem.CommunicationServices.Applications.Email.DkimConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<DkimKeyService>();
-builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDnsWorker")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresDnsWorker is required for periodic DNS refresh.")));
+builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(DatabaseSources.Create(sp,"PostgresDnsWorker")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DnsRefreshHostedService>();
-builder.Services.AddSingleton(sp => new PostgresOutboxRetentionStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresOutboxRetention")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresOutboxRetention is required for periodic outbox retention.")));
+builder.Services.AddSingleton(sp => new PostgresOutboxRetentionStore(DatabaseSources.Create(sp,"PostgresOutboxRetention")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxRetentionHostedService>();
-builder.Services.AddSingleton(sp => new PostgresOutboxWorkerStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresOutboxWorker")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresOutboxWorker is required for dispatch.")));
-builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresDkimSigning")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresDkimSigning is required for dispatch.")));
+builder.Services.AddSingleton(sp => new PostgresOutboxWorkerStore(DatabaseSources.Create(sp,"PostgresOutboxWorker")));
+builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(DatabaseSources.Create(sp,"PostgresDkimSigning")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>();
-builder.Services.AddSingleton(sp => new PostgresFeedbackCorrelationStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresFeedbackCorrelation")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresFeedbackCorrelation is required for DSN intake.")));
-builder.Services.AddSingleton(sp => new PostgresRecipientBounceStore(
-    sp.GetRequiredService<IConfiguration>().GetConnectionString("PostgresRecipientBounce")
-    ?? throw new InvalidOperationException("ConnectionStrings:PostgresRecipientBounce is required for DSN intake.")));
+builder.Services.AddSingleton(sp => new PostgresFeedbackCorrelationStore(DatabaseSources.Create(sp,"PostgresFeedbackCorrelation")));
+builder.Services.AddSingleton(sp => new PostgresRecipientBounceStore(DatabaseSources.Create(sp,"PostgresRecipientBounce")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DsnIntakeHostedService>();
 builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });

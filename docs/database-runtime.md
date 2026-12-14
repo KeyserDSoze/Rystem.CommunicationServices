@@ -401,3 +401,7 @@ ConnectionStrings__PostgresOutboxStatus=<dedicated status connection>
 ```
 
 The host validates each role before mapping public routes, no fallback to owner/admin/tenant roles, no independent quota reservation before enqueue. See [public email API](public-email-api.md) and [container deployment](container-deployment.md). Do not expose HTTP without established trusted HTTPS.
+
+### Capability pool composition (#206)
+
+Host-created auth, tenant and worker/public capability pools now use `DatabaseSources`; each store owns its dedicated pool and disposes it. Missing optional capabilities still fail without privileged fallback, and the legacy tenant fallback remains non-dedicated and rejected by existing production guards. String constructors remain for direct callers/tests. No change to SQL grants or schema. See ADR 0177.

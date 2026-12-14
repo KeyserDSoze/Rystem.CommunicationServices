@@ -14,6 +14,15 @@ public sealed class TenantDatabase : IAsyncDisposable
         source = ownsSource ? NpgsqlDataSource.Create(scopedConnection!) : fallback;
     }
 
+    private TenantDatabase(NpgsqlDataSource dedicated)
+    {
+        source = dedicated ?? throw new ArgumentNullException(nameof(dedicated));
+        ownsSource = true;
+    }
+
+    /// <summary>Transfers ownership of a dedicated tenant pool to this instance.</summary>
+    public static TenantDatabase FromDedicatedSource(NpgsqlDataSource dedicated) => new(dedicated);
+
     public bool IsDedicated => ownsSource;
 
     public async Task<(string Role, string Database, string Schema)> IdentityAsync(CancellationToken ct = default)

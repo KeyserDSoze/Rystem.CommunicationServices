@@ -4,9 +4,12 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresApiKeyIngressStore(string connectionString) : IApiKeyIngressStore, IAsyncDisposable
+public sealed class PostgresApiKeyIngressStore(NpgsqlDataSource dataSource) : IApiKeyIngressStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    // Ownership transfers to the store; callers must not share this pool.
+    private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+
+    public PostgresApiKeyIngressStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct = default)

@@ -14,9 +14,12 @@ public interface IDkimSigningSnapshotStore
     Task<bool> IsCurrentAsync(DkimSigningSnapshot snapshot, CancellationToken ct);
 }
 
-public sealed class PostgresDkimSigningStore(string connectionString) : IDkimSigningSnapshotStore, IAsyncDisposable
+public sealed class PostgresDkimSigningStore(NpgsqlDataSource dataSource) : IDkimSigningSnapshotStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    // Ownership transfers to the store; callers must not share this pool.
+    private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+
+    public PostgresDkimSigningStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct)

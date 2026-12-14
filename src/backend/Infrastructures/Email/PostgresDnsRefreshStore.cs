@@ -4,9 +4,12 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresDnsRefreshStore(string connectionString) : IDomainRefreshStore, IDkimRefreshStore, IAsyncDisposable
+public sealed class PostgresDnsRefreshStore(NpgsqlDataSource dataSource) : IDomainRefreshStore, IDkimRefreshStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    // Ownership transfers to the store; callers must not share this pool.
+    private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+
+    public PostgresDnsRefreshStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct)
     {

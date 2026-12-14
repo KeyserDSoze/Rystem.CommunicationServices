@@ -4,9 +4,12 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresOutboxRetentionStore(string connectionString) : IOutboxRetentionStore, IAsyncDisposable
+public sealed class PostgresOutboxRetentionStore(NpgsqlDataSource dataSource) : IOutboxRetentionStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    // Ownership transfers to the store; callers must not share this pool.
+    private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+
+    public PostgresOutboxRetentionStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct = default)
