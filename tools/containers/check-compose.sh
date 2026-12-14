@@ -51,3 +51,39 @@ assert next(v for v in collector["volumes"] if v["target"] == "/keys")["read_onl
 assert not collector.get("ports")
 PY
 echo "Private Compose topology configuration accepted."
+
+# Explicit admin overlay configuration, no actual credentials or containers.
+mkdir -m 0700 "$work/admin-tls" "$work/admin-portal"
+cat > "$work/admin.env" <<EOF
+RYSTEM_ADMIN_NGINX_IMAGE=nginx:synthetic
+RYSTEM_ADMIN_PORTAL_DIR=$work/admin-portal
+RYSTEM_ADMIN_TLS_DIR=$work/admin-tls
+RYSTEM_ADMIN_HTTPS_PORT=9443
+EOF
+docker compose --env-file "$work/paths.env" --env-file "$work/admin.env" -f deploy/compose.yml -f deploy/compose.admin.yml --profile admin config --format json > "$work/admin-config.json"
+python3 - "$work/admin-config.json" "$work" <<'PY'
+import json, sys
+from pathlib import Path
+services = json.load(open(sys.argv[1]))["services"]
+assert "admin-portal" in services and "application" in services
+admin, app = services["admin-portal"], services["application"]
+assert admin["profiles"] == ["admin"]
+assert admin["user"] == "101:101"
+assert admin["read_only"] and admin["cap_drop"] == ["ALL"]
+assert admin["restart"] == "no" and not admin.get("privileged", False)
+assert "no-new-privileges:true" in admin["security_opt"]
+assert len(admin["ports"]) == 1
+port = admin["ports"][0]
+assert port["host_ip"] == "127.0.0.1" and port["target"] == 8443
+assert str(port["published"]) == "9443"
+assert app["ports"][0]["host_ip"] == "127.0.0.1"
+assert admin["depends_on"]["application"]["condition"] == "service_started"
+assert not admin.get("environment") and not admin.get("env_file")
+mounts = {v["target"]:v for v in admin["volumes"]}
+assert set(mounts) == {"/etc/nginx/nginx.conf","/etc/nginx/admin-proxy.conf","/portal","/tls"}
+assert all(v["type"] == "bind" and v["read_only"] and not v["bind"]["create_host_path"] for v in mounts.values())
+assert Path(mounts["/portal"]["source"]) == Path(sys.argv[2]) / "admin-portal"
+assert Path(mounts["/tls"]["source"]) == Path(sys.argv[2]) / "admin-tls"
+assert mounts["/tls"]["source"] != next(v["source"] for v in app["volumes"] if v["target"] == "/tls")
+PY
+echo "Opt-in administrative overlay configuration accepted."

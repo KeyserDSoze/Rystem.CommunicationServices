@@ -87,3 +87,23 @@ Before deployment, prepare coordinated encrypted backup generations and independ
 ## Private administrative edge reference (#193)
 
 `deploy/nginx/admin-nginx.conf` and `admin-proxy.conf` are a separate, opt-in HTTPS reference. Mount a reviewed static `src/frontend/dist` at `/portal`, config files read-only, edge TLS pair and upstream CA privately, run as non-root with read-only root and writable `/tmp`. Replace `admin.example.test` and `application.internal` consistently; backend must speak HTTPS with matching upstream certificate. Restrict ingress to an operator network or host loopback, and do not share origin with public email ingress. Only enumerated admin methods/paths and bounded pagination queries pass; cookies and CSRF pass, forwarded headers and Bearer authorization are stripped. The existing public edge continues to deny admin routes. Backend sees the shared edge peer for source throttling; accept the shared bucket or design trusted source handling separately. No production deployment or full browser/backend acceptance yet; the isolated smoke uses a synthetic HTTPS echo service and static fixture. Do not mount development credentials or source files as portal assets.
+
+## Optional administrative Compose overlay (#194)
+
+Use the existing base Compose file plus `deploy/compose.admin.yml`, with explicit `admin` profile. The admin service is non-root UID/GID 101, has a read-only root and four read-only mounts, no runtime secret environment, no public listener, and no automatic restart. Its only published port is IPv4 loopback, default 9443. The application still has its existing private loopback port. Provision and review a dedicated administrative TLS directory readable by UID 101 with `edge.crt`, `edge.key` and `upstream-ca.crt`; never share the application TLS/state directories. Protect the private key and directory ancestors. Mount the reviewed web export only, not the source tree.
+
+Supply a separate mode-0600 admin paths file with these keys (placeholders, not actual values):
+
+```text
+RYSTEM_ADMIN_NGINX_IMAGE=<reviewed-digest-pinned-image>
+RYSTEM_ADMIN_PORTAL_DIR=<absolute-reviewed-dist-directory>
+RYSTEM_ADMIN_TLS_DIR=<absolute-private-admin-tls-directory>
+RYSTEM_ADMIN_HTTPS_PORT=9443
+```
+
+```sh
+docker compose --env-file /private/paths.env --env-file /private/admin.env \
+  -f deploy/compose.yml -f deploy/compose.admin.yml --profile admin up -d admin-portal
+```
+
+Review and replace example hostnames consistently in the NGINX reference before use. Local DNS/hosts or a trusted tunnel must preserve the dedicated HTTPS hostname and port. Do not expose the loopback binding through an unrestricted tunnel, reverse proxy or shared host. Older Docker releases may have loopback publishing limitations; validate host firewall and actual reachability. Existing base preflight does not check this second paths file. Configuration-only CI uses synthetic paths; no live deployment acceptance or production readiness is claimed.

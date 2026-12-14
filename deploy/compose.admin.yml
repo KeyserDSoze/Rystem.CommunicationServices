@@ -1,0 +1,46 @@
+# Explicit private administrative overlay. Use with deploy/compose.yml only.
+# Reviewed static export and TLS are external, never baked into the image.
+services:
+  admin-portal:
+    profiles: [admin]
+    image: ${RYSTEM_ADMIN_NGINX_IMAGE:?reviewed nginx image required}
+    user: "101:101"
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;"]
+    depends_on:
+      application:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${RYSTEM_ADMIN_HTTPS_PORT:-9443}:8443"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    volumes:
+      - type: bind
+        source: ./nginx/admin-nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx/admin-proxy.conf
+        target: /etc/nginx/admin-proxy.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_ADMIN_PORTAL_DIR:?reviewed static portal directory required}
+        target: /portal
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_ADMIN_TLS_DIR:?private administrative TLS directory required}
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 30s
+    restart: "no"

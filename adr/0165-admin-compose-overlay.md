@@ -1,0 +1,3 @@
+# ADR 0165 — Opt-in private administrative Compose overlay
+
+Issue #194, parent #7, related #6/#193. Separate compose.admin.yml and admin profile, dedicated reviewed NGINX image with UID/GID 101, read-only static export/config/TLS mounts, read-only root, dropped capabilities, no automatic restart and only IPv4 host loopback exposure. Backend retains HTTPS and its existing separate runtime configuration. No provisioning, public bind, shared runtime env or automatic certificate issuance. Operators must provision readable private TLS material and review the export and network access. The existing base preflight does not validate overlay paths; overlay-specific checks and actual TLS/backend browser acceptance remain gates. Synthetic Compose configuration check only.
