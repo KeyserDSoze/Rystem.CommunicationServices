@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck, KeyRingCheck }
 
 public static class RuntimeProfiles
 {
@@ -20,13 +20,15 @@ public static class RuntimeProfiles
             "Retention"=>RuntimeProfile.Retention,
             "HealthOnly"=>RuntimeProfile.HealthOnly,
             "DatabaseCheck"=>RuntimeProfile.DatabaseCheck,
+            "KeyRingCheck"=>RuntimeProfile.KeyRingCheck,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
-        if(profile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck)
+        if(profile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck)
         {
-            ValidateHealthOnly(config,production,offline);
+            ValidateHealthOnly(config,production,offline,profile==RuntimeProfile.KeyRingCheck);
             if(profile==RuntimeProfile.DatabaseCheck) DatabaseCheckConfiguration.Validate(config);
+            if(profile==RuntimeProfile.KeyRingCheck) KeyRingCheckConfiguration.Validate(config);
             return profile;
         }
         if(!production || offline || !config.GetValue("Administration:Enabled",true) ||
@@ -54,13 +56,13 @@ public static class RuntimeProfiles
         return profile;
     }
 
-    private static void ValidateHealthOnly(IConfiguration config,bool production,bool offline)
+    private static void ValidateHealthOnly(IConfiguration config,bool production,bool offline,bool keyRingCheck)
     {
         if(!production || offline || config.GetValue("Administration:Enabled",true) ||
             config.GetValue<bool>("Administration:InitializeOnly") ||
             config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
             !string.IsNullOrEmpty(config["Administration:InitialPassword"]) ||
-            config["DataProtection:Mode"] is not (null or "Default") ||
+            (!keyRingCheck && config["DataProtection:Mode"] is not (null or "Default")) ||
             config["BackendTls:Mode"] is not (null or "Default") ||
             config["KeyVaultSecrets:Mode"] is not (null or "Disabled"))
             throw new InvalidOperationException("Health-only runtime requires disabled production service configuration.");

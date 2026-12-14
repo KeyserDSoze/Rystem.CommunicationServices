@@ -23,12 +23,14 @@ var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
     verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
-// Minimal acceptance hosts register no mail, secret, artifact, auth, key-ring
-// or telemetry services. Only DatabaseCheck registers the two guarded pools.
-if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck)
+// Minimal acceptance hosts register no mail, secret, artifact, auth or telemetry services.
+// DatabaseCheck registers guarded pools; KeyRingCheck registers a dedicated synthetic ring.
+if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck)
 {
     builder.Services.AddHealthChecks();
     var databaseCheck=runtimeProfile==RuntimeProfile.DatabaseCheck;
+    var keyRingCheck=runtimeProfile==RuntimeProfile.KeyRingCheck;
+    if(keyRingCheck) AzureDataProtection.Configure(builder.Services,builder.Configuration);
     if(databaseCheck)
     {
         builder.Services.AddSingleton(sp=>DatabaseSources.Create(sp,"Postgres"));
@@ -51,6 +53,17 @@ if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck)
             throw new InvalidOperationException("Database acceptance startup validation failed.");
         }
         healthApp.MapGet("/api/ready",ApplicationReadiness.CheckDatabaseAsync);
+    }
+    else if(keyRingCheck)
+    {
+        // A startup-only synthetic roundtrip may initialize the dedicated ring.
+        // Never repeat it per request or claim that the ring remains reachable.
+        KeyRingStartupVerification.Verify(healthApp.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>());
+        healthApp.MapGet("/api/ready",(HttpContext http)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            return Results.Ok(new {ready=true,keyRingStartupVerified=true});
+        });
     }
     else
     {

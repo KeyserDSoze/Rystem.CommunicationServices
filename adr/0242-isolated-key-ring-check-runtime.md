@@ -1,0 +1,3 @@
+# ADR 0242 — Dedicated Azure key-ring acceptance runtime
+
+Issue #271. Minimal production KeyRingCheck with disabled operational features, no database connections, explicit acceptance-only suffix and derived container/application/key names, pinned nonzero version and managed identity. Reuse Azure Data Protection configuration and synthetic startup roundtrip only; this may write a new key into the dedicated ring. Fixed no-store readiness records startup success, not ongoing availability or cross-restart persistence. No admin routes, workers, secrets, or telemetry. No real cloud operations or test tag. Synthetic configuration fixtures prepared.
