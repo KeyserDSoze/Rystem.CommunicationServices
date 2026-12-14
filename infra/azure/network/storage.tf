@@ -57,14 +57,14 @@ resource "azurerm_storage_account" "blob" {
 }
 
 resource "azurerm_private_dns_zone" "blob" {
-  count               = var.blob_storage == null ? 0 : 1
+  count               = var.blob_storage != null || local.monitor_link_create ? 1 : 0
   name                = "privatelink.blob.core.windows.net"
   resource_group_name = azurerm_resource_group.this.name
   tags                = local.tags
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
-  count                 = var.blob_storage == null ? 0 : 1
+  count                 = var.blob_storage != null || local.monitor_link_create ? 1 : 0
   name                  = "${var.prefix}-blob-link"
   resource_group_name   = azurerm_resource_group.this.name
   private_dns_zone_name = azurerm_private_dns_zone.blob[0].name

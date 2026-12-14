@@ -1,0 +1,3 @@
+# ADR 0215 — Azure Monitor private link foundation
+
+Issue #244, parents #9/#10. Optional private-only AMPLS links only the dedicated workspace and Insights component, with azuremonitor private endpoint and five documented private DNS zones. Reuse the existing Blob DNS zone/link resource even without a storage account; do not create a competing zone. Private-only query/ingestion modes may affect other Monitor resources sharing this DNS resolution scope. Require dedicated VNet and independent DNS/forwarder and endpoint approval review. No telemetry exporter identity, collector, ingestion authentication, automatic log export or public access. AMPLS is connectivity, not an ingestion guarantee for every Azure Monitor API. No plan, apply, tests or tag.

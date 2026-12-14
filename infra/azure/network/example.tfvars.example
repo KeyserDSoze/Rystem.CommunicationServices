@@ -38,3 +38,6 @@ email_edge = null
 
 # No automatic telemetry export.
 aggregate_telemetry = null
+
+# Private Azure Monitor linkage remains opt-in.
+enable_monitor_private_link = false
