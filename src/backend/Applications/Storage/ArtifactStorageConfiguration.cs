@@ -39,6 +39,8 @@ public static class ArtifactStorageConfiguration
                 options.Diagnostics.IsLoggingEnabled=false;
                 options.Diagnostics.IsDistributedTracingEnabled=false;
                 return new AzureBlobArtifactStore(new BlobContainerClient(container,credential,options));
+            case "S3Compatible":
+                return S3ArtifactStorageConfiguration.Create(config);
             case "Local":
                 if(!OperatingSystem.IsLinux())
                     throw new InvalidOperationException("Local artifact storage requires Linux.");

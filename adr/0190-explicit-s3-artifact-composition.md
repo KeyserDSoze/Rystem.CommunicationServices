@@ -1,0 +1,3 @@
+# ADR 0190 — Explicit S3-compatible artifact composition
+
+Issue #219, parent #10. Optional S3Compatible mode composes the existing immutable artifact adapter with an owned SDK client, explicit HTTPS DNS endpoint, region, bucket and static access credentials. No ambient credential fallback, HTTP, arbitrary URL path/query, automatic writes, or bucket creation. SDK retries disabled; caller must use exact identity and bytes on retry. Private endpoint DNS, CA, SDK diagnostics/proxy/redirect behavior, credential custody and provider atomic conditional put semantics require actual acceptance. Existing direct client callers retain ownership by default. Synthetic configuration tests pending; no build or network requests.

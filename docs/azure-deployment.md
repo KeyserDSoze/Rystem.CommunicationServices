@@ -79,3 +79,7 @@ Select `DataProtection__Mode=AzureBlobKeyVault` with `DataProtection__Applicatio
 ## Shared Data Protection infrastructure (#218)
 
 Set `shared_data_protection` only with private Blob and vault enabled. Supply dedicated container name, application discriminator, existing RSA wrapping key name and exact version. Terraform creates the private ring container, separate identity and container-scoped read/write role (no delete); Key Vault Crypto Service Encryption User is assigned at key-name scope. Pre-provision and verify the wrapping key separately with an approved key operator; the existing secret operator role does not create keys. Output `shared_data_protection_configuration` maps to #217. Retain historical versions; never share artifact and ring containers. RBAC does not enforce version pinning or prevent ring mutation by the authorized writer. Validate real RBAC, network and restart/recovery before serving. See ADR 0189.
+
+## S3-compatible alternative (#219)
+
+Opt-in `ArtifactStorage__Mode=S3Compatible` with `ArtifactStorage__S3__Endpoint` (HTTPS origin only), `__Region`, `__Bucket`, and separately protected `__AccessKey` / `__SecretKey`. The existing immutable adapter uses a dedicated owned SDK client, path-style addressing and no automatic SDK retries. No bucket creation or ambient credentials. Review DNS, TLS trust, proxy and SDK behavior, provider conditional writes and least-privilege bucket policy before production; credentials must never be logged. No public routes or migration. See ADR 0190.

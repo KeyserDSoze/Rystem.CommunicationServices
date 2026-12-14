@@ -7,12 +7,14 @@ namespace Rystem.CommunicationServices.Infrastructures.Storage;
 
 /// <summary>Trusted explicitly configured S3 client and private bucket.
 /// Requires the provider to implement conditional PutObject atomically.</summary>
-public sealed class S3ArtifactStore : ImmutableArtifactStore
+public sealed class S3ArtifactStore : ImmutableArtifactStore, IDisposable
 {
     private readonly IAmazonS3 client;
     private readonly string bucket;
+    private readonly bool ownsClient;
+    private int disposed;
 
-    public S3ArtifactStore(IAmazonS3 client,string bucket)
+    public S3ArtifactStore(IAmazonS3 client,string bucket,bool ownsClient=false)
     {
         ArgumentNullException.ThrowIfNull(client);
         if(client.Config is not AmazonS3Config config || config.UseHttp ||
@@ -26,6 +28,12 @@ public sealed class S3ArtifactStore : ImmutableArtifactStore
             throw new ArgumentException("Explicit private storage bucket required.");
         this.client=client;
         this.bucket=bucket;
+        this.ownsClient=ownsClient;
+    }
+
+    public void Dispose()
+    {
+        if(Interlocked.Exchange(ref disposed,1)==0 && ownsClient) client.Dispose();
     }
 
     protected override async Task<bool> TryCreateAsync(ArtifactKey key,byte[] encrypted,CancellationToken ct)
