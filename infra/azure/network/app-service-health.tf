@@ -5,6 +5,10 @@ variable "app_service_health" {
     image_digest = string
     sku_name     = string
     database_check = optional(bool,false)
+    keyring_check = optional(object({
+      suffix      = string
+      key_version = string
+    }))
   })
   default = null
 
@@ -18,12 +22,23 @@ variable "app_service_health" {
     )
     error_message = "Use an explicitly reviewed globally unique name, immutable digest and supported Premium v3 plan."
   }
+
+  validation {
+    condition = var.app_service_health == null ? true : var.app_service_health.keyring_check == null ? true : (
+      !var.app_service_health.database_check &&
+      can(regex("^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$",var.app_service_health.keyring_check.suffix)) &&
+      !strcontains(var.app_service_health.keyring_check.suffix,"--") &&
+      can(regex("^[0-9a-f]{32}$",var.app_service_health.keyring_check.key_version)) &&
+      var.app_service_health.keyring_check.key_version != strrep("0",32)
+    )
+    error_message = "KeyRingCheck requires a dedicated suffix, nonzero pinned key version and no simultaneous database check."
+  }
 }
 
 locals {
   app_service_database_requested = var.app_service_health == null ? false : var.app_service_health.database_check
   app_service_database_ready = var.postgres != null && contains(var.database_capabilities,"Postgres") && contains(var.database_capabilities,"PostgresTenant")
-  app_service_health_create = var.app_service_health != null && var.registry_name != null && var.enable_workload_identities && (!local.app_service_database_requested || local.app_service_database_ready)
+  app_service_health_create = var.app_service_health != null && var.registry_name != null && var.enable_workload_identities && (!local.app_service_database_requested || local.app_service_database_ready) && (!local.app_service_keyring_requested || local.app_service_keyring_ready)
   app_service_database_create = local.app_service_health_create && local.app_service_database_requested
   app_service_database_settings = local.app_service_database_create ? {
     HostRuntime__Profile = "DatabaseCheck"
@@ -38,7 +53,7 @@ locals {
     WEBSITES_ENABLE_APP_SERVICE_STORAGE = "false"
     WEBSITE_WARMUP_PATH               = "/api/health"
     WEBSITE_WARMUP_STATUSES           = "200"
-  },local.app_service_database_settings)
+  },local.app_service_database_settings,local.app_service_keyring_settings)
 }
 
 resource "terraform_data" "app_service_health_gate" {
@@ -51,6 +66,10 @@ resource "terraform_data" "app_service_health_gate" {
     precondition {
       condition     = !local.app_service_database_requested || local.app_service_database_ready
       error_message = "DatabaseCheck requires private PostgreSQL and the two explicitly selected auth/tenant identities."
+    }
+    precondition {
+      condition     = !local.app_service_keyring_requested || local.app_service_keyring_ready
+      error_message = "KeyRingCheck requires private Blob and Key Vault foundations and names distinct from operational resources."
     }
   }
 }
@@ -120,7 +139,7 @@ resource "azurerm_linux_web_app" "health" {
     identity_ids = concat([azurerm_user_assigned_identity.app_service_pull[0].id],local.app_service_database_create ? [
       azurerm_user_assigned_identity.database["Postgres"].id,
       azurerm_user_assigned_identity.database["PostgresTenant"].id
-    ] : [])
+    ] : [],local.app_service_keyring_create ? [azurerm_user_assigned_identity.app_service_keyring[0].id] : [])
   }
 
   site_config {
@@ -144,7 +163,13 @@ resource "azurerm_linux_web_app" "health" {
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     azurerm_postgresql_flexible_server_active_directory_administrator.group,
-    azurerm_postgresql_flexible_server_database.application
+    azurerm_postgresql_flexible_server_database.application,
+    azurerm_role_assignment.app_service_keyring_blob,
+    azurerm_role_assignment.app_service_keyring_key,
+    azurerm_private_endpoint.blob,
+    azurerm_private_endpoint.vault,
+    azurerm_private_dns_zone_virtual_network_link.blob,
+    azurerm_private_dns_zone_virtual_network_link.vault
   ]
 }
 
@@ -196,6 +221,6 @@ output "app_service_health_acceptance" {
     digest      = var.app_service_health.image_digest
     sku         = var.app_service_health.sku_name
     visibility  = "private-endpoint"
-    runtime_profile = local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
+    runtime_profile = local.app_service_keyring_create ? "KeyRingCheck" : local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
   } : null
 }

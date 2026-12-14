@@ -1,0 +1,3 @@
+# ADR 0243 — Optional dedicated App Service key-ring resources
+
+Issue #272. Reuse private acceptance App Service with mutually exclusive database and ring modes. Dedicated acceptance suffix derives the private disposable container, application discriminator and independently provisioned key name. Check configured production ring/artifact collisions; attach only pull plus a separate container read/write and key crypto identity. Pinned key version, no secret values, no changes to production key ring or artifact grants. Removal may delete disposable acceptance ring; operator must review plan and separate real production resources. Synthetic mocked tests, no actual key creation, deployment, tests or tag.
