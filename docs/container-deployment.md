@@ -107,3 +107,7 @@ docker compose --env-file /private/paths.env --env-file /private/admin.env \
 ```
 
 Review and replace example hostnames consistently in the NGINX reference before use. Local DNS/hosts or a trusted tunnel must preserve the dedicated HTTPS hostname and port. Do not expose the loopback binding through an unrestricted tunnel, reverse proxy or shared host. Older Docker releases may have loopback publishing limitations; validate host firewall and actual reachability. Existing base preflight does not check this second paths file. Configuration-only CI uses synthetic paths; no live deployment acceptance or production readiness is claimed.
+
+### Administrative overlay preflight (#195)
+
+Run `python3 tools/containers/admin_preflight.py /private/paths.env /private/admin.env` after the base preflight. Requires digest-pinned NGINX image, distinct paths/ports, dedicated UID-101 TLS directory mode 0700 with exactly the three mode-0600 files, and operator-owned reviewed static export directories 0755/files 0644. The bounded asset allowlist rejects links, source maps, unexpected files and missing PWA/bundle assets. Use a trusted quiescent tree; no certificate, integrity, actual Compose or ancestor ownership proof. No secrets or paths in results. Unit fixtures pending execution.
