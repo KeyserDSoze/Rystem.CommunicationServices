@@ -712,6 +712,59 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertEqual(original.read_bytes(), envelope)
         self.assertEqual(outcome.read_bytes(), bounce)
         self.assertEqual(list(self.socket.iterdir()), [])
+        # Exercise the actual supervised producer/consumer path with the same
+        # retained evidence and existing pending reservation (no second packet).
+        inbox = self.spool.parent / "inbox"
+        inbox.mkdir(mode=0o700)
+        inbox.chmod(0o700)
+        capture_id = uuid.uuid4().hex
+        publish = [str(EXECUTABLE), "publish-capture", str(inbox), capture_id,
+                   "lab", queue, generation, token, "bounce", "0", str(report),
+                   "--immutable-report", flag]
+        self.assertEqual(stage(publish), {"stored": True, "alreadyPublished": False})
+        ready = inbox / (capture_id + ".ready")
+        staged = inbox / (capture_id + ".staged")
+        original_package = ready.read_bytes()
+        self.assertEqual(stage(publish), {"stored": False, "alreadyPublished": True})
+        run = [str(EXECUTABLE), "run-inbox", "process-lab", "feedback@lab.test",
+               str(self.spool), str(self.socket), str(self.key), str(ledger), str(inbox),
+               "1", "--trust-protected-producer"]
+        self.complete(self.launch(run[:-1]), 1)
+        process = self.launch(run)
+        deadline = time.monotonic() + TIMEOUT
+        while not staged.exists():
+            self.assertIsNone(process.poll(), "inbox consumer failed")
+            self.assertLess(time.monotonic(), deadline, "inbox staging timed out")
+            time.sleep(0.02)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        self.assertFalse(ready.exists())
+        self.assertEqual(staged.read_bytes(), original_package)
+        self.assertEqual(stage(publish), {"stored": False, "alreadyPublished": True})
+        packets = list(self.spool.glob("*.pending"))
+        self.assertEqual(len(packets), 1)
+        self.assertEqual(packets[0].read_bytes(), frame)
+        # Simulate crash before ready->staged rename, in disposable fixture only.
+        staged.rename(ready)
+        process = self.launch(run)
+        deadline = time.monotonic() + TIMEOUT
+        while not staged.exists():
+            self.assertIsNone(process.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        self.assertEqual(staged.read_bytes(), original_package)
+        partial = inbox / (uuid.uuid4().hex + ".tmp")
+        self.private_file(partial, b"interrupted")
+        self.complete(self.launch(run), 1)
+        self.assertEqual(partial.read_bytes(), b"interrupted")
+        partial.unlink()
+        malformed = inbox / (uuid.uuid4().hex + ".ready")
+        self.private_file(malformed, original_package[:-1] + bytes([original_package[-1] ^ 1]))
+        self.complete(self.launch(run), 1)
+        self.assertTrue(malformed.exists())
+        self.assertEqual(staged.read_bytes(), original_package)
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

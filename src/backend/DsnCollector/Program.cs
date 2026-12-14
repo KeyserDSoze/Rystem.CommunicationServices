@@ -21,6 +21,22 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="publish-capture")
+    {
+        if(args.Length!=12 || args[11]!="--confirm-provenance")
+            throw new ArgumentException("Explicit protected capture required.");
+        var identity=ProtectedDsnCaptureInput.ParseIdentity(args[3],args[4],args[5]);
+        var stored=DsnCaptureInbox.Publish(args[1],args[2],identity,ProtectedDsnCaptureInput.ParseId(args[6]),
+            ProtectedDsnCaptureInput.ParseKind(args[7]),ProtectedDsnCaptureInput.ParseSlot(args[8]),args[9],
+            provenanceConfirmed:args[10]=="--immutable-report");
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {stored,alreadyPublished=!stored}));
+        return 0;
+    }
+    if(args.Length>0 && args[0]=="run-inbox")
+    {
+        await DsnCaptureInboxHost.RunAsync(args,stop.Token);
+        return 0;
+    }
     if(args.Length>0 && args[0]=="stage-retained")
     {
         var result=await DsnCollectorStagingHost.StageAsync(args,stop.Token);

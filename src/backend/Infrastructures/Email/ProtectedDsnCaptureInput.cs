@@ -50,7 +50,7 @@ public static class ProtectedDsnCaptureInput
 
     public static byte[] Read(string path,int minimum,int maximum)
     {
-        if(minimum<1 || maximum<minimum || maximum>HmacRelayAttestationVerifier.MaximumWireBytes)
+        if(minimum<1 || maximum<minimum || maximum>HmacRelayAttestationVerifier.MaximumWireBytes+512)
             throw new ArgumentOutOfRangeException(nameof(maximum));
         path=FilePath(path);
         byte[]? bytes=null;

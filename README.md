@@ -229,3 +229,5 @@ Opt-in public HTTPS email submission and status API (#145, ADR 0117); see docs/p
 Non-root application and collector container packaging (#147, ADR 0119): [container deployment preparation](docs/container-deployment.md).
 
 Public HTTPS-to-hosted-Postfix acceptance (#148, ADR 0120) extends the isolated CI relay lab.
+
+Supervised protected capture inbox (#149, ADR 0121).
