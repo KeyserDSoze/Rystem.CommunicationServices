@@ -21,6 +21,7 @@ var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<WorkerTelemetry>();
+builder.Services.AddHostedService<AggregateMetricsExporter>();
 // Register lazy factories independently of late host configuration. The
 // capability connections are resolved only when the final opt-in is enabled.
 builder.Services.AddPublicEmailApi();

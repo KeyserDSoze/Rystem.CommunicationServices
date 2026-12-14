@@ -267,3 +267,5 @@ Offline backup artifact manifests and disaster recovery preparation (#168, ADR 0
 Offline restored database capability verification (#169, ADR 0140).
 
 Conservative offline restored collector state verification (#170, ADR 0141).
+
+Immutable local/Azure/S3 artifact storage (#172–#174), worker telemetry and opt-in OTLP metrics (#175, #177), and [Expo/Tamagui administrative portal](docs/frontend.md) (#176).
