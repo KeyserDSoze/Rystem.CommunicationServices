@@ -21,6 +21,21 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="receipt-archive-copy")
+    {
+        if(args.Length!=5 || args[3]!="--confirm-closed")
+            throw new ArgumentException("Explicit closed receipt archive selection required.");
+        var result=DsnCollectorSpool.ArchiveClosedReceipt(args[1],args[2],DateTimeOffset.UtcNow,
+            ParseReceiptRetention(args[4]),closureConfirmed:true);
+        if(result is not (DsnReceiptArchiveResult.Stored or DsnReceiptArchiveResult.AlreadyArchived))
+            throw new InvalidOperationException("Receipt archive copy refused.");
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            stored=result==DsnReceiptArchiveResult.Stored,
+            alreadyArchived=result==DsnReceiptArchiveResult.AlreadyArchived
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="receipt-retention-plan")
     {
         if(args.Length<4 || args.Length>3+DsnCollectorSpool.MaximumRetentionBatch ||

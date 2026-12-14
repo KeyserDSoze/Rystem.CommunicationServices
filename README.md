@@ -213,3 +213,5 @@ Explicit offline recovery of committed DSN receipt overlap (#137, ADR 0109); no 
 Offline collector spool capacity and interrupted receipt inventory (#138, ADR 0110).
 
 Conservative offline receipt retention assessment (#139, ADR 0111); no deletion or capacity release.
+
+Protected deterministic receipt archive copy (#140, ADR 0112); original dedup reservation retained.

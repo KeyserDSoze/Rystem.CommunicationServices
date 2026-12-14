@@ -8,6 +8,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
+public enum DsnReceiptArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
 
 public sealed record DsnReceiptRetentionCandidate(string Id,DateTimeOffset ClosedAt)
 {
@@ -48,6 +49,8 @@ public sealed class DsnCollectorSpool : IDisposable
     public const int MaximumRetentionBatch=16;
     public static readonly TimeSpan MinimumReceiptRetention=TimeSpan.FromDays(30);
     private const int AppliedReceiptBytes=198;
+    // Eight-byte magic, UTC ticks, exact receipt and outer SHA-256.
+    private const int ReceiptArchiveBytes=8+8+AppliedReceiptBytes+32;
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
     private const UnixFileMode PrivateDirectory=PrivateFile|UnixFileMode.UserExecute;
     private readonly string directory;
@@ -379,6 +382,73 @@ public sealed class DsnCollectorSpool : IDisposable
         }
         return new(selected.Length,eligible,unknown,blocked,recent,(long)eligible*AppliedReceiptBytes);
     }
+
+    /// <summary>Copy one independently closed receipt to protected archive custody.
+    /// This does not release the source reservation or authorize its deletion.</summary>
+    public static DsnReceiptArchiveResult ArchiveClosedReceipt(string directory,string archiveDirectory,
+        DateTimeOffset now,DsnReceiptRetentionCandidate candidate,bool closureConfirmed)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory) ||
+            !closureConfirmed || now.Offset!=TimeSpan.Zero || now<=DateTimeOffset.UnixEpoch ||
+            candidate is null || candidate.Id is not {Length:65} || !ValidId(candidate.Id) ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now)
+            throw new ArgumentException("Explicit receipt archive configuration required.");
+        directory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        archiveDirectory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(directory==archiveDirectory || Nested(directory,archiveDirectory) || Nested(archiveDirectory,directory))
+            throw new ArgumentException("Separate nonnested spool and archive required.");
+        CheckDirectory(archiveDirectory);
+        using var owner=AcquireOwnership(directory);
+        var temporaries=new Dictionary<string,long>(StringComparer.Ordinal);
+        var state=Scan(directory,receiptTemporaries:temporaries);
+        if(!state.Applied.Contains(candidate.Id) || state.Entries.Count!=0 || temporaries.Count!=0 ||
+            now-candidate.ClosedAt<MinimumReceiptRetention) return DsnReceiptArchiveResult.Rejected;
+
+        var source=AppliedPath(directory,candidate.Id);
+        CheckFile(source);
+        var digest=ValidateApplied(directory,source,candidate.Id);
+        // ReceiptBytes reconstructs the exact bytes just validated by the strict parser.
+        var receipt=ReceiptBytes(candidate.Id,digest);
+        var bytes=new byte[ReceiptArchiveBytes];
+        "RDSNARC1"u8.CopyTo(bytes);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(8,8),candidate.ClosedAt.UtcDateTime.Ticks);
+        receipt.CopyTo(bytes,16);
+        SHA256.HashData(bytes.AsSpan(0,ReceiptArchiveBytes-32),bytes.AsSpan(ReceiptArchiveBytes-32));
+        var target=Path.Combine(archiveDirectory,candidate.Id+".archive");
+        var temporary=target+".tmp";
+        CheckDirectory(archiveDirectory);
+        if(PathExists(temporary)) throw new InvalidOperationException("Incomplete receipt archive publication.");
+        if(PathExists(target))
+        {
+            CheckFile(target);
+            using var existing=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.None);
+            if(existing.Length!=ReceiptArchiveBytes) return DsnReceiptArchiveResult.Conflict;
+            var actual=new byte[ReceiptArchiveBytes];
+            existing.ReadExactly(actual);
+            return existing.ReadByte()==-1 && actual.AsSpan().SequenceEqual(bytes)?
+                DsnReceiptArchiveResult.AlreadyArchived:DsnReceiptArchiveResult.Conflict;
+        }
+        using(var file=new FileStream(temporary,new FileStreamOptions
+        {
+            Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+            UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
+        }))
+        {
+            file.Write(bytes);
+            file.Flush(flushToDisk:true);
+        }
+        File.Move(temporary,target,overwrite:false);
+        return DsnReceiptArchiveResult.Stored;
+    }
+
+    private static bool Nested(string parent,string child)=>
+        child.StartsWith(Path.EndsInDirectorySeparator(parent)?parent:parent+Path.DirectorySeparatorChar,StringComparison.Ordinal);
+
+    private static bool PathExists(string path)=>
+        File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
     private (List<Entry> Entries,HashSet<string> Applied) Scan()=>Scan(directory);
 
