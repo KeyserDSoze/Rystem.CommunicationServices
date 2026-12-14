@@ -119,3 +119,36 @@ run "reject_no_dnssec" {
   }
   expect_failures = [terraform_data.db_app_gate]
 }
+
+
+run "internal_tcp_tls_acceptance" {
+  command = plan
+  variables {
+    database_application = {
+      image_digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      dns_resolver = "10.42.3.4"
+      require_dns_ad = true
+      tls = {
+        pfx_secret_name = "synthetic-backend-pfx"
+        pfx_secret_version = "11111111111111111111111111111111"
+        password_secret_name = "synthetic-backend-password"
+        password_secret_version = "22222222222222222222222222222222"
+      }
+    }
+  }
+
+  assert {
+    condition = one(azurerm_container_app.database[0].ingress).transport == "tcp" && !one(azurerm_container_app.database[0].ingress).external_enabled && one(azurerm_container_app.database[0].ingress).target_port == 8443
+    error_message = "Only environment-internal TCP to Kestrel TLS."
+  }
+
+  assert {
+    condition = length(one(azurerm_container_app.database[0].identity).identity_ids) == 5 && length(azurerm_role_assignment.backend_tls) == 2 && length(azurerm_container_app.database[0].secret) == 2
+    error_message = "Use an additional dedicated certificate reader and only two versioned references."
+  }
+
+  assert {
+    condition = local.db_app_flags["BackendTls__Mode"] == "ExplicitPfx" && local.db_app_flags["BackendTls__Host"] == "application.internal" && local.db_app_flags["EmailPublicApi__Enabled"] == "false" && local.db_app_flags["EmailOutbox__DispatchEnabled"] == "false"
+    error_message = "TLS mode does not activate the mail service."
+  }
+}
