@@ -1,8 +1,8 @@
 import copy
-from pathlib import Path
-import subprocess
 import unittest
-from test_review_email_edge_release import EmailEdgeReviewTests, HOST
+import test_review_email_edge_release as edge_fixture
+
+HOST=edge_fixture.HOST
 from review_edge_rotation import review, review_pins
 
 def reference(name):
@@ -56,7 +56,7 @@ class RotationTlsTests(unittest.TestCase):
     def setUp(self):
         # Reuse the existing synthetic TLS fixture without inheriting or
         # rerunning its test methods.
-        self.fixture=EmailEdgeReviewTests(methodName="test_candidate_review_never_claims_publication_or_image_binding")
+        self.fixture=edge_fixture.EmailEdgeReviewTests(methodName="test_candidate_review_never_claims_publication_or_image_binding")
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         f=self.fixture

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stage one explicitly reviewed Certbot renewal; never activate or issue."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -31,24 +33,46 @@ def archive_file(live,archive,stem):
     link=live/(stem+".pem")
     if not link.is_symlink() or link.lstat().st_uid!=os.geteuid():
         raise ValueError()
-    target=link.resolve(strict=True)
+    raw=os.readlink(link)
+    target=archive/Path(raw).name
     match=re.fullmatch(stem+r"([1-9][0-9]{0,8})[.]pem",target.name)
-    if target.parent!=archive or match is None:
+    if match is None or raw not in (str(target),os.path.relpath(target,live)):
         raise ValueError()
-    # Resolve only the expected Certbot link. The actual archive file
-    # must itself be a regular, nonlinked, operator-owned file.
-    if (archive/target.name).is_symlink() or target.lstat().st_uid!=os.geteuid():
-        raise ValueError()
-    if target.lstat().st_mode&0o022:
+    # Inspect the lexical archive target, rather than following an alias
+    # that ultimately resolves back into an otherwise accepted archive.
+    info=target.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid() or info.st_mode&0o022:
         raise ValueError()
     return target,match.group(1)
 
+@contextmanager
+def publication_lock(output):
+    # Local Linux filesystem advisory lock on the directory inode.
+    # No lock file or secret material is left in the generation directory.
+    fd=os.open(output,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        named=output.lstat()
+        if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700 or (info.st_dev,info.st_ino)!=(named.st_dev,named.st_ino):
+            raise ValueError()
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
 def renewal(root,lineage,host,output,upstream,trust,environment,days=30):
+    owned_directory(output,private=True)
+    with publication_lock(output):
+        return stage_locked(root,lineage,host,output,upstream,trust,environment,days)
+
+def stage_locked(root,lineage,host,output,upstream,trust,environment,days):
     public_host_shape(host)
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,126}",lineage) or ".." in lineage:
         raise ValueError()
     owned_directory(root)
     owned_directory(output,private=True)
+    owned_directory(root/"live")
+    owned_directory(root/"archive")
     live=root/"live"/lineage
     archive=root/"archive"/lineage
     owned_directory(live)

@@ -1,0 +1,3 @@
+# ADR 0235 — Direct Certbot archive links and serialized publication
+
+Issue #264. Validate the lexical direct archive link before accessing the actual numbered regular owned file; reject indirect symlinks and hardlinks. Validate live/archive parent ownership. Use a nonblocking exclusive advisory lock on the private output directory inode for the complete cooperating staging transaction, no persistent lock file. Local Linux filesystem and protected quiescent paths required; noncooperating or privileged writers are not excluded. Add alias, hardlink and lock refusal fixtures; avoid duplicate unittest discovery of the edge fixture in rotation tests. No real hook, issuance, activation, tests or tag.

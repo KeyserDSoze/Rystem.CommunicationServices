@@ -1,4 +1,6 @@
 from pathlib import Path
+import fcntl
+import os
 import subprocess
 import tempfile
 import unittest
@@ -81,3 +83,31 @@ class CertbotHookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke()
         self.assertEqual(b"changed",path.read_bytes())
+
+    def test_refuse_indirect_archive_alias(self):
+        actual=self.archive/"privkey1.pem"
+        alias=self.archive/"privkey2.pem"
+        alias.symlink_to(actual.name)
+        link=self.live/"privkey.pem"
+        link.unlink()
+        link.symlink_to("../../archive/"+HOST+"/privkey2.pem")
+        with self.assertRaises(ValueError):
+            self.invoke()
+        self.assertEqual([],list(self.output.iterdir()))
+
+    def test_refuse_hardlinked_archive_key(self):
+        os.link(self.archive/"privkey1.pem",self.archive/"extra.pem")
+        with self.assertRaises(ValueError):
+            self.invoke()
+        self.assertEqual([],list(self.output.iterdir()))
+
+    def test_concurrent_cooperating_publisher_refused(self):
+        fd=os.open(self.output,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):
+                self.invoke()
+            self.assertEqual([],list(self.output.iterdir()))
+        finally:
+            os.close(fd)
+        self.assertTrue(self.invoke()["created"])
