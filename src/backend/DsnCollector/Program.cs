@@ -21,6 +21,18 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="stage-retained")
+    {
+        var result=await DsnCollectorStagingHost.StageAsync(args,stop.Token);
+        if(result is not (DsnSpoolEnqueueResult.Stored or DsnSpoolEnqueueResult.Duplicate))
+            throw new InvalidOperationException("Retained staging refused.");
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            stored=result==DsnSpoolEnqueueResult.Stored,
+            duplicate=result==DsnSpoolEnqueueResult.Duplicate
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="receipt-archive-retire")
     {
         if(args.Length!=5 || args[3]!="--confirm-archive-custody")

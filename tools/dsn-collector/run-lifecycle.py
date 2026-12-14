@@ -632,6 +632,89 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertTrue(retained.exists())
         self.assertEqual(retired.read_bytes(), receipt)
 
+    def test_offline_stage_retained_uses_only_exact_evidence(self):
+        ledger = self.spool.parent / "ledger"
+        capture = self.spool.parent / "capture"
+        for directory in (ledger, capture):
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
+        generation, token = uuid.uuid4().hex, uuid.uuid4().hex
+        queue = "SYNTHETIC123"
+        envelope = (
+            f"*** ENVELOPE RECORDS deferred/{queue} ***\n"
+            f"named_attribute: envelope_id={token}\n"
+            "sender: feedback@lab.test\n"
+            "original_recipient: first@lab.test\nrecipient: first@lab.test\n"
+            f"*** HEADER EXTRACTED deferred/{queue} ***\n"
+            f"*** MESSAGE FILE END deferred/{queue} ***\n"
+        ).encode()
+        # Canonical ledger fixtures are built through the actual admin executable
+        # when available in CI; registration is also covered by its own process lab.
+        admin = EXECUTABLE.parent.parent.parent.parent / "PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin"
+        self.assertTrue(admin.is_file(), "ledger admin executable missing")
+        original = capture / "envelope.txt"
+        outcome = capture / "bounce.txt"
+        report = capture / "report.eml"
+        self.private_file(original, envelope)
+        bounce = b"recipient=first@lab.test\noriginal_recipient=first@lab.test\nstatus=5.1.1\naction=failed\n\n"
+        self.private_file(outcome, bounce)
+        flag = "--confirm-provenance"
+        prefix = [str(admin), "register-original", str(ledger), "feedback@lab.test", "lab", queue, generation, token]
+        registered = subprocess.run(prefix + [str(original), flag], capture_output=True, timeout=TIMEOUT, check=False)
+        self.assertEqual(registered.returncode, 0)
+        prefix[1] = "register-outcome"
+        registered = subprocess.run(prefix + ["bounce", "0", str(outcome), flag], capture_output=True, timeout=TIMEOUT, check=False)
+        self.assertEqual(registered.returncode, 0)
+        def wire(envid=token, status="5.1.1"):
+            return (
+                "MIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=lab-boundary\r\n\r\n"
+                "--lab-boundary\r\nContent-Type: text/plain\r\n\r\nSynthetic report\r\n"
+                "--lab-boundary\r\nContent-Type: message/delivery-status\r\n\r\n"
+                f"Reporting-MTA: dns; relay.lab.test\r\nOriginal-Envelope-Id: {envid}\r\n\r\n"
+                f"Final-Recipient: rfc822; first@lab.test\r\nAction: failed\r\nStatus: {status}\r\n--lab-boundary--\r\n"
+            ).encode()
+        self.private_file(report, wire())
+        args = [str(EXECUTABLE), "stage-retained", "process-lab", "feedback@lab.test",
+                str(self.spool), str(self.socket), str(self.key), str(ledger), "lab",
+                queue, generation, token, "bounce", "0", str(report), flag]
+        def stage(command=args, success=True):
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=TIMEOUT, check=False)
+            self.assertEqual(result.returncode, 0 if success else 1)
+            if success:
+                self.assertEqual(result.stderr, b"")
+                return json.loads(result.stdout)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, ERROR)
+
+        stage(args[:-1], success=False)
+        self.private_file(report, wire(uuid.uuid4().hex))
+        stage(success=False)
+        self.private_file(report, wire(status="5.7.1"))
+        stage(success=False)
+        self.private_file(report, wire())
+        wrong = args.copy()
+        wrong[13] = "1"
+        stage(wrong, success=False)
+        report.chmod(0o644)
+        stage(success=False)
+        report.chmod(0o600)
+        self.assertEqual(list(self.spool.glob("*.pending")), [])
+        self.assertEqual(stage(), {"stored": True, "duplicate": False})
+        pending, = self.spool.glob("*.pending")
+        frame = pending.read_bytes()
+        self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
+        import hmac
+        self.assertEqual(hmac.digest(self.key.read_bytes(), frame[:-32], "sha256"), frame[-32:])
+        self.assertIn(wire(), frame)
+        self.assertEqual(stage(), {"stored": False, "duplicate": True})
+        self.assertEqual(pending.read_bytes(), frame)
+        self.assertEqual(list(self.spool.glob("*.pending")), [pending])
+        self.assertEqual(report.read_bytes(), wire())
+        self.assertEqual(original.read_bytes(), envelope)
+        self.assertEqual(outcome.read_bytes(), bounce)
+        self.assertEqual(list(self.socket.iterdir()), [])
+
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))
         self.complete(self.launch(), 1)

@@ -221,3 +221,5 @@ Independent read-only receipt archive verification (#141, ADR 0113); no retireme
 Atomic archived receipt retirement with persistent duplicate reservation (#142, ADR 0114).
 
 Protected offline Postfix capture registration (#143, ADR 0115).
+
+Offline retained DSN staging executable (#144, ADR 0116).

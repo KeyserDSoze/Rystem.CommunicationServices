@@ -1,0 +1,5 @@
+# ADR 0116 — Offline retained report staging executable
+
+Status: accepted (#144, parent #5; depends on #143).
+
+Explicit one-shot stage-retained invocation requires independent operator confirmation, separate private nonnested spool, socket, ledger, key and report directories, exact canonical capture identity, token, kind and slot, bounded private wire and exact 32-byte key. Acquire immutable ledger then exclusive spool via existing pipeline. Correlate selected retained evidence to MIME before attestation; duplicate reservation blocks repeat even across restart. Clear key and report buffers, no delivery or network access, no implicit latest selection, deletion or proof of provenance. Existing pipeline startup can quarantine interrupted packet publications; no automatic recovery of receipt uncertainty. Stored or Duplicate only, generic errors otherwise. Actual process fixture uses ledger admin registration and checks exact packet HMAC, source preservation, refusal of mismatched evidence, mode and missing confirmation. Offline operator path is not unattended acquisition or a public signing service.
