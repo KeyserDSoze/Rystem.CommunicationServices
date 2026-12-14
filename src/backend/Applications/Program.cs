@@ -12,8 +12,9 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHealthChecks();
-if (builder.Configuration.GetValue<bool>("EmailPublicApi:Enabled"))
-    builder.Services.AddPublicEmailApi();
+// Register lazy factories independently of late host configuration. The
+// capability connections are resolved only when the final opt-in is enabled.
+builder.Services.AddPublicEmailApi();
 builder.Services.AddSingleton(sp => new AdminHttpOptions(
     sp.GetRequiredService<IConfiguration>().GetValue<bool>("Administration:AllowDevelopmentDefaults")));
 builder.Services.AddSingleton(sp =>
