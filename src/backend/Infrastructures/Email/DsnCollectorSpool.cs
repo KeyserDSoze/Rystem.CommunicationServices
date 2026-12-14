@@ -9,6 +9,21 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
 
+/// <summary>Structural offline inventory, not authenticated delivery status or disk quota.</summary>
+[SupportedOSPlatform("linux")]
+public sealed record DsnSpoolInventory(int PendingPackets,int AttemptedPendingPackets,
+    int QuarantinedPackets,int TemporaryPackets,int RetainedPackets,int LegacyPackets,
+    long PacketBytes,int AppliedReceipts,long AppliedReceiptBytes,int TemporaryReceipts,
+    long TemporaryReceiptBytes,int CommittedReceiptOverlaps,int TemporaryReceiptOverlaps)
+{
+    public int OutstandingPackets=>RetainedPackets+LegacyPackets;
+    public int OutstandingRemaining=>DsnCollectorSpool.MaximumEntries-OutstandingPackets;
+    public int AppliedRemaining=>DsnCollectorSpool.MaximumAppliedReceipts-AppliedReceipts;
+    public bool HasUncertainState=>QuarantinedPackets!=0 || TemporaryPackets!=0 ||
+        TemporaryReceipts!=0 || CommittedReceiptOverlaps!=0;
+    public override string ToString()=>"DsnSpoolInventory [redacted]";
+}
+
 /// <summary>Private collector-only spool for existing authenticated packets.
 /// Never creates a new attestation or claims to verify original relay provenance.
 /// One exclusive directory owner; the operator must protect ownership and ancestors.
@@ -289,9 +304,34 @@ public sealed class DsnCollectorSpool : IDisposable
         finally { if(packet is not null) CryptographicOperations.ZeroMemory(packet); }
     }
 
+    /// <summary>Read-only offline structural inspection under the same exclusive
+    /// owner lock. May create the ordinary owner lock, never moves packet or receipt
+    /// files. No authentication, freshness or acknowledgement inference.</summary>
+    public static DsnSpoolInventory Inspect(string directory)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory))
+            throw new ArgumentException("Explicit private spool required.");
+        directory=Path.GetFullPath(directory);
+        using var owner=AcquireOwnership(directory);
+        var temporaries=new Dictionary<string,long>(StringComparer.Ordinal);
+        var state=Scan(directory,receiptTemporaries:temporaries);
+        var retained=state.Entries.Count(x=>x.Id.StartsWith('r'));
+        return new(state.Entries.Count(x=>x.State=="pending"),
+            state.Entries.Count(x=>x.State=="pending" && x.Attempts!=0),
+            state.Entries.Count(x=>x.State=="quarantine"),
+            state.Entries.Count(x=>x.State=="tmp"),retained,state.Entries.Count-retained,
+            state.Entries.Sum(x=>new FileInfo(PathFor(directory,x)).Length),
+            state.Applied.Count,(long)state.Applied.Count*AppliedReceiptBytes,
+            temporaries.Count,temporaries.Values.Sum(),
+            state.Entries.Count(x=>state.Applied.Contains(x.Id)),
+            temporaries.Keys.Count(id=>state.Applied.Contains(id) || state.Entries.Any(x=>x.Id==id)));
+    }
+
     private (List<Entry> Entries,HashSet<string> Applied) Scan()=>Scan(directory);
 
-    private static (List<Entry> Entries,HashSet<string> Applied) Scan(string directory,string? recoveringId=null)
+    private static (List<Entry> Entries,HashSet<string> Applied) Scan(string directory,string? recoveringId=null,
+        Dictionary<string,long>? receiptTemporaries=null)
     {
         CheckDirectory(directory);
         var entries=new List<Entry>();
@@ -302,6 +342,18 @@ public sealed class DsnCollectorSpool : IDisposable
             if(Path.GetFileName(path)==".collector.lock") continue;
             CheckFile(path);
             var parts=Path.GetFileName(path).Split('.');
+            // Only offline inventory may describe incomplete receipt publications.
+            // Treat their bytes as uncertain, never as committed receipts.
+            if(receiptTemporaries is not null && parts.Length==3 && parts[1]=="applied" && parts[2]=="tmp")
+            {
+                var id=parts[0];
+                var length=new FileInfo(path).Length;
+                if(id.Length!=65 || !ValidId(id) || path!=AppliedPath(directory,id)+".tmp" ||
+                    length>AppliedReceiptBytes || receiptTemporaries.Count>=MaximumAppliedReceipts ||
+                    !receiptTemporaries.TryAdd(id,length))
+                    throw new InvalidOperationException("Invalid temporary applied receipt.");
+                continue;
+            }
             if(parts.Length==2 && parts[1]=="applied")
             {
                 if(applied.Count>=MaximumAppliedReceipts || !applied.Add(parts[0]))
@@ -320,7 +372,7 @@ public sealed class DsnCollectorSpool : IDisposable
                 throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
             entries.Add(entry);
         }
-        if(entries.Any(x=>applied.Contains(x.Id) && x.Id!=recoveringId))
+        if(receiptTemporaries is null && entries.Any(x=>applied.Contains(x.Id) && x.Id!=recoveringId))
             throw new InvalidOperationException("Applied receipt overlaps a retained packet.");
         return (entries,applied);
     }

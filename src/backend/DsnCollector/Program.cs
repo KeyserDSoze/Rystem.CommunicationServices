@@ -20,6 +20,34 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="inspect-spool")
+    {
+        if(args.Length!=2) throw new ArgumentException("Explicit private spool required.");
+        var inventory=DsnCollectorSpool.Inspect(args[1]);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            outstandingLimit=DsnCollectorSpool.MaximumEntries,
+            outstandingPackets=inventory.OutstandingPackets,
+            outstandingRemaining=inventory.OutstandingRemaining,
+            pendingPackets=inventory.PendingPackets,
+            attemptedPendingPackets=inventory.AttemptedPendingPackets,
+            quarantinedPackets=inventory.QuarantinedPackets,
+            temporaryPackets=inventory.TemporaryPackets,
+            retainedPackets=inventory.RetainedPackets,
+            legacyPackets=inventory.LegacyPackets,
+            packetBytes=inventory.PacketBytes,
+            appliedLimit=DsnCollectorSpool.MaximumAppliedReceipts,
+            appliedReceipts=inventory.AppliedReceipts,
+            appliedRemaining=inventory.AppliedRemaining,
+            appliedReceiptBytes=inventory.AppliedReceiptBytes,
+            temporaryReceipts=inventory.TemporaryReceipts,
+            temporaryReceiptBytes=inventory.TemporaryReceiptBytes,
+            committedReceiptOverlaps=inventory.CommittedReceiptOverlaps,
+            temporaryReceiptOverlaps=inventory.TemporaryReceiptOverlaps,
+            hasUncertainState=inventory.HasUncertainState
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="recover-applied")
     {
         if(args.Length!=4 || args[3]!="--confirm-applied")

@@ -209,3 +209,5 @@ Outstanding retained DSN duplicate reservations (#135, ADR 0107); no dedup after
 Compact applied receipts for retained DSN reservations (#136, ADR 0108); bounded, no automatic eviction.
 
 Explicit offline recovery of committed DSN receipt overlap (#137, ADR 0109); no temporary promotion.
+
+Offline collector spool capacity and interrupted receipt inventory (#138, ADR 0110).

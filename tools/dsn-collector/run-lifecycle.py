@@ -210,6 +210,86 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertTrue(another.exists())
         self.assertEqual(applied.read_bytes(), receipt)
 
+    def inspect_spool(self, *extra, success=True):
+        completed = subprocess.run([str(EXECUTABLE), "inspect-spool", str(self.spool), *extra],
+                                   stdin=subprocess.DEVNULL, capture_output=True,
+                                   timeout=TIMEOUT, check=False)
+        self.assertEqual(completed.returncode, 0 if success else 1)
+        if not success:
+            self.assertTrue(completed.stdout == b"", "unexpected stdout")
+            self.assertTrue(completed.stderr == ERROR, "unexpected stderr")
+            return None
+        self.assertTrue(completed.stderr == b"", "unexpected stderr")
+        return json.loads(completed.stdout)
+
+    def test_offline_inventory_preserves_interrupted_state(self):
+        empty = self.inspect_spool()
+        self.assertEqual(empty, {
+            "outstandingLimit": 256, "outstandingPackets": 0, "outstandingRemaining": 256,
+            "pendingPackets": 0, "attemptedPendingPackets": 0, "quarantinedPackets": 0,
+            "temporaryPackets": 0, "retainedPackets": 0, "legacyPackets": 0, "packetBytes": 0,
+            "appliedLimit": 4096, "appliedReceipts": 0, "appliedRemaining": 4096,
+            "appliedReceiptBytes": 0, "temporaryReceipts": 0, "temporaryReceiptBytes": 0,
+            "committedReceiptOverlaps": 0, "temporaryReceiptOverlaps": 0,
+            "hasUncertainState": False,
+        })
+        process, retained = self.start_ready()
+        self.inspect_spool(success=False)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        identity = "r" + os.urandom(32).hex().upper()
+        packet = b"synthetic attempted packet"
+        body = f"1\n{identity}\n{hashlib.sha256(packet).hexdigest().upper()}\n".encode("ascii")
+        receipt = body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        applied = self.spool / (identity + ".applied")
+        pending = self.spool / (identity + ".2.0.pending")
+        partial = self.spool / (identity + ".applied.tmp")
+        unrelated_partial = self.spool / ("r" + os.urandom(32).hex().upper() + ".applied.tmp")
+        temporary = self.spool / (uuid.uuid4().hex + ".0.0.tmp")
+        self.private_file(applied, receipt)
+        self.private_file(pending, packet)
+        self.private_file(partial, b"partial")
+        self.private_file(unrelated_partial, b"")
+        self.private_file(temporary, b"unpublished")
+        def snapshot():
+            return {p.name: (p.read_bytes(), p.stat().st_mode, p.stat().st_mtime_ns)
+                    for p in self.spool.iterdir() if p.name != ".collector.lock"}
+        before = snapshot()
+        self.assertEqual(self.inspect_spool(), {
+            "outstandingLimit": 256, "outstandingPackets": 3, "outstandingRemaining": 253,
+            "pendingPackets": 1, "attemptedPendingPackets": 1, "quarantinedPackets": 1,
+            "temporaryPackets": 1, "retainedPackets": 1, "legacyPackets": 2,
+            "packetBytes": len(packet) + retained.stat().st_size + len(b"unpublished"),
+            "appliedLimit": 4096, "appliedReceipts": 1, "appliedRemaining": 4095,
+            "appliedReceiptBytes": 198, "temporaryReceipts": 2, "temporaryReceiptBytes": 7,
+            "committedReceiptOverlaps": 1, "temporaryReceiptOverlaps": 1,
+            "hasUncertainState": True,
+        })
+        self.assertEqual(snapshot(), before)
+        self.complete(self.launch(), 1)
+        self.assertEqual(snapshot(), before)
+        self.inspect_spool("--private-selectors", success=False)
+        self.private_file(partial, b"x" * 199)
+        self.inspect_spool(success=False)
+        self.private_file(partial, b"partial")
+        self.private_file(applied, receipt[:-1] + b"X")
+        self.inspect_spool(success=False)
+        self.private_file(applied, receipt)
+        unknown = self.spool / "unknown"
+        self.private_file(unknown, b"invalid")
+        self.inspect_spool(success=False)
+        unknown.unlink()
+        partial.chmod(0o644)
+        self.inspect_spool(success=False)
+        partial.chmod(0o600)
+        partial.unlink()
+        partial.symlink_to(applied)
+        self.inspect_spool(success=False)
+        self.assertTrue(partial.is_symlink())
+        partial.unlink()
+        self.private_file(partial, b"partial")
+        self.assertEqual(self.inspect_spool()["committedReceiptOverlaps"], 1)
+
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))
         self.complete(self.launch(), 1)
