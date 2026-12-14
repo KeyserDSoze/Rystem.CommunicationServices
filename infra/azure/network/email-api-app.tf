@@ -123,7 +123,7 @@ resource "azurerm_container_app" "email_api" {
     }
   }
   dynamic "secret" {
-    for_each = lookup(local.metrics_publisher_refs,"api",{})
+    for_each = try(local.metrics_publisher_refs["api"],{})
     content {
       name = secret.key
       identity = azurerm_user_assigned_identity.metrics_publisher["api"].id
@@ -163,7 +163,7 @@ resource "azurerm_container_app" "email_api" {
         }
       }
       dynamic "env" {
-        for_each = lookup(local.metrics_publisher_refs,"api",{})
+        for_each = try(local.metrics_publisher_refs["api"],{})
         content {
           name = env.value.env
           secret_name = env.key

@@ -228,6 +228,17 @@ run "explicit_split_workloads" {
         server-crt = { name = "synthetic-metrics-cert", version = "11111111111111111111111111111111" }
         server-key = { name = "synthetic-metrics-key", version = "22222222222222222222222222222222" }
       }
+      client_ca = { name = "synthetic-metrics-client-ca", version = "33333333333333333333333333333333" }
+    }
+    metrics_publisher_credentials = {
+      api = {
+        pfx = { name = "synthetic-api-metrics-pfx", version = "44444444444444444444444444444444" }
+        password = { name = "synthetic-api-metrics-password", version = "55555555555555555555555555555555" }
+      }
+      dispatch = {
+        pfx = { name = "synthetic-dispatch-metrics-pfx", version = "66666666666666666666666666666666" }
+        password = { name = "synthetic-dispatch-metrics-password", version = "77777777777777777777777777777777" }
+      }
     }
     # Synthetic base64 shape only; the application must validate a real CA.
     aggregate_telemetry = { collector_host = "rystem-lab-metrics", profiles = ["api", "dispatch"], collector_ca_base64 = "Y2VydA==" }
@@ -247,9 +258,10 @@ run "explicit_split_workloads" {
     condition = length(distinct(concat(
       [for identity in azurerm_user_assigned_identity.database : identity.name],
       [for identity in azurerm_user_assigned_identity.workload : identity.name],
-      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name, azurerm_user_assigned_identity.email_api_tls[0].name, azurerm_user_assigned_identity.email_edge_tls[0].name, azurerm_user_assigned_identity.metrics_tls[0].name]
-    ))) == 23
-    error_message = "All 23 identity resource names are distinct."
+      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name, azurerm_user_assigned_identity.email_api_tls[0].name, azurerm_user_assigned_identity.email_edge_tls[0].name, azurerm_user_assigned_identity.metrics_tls[0].name],
+      [for identity in azurerm_user_assigned_identity.metrics_publisher : identity.name]
+    ))) == 25
+    error_message = "All 25 identity resource names are distinct."
   }
 
   assert {
@@ -278,7 +290,7 @@ run "explicit_split_workloads" {
   }
 
   assert {
-    condition = length(one(azurerm_container_app.email_api[0].identity).identity_ids) == 9 && length(one(azurerm_container_app.email_worker["dispatch"].identity).identity_ids) == 6 && length(one(azurerm_container_app.email_worker["dns-refresh"].identity).identity_ids) == 4 && length(one(azurerm_container_app.email_worker["retention"].identity).identity_ids) == 4
+    condition = length(one(azurerm_container_app.email_api[0].identity).identity_ids) == 10 && length(one(azurerm_container_app.email_worker["dispatch"].identity).identity_ids) == 7 && length(one(azurerm_container_app.email_worker["dns-refresh"].identity).identity_ids) == 4 && length(one(azurerm_container_app.email_worker["retention"].identity).identity_ids) == 4
     error_message = "Capability-specific attachments, with existing auth/tenant guards."
   }
 
@@ -288,7 +300,7 @@ run "explicit_split_workloads" {
   }
 
   assert {
-    condition = length(one(azurerm_container_app.email_edge[0].identity).identity_ids) == 2 && length(one(azurerm_container_app.metrics[0].identity).identity_ids) == 2 && length(azurerm_role_assignment.email_edge_tls) == 3 && length(azurerm_role_assignment.metrics_tls) == 2
+    condition = length(one(azurerm_container_app.email_edge[0].identity).identity_ids) == 2 && length(one(azurerm_container_app.metrics[0].identity).identity_ids) == 2 && length(azurerm_role_assignment.email_edge_tls) == 3 && length(azurerm_role_assignment.metrics_tls) == 3
     error_message = "Email edge and metrics collector attach only pull plus independent certificate identities."
   }
 
@@ -300,5 +312,10 @@ run "explicit_split_workloads" {
   assert {
     condition = output.runtime_workload_inventory.review_only && length(output.runtime_workload_inventory.workloads) == 9 && length(distinct([for item in values(output.runtime_workload_inventory.workloads) : item.app_name])) == 9 && output.runtime_workload_inventory.workloads["metrics-collector"].repository == "rystem/metrics-collector" && output.runtime_workload_inventory.workloads["email-edge"].visibility == "environment"
     error_message = "Nine distinct requested workload names and correct fixed repository/visibility metadata."
+  }
+
+  assert {
+    condition = toset(keys(azurerm_user_assigned_identity.metrics_publisher)) == toset(["api","dispatch"]) && length(azurerm_role_assignment.metrics_publisher) == 4 && length(azurerm_container_app.email_api[0].secret) == 4 && length(azurerm_container_app.email_worker["dispatch"].secret) == 2 && length(azurerm_container_app.email_worker["retention"].secret) == 0 && length(azurerm_container_app.email_worker["dns-refresh"].secret) == 0 && output.metrics_collector_acceptance.client_certificate_required
+    error_message = "Only selected API/dispatch publishers receive independent mTLS secret pairs; collector receives client CA."
   }
 }

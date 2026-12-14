@@ -23,6 +23,8 @@ SLOTS={
     "metrics-collector":{"server-crt","server-key"}
 }
 REQUIRES={"admin-portal":"administration","email-edge":"email-api"}
+METRICS_PUBLISHERS={"email-api","dispatch","dns-refresh","retention"}
+METRICS_CLIENT_SLOTS={"metrics-client-pfx","metrics-client-password"}
 
 def require(condition):
     if not condition:
@@ -72,18 +74,29 @@ def validate(value):
     else:
         require(ring is None)
     all_names=set()
+    collector_requires_client=False
+    publishers_with_credentials=set()
     for profile,item in workloads.items():
         exact(item,{"image_digest","runtime_config_sha256","secret_versions"})
         require(matches(r"sha256:[0-9a-f]{64}",item["image_digest"]) and sha(item["image_digest"][7:]))
         require(sha(item["runtime_config_sha256"]))
         refs=item["secret_versions"]
-        exact(refs,SLOTS[profile])
+        require(isinstance(refs,dict))
+        slots=set(refs)
+        base=SLOTS[profile]
+        if profile=="metrics-collector" and slots==base|{"client-ca"}:
+            collector_requires_client=True
+        elif profile in METRICS_PUBLISHERS and slots==base|METRICS_CLIENT_SLOTS:
+            publishers_with_credentials.add(profile)
+        else:
+            exact(refs,base)
         for reference in refs.values():
             exact(reference,{"name","version"})
             name=reference["name"]
             require(matches(r"[A-Za-z0-9-]{1,127}",name) and version(reference["version"]))
             require(name.lower() not in all_names)
             all_names.add(name.lower())
+    require(not publishers_with_credentials or collector_requires_client)
     return value
 
 def read_json(path):

@@ -148,7 +148,7 @@ resource "azurerm_container_app" "email_worker" {
     identity = azurerm_user_assigned_identity.workload["pull"].id
   }
   dynamic "secret" {
-    for_each = lookup(local.metrics_publisher_refs,each.key,{})
+    for_each = try(local.metrics_publisher_refs[each.key],{})
     content {
       name = secret.key
       identity = azurerm_user_assigned_identity.metrics_publisher[each.key].id
@@ -171,7 +171,7 @@ resource "azurerm_container_app" "email_worker" {
         }
       }
       dynamic "env" {
-        for_each = lookup(local.metrics_publisher_refs,each.key,{})
+        for_each = try(local.metrics_publisher_refs[each.key],{})
         content {
           name = env.value.env
           secret_name = env.key

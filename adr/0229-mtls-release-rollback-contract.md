@@ -1,0 +1,3 @@
+# ADR 0229 — Include mTLS in release and rollback review
+
+Issue #258. Extend the existing version-1 metadata contract with optional collector client CA and complete paired publisher credential slots, only with the receiver CA present; maintain global distinct secret names. Legacy manifests remain compatible. Any pin change blocks image-only rollback. Runtime configuration hashes must include selected profiles, mode and identity attachments; no inference of actual deployment state. Parenthesize multiline Terraform guard, avoid typed map default ambiguity for optional credential references, and expand synthetic nine-workload/25-identity mTLS composition. No rollback, tests, builds, apply or tags.

@@ -61,3 +61,7 @@ Use the strict offline [release comparison contract](azure-release-rollback.md) 
 ## Nine-workload composition (#254)
 
 The expanded synthetic plan now includes the email edge and private metrics collector alongside the prior seven workloads. The central review inventory records requested image/name/port/visibility only. Review actual identity attachments, separate TLS references, collector certificate SAN and selected publisher CA, service DNS, provider plan, all network boundaries, authenticated relay and recovery evidence before serving. No real deployment or validation was run.
+
+## mTLS composition and rollback (#258)
+
+The nine-workload combined mock fixture now selects managed collector mTLS with API and dispatch publishers, 25 distinct identity resource names, four scoped publisher secret grants and three collector TLS grants. All other workloads remain without publisher credentials. The release manifest supports the optional client CA and complete publisher pairs, and version differences block image-only rollback. Verify actual TLS handshake (including refusal without a client credential), independent CA issuance/custody and current pins before activation. No validation has been run.

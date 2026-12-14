@@ -73,3 +73,38 @@ class ReleaseReviewTests(unittest.TestCase):
             path.write_text('{"format":1,"format":1}',encoding="ascii")
             with self.assertRaises(ValueError):
                 read(path)
+
+    def test_mtls_optional_pair_and_ca_are_versioned_rollback_boundaries(self):
+        for candidate in (self.current,self.target):
+            candidate["workloads"]["metrics-collector"]=workload("e",{
+                "server-crt":reference("metrics-cert"),"server-key":reference("metrics-key"),
+                "client-ca":reference("metrics-client-ca")})
+            candidate["workloads"]["email-api"]["secret_versions"].update({
+                "metrics-client-pfx":reference("api-client-pfx"),
+                "metrics-client-password":reference("api-client-password")})
+        self.assertTrue(compare(self.current,self.target)["imageOnlyCandidate"])
+        self.target["workloads"]["metrics-collector"]["secret_versions"]["client-ca"]["version"]="2"*32
+        self.target["workloads"]["email-api"]["secret_versions"]["metrics-client-pfx"]["version"]="3"*32
+        report=compare(self.current,self.target)
+        self.assertFalse(report["imageOnlyCandidate"])
+        self.assertEqual({"metrics-collector:secret_versions","email-api:secret_versions"},set(report["blockers"]))
+
+    def test_refuse_partial_client_pair_or_missing_receiver_ca(self):
+        candidate=copy.deepcopy(self.current)
+        candidate["workloads"]["retention"]["secret_versions"]["metrics-client-pfx"]=reference("retention-client")
+        with self.assertRaises(ValueError):
+            validate(candidate)
+        candidate["workloads"]["retention"]["secret_versions"]["metrics-client-password"]=reference("retention-password")
+        with self.assertRaises(ValueError):
+            validate(candidate)
+        candidate["workloads"]["metrics-collector"]=workload("e",{
+            "server-crt":reference("metrics-cert"),"server-key":reference("metrics-key")})
+        with self.assertRaises(ValueError):
+            validate(candidate)
+        candidate["workloads"]["metrics-collector"]["secret_versions"]["client-ca"]=reference("metrics-client-ca")
+        validate(candidate)
+        candidate["workloads"]["email-api"]["secret_versions"].update({
+            "metrics-client-pfx":reference("RETENTION-CLIENT"),
+            "metrics-client-password":reference("api-client-password")})
+        with self.assertRaises(ValueError):
+            validate(candidate)

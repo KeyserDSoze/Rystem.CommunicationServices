@@ -55,8 +55,10 @@ resource "terraform_data" "metrics_publisher_gate" {
       error_message = "Exactly one distinct credential pair is required for every selected metrics publisher, with no extras."
     }
     precondition {
-      condition = length(distinct(local.requested_metrics_client_names)) == length(local.requested_metrics_client_names) &&
+      condition = (
+        length(distinct(local.requested_metrics_client_names)) == length(local.requested_metrics_client_names) &&
         length(setintersection(toset(local.requested_metrics_client_names),toset(local.other_runtime_secret_names))) == 0
+      )
       error_message = "Publisher credential names must not overlap one another or any other runtime secret."
     }
   }
