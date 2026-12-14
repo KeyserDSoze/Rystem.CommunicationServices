@@ -17,3 +17,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #183: explicit scoped key issuance and confirmed rotation, transient credential disclosure (dismissal, page hide, two-minute timeout), bounded metadata and grant validation, manual inspection after uncertain results. No automatic retry or persistent storage. Synthetic tests pending execution; actual backend browser acceptance remains required.
 
 #184: recipient suppression listing and add, reason/revision-fenced manual release, protected hard-bounce entries, explicit hold reconciliation. Address cursor only in POST JSON, fresh CSRF, no retry/persistence. Synthetic acceptance pending.
+
+#185: platform-only organization provisioning, UUID pages, explicit suspend/reactivate, temporary password confirmation and clearing, no impersonation. Synthetic browser coverage pending execution.

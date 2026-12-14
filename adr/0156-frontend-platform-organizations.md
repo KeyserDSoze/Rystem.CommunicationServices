@@ -1,0 +1,3 @@
+# ADR 0156 — Platform organization portal
+
+Issue #185, parent #6. Show platform-only provisioning and lifecycle controls. Existing server policy is authoritative. Explicit temporary password and confirmation; clear password fields before requests and when the page is hidden. Never persist or disclose a password in responses. Display the resulting tenant ID for secure handover. Ambiguous creation requires manual review; no automatic retry. Protect the current platform tenant and confirm suspend/reactivate. Bounded UUID pages. No impersonation or deployment. Synthetic browser coverage, not actual backend acceptance.
