@@ -1,0 +1,38 @@
+name: Frontend CI
+on:
+  push:
+    branches: [main]
+    paths: ['src/frontend/**', '.github/workflows/frontend.yml']
+  pull_request:
+    branches: [main]
+    paths: ['src/frontend/**', '.github/workflows/frontend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Initial scaffold: generate a lock for inspection in CI until a reviewed
+      # lockfile is committed. Never use --force or legacy peer resolution.
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-validation
+          path: |
+            src/frontend/package-lock.json
+            src/frontend/playwright-report/
+          if-no-files-found: warn

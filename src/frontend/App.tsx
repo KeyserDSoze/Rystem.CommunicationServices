@@ -1,0 +1,134 @@
+import React, { useEffect, useRef, useState } from "react";
+import { ScrollView, TextInput, useColorScheme } from "react-native";
+import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTamagui } from "tamagui";
+import { defaultConfig } from "@tamagui/config/v4";
+import * as api from "./api";
+import { Language, TextKey, translate } from "./i18n";
+
+const config = createTamagui(defaultConfig);
+
+type FieldProps = { label: string; value: string; onChange: (value: string) => void; secret?: boolean; dark: boolean };
+function Field({ label, value, onChange, secret, dark }: FieldProps) {
+  return <YStack gap="$2">
+    <Paragraph fontWeight="600">{label}</Paragraph>
+    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange}
+      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false}
+      maxLength={secret ? 128 : 254}
+      style={{ minHeight: 46, padding: 12, borderWidth: 1, borderRadius: 8,
+        borderColor: dark ? "#64748b" : "#94a3b8", color: dark ? "#f8fafc" : "#172033",
+        backgroundColor: dark ? "#162031" : "#ffffff" }} />
+  </YStack>;
+}
+export default function App() {
+  const systemTheme = useColorScheme();
+  const [theme, setTheme] = useState<"light" | "dark">(systemTheme === "dark" ? "dark" : "light");
+  const [language, setLanguage] = useState<Language>("en");
+  const [session, setSession] = useState<api.Session | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const [error, setError] = useState<TextKey | null>(null);
+  const [notice, setNotice] = useState<TextKey | null>(null);
+  const [username, setUsername] = useState("");
+  const [tenant, setTenant] = useState("");
+  const [password, setPassword] = useState("");
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const t = (key: TextKey) => translate(language, key);
+  const dark = theme === "dark";
+
+  function clearPasswords() {
+    setPassword(""); setOldPassword(""); setNewPassword(""); setConfirmation("");
+  }
+  async function perform(action: () => Promise<void>, authenticated = false) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true); setError(null); setNotice(null);
+    try { await action(); }
+    catch (failure) {
+      const status = failure instanceof api.ApiFailure ? failure.status : 0;
+      if (authenticated && status === 401) setSession(null);
+      setError(status === 429 ? "throttled" : status === 403 ? "forbidden" :
+        status === 400 || status === 401 ? "invalid" : "unavailable");
+    } finally { clearPasswords(); running.current = false; setBusy(false); }
+  }
+  async function refresh() {
+    await perform(async () => { setSession(await api.currentSession()); setLoaded(true); });
+  }
+  useEffect(() => { void refresh(); }, []);
+  const signIn = () => {
+    const user = username.trim(), selected = tenant.trim(), secret = password;
+    clearPasswords();
+    void perform(async () => {
+      setSession(await api.login(user, secret, selected));
+      setUsername(""); setTenant("");
+    });
+  };
+  const replacePassword = () => {
+    if (newPassword.length < 15 || newPassword !== confirmation || newPassword === oldPassword) {
+      setError("mismatch"); clearPasswords(); return;
+    }
+    const old = oldPassword, next = newPassword;
+    clearPasswords();
+    void perform(async () => {
+      await api.changePassword(old, next);
+      setSession(null); setNotice("changed");
+    }, true);
+  };
+  const signOut = () => void perform(async () => {
+    await api.logout();
+    setSession(null);
+  }, true);
+
+  return <TamaguiProvider config={config} defaultTheme={theme}>
+    <Theme name={theme}>
+      <YStack flex={1} backgroundColor="$background">
+        <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }}>
+          <YStack width="100%" maxWidth={640} alignSelf="center" gap="$5" paddingVertical="$5">
+            <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="$2">
+              <YStack gap="$1">
+                <H2 size="$7">{t("title")}</H2>
+                <Paragraph>{t("subtitle")}</Paragraph>
+              </YStack>
+              <XStack gap="$2">
+                <Button size="$3" onPress={() => setLanguage(language === "en" ? "it" : "en")}>{t("language")}</Button>
+                <Button size="$3" onPress={() => setTheme(dark ? "light" : "dark")}>{t("theme")}</Button>
+              </XStack>
+            </XStack>
+            <YStack borderWidth={1} borderColor="$borderColor" borderRadius="$5" padding="$5" gap="$4">
+              {error && <Paragraph accessibilityRole="alert" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>}
+              {notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>}
+              {!loaded ? <>
+                <Paragraph>{t("checking")}</Paragraph>
+                {!busy && <Button onPress={() => void refresh()}>{t("retry")}</Button>}
+              </> : !session ? <>
+                <H2 size="$6">{t("signIn")}</H2>
+                <Field label={t("username")} value={username} onChange={setUsername} dark={dark} />
+                <Field label={t("tenant")} value={tenant} onChange={setTenant} dark={dark} />
+                <Paragraph size="$2">{t("tenantHelp")}</Paragraph>
+                <Field label={t("password")} value={password} onChange={setPassword} secret dark={dark} />
+                <Button disabled={busy || !username.trim() || !password} onPress={signIn}>{t("signIn")}</Button>
+              </> : session.mustChangePassword ? <>
+                <H2 size="$6">{t("changeTitle")}</H2>
+                <Paragraph>{t("changeHelp")}</Paragraph>
+                <Field label={t("oldPassword")} value={oldPassword} onChange={setOldPassword} secret dark={dark} />
+                <Field label={t("newPassword")} value={newPassword} onChange={setNewPassword} secret dark={dark} />
+                <Field label={t("confirmPassword")} value={confirmation} onChange={setConfirmation} secret dark={dark} />
+                <Button disabled={busy || !oldPassword || !newPassword || !confirmation} onPress={replacePassword}>{t("change")}</Button>
+                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
+              </> : <>
+                <H2 size="$6">{t("dashboard")}</H2>
+                <Paragraph>{t("signedIn")} {session.username}</Paragraph>
+                <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
+                <Paragraph>{t("ready")}</Paragraph>
+                <Paragraph>{t("foundation")}</Paragraph>
+                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
+              </>}
+            </YStack>
+          </YStack>
+        </ScrollView>
+      </YStack>
+    </Theme>
+  </TamaguiProvider>;
+}

@@ -1,0 +1,70 @@
+export interface Session {
+  id: string;
+  tenantId: string;
+  username: string;
+  mustChangePassword: boolean;
+  isPlatformAdministrator: boolean;
+}
+export class ApiFailure extends Error {
+  constructor(public readonly status: number) { super("Request refused"); }
+}
+const auth = "/api/admin/auth";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function request(path: string, method: "GET" | "POST", body?: unknown, csrf?: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (method === "POST") {
+      headers["Content-Type"] = "application/json";
+      if (!csrf) throw new ApiFailure(400);
+      headers["X-CSRF-TOKEN"] = csrf;
+    }
+    const response = await fetch(path, {
+      method, headers, credentials: "same-origin", cache: "no-store",
+      redirect: "error", signal: controller.signal,
+      ...(method === "POST" ? { body: JSON.stringify(body) } : {})
+    });
+    if (!response.ok) throw new ApiFailure(response.status);
+    if (response.status === 204) return null;
+    return await response.json() as unknown;
+  } catch (error) {
+    if (error instanceof ApiFailure) throw error;
+    throw new ApiFailure(0);
+  } finally { clearTimeout(timeout); }
+}
+function session(value: unknown): Session {
+  if (!value || typeof value !== "object") throw new ApiFailure(0);
+  const x = value as Partial<Session>;
+  if (typeof x.id !== "string" || !uuid.test(x.id) ||
+      typeof x.tenantId !== "string" || !uuid.test(x.tenantId) ||
+      typeof x.username !== "string" || typeof x.mustChangePassword !== "boolean" ||
+      typeof x.isPlatformAdministrator !== "boolean") throw new ApiFailure(0);
+  return { id: x.id, tenantId: x.tenantId, username: x.username,
+    mustChangePassword: x.mustChangePassword, isPlatformAdministrator: x.isPlatformAdministrator };
+}
+async function token(): Promise<string> {
+  const value = await request(auth + "/csrf", "GET") as { token?: unknown } | null;
+  if (!value || typeof value.token !== "string" || !value.token || value.token.length > 4096)
+    throw new ApiFailure(0);
+  return value.token;
+}
+export async function currentSession(): Promise<Session | null> {
+  try { return session(await request(auth + "/me", "GET")); }
+  catch (error) {
+    if (error instanceof ApiFailure && error.status === 401) return null;
+    throw error;
+  }
+}
+export async function login(username: string, password: string, tenantId: string): Promise<Session> {
+  if (tenantId && !uuid.test(tenantId)) throw new ApiFailure(400);
+  return session(await request(auth + "/login", "POST",
+    { username, password, ...(tenantId ? { tenantId } : {}) }, await token()));
+}
+export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+  await request(auth + "/password", "POST", { oldPassword, newPassword }, await token());
+}
+export async function logout(): Promise<void> {
+  await request(auth + "/logout", "POST", {}, await token());
+}

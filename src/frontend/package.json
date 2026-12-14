@@ -1,0 +1,28 @@
+{
+  "name": "rystem-admin-portal",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "build": "expo export --platform web",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "56.0.14",
+    "@tamagui/config": "1.144.4",
+    "expo": "56.0.24",
+    "i18next": "25.8.18",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-web": "0.21.0",
+    "tamagui": "1.144.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/react": "19.2.14",
+    "typescript": "6.0.3"
+  }
+}

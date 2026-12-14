@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Rystem Communication Services",
+    "slug": "rystem-communication-services",
+    "version": "0.1.0",
+    "platforms": [
+      "web"
+    ],
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "userInterfaceStyle": "automatic"
+  }
+}
