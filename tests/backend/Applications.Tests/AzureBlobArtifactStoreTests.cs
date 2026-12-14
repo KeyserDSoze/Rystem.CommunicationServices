@@ -12,10 +12,10 @@ public sealed class AzureBlobArtifactStoreTests
     private sealed class Container(string uri):BlobContainerClient(new Uri(uri))
     {
         public RecordingBlob Blob {get;}=new();
-        public string? Name {get;private set;}
+        public string? SelectedBlob {get;private set;}
         public override BlobClient GetBlobClient(string blobName)
         {
-            Name=blobName;
+            SelectedBlob=blobName;
             return Blob;
         }
     }
@@ -45,7 +45,7 @@ public sealed class AzureBlobArtifactStoreTests
         var key=new ArtifactKey(Guid.NewGuid(),Guid.NewGuid());
         var bytes=new byte[]{1,2,3};
         Assert.True((await store.PutAsync(key,bytes,CancellationToken.None)).Stored);
-        Assert.Equal($"v1/{key.TenantId:N}/{key.ObjectId:N}.artifact",container.Name);
+        Assert.Equal($"v1/{key.TenantId:N}/{key.ObjectId:N}.artifact",container.SelectedBlob);
         Assert.Equal(ETag.All,container.Blob.Options!.Conditions.IfNoneMatch);
         Assert.Equal("application/octet-stream",container.Blob.Options.HttpHeaders.ContentType);
         Assert.Equal(bytes,container.Blob.Bytes);
