@@ -9,3 +9,7 @@ Linux LocalArtifactStore uses an existing trusted 0700 root, tenant directories 
 ## Azure Blob (#173)
 
 AzureBlobArtifactStore receives an explicitly configured private HTTPS BlobContainerClient. No implicit credentials, container creation, public access or service registration. Conditional upload with If-None-Match: *, single bounded upload, and streamed exact-length verified read. Only existing-object/precondition failures trigger exact retry comparison; other errors fail redacted. Caller configures identity, least privilege, private network, retry and timeout policy. Unit tests inspect SDK request options; actual Azure/Azurite acceptance and managed identity wiring remain separate.
+
+## S3-compatible provider (#174)
+
+S3ArtifactStore receives an explicitly configured IAmazonS3 with HTTPS and a private bucket. Uses conditional PutObject (If-None-Match: *) and bounded streamed reads; 412 alone invokes exact retry, 409 and other failures are redacted and require exact retry by caller. No ACL, bucket provisioning, default credential discovery or public URL in the adapter. Use a provider that demonstrably enforces atomic conditional create and supports the SDK's checksum behavior; validate compatible servers before deployment. SDK request/response tests do not establish SeaweedFS or other real-server compatibility.
