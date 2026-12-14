@@ -31,3 +31,7 @@ Enable `enable_container_apps_environment` for an internal load-balanced Consump
 ## Composition and state gates (#205)
 
 The single root composes optional services without remote-state reads. A combined mocked plan exercises all foundations together and rejects inconsistent PostgreSQL/vault Entra tenant inputs. The resource group also has a Terraform destruction guard. The synthetic `example.tfvars.example` leaves every optional service disabled. See [protected state and deployment gates](azure-terraform-state.md) before any real plan/apply. No state backend or live cloud resources are configured.
+
+## Backend managed PostgreSQL authentication (#206/#207)
+
+Host pools now support explicit opt-in Entra token refresh. See [restricted database runtime](database-runtime.md#explicit-azure-managed-identity-mode-207). Per-capability Terraform identities, SQL principal provisioning, actual private connectivity and rotation acceptance remain outstanding; do not deploy using a shared generic runtime identity.
