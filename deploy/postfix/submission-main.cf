@@ -1,0 +1,50 @@
+# Dedicated submission-only reference, not a complete installation.
+# Replace sample hostname, relayhost and operator-provisioned private paths.
+myhostname = submission.example.test
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8
+mydestination =
+relay_domains =
+virtual_alias_domains =
+virtual_alias_maps =
+virtual_mailbox_domains =
+transport_maps =
+sender_dependent_relayhost_maps =
+sender_dependent_default_transport_maps =
+smtp_tls_policy_maps =
+smtpd_tls_security_level = encrypt
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_cert_file = /etc/postfix/private/submission.crt
+smtpd_tls_key_file = /etc/postfix/private/submission.key
+smtpd_tls_auth_only = yes
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_security_options = noanonymous, noplaintext
+smtpd_sasl_tls_security_options = noanonymous
+smtpd_relay_restrictions = permit_sasl_authenticated, reject
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, permit_sasl_authenticated, reject
+smtpd_sender_login_maps = hash:/etc/postfix/private/sender-login
+smtpd_sender_restrictions = reject_non_fqdn_sender, reject_authenticated_sender_login_mismatch
+smtpd_discard_ehlo_keywords =
+smtpd_delay_reject = yes
+disable_vrfy_command = yes
+message_size_limit = 262144
+smtpd_recipient_limit = 20
+smtpd_error_sleep_time = 1s
+smtpd_soft_error_limit = 5
+smtpd_hard_error_limit = 10
+relayhost = [upstream.example.test]:587
+smtp_tls_security_level = secure
+smtp_tls_secure_cert_match = nexthop
+smtp_tls_mandatory_protocols = >=TLSv1.2
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+smtp_tls_wrappermode = no
+smtp_sasl_auth_enable = yes
+smtp_sasl_password_maps = hash:/etc/postfix/private/upstream-password
+smtp_sasl_security_options = noanonymous, noplaintext
+smtp_sasl_tls_security_options = noanonymous
+enable_original_recipient = yes
+backwards_bounce_logfile_compatibility = no
+enable_long_queue_ids = yes
