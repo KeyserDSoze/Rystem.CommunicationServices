@@ -1,0 +1,3 @@
+# ADR 0179 — Explicit managed-identity artifact store composition
+
+Issue #208, parents #9/#10. Register a lazy internal IArtifactStore factory for existing immutable Azure Blob and Linux local adapters. Azure mode uses only explicit public-cloud account/container naming and a user-assigned managed identity, HTTPS, no ambient credentials or custom URL/SAS, disables SDK content/logging/tracing. No network request at registration or client construction; no container provisioning, no new HTTP route, no automatic artifact writes and no existing payload migration. S3 adapter already exists but host composition is not enabled. Runtime grants, private DNS and encrypted caller/reference lifecycle remain prerequisites. Tests prepared, not run.

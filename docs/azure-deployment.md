@@ -35,3 +35,7 @@ The single root composes optional services without remote-state reads. A combine
 ## Backend managed PostgreSQL authentication (#206/#207)
 
 Host pools now support explicit opt-in Entra token refresh. See [restricted database runtime](database-runtime.md#explicit-azure-managed-identity-mode-207). Per-capability Terraform identities, SQL principal provisioning, actual private connectivity and rotation acceptance remain outstanding; do not deploy using a shared generic runtime identity.
+
+## Internal artifact storage composition (#208)
+
+Existing immutable Azure Blob and Linux local artifact adapters are now available through lazy `IArtifactStore` composition. Set `ArtifactStorage__Mode=AzureManagedIdentity`, `ArtifactStorage__Azure__Account`, `ArtifactStorage__Azure__Container`, `ArtifactStorage__Azure__ManagedIdentityClientId` only for a reviewed private preprovisioned container. No SAS, shared key, ambient credentials or custom endpoint. Local mode uses `ArtifactStorage__Local__Directory` on Linux. No HTTP exposure, automatic writes, container creation, data migration or S3 host composition. Encrypted bytes and authorized references remain caller responsibilities. Private DNS, scoped blob role, real provider acceptance and retention remain pending.

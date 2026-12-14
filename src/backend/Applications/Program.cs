@@ -5,6 +5,7 @@ using Rystem.CommunicationServices.Infrastructures.Email;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Npgsql;
+using Rystem.CommunicationServices.Applications.Storage;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
@@ -25,6 +26,7 @@ builder.Services.AddHostedService<AggregateMetricsExporter>();
 // Register lazy factories independently of late host configuration. The
 // capability connections are resolved only when the final opt-in is enabled.
 builder.Services.AddPublicEmailApi();
+builder.Services.AddArtifactStorage();
 builder.Services.AddSingleton(sp => new AdminHttpOptions(
     sp.GetRequiredService<IConfiguration>().GetValue<bool>("Administration:AllowDevelopmentDefaults")));
 builder.Services.AddSingleton(sp => DatabaseSources.Create(sp,"Postgres"));
