@@ -1,0 +1,5 @@
+# ADR 0115 — Protected offline capture registration
+
+Status: accepted (#143, parent #5).
+
+Introduce explicit offline original/outcome registration commands, using canonical capture-owned instance, queue, generation and ENVID token, kind and contiguous slot. Require explicit independent provenance confirmation. Shared protected input reader validates absolute private paths, separate nonnested directories, bounded private input and exclusive read; trusted ownership and ancestors required. Existing immutable ledger validates original/outcome grammar and consistency. Output only stored/alreadyRegistered, generic failures. Clear copied input, preserve source. No automatic acquisition, proof of provenance, network access, signing or deletion. Actual process tests cover wrong modes, symlinks, missing confirmation/original, exact retries, slot gaps, duplicate and oversized captures.

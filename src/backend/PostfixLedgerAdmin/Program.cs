@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Globalization;
+using System.Security.Cryptography;
 using Rystem.CommunicationServices.Infrastructures.Email;
 
 if(!OperatingSystem.IsLinux())
@@ -20,6 +21,30 @@ try
     object output;
     switch(command)
     {
+        case "register-original" when args.Length==9 && args[8]=="--confirm-provenance":
+        case "register-outcome" when args.Length==11 && args[10]=="--confirm-provenance":
+        {
+            var identity=ProtectedDsnCaptureInput.ParseIdentity(args[3],args[4],args[5]);
+            var token=ProtectedDsnCaptureInput.ParseId(args[6]);
+            var outcome=command=="register-outcome";
+            var kind=outcome?ProtectedDsnCaptureInput.ParseKind(args[7]):PostfixOutcomeLog.Bounce;
+            var slot=outcome?ProtectedDsnCaptureInput.ParseSlot(args[8]):0;
+            var input=ProtectedDsnCaptureInput.FilePath(args[outcome?9:7]);
+            ProtectedDsnCaptureInput.RequireSeparateDirectories(directory,Path.GetDirectoryName(input)!);
+            var bytes=ProtectedDsnCaptureInput.Read(input,1,ProtectedDsnCaptureInput.MaximumSnapshotBytes);
+            try
+            {
+                using var ledger=new PostfixGenerationLedger(directory,returnPath);
+                var result=outcome?ledger.RegisterOutcome(identity,token,identity,kind,slot,bytes):
+                    ledger.Register(identity,token,bytes);
+                if(result is not (PostfixGenerationRegistration.Stored or PostfixGenerationRegistration.AlreadyRegistered))
+                    throw new InvalidOperationException("Capture registration refused.");
+                output=new {stored=result==PostfixGenerationRegistration.Stored,
+                    alreadyRegistered=result==PostfixGenerationRegistration.AlreadyRegistered};
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            break;
+        }
         case "scan-diagnostics" when args.Length==3:
         {
             // Wall-clock observation of this offline validated scan, not a latency SLA.

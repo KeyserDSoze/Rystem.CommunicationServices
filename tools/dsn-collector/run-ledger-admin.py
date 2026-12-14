@@ -42,6 +42,56 @@ class LedgerAdmin(unittest.TestCase):
         return {p.name: p.read_bytes() for p in self.root.iterdir()
                 if p.name != ".generation.lock"}
 
+    def test_protected_capture_registration(self):
+        with tempfile.TemporaryDirectory(prefix="rystem-private-capture-") as directory:
+            capture = Path(directory)
+            capture.chmod(0o700)
+            generation, token = uuid.uuid4().hex, uuid.uuid4().hex
+            queue = "SYNTHETIC123"
+            identity = ("lab", queue, generation, token)
+            envelope = capture / "envelope.txt"
+            outcome = capture / "bounce.txt"
+            wire = (
+                f"*** ENVELOPE RECORDS deferred/{queue} ***\n"
+                f"named_attribute: envelope_id={token}\n"
+                "sender: feedback@lab.test\n"
+                "original_recipient: first@lab.test\nrecipient: first@lab.test\n"
+                f"*** HEADER EXTRACTED deferred/{queue} ***\n"
+                f"*** MESSAGE FILE END deferred/{queue} ***\n"
+            ).encode()
+            bounce = b"recipient=first@lab.test\noriginal_recipient=first@lab.test\nstatus=5.1.1\naction=failed\n\n"
+            self.write_private(envelope, wire)
+            self.write_private(outcome, bounce)
+            flag = "--confirm-provenance"
+            self.invoke("register-original", *identity, str(envelope), success=False)
+            self.invoke("register-outcome", *identity, "bounce", "0", str(outcome), flag, success=False)
+            envelope.chmod(0o644)
+            self.invoke("register-original", *identity, str(envelope), flag, success=False)
+            envelope.chmod(0o600)
+            alias = capture / "alias"
+            alias.symlink_to(envelope)
+            self.invoke("register-original", *identity, str(alias), flag, success=False)
+            alias.unlink()
+            self.assertEqual(self.invoke("register-original", *identity, str(envelope), flag),
+                             {"stored": True, "alreadyRegistered": False})
+            self.assertEqual(self.invoke("register-original", *identity, str(envelope), flag),
+                             {"stored": False, "alreadyRegistered": True})
+            self.invoke("register-outcome", *identity, "bounce", "1", str(outcome), flag, success=False)
+            self.invoke("register-outcome", *identity, "defer", "0", str(outcome), flag, success=False)
+            self.assertEqual(self.invoke("register-outcome", *identity, "bounce", "0", str(outcome), flag),
+                             {"stored": True, "alreadyRegistered": False})
+            self.assertEqual(self.invoke("register-outcome", *identity, "bounce", "0", str(outcome), flag),
+                             {"stored": False, "alreadyRegistered": True})
+            self.invoke("register-outcome", *identity, "bounce", "1", str(outcome), flag, success=False)
+            before = self.snapshot()
+            self.write_private(outcome, b"x" * 65537)
+            self.invoke("register-outcome", *identity, "bounce", "1", str(outcome), flag, success=False)
+            self.write_private(outcome, bounce)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(envelope.read_bytes(), wire)
+            self.assertEqual(outcome.read_bytes(), bounce)
+            self.assertEqual(self.invoke("inspect")["outcomeSnapshots"], 1)
+
     def test_inventory_and_explicit_batch_retry(self):
         a, b = uuid.uuid4().hex, uuid.uuid4().hex
         token = uuid.uuid4().hex
