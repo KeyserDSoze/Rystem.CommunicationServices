@@ -1,0 +1,3 @@
+# ADR 0175 — Internal Container Apps environment and disconnected monitoring
+
+Issue #204, parent #9, related #10. Optional internal workload-profile environment with explicit Consumption profile, no public network, private DNS apex/wildcard and no apps. Optional workspace-based Insights and Log Analytics, public query/ingestion and local auth disabled, 30-day workspace retention and explicit daily quota. No environment log export, diagnostics settings, instrumentation strings, telemetry role or data. Private Monitor Link Scope/DNS, authenticated redacted exporter, monitoring availability/cost acceptance and egress/network policy must precede deployment. Quota is not a guaranteed spend cap. No public email ingress, custom TLS, workloads or apply. Mock tests not executed.

@@ -23,3 +23,7 @@ Set `registry_name` and enable workload identities. Dedicated Premium ACR, priva
 ## Optional private Blob Storage (#203)
 
 Set `blob_storage` with a globally unique name and LRS/ZRS choice. StorageV2, private blob endpoint/DNS, minimum TLS 1.2, no public/anonymous/shared-key access, OAuth and no cross-tenant replication. Versioning and 30-day blob/container soft-delete retention. No containers, runtime grants or data migration. Review storage adapter and private data-plane operator access, then provision scoped containers separately. Terraform state can contain provider-computed account keys despite disabled shared-key authorization; protect state and never log it. Versioning/soft delete are not independent backup or deletion compliance. Validate provider behavior, costs and region support; see ADR 0174.
+
+## Optional internal Container Apps and monitoring (#204)
+
+Enable `enable_container_apps_environment` for an internal load-balanced Consumption workload-profile environment in the delegated subnet, private DNS and no public access. No apps, no public email edge and no automatic log export. Optional `monitoring` supplies a reviewed Log Analytics quota; workspace/Insights reject public ingestion/query and local authentication, with 30-day workspace retention. They are intentionally disconnected: private Monitor Link Scope/DNS and authenticated redacted export remain prerequisites. The quota is not a hard spend cap. No live telemetry, workload or deployment; see ADR 0175.
