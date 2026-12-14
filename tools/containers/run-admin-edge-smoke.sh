@@ -83,6 +83,11 @@ PY
 grep -qi '^Set-Cookie: synthetic=ignored' "$work/headers"
 grep -qi '^Cache-Control: no-store' "$work/headers"
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations?limit=50&after=00000000-0000-0000-0000-000000000001")" = 200
+# Exact admin route parity: release is an authenticated backend operation;
+# synthetic upstream confirms forwarding only, not authorization.
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/current/AUDIT")" = 404
 docker rm -f "$edge" >/dev/null
 cp "$work/edge.crt" "$work/upstream-ca.crt"
 start_edge

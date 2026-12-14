@@ -1,0 +1,70 @@
+"""Static contract for literal endpoint maps and private ingress rules.
+
+Deliberately fail on unrecognized mapping syntax instead of silently omitting
+a newly introduced endpoint. Dynamic route construction needs explicit review.
+"""
+from pathlib import Path
+import re
+import unittest
+
+ROOT=Path(__file__).resolve().parents[2]
+APP=ROOT/"src/backend/Applications"
+ID="00000000-0000-4000-8000-000000000001"
+
+def routes():
+    result=set()
+    for path in sorted(APP.rglob("*Endpoints.cs")):
+        groups={}
+        for line in path.read_text().splitlines():
+            group=re.search(r'var (\w+)\s*=\s*app\.MapGroup\("([^"]+)"\)',line)
+            if group:
+                groups[group[1]]=group[2]
+            endpoint=re.search(r'(\w+)\.Map(Get|Post|Put|Patch|Delete)\("([^"]*)"',line)
+            if endpoint:
+                receiver,method,relative=endpoint.groups()
+                prefix="" if receiver=="app" else groups[receiver]
+                route=prefix+relative
+                if route.startswith("/api/admin/"):
+                    if re.search(r'\{[^}]+\}',re.sub(r'\{\w+:guid\}',ID,route)):
+                        raise ValueError("Unsupported administrative route parameter")
+                    result.add(method.upper()+":"+re.sub(r'\{\w+:guid\}',ID,route))
+            elif path.name!="PublicEmailEndpoints.cs" and re.search(r'\.Map(?:Get|Post|Put|Patch|Delete)\(',line):
+                raise ValueError("Nonliteral administrative endpoint needs explicit review")
+    return result
+
+def ingress_rules():
+    config=(ROOT/"deploy/nginx/admin-nginx.conf").read_text()
+    block=config.split('map "$request_method:$uri" $admin_route {',1)[1].split("\n    }",1)[0]
+    result=[]
+    for line in block.splitlines():
+        if not line.strip() or line.strip()=="default denied;":
+            continue
+        match=re.fullmatch(r'\s*"~(\^.+\$)"\s+(read|write|list|audit);\s*',line)
+        if not match:
+            raise ValueError("Unsupported ingress map rule")
+        result.append((re.compile(match[1]),match[2]))
+    return result
+
+class AdminRouteContract(unittest.TestCase):
+    def test_every_literal_admin_route_admitted(self):
+        actual=routes()
+        self.assertGreaterEqual(len(actual),30)
+        rules=ingress_rules()
+        for route in sorted(actual):
+            with self.subTest(route=route):
+                self.assertEqual(1,sum(bool(pattern.fullmatch(route)) for pattern,_ in rules))
+
+    def test_denies_noncontract_methods_and_paths(self):
+        rules=ingress_rules()
+        for route in ("GET:/api/email/messages","GET:/api/health","GET:/api/ready",
+                      "POST:/api/admin/auth/me","GET:/api/admin/organizations/current/AUDIT",
+                      "GET:/api/admin/unknown","DELETE:/api/admin/email/domains/"+ID,
+                      "GET:/api/admin/email/domains/"+ID+"/release",
+                      "POST:/api/admin/email/domains/not-a-guid/release"):
+            with self.subTest(route=route):
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
+
+    def test_public_proxy_does_not_reference_admin(self):
+        config=(ROOT/"deploy/nginx/nginx.conf").read_text()
+        self.assertNotIn("/api/admin/",config)
+        self.assertNotIn("admin-proxy.conf",config)

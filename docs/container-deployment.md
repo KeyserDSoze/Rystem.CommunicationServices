@@ -127,3 +127,7 @@ Frontend CI prepares a candidate artifact after build and synthetic tests: stati
 ### Explicit persistent Data Protection (#209)
 
 The Linux host supports optional certificate-encrypted filesystem key persistence; see [configuration](azure-deployment.md#persistent-data-protection-209). Provision separate trusted mounts and recovery of both ring and wrapping key. Existing Compose mounts/default mode remain unchanged; do not assume replicas or certificate rotation are validated.
+
+### Private ingress route contract (#223)
+
+The private NGINX map now admits the existing POST domain release endpoint and matches audit case-sensitively. A static contract checks literal admin endpoint mappings against ingress rules, and the synthetic smoke fixture covers forwarding and denial. Backend authorization/CSRF remain mandatory. This is not a frontend release button or production authorization test. No public email edge changes. See ADR 0194.
