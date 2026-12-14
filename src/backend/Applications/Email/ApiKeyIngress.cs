@@ -31,18 +31,20 @@ public static class ApiKeyIngressSource
     }
 }
 
-public enum ApiKeyIngressStatus { Invalid, Authenticated, Throttled, InsecureTransport }
+public enum ApiKeyIngressStatus { Invalid, Authenticated, Throttled, InsecureTransport, InvalidProxy }
 public sealed record ApiKeyIngressResult(ApiKeyIngressStatus Status, AuthenticatedApiKey? Identity = null);
 
 // Invoke before reading the submission body; does not register any route or accept an admin session.
-public sealed class ApiKeyIngress(IApiKeyIngressStore admission, ApiKeyAuthenticationService authentication)
+public sealed class ApiKeyIngress(IApiKeyIngressStore admission, ApiKeyAuthenticationService authentication,TrustedPublicProxy? proxy=null)
 {
     public async Task<ApiKeyIngressResult> AuthenticateAsync(HttpContext http, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!http.Request.IsHttps) return new(ApiKeyIngressStatus.InsecureTransport);
-        // Never consult Forwarded or X-Forwarded-For here. Host must establish trusted peer.
-        if (!await admission.ReserveAsync(ApiKeyIngressSource.Bucket(http.Connection.RemoteIpAddress),ct))
+        var peer=http.Connection.RemoteIpAddress;
+        if(proxy is not null && !proxy.TryResolve(http,out peer))
+            return new(ApiKeyIngressStatus.InvalidProxy);
+        if (!await admission.ReserveAsync(ApiKeyIngressSource.Bucket(peer),ct))
             return Throttled(http);
         var values = http.Request.Headers.Authorization;
         var header = values.Count == 1 ? values[0] : null;

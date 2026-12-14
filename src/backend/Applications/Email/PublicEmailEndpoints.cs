@@ -29,7 +29,7 @@ public static class PublicEmailEndpoints
         return status switch
         {
             ApiKeyIngressStatus.Throttled=>Results.StatusCode(StatusCodes.Status429TooManyRequests),
-            ApiKeyIngressStatus.InsecureTransport=>Results.BadRequest(),
+            ApiKeyIngressStatus.InsecureTransport or ApiKeyIngressStatus.InvalidProxy=>Results.BadRequest(),
             _=>Results.StatusCode(StatusCodes.Status500InternalServerError)
         };
     }

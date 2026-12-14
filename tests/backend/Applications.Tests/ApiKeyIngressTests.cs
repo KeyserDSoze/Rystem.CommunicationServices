@@ -73,6 +73,47 @@ public sealed class ApiKeyIngressTests
         Assert.All(lookup.Ids,id=>Assert.Equal(Guid.Empty,id));
     }
 
+    [Fact]
+    public async Task Trusted_proxy_requires_single_address_and_ignores_untrusted_forwarding()
+    {
+        var material=ApiKeyCredential.Generate();
+        var secret=material.RevealOnce()!;
+        var admission=new Admission();
+        var lookup=new Lookup(material);
+        var ingress=new ApiKeyIngress(admission,new ApiKeyAuthenticationService(lookup),new TrustedPublicProxy("192.0.2.10"));
+        var http=new DefaultHttpContext();
+        http.Request.Scheme="https";
+        http.Request.Host=new HostString("example.test");
+        http.Connection.RemoteIpAddress=IPAddress.Parse("::ffff:192.0.2.10");
+        http.Request.Headers.Authorization="Bearer "+secret;
+        foreach(var value in new[]{"","203.0.113.5, 192.0.2.1","203.0.113.5:80"," 203.0.113.5",
+            "127.1","fe80::1%2","0.0.0.0","::ffff:203.0.113.5"})
+        {
+            http.Request.Headers["X-Forwarded-For"]=value;
+            Assert.Equal(ApiKeyIngressStatus.InvalidProxy,(await ingress.AuthenticateAsync(http,CancellationToken.None)).Status);
+        }
+        http.Request.Headers["X-Forwarded-For"]=new Microsoft.Extensions.Primitives.StringValues(new[]{"203.0.113.5","203.0.113.6"});
+        Assert.Equal(ApiKeyIngressStatus.InvalidProxy,(await ingress.AuthenticateAsync(http,CancellationToken.None)).Status);
+        Assert.Empty(admission.Buckets);
+        Assert.Empty(lookup.Ids);
+        http.Request.Headers["X-Forwarded-For"]="203.0.113.5";
+        http.Request.Headers["X-Forwarded-Proto"]="http";
+        Assert.Equal(ApiKeyIngressStatus.Authenticated,(await ingress.AuthenticateAsync(http,CancellationToken.None)).Status);
+        Assert.Equal(ApiKeyIngressSource.Bucket(IPAddress.Parse("203.0.113.5")),Assert.Single(admission.Buckets));
+        Assert.Equal("https",http.Request.Scheme);
+        Assert.Equal("example.test",http.Request.Host.Value);
+        Assert.Equal(IPAddress.Parse("::ffff:192.0.2.10"),http.Connection.RemoteIpAddress);
+        http.Connection.RemoteIpAddress=IPAddress.Parse("192.0.2.11");
+        Assert.Equal(ApiKeyIngressStatus.Authenticated,(await ingress.AuthenticateAsync(http,CancellationToken.None)).Status);
+        Assert.Equal(ApiKeyIngressSource.Bucket(http.Connection.RemoteIpAddress),admission.Buckets.Last());
+        http.Request.Scheme="http";
+        http.Request.Headers["X-Forwarded-Proto"]="https";
+        Assert.Equal(ApiKeyIngressStatus.InsecureTransport,(await ingress.AuthenticateAsync(http,CancellationToken.None)).Status);
+        Assert.Equal(2,admission.Buckets.Count);
+        foreach(var invalid in new[]{"","*","192.0.2.0/24","127.1","0.0.0.0","::","::ffff:192.0.2.10"})
+            Assert.Throws<InvalidOperationException>(()=>new TrustedPublicProxy(invalid));
+    }
+
     private sealed class Admission : IApiKeyIngressStore
     {
         public bool Allowed { get; set; } = true;

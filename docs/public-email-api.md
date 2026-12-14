@@ -13,3 +13,7 @@ Acceptance (#146, ADR 0118): hosted HTTPS API exercises real five-role PostgreSQ
 See [container deployment preparation](container-deployment.md) for image targets and external configuration boundaries.
 
 Acceptance (#148, ADR 0120): the existing isolated real Postfix hosted-dispatch lab now submits its successful message through the actual role-validated HTTPS public API, asserts pending status, runs the hosted fenced DKIM/SMTP dispatch, then verifies accepted_by_transport and an exact idempotent public replay after restart. Existing stale/suppressed message assertions and independent captured-wire signature verification remain. No production SMTP or deployment.
+
+### Explicit single trusted proxy (#158)
+
+By default forwarding headers remain ignored. Optionally set `EmailPublicApi__TrustedProxyAddress` to one canonical IP address of the immediate, independently secured reverse proxy. Only an HTTPS request from that exact peer may supply a single canonical `X-Forwarded-For` IP (no chains, ports, zone IDs or mapped addresses); missing or malformed input returns 400 before authentication. Direct clients cannot change their admission bucket using headers. TLS scheme, Host and connection identity never change; administrative endpoints do not use this option. Isolate the backend from untrusted access through the proxy address; overwrite rather than append forwarding headers. No general forwarded-header middleware.

@@ -17,7 +17,9 @@ public static class PublicEmailApiConfiguration
         services.AddSingleton(sp=>new PostgresEmailOutboxStore(Connection(sp,"PostgresEmailOutbox")));
         services.AddSingleton(sp=>new PostgresOutboxStatusStore(Connection(sp,"PostgresOutboxStatus")));
         services.AddSingleton(sp=>new ApiKeyIngress(sp.GetRequiredService<PostgresApiKeyIngressStore>(),
-            new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>())));
+            new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>()),
+            sp.GetRequiredService<IConfiguration>()["EmailPublicApi:TrustedProxyAddress"] is { } proxy?
+                new TrustedPublicProxy(proxy):null));
         services.AddSingleton(sp=>new ApiKeySendAuthorizationService(sp.GetRequiredService<PostgresApiKeySendAuthorizationStore>(),
             sp.GetRequiredService<DomainAdmissionPolicy>()));
         services.AddSingleton(sp=>new EmailOutboxService(sp.GetRequiredService<PostgresEmailOutboxStore>(),
@@ -32,6 +34,7 @@ public static class PublicEmailApiConfiguration
 
     public static async Task ValidatePublicEmailApiAsync(this IServiceProvider services,CancellationToken ct=default)
     {
+        _=services.GetRequiredService<ApiKeyIngress>();
         var runtime=services.GetRequiredService<NpgsqlDataSource>();
         var tenant=services.GetRequiredService<TenantDatabase>();
         // Each existing guard requires its exact restricted function set, no
