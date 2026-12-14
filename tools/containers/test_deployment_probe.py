@@ -1,4 +1,5 @@
 import http.server
+import importlib.util
 from pathlib import Path
 import ssl
 import subprocess
@@ -17,6 +18,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "https://localhost:1/")
             body = b""
+        elif self.server.mode in ("health-only","health-only-unsafe"):
+            if self.path == "/api/health":
+                self.send_response(200)
+                body = b"Healthy"
+            elif self.path == "/api/ready":
+                self.send_response(503)
+                self.send_header("Cache-Control","no-store")
+                body = b'{"ready":false}'
+            elif self.server.mode == "health-only-unsafe" and self.path.startswith("/api/admin/"):
+                self.send_response(401)
+                body = b""
+            else:
+                self.send_response(404)
+                body = b""
         elif self.server.mode in ("backend", "email-backend", "email-backend-unsafe", "backend-unsafe"):
             if self.path == "/api/health":
                 self.send_response(200)
@@ -150,3 +165,39 @@ class DeploymentProbeTests(unittest.TestCase):
         self.invoke("--email-backend", self.backend, success=False)
         self.invoke("--email-backend-ca", str(self.cert), success=False)
         self.invoke("--edge", self.edge, "--email-backend", self.edge, success=False)
+
+    def test_app_service_health_only_checks_and_no_readiness_claim(self):
+        spec=importlib.util.spec_from_file_location("deployment_probe",SCRIPT)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        context=ssl.create_default_context(cafile=str(self.cert))
+        target=module.origin(self.backend)
+        self.servers[0].mode="health-only"
+        result=module.verify_health_only(target,context)
+        self.assertTrue(result["liveness"])
+        self.assertFalse(result["databaseReadiness"])
+        self.assertFalse(result["privateNetworkVerified"])
+        self.servers[0].mode="health-only-unsafe"
+        with self.assertRaises(ValueError):
+            module.verify_health_only(target,context)
+        self.servers[0].mode="backend"
+        with self.assertRaises(ValueError):
+            module.verify_health_only(target,context)
+
+    def test_app_service_host_and_mixed_mode_refusal(self):
+        spec=importlib.util.spec_from_file_location("deployment_probe",SCRIPT)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(("rystem-health.azurewebsites.net",443),
+                         module.app_service_target("rystem-health.azurewebsites.net"))
+        self.assertEqual(("rystem-health-abc.westeurope.azurewebsites.net",443),
+                         module.app_service_target("rystem-health-abc.westeurope.azurewebsites.net"))
+        for host in ("https://rystem-health.azurewebsites.net","rystem-health.scm.azurewebsites.net",
+                     "rystem-health.privatelink.azurewebsites.net","rystem-health.azurewebsites.net:443",
+                     "rystem-health.azurewebsites.net.example.org","localhost"):
+            with self.subTest(host=host),self.assertRaises(ValueError):
+                module.app_service_target(host)
+        result=subprocess.run([sys.executable,str(SCRIPT),"--app-service-host","rystem-health.azurewebsites.net",
+                               "--backend-ca",str(self.cert)],capture_output=True,timeout=10)
+        self.assertEqual(1,result.returncode)
+        self.assertEqual(b"",result.stdout)

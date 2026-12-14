@@ -3,3 +3,20 @@
 Issue #265, ADR 0236. The optional `app_service_health` object selects a globally unique name, reviewed `sha256:` digest and explicit P0v3/P1v3 Linux plan. It does not require the Container Apps environment. The fourth /24 is dedicated to App Service outbound integration. An independent pull-only identity accesses the private Premium ACR via VNet; inbound traffic uses the separate `sites` private endpoint and `privatelink.azurewebsites.net` zone. HTTPS is required; FTP and WebDeploy basic publishing authentication are disabled. The platform terminates TLS and routes to the health-only HTTP container on 8080. No administration, public email API, workers, database, SMTP, telemetry export or key ring. The paid plan is disabled by default. Review global name availability, regional SKU availability, actual provider behavior, registry DNS/identity, default hostname certificate, SCM access and platform diagnostics. VNet routing does not by itself prohibit internet egress; independently review routes/NSGs and platform dependencies. Private endpoint does not imply per-client authorization. No production App Service workload is supported by this increment, and no cloud resources are created by committing it.
 
 References: https://learn.microsoft.com/en-us/azure/app-service/configure-custom-container and https://learn.microsoft.com/en-us/azure/app-service/networking/private-endpoint .
+
+## Separate health acceptance and metadata review (#266)
+
+Export the exact resolved app_service_health_acceptance output as a private operator-owned JSON file (0600), not full Terraform state. Compare it to the independently reviewed name, digest and SKU:
+
+```sh
+python3 tools/azure/review_app_service_candidate.py --inventory /private/appservice.json \
+  --name rystem-lab-health-acceptance --digest sha256:<reviewed-digest> --sku P0v3
+```
+
+This only checks metadata agreement. After independent deployment approval, from the approved private client network, use the actual default hostname returned by App Service:
+
+```sh
+python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-health-acceptance.azurewebsites.net
+```
+
+The dedicated mode uses standard system TLS trust and only bounded GETs: health must return Healthy, readiness must be 503 with ready=false and no-store, admin and email status routes must be absent. No credentials, submissions or redirects. It does not establish private DNS resolution, route provenance, public-network denial, SCM restrictions or image provenance. Check private endpoint approval, DNS addresses and negative access from an outside network separately. It is not a production readiness probe. No actual deployment or live probe run. See ADR 0237.

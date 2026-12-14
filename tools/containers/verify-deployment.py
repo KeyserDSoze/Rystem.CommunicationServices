@@ -3,6 +3,7 @@
 import argparse
 import http.client
 import json
+import re
 import ssl
 import sys
 import urllib.parse
@@ -94,6 +95,34 @@ def verify_bearer(target, context):
     if not any(value.strip().lower() == "bearer" for value in headers.get_all("WWW-Authenticate", [])):
         raise ValueError()
 
+def app_service_target(host):
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?[.]azurewebsites[.]net",host):
+        raise ValueError()
+    if any(label in {"scm","privatelink"} for label in host.split(".")):
+        raise ValueError()
+    return host,443
+
+def verify_health_only(target, context):
+    status, _, data = get(target,context,"/api/health")
+    if status != 200 or data.strip() != b"Healthy":
+        raise ValueError()
+    status, headers, data = get(target,context,"/api/ready")
+    if status != 503 or not no_store(headers) or json.loads(data) != {"ready":False}:
+        raise ValueError()
+    for path in ("/api/admin/profile","/api/admin/auth/me","/api/admin/organizations/current",
+                 "/api/email/messages/"+str(uuid.uuid4())):
+        status, _, _ = get(target,context,path)
+        if status != 404:
+            raise ValueError()
+    return {"platformTls":True,"liveness":True,"databaseReadiness":False,
+            "adminRoutesDenied":True,"emailRoutesDenied":True,"privateNetworkVerified":False}
+
+def verify_app_service(host):
+    target=app_service_target(host)
+    context=ssl.create_default_context()
+    context.minimum_version=ssl.TLSVersion.TLSv1_2
+    return verify_health_only(target,context)
+
 def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_ca=None,
            email_backend=None, email_backend_ca=None):
     if (edge_ca and not edge) or (admin_ca and not admin) or (email_backend_ca and not email_backend):
@@ -138,7 +167,9 @@ def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", required=True, help="private HTTPS origin")
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--backend", help="private HTTPS origin")
+    mode.add_argument("--app-service-host", help="explicit reviewed App Service default DNS hostname, no URL")
     parser.add_argument("--backend-ca")
     parser.add_argument("--edge", help="optional public HTTPS origin")
     parser.add_argument("--edge-ca")
@@ -148,7 +179,12 @@ def main():
     parser.add_argument("--email-backend-ca")
     args = parser.parse_args()
     try:
-        result = verify(args.backend, args.backend_ca, args.edge, args.edge_ca, args.admin, args.admin_ca, args.email_backend, args.email_backend_ca)
+        if args.app_service_host is not None:
+            if any(value is not None for value in (args.backend_ca,args.edge,args.edge_ca,args.admin,args.admin_ca,args.email_backend,args.email_backend_ca)):
+                raise ValueError()
+            result=verify_app_service(args.app_service_host)
+        else:
+            result = verify(args.backend, args.backend_ca, args.edge, args.edge_ca, args.admin, args.admin_ca, args.email_backend, args.email_backend_ca)
     except (OSError, ValueError, UnicodeError, http.client.HTTPException):
         print("TLS deployment acceptance failed; review private configuration.", file=sys.stderr)
         return 1

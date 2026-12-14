@@ -1,0 +1,32 @@
+import unittest
+from review_app_service_candidate import review
+
+NAME="rystem-lab-health-acceptance"
+DIGEST="sha256:"+"a"*64
+
+class AppServiceCandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.value={"review_only":True,"name":NAME,"hostname":NAME+".azurewebsites.net",
+                    "repository":"rystem/application","digest":DIGEST,"sku":"P0v3",
+                    "visibility":"private-endpoint"}
+
+    def invoke(self):
+        return review(self.value,NAME,DIGEST,"P0v3")
+
+    def test_valid_review_without_live_claim(self):
+        result=self.invoke()
+        self.assertTrue(result["candidateMetadataMatches"])
+        self.assertFalse(result["deploymentVerified"])
+        self.assertFalse(result["privateNetworkVerified"])
+        self.value["hostname"]=NAME+"-abc123.westeurope.azurewebsites.net"
+        self.invoke()
+
+    def test_reject_drift_and_unexpected_metadata(self):
+        for key,value in (("hostname","other.azurewebsites.net"),("digest","sha256:"+"b"*64),
+                          ("visibility","public"),("repository","rystem/admin-portal"),
+                          ("sku","P1v3"),("review_only",False),("secret","synthetic")):
+            before=self.value.copy()
+            self.value[key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                self.invoke()
+            self.value=before

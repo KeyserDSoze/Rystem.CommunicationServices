@@ -1,0 +1,3 @@
+# ADR 0237 — Separate App Service health candidate acceptance
+
+Issue #266. Strict offline comparison of reviewed App Service metadata, default hostname, digest, repository, SKU and private visibility. Extend existing HTTPS acceptance with mutually exclusive health-only platform mode: standard TLS trust, bounded GETs, liveness success, database readiness intentionally unavailable, admin/email routes denied. No credentials or message submission. Private network origin, actual image binding, SCM and external denial require separate evidence. Mock/synthetic tests prepared; no live probe, deployment, tests or tag.
