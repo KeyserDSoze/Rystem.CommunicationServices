@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.AspNetCore.Http;
 using Rystem.CommunicationServices.Applications.Email;
 using Xunit;
@@ -49,9 +50,40 @@ public sealed class PublicEmailRequestBudgetTests
                 ct.ThrowIfCancellationRequested();
                 return Results.Ok();
             }));
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>budget.RunAsync(new DefaultHttpContext(),
-            CancellationToken.None,_=>throw new InvalidOperationException()));
+        var failure=await budget.RunAsync(new DefaultHttpContext(),
+            CancellationToken.None,_=>throw new InvalidOperationException("private synthetic detail"));
+        Assert.Equal(503,Assert.IsAssignableFrom<IStatusCodeHttpResult>(failure).StatusCode);
         var after=await budget.RunAsync(new DefaultHttpContext(),CancellationToken.None,_=>Task.FromResult(Results.Ok()));
         Assert.Equal(200,Assert.IsAssignableFrom<IStatusCodeHttpResult>(after).StatusCode);
+    }
+    [Fact]
+    public async Task Metrics_have_only_fixed_operation_and_outcome_tags()
+    {
+        using var meter=new Meter(PublicEmailRequestBudget.MeterName);
+        using var listener=new MeterListener();
+        var measurements=new List<(string Name,long Value,string Tags)>();
+        var durations=new List<string>();
+        static string Tags(ReadOnlySpan<KeyValuePair<string,object?>> tags)=>
+            string.Join(",",tags.ToArray().Select(x=>$"{x.Key}={x.Value}"));
+        listener.InstrumentPublished=(instrument,owner)=>
+        {
+            if(ReferenceEquals(instrument.Meter,meter)) owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument,value,tags,_)=>measurements.Add((instrument.Name,value,Tags(tags))));
+        listener.SetMeasurementEventCallback<double>((_,value,tags,_)=>{Assert.True(value>=0);durations.Add(Tags(tags));});
+        listener.Start();
+        using var budget=new PublicEmailRequestBudget(1,TimeSpan.FromSeconds(10),meter);
+        var context=new DefaultHttpContext();
+        context.Request.Path="/private-synthetic-path";
+        context.Request.Headers.Authorization="Bearer synthetic-secret";
+        await budget.RunAsync(context,CancellationToken.None,_=>Task.FromResult(Results.Accepted()),
+            PublicEmailOperation.Submission);
+        await budget.RunAsync(context,CancellationToken.None,_=>throw new InvalidOperationException("synthetic-exception"),
+            PublicEmailOperation.Status);
+        Assert.Equal(new[]{"operation=submission,outcome=accepted","operation=status,outcome=fault"},
+            measurements.Where(x=>x.Name=="rystem.email.api.requests").Select(x=>x.Tags));
+        Assert.Equal(new long[]{1,-1,1,-1},measurements.Where(x=>x.Name=="rystem.email.api.active").Select(x=>x.Value));
+        Assert.Equal(new[]{"operation=submission,outcome=accepted","operation=status,outcome=fault"},durations);
+        Assert.DoesNotContain(measurements,x=>x.Tags.Contains("synthetic",StringComparison.Ordinal));
     }
 }

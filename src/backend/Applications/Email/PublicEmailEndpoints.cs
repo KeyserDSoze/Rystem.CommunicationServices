@@ -140,7 +140,7 @@ public static class PublicEmailEndpoints
 
     private static Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
         OutboxStatusService status,PublicEmailRequestBudget budget,CancellationToken ct)=>
-        budget.RunAsync(http,ct,token=>StatusCoreAsync(id,http,ingress,status,token));
+        budget.RunAsync(http,ct,token=>StatusCoreAsync(id,http,ingress,status,token),PublicEmailOperation.Status);
 
     private static async Task<IResult> StatusCoreAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
         OutboxStatusService status,CancellationToken ct)
