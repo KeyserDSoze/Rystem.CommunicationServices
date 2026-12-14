@@ -1,0 +1,3 @@
+# ADR 0208 — Split runtime composition and activation gates
+
+Issue #236, parents #9/#10, related #233–#237. Database acceptance explicitly selects Administration. Extend combined mock plan with seven independently configured workloads, 21 distinct identity names, three separate internal ports, no worker ingress, exact role/secret attachment counts, review-only contract unaffected and DNS public DKIM refresh. Keep all optional workloads disabled in example. Document ordered nonproduction acceptance and rollback, including irreversible relay handoff and purge. Auth/tenant guards remain shared, DKIM administration configuration and actual public ingress/DSN/telemetry pending. No manual test, build, plan/apply or deployment.

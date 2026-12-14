@@ -57,6 +57,7 @@ locals {
   # Construct from reviewed resources and fixed role aliases, never arbitrary
   # connection-string or environment-variable input.
   db_app_flags = local.db_app_create ? merge(local.health_app_flags, {
+    HostRuntime__Profile = "Administration"
     Administration__Enabled = "true"
     DatabaseAuthentication__Mode = "AzureManagedIdentity"
     DatabaseAuthentication__ManagedIdentityClientIds__Postgres = azurerm_user_assigned_identity.database["Postgres"].client_id

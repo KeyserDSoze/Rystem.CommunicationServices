@@ -135,3 +135,7 @@ Optional `email_api_application` requires reviewed image digest, trusted private
 ## Independent DKIM publication refresh (#237)
 
 `EmailDns__RefreshDkim=true` enables public-key DNS publication refresh in the standalone DNS worker. Azure DNS workload sets this explicitly and keeps `EmailDkim__Enabled=false` and secret snapshot disabled. The existing DNS worker role already has the four restricted domain/DKIM claim and complete functions. No private-key access or new SQL grants. Combined deployments with the setting omitted retain their prior EmailDkim:Enabled behavior. See ADR 0207; no test execution or deployment.
+
+## Split workload composition (#236)
+
+The database acceptance app now explicitly selects the Administration profile. The expanded mock scenario includes 21 distinct identity resource names and seven workloads, three distinct internal TCP ports, separate API and worker profiles, exact dispatch secret slots and independently enabled DKIM publication refresh. Example keeps API and workers disabled. The email candidate contract remains review-only even when separate workloads are explicitly selected. Follow [split workload rollout and rollback gates](azure-runtime-rollout.md); no public ingress or DSN collector, cloud deployment, manual validation or production readiness. See ADR 0208.

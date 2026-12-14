@@ -172,3 +172,100 @@ run "tls_portal_and_email_review_remain_isolated" {
     error_message = "The database acceptance app never activates candidate email features."
   }
 }
+
+
+run "explicit_split_workloads" {
+  command = plan
+  variables {
+    database_application = {
+      image_digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      dns_resolver = "10.42.3.4"
+      require_dns_ad = true
+      tls = {
+        pfx_secret_name = "synthetic-backend-pfx"
+        pfx_secret_version = "11111111111111111111111111111111"
+        password_secret_name = "synthetic-backend-password"
+        password_secret_version = "22222222222222222222222222222222"
+      }
+    }
+    admin_portal = {
+      image_digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      host = "admin.example.org"
+      tls_secrets = {
+        edge-crt = { name = "synthetic-edge-crt", version = "33333333333333333333333333333333" }
+        edge-key = { name = "synthetic-edge-key", version = "44444444444444444444444444444444" }
+        upstream-ca = { name = "synthetic-upstream-ca", version = "55555555555555555555555555555555" }
+      }
+    }
+    email_candidate_profiles = ["api", "dispatch", "dns-refresh", "retention"]
+
+    runtime_secret_names = { DkimWrappingKey = "synthetic-dkim", SmtpPassword = "synthetic-smtp" }
+    email_api_application = {
+      image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      dns_resolver = "10.42.3.4"
+      pfx_secret_name = "synthetic-api-pfx"
+      pfx_secret_version = "66666666666666666666666666666666"
+      password_secret_name = "synthetic-api-password"
+      password_secret_version = "77777777777777777777777777777777"
+    }
+    email_worker_applications = {
+      dispatch = { image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", dns_resolver = "10.42.3.4", activate = true }
+      dns-refresh = { image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", dns_resolver = "10.42.3.4", activate = true }
+      retention = { image_digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", dns_resolver = "10.42.3.4", activate = true }
+    }
+    dispatch_relay = {
+      host = "smtp.example.test"
+      port = 587
+      tls = "StartTls"
+      username = "synthetic"
+      dsn_return_path = "feedback@example.test"
+      wrapping_key_id = "synthetic-v1"
+      dkim_secret_version = "11111111111111111111111111111111"
+      smtp_secret_version = "22222222222222222222222222222222"
+    }
+  }
+
+  assert {
+    condition = length(distinct(concat(
+      [for identity in azurerm_user_assigned_identity.database : identity.name],
+      [for identity in azurerm_user_assigned_identity.workload : identity.name],
+      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name, azurerm_user_assigned_identity.backend_tls[0].name, azurerm_user_assigned_identity.portal_tls[0].name, azurerm_user_assigned_identity.email_api_tls[0].name]
+    ))) == 21
+    error_message = "All 21 identity resource names are distinct."
+  }
+
+  assert {
+    condition = length(azurerm_container_app.health) == 1 && length(azurerm_container_app.database) == 1 && length(azurerm_container_app.portal) == 1 && length(azurerm_container_app.email_api) == 1 && length(azurerm_container_app.email_worker) == 3
+    error_message = "Seven independent acceptance workloads only under explicit configuration."
+  }
+
+  assert {
+    condition = !one(azurerm_container_app.database[0].ingress).external_enabled && !one(azurerm_container_app.portal[0].ingress).external_enabled && !one(azurerm_container_app.email_api[0].ingress).external_enabled && length(azurerm_container_app.health[0].ingress) == 0 && alltrue([for app in azurerm_container_app.email_worker : length(app.ingress) == 0])
+    error_message = "No public or VNet-wide app ingress; workers have none."
+  }
+
+  assert {
+    condition = length(toset([one(azurerm_container_app.database[0].ingress).exposed_port,one(azurerm_container_app.portal[0].ingress).exposed_port,one(azurerm_container_app.email_api[0].ingress).exposed_port])) == 3
+    error_message = "Three distinct internal TCP ports."
+  }
+
+  assert {
+    condition = local.db_app_flags["HostRuntime__Profile"] == "Administration" && local.email_api_flags["HostRuntime__Profile"] == "EmailApi" && local.db_app_flags["EmailPublicApi__Enabled"] == "false" && local.email_api_flags["EmailOutbox__DispatchEnabled"] == "false" && alltrue([for flags in values(local.worker_flags) : flags["EmailPublicApi__Enabled"] == "false"])
+    error_message = "Admin, API and worker feature boundaries remain explicit."
+  }
+
+  assert {
+    condition = length(azurerm_role_assignment.runtime_secret) == 2 && length(azurerm_role_assignment.email_api_tls) == 2 && local.worker_flags["dispatch"]["KeyVaultSecrets__Mode"] == "VersionPinned" && local.worker_flags["dns-refresh"]["EmailDns__RefreshDkim"] == "true" && local.worker_flags["dns-refresh"]["EmailDkim__Enabled"] == "false"
+    error_message = "Only dispatch loads DKIM and SMTP secret values, DNS refresh uses public key data."
+  }
+
+  assert {
+    condition = length(one(azurerm_container_app.email_api[0].identity).identity_ids) == 9 && length(one(azurerm_container_app.email_worker["dispatch"].identity).identity_ids) == 6 && length(one(azurerm_container_app.email_worker["dns-refresh"].identity).identity_ids) == 4 && length(one(azurerm_container_app.email_worker["retention"].identity).identity_ids) == 4
+    error_message = "Capability-specific attachments, with existing auth/tenant guards."
+  }
+
+  assert {
+    condition = output.email_candidate_database_contract.review_only && alltrue([for value in values(output.email_candidate_database_contract.disabled_features) : value == "false"])
+    error_message = "Review contract remains disabled independently of explicit app selection."
+  }
+}

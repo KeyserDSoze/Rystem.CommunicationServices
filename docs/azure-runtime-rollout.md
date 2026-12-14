@@ -35,3 +35,21 @@ The new combined mock scenario provisions the previously optional foundations pl
 - Review each selected email profile against actual principal object IDs, SQL roles and exact grants. API ingress, SMTP, DKIM, DNS refresh and retention activation are independent decisions. Do not activate workers against an existing production outbox merely to validate infrastructure. Use a disposable test database and controlled SMTP sink for delivery acceptance.
 
 No image publication, certificate provisioning, SQL execution, deployment or CI verification was performed. The mock plan cannot prove real Azure behavior, provider compatibility or private endpoint reachability.
+
+
+## Split workload acceptance and rollback (#233–#237)
+
+Seven workloads can be composed in the synthetic plan: health-only, administration/database, private portal, isolated email API, dispatch, DNS refresh and retention. The first three TLS ingress ports are internal to the same environment (backend 8443, portal 9443, API 10443); workers have no ingress. All new workloads are disabled by default. The profile contract output is review-only and is independent of actual app selection.
+
+Proceed in a disposable nonproduction database only, after independently verifying the existing auth/tenant guards and each restricted capability role:
+1. Administration and portal: verify admin routes, cookies/CSRF, wrapping key persistence and negative public email admission.
+2. Email API: verify direct TLS SAN, Bearer-only admission, tenant scope, denied admin routes, idempotency, throttling and no dispatch. Use synthetic recipient and message data; a valid API request can create an outbox entry.
+3. DNS refresh: verify domain and DKIM publication claim/complete using public key data, no DKIM wrapping secret. Check failure/expiry handling.
+4. Dispatch: explicitly activate only with the controlled SMTP sink, separate capability roles, expected DKIM key ID/version and exact two-slot secret reader. Verify lease recovery, uncertain handoff and actual acceptance by the relay. Do not equate transport acceptance with delivery.
+5. Retention: independently approve and exercise the purge schedule only on disposable data; validate recovery before deploying against retained production records.
+
+Current guards still require auth/tenant roles in every app; route/worker isolation does not eliminate these database privileges. Existing admin acceptance app does not configure DKIM management by default; generation/activation of usable keys and coordinated wrapping key configuration are a separate prerequisite. Before public ingress, review per-app network segregation and stable trusted proxy behavior. No public endpoint or DSN collector deployment is created here.
+
+For rollback, stop new admission and worker activation explicitly, reconcile durable outbox leases and uncertain handoffs, preserve previous key versions and recovery artifacts, and review the previous image/configuration before restoring service. Never replay uncertain handoffs automatically or weaken authorization to restore service. An image rollback does not undo messages sent or data purged.
+
+The combined mock plan cannot establish actual provider schema, identity, network, authorization, delivery or recovery correctness. No manual validation or deployment performed.

@@ -27,3 +27,8 @@ database_application   = null
 # Private portal and review-only email capability contract remain opt-in.
 admin_portal             = null
 email_candidate_profiles = []
+
+# Standalone API and actual worker activation remain disabled by default.
+email_api_application     = null
+email_worker_applications = {}
+dispatch_relay            = null
