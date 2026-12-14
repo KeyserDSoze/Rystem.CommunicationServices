@@ -51,3 +51,13 @@ class CollectorContextTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare(output,image)
             self.assertFalse(output.exists())
+
+    def test_native_azure_volume_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"candidate"
+            prepare(output,IMAGE,azure_volume=True)
+            data=json.loads((output/"collector.yaml").read_text())
+            tls=data["receivers"]["otlp"]["protocols"]["http"]["tls"]
+            self.assertEqual("/tls/server-crt",tls["cert_file"])
+            self.assertEqual("/tls/server-key",tls["key_file"])
+            self.assertEqual("azure-secret-volume",json.loads((output/"context-review.json").read_text())["tlsLayout"])

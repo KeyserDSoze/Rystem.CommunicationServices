@@ -1,0 +1,3 @@
+# ADR 0223 — Private managed metrics collector acceptance
+
+Issue #252. Optional ACA metrics-only digest-pinned image with native two-file Secret volume, independent name-scoped certificate identity plus pull only. Internal TCP port 4318, one replica and bounded memory. Separate explicit publisher opt-in; use exact app DNS name and private public CA material from #251 for managed mode. External .internal endpoint remains supported. Operator verifies DNS, certificate SAN, CA, actual provider/image config, file permissions, OTLP and publisher network isolation. Server TLS is not client authentication; no internet, external exporter or Monitor linkage. No tests, builds, apply or tags.

@@ -21,7 +21,7 @@ WORKER_OUTCOMES="^(idle|worked|completed|recovery_required|fault|stopped)$"
 def name_pattern(names):
     return "^("+"|".join(name.replace(".","[.]") for name in names)+")$"
 
-def config():
+def config(azure_volume=False):
     api=name_pattern(API_METRICS)
     worker=name_pattern(WORKER_METRICS)
     # OTTL conditions: matching conditions drop data. Fail closed on an
@@ -44,7 +44,7 @@ def config():
             "endpoint":"0.0.0.0:4318","max_request_body_size":262144,
             "read_timeout":"10s","read_header_timeout":"5s","write_timeout":"10s",
             "include_metadata":False,
-            "tls":{"cert_file":"/tls/server.crt","key_file":"/tls/server.key","min_version":"1.2"}
+            "tls":{"cert_file":"/tls/server-crt" if azure_volume else "/tls/server.crt","key_file":"/tls/server-key" if azure_volume else "/tls/server.key","min_version":"1.2"}
         }}}},
         "processors":{
             "memory_limiter":{"check_interval":"1s","limit_mib":192,"spike_limit_mib":48},
@@ -67,7 +67,7 @@ def config():
             "pipelines":{"metrics":{"receivers":["otlp"],"processors":["memory_limiter","filter/rystem","transform/rystem"],"exporters":["prometheus"]}}}
     }
 
-def prepare(output,image):
+def prepare(output,image,azure_volume=False):
     if not re.fullmatch(r"otel/opentelemetry-collector-contrib@sha256:[0-9a-f]{64}",image) or image.endswith("0"*64):
         raise ValueError()
     if not output.is_absolute() or output!=Path(os.path.normpath(output)):
@@ -77,7 +77,7 @@ def prepare(output,image):
     work=Path(tempfile.mkdtemp(prefix=".metrics-collector-",dir=output.parent))
     try:
         # JSON is a YAML subset and permits a deterministic stdlib-only fixture.
-        (work/"collector.yaml").write_text(json.dumps(config(),sort_keys=True,indent=2)+"\n",encoding="ascii")
+        (work/"collector.yaml").write_text(json.dumps(config(azure_volume),sort_keys=True,indent=2)+"\n",encoding="ascii")
         (work/"Dockerfile").write_text(
             "FROM "+image+"\n"
             "COPY --chown=0:0 collector.yaml /etc/rystem/collector.yaml\n"
@@ -86,7 +86,7 @@ def prepare(output,image):
         (work/".dockerignore").write_text("*\n!Dockerfile\n!collector.yaml\n",encoding="ascii")
         for name in ("collector.yaml","Dockerfile",".dockerignore"):
             (work/name).chmod(0o644)
-        receipt={"format":1,"baseImage":image,"sha256":{name:hashlib.sha256((work/name).read_bytes()).hexdigest()
+        receipt={"format":1,"baseImage":image,"tlsLayout":"azure-secret-volume" if azure_volume else "pem-files","sha256":{name:hashlib.sha256((work/name).read_bytes()).hexdigest()
                     for name in ("collector.yaml","Dockerfile",".dockerignore")}}
         (work/"context-review.json").write_text(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n",encoding="ascii")
         if output.exists() or output.is_symlink():
@@ -101,9 +101,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",required=True,type=Path)
     parser.add_argument("--collector-image",required=True)
+    parser.add_argument("--azure-secret-volume",action="store_true")
     args=parser.parse_args()
     try:
-        result=prepare(args.output,args.collector_image)
+        result=prepare(args.output,args.collector_image,args.azure_secret_volume)
     except (OSError,ValueError,TypeError,UnicodeError):
         print("Collector context preparation refused; review private configuration.",file=sys.stderr)
         return 1

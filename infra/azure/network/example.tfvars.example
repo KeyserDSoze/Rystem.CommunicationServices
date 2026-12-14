@@ -44,3 +44,6 @@ enable_monitor_private_link = false
 
 # No VNet client access unless explicitly selected.
 private_edge_access = []
+
+# Private metrics collector has no implicit publishers.
+metrics_collector = null
