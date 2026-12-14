@@ -1,0 +1,3 @@
+# ADR 0228 — Offline public email edge release review
+
+Issue #257, parents #7/#8/#9. Factor one canonical context renderer and receipt writer for packaging and independent review. Exact context inventory/content, fixed email API TLS name/port, public hostname shape, certificate chain/key/margin, exact single DNS SAN and explicit non-CA/server EKU, disjoint trust-anchor certificates. Final OCI digest syntax only; no signed provenance, DNS ownership or public routability proof. Independent CA key custody and live acceptance required. No DNS mutation, certificate issuance, public ingress, build, tests or tag.

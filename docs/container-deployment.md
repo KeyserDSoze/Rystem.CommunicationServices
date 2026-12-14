@@ -159,3 +159,7 @@ Azure portal packaging requires `--azure-secret-volume`, with explicit host/upst
 ## Split backend acceptance (#248)
 
 For separated administration and email API workloads, extend `tools/containers/verify-deployment.py` with `--email-backend https://email-api.internal:10443 --email-backend-ca /private/email-ca.pem`, using the actual approved reachable hostname and TLS port. All provided HTTPS origins must be distinct; explicit CA trust is independently reviewed. The administrative backend must deny the email status route, and the isolated email backend must deny admin routes, pass health/readiness and require Bearer for a synthetic status ID. The optional email edge and private portal checks remain available. GET-only; anonymous status admission may update throttling counters. Do not schedule frequent probes or infer delivery/authorization acceptance. No live probe or test executed. See ADR 0219.
+
+## Public email edge release review (#257)
+
+Before considering public ingress, use the [offline email edge release review](email-edge-release.md). It verifies exact rendered context/receipt, strict single DNS SAN and independent trust anchor certificates, but does not bind the built digest to source or prove DNS ownership. No exposure or issuance is performed.
