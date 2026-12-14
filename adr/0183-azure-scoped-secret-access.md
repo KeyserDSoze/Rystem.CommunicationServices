@@ -1,0 +1,3 @@
+# ADR 0183 — Scoped runtime secret read access
+
+Issue #212, parents #9/#10. Explicit slot-to-name map for the three allowed startup secret slots, dedicated opt-in user-assigned reader identity, Key Vault Secrets User role assignments at individual secret resource scope. No vault-wide runtime grant, owner/bootstrap slot, secret values, versions, creation or enumeration in Terraform. Azure RBAC scopes a secret name, not a version; application #211 pins versions but the identity may read other versions of the same secret. Operator provisions secrets, confirms assignment support and propagation, and attaches the identity only to intended workloads. Mock tests not executed, no cloud apply.
