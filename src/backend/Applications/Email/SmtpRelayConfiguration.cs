@@ -5,7 +5,7 @@ namespace Rystem.CommunicationServices.Applications.Email;
 
 public static class SmtpRelayConfiguration
 {
-    public static SmtpRelayOptions Create(IConfiguration configuration)
+    public static SmtpRelayOptions Create(IConfiguration configuration,bool requireAuthentication=false)
     {
         var host=configuration["EmailSmtp:Host"];
         var port=configuration["EmailSmtp:Port"];
@@ -20,8 +20,11 @@ public static class SmtpRelayConfiguration
         };
         try
         {
-            return new SmtpRelayOptions(host,number,tls,configuration["EmailSmtp:Username"],configuration["EmailSmtp:Password"],
+            var options=new SmtpRelayOptions(host,number,tls,configuration["EmailSmtp:Username"],configuration["EmailSmtp:Password"],
                 configuration["EmailSmtp:DsnReturnPath"]);
+            if(requireAuthentication && options.Username is null)
+                throw new InvalidOperationException("Production SMTP dispatch requires explicit relay authentication.");
+            return options;
         }
         catch (ArgumentException) { throw new InvalidOperationException("Invalid trusted SMTP relay configuration."); }
     }

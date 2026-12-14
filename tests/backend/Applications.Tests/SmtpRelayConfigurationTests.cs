@@ -45,6 +45,20 @@ public sealed class SmtpRelayConfigurationTests
     }
 
     [Fact]
+    public void Production_policy_requires_paired_credentials_for_both_tls_modes()
+    {
+        foreach(var mode in new[]{"StartTls","ImplicitTls"})
+        {
+            Assert.Throws<InvalidOperationException>(()=>SmtpRelayConfiguration.Create(Settings(tls:mode),true));
+            Assert.Throws<InvalidOperationException>(()=>SmtpRelayConfiguration.Create(Settings(tls:mode,user:"synthetic"),true));
+            Assert.Throws<InvalidOperationException>(()=>SmtpRelayConfiguration.Create(Settings(tls:mode,password:"synthetic"),true));
+            Assert.Equal("synthetic",SmtpRelayConfiguration.Create(
+                Settings(tls:mode,user:"synthetic",password:"synthetic-secret"),true).Username);
+            Assert.Null(SmtpRelayConfiguration.Create(Settings(tls:mode),false).Username);
+        }
+    }
+
+    [Fact]
     public void Explicit_tls_modes_and_paired_credentials_only()
     {
         Assert.Equal(SmtpRelayTls.StartTls,SmtpRelayConfiguration.Create(Settings()).Tls);

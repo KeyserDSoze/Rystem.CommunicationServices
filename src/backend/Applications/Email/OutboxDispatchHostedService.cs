@@ -19,7 +19,9 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
         if (!configuration.GetValue<bool>("EmailOutbox:DispatchEnabled")) return;
         if (!configuration.GetValue("Administration:Enabled",true) || !configuration.GetValue<bool>("EmailDkim:Enabled"))
             throw new InvalidOperationException("Outbox dispatch requires initialized administration and enabled DKIM.");
-        var relay=SmtpRelayConfiguration.Create(configuration);
+        var environment=services.GetRequiredService<IHostEnvironment>();
+        var relay=SmtpRelayConfiguration.Create(configuration,
+            requireAuthentication:!environment.IsDevelopment() && !environment.IsEnvironment("Testing"));
         if(services.GetRequiredService<IDkimKeyGenerator>() is not DkimKeyProtector protector)
             throw new InvalidOperationException("Outbox dispatch requires the configured DKIM key protector.");
         var worker=services.GetRequiredService<PostgresOutboxWorkerStore>();
