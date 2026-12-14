@@ -61,3 +61,13 @@ class CollectorContextTests(unittest.TestCase):
             self.assertEqual("/tls/server-crt",tls["cert_file"])
             self.assertEqual("/tls/server-key",tls["key_file"])
             self.assertEqual("azure-secret-volume",json.loads((output/"context-review.json").read_text())["tlsLayout"])
+
+    def test_explicit_mtls_requires_client_ca_in_selected_layout(self):
+        for azure,expected in ((False,"/tls/client-ca.crt"),(True,"/tls/client-ca")):
+            with self.subTest(azure=azure):
+                self.assertNotIn("client_ca_file",config(azure)["receivers"]["otlp"]["protocols"]["http"]["tls"])
+                self.assertEqual(expected,config(azure,True)["receivers"]["otlp"]["protocols"]["http"]["tls"]["client_ca_file"])
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"candidate"
+            prepare(output,IMAGE,azure_volume=True,mutual_tls=True)
+            self.assertTrue(json.loads((output/"context-review.json").read_text())["clientCertificateRequired"])

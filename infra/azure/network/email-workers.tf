@@ -139,12 +139,21 @@ resource "azurerm_container_app" "email_worker" {
     identity_ids = concat(
       [azurerm_user_assigned_identity.workload["pull"].id],
       [for capability in sort(tolist(local.worker_required[each.key])) : azurerm_user_assigned_identity.database[capability].id],
-      each.key == "dispatch" ? [azurerm_user_assigned_identity.secret_reader[0].id] : []
+      each.key == "dispatch" ? [azurerm_user_assigned_identity.secret_reader[0].id] : [],
+      contains(keys(local.metrics_publisher_refs),each.key) ? [azurerm_user_assigned_identity.metrics_publisher[each.key].id] : []
     )
   }
   registry {
     server = azurerm_container_registry.this[0].login_server
     identity = azurerm_user_assigned_identity.workload["pull"].id
+  }
+  dynamic "secret" {
+    for_each = lookup(local.metrics_publisher_refs,each.key,{})
+    content {
+      name = secret.key
+      identity = azurerm_user_assigned_identity.metrics_publisher[each.key].id
+      key_vault_secret_id = "https://${var.vault.name}.vault.azure.net/secrets/${secret.value.name}/${secret.value.version}"
+    }
   }
   template {
     min_replicas = 1
@@ -159,6 +168,13 @@ resource "azurerm_container_app" "email_worker" {
         content {
           name = env.key
           value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = lookup(local.metrics_publisher_refs,each.key,{})
+        content {
+          name = env.value.env
+          secret_name = env.key
         }
       }
       startup_probe {
@@ -193,6 +209,8 @@ resource "azurerm_container_app" "email_worker" {
     terraform_data.worker_gate,
     terraform_data.runtime_image_gate,
     terraform_data.telemetry_gate,
+    terraform_data.metrics_publisher_gate,
+    azurerm_role_assignment.metrics_publisher,
     terraform_data.dispatch_config_gate,
     azurerm_role_assignment.registry_pull,
     azurerm_role_assignment.runtime_secret,

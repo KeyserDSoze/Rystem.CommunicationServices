@@ -47,3 +47,6 @@ private_edge_access = []
 
 # Private metrics collector has no implicit publishers.
 metrics_collector = null
+
+# No implicit metrics client credentials.
+metrics_publisher_credentials = {}

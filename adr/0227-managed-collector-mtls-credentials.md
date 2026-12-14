@@ -1,0 +1,3 @@
+# ADR 0227 — Managed collector mutual TLS
+
+Issue #256. Optional explicit native client CA volume reference, digest-pinned collector config with client_ca_file, exact selected publisher credential pairs and one narrowly scoped secret identity per publisher. PFX/password injected via versioned references; no plaintext values in Terraform. Separate server/client CA, no implicit publisher activation. Legacy server-only mode unchanged. CA trust authenticates issuing authority, not asserted profile labels; independent issuance, network isolation, image review and live handshake acceptance required. No cloud apply, build, issuance, tests or tag.

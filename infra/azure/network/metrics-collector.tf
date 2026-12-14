@@ -3,6 +3,7 @@ variable "metrics_collector" {
   type = object({
     image_digest = string
     tls_secrets  = map(object({ name = string, version = string }))
+    client_ca    = optional(object({ name = string, version = string }))
   })
   default = null
 
@@ -11,7 +12,12 @@ variable "metrics_collector" {
       can(regex("^sha256:[0-9a-f]{64}$", var.metrics_collector.image_digest)) &&
       toset(keys(var.metrics_collector.tls_secrets)) == toset(["server-crt","server-key"]) &&
       alltrue([for item in values(var.metrics_collector.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$",item.name)) && can(regex("^[0-9a-f]{32}$",item.version))]) &&
-      length(distinct([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)])) == 2
+      length(distinct([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)])) == 2 &&
+      (var.metrics_collector.client_ca == null ? true : (
+        can(regex("^[A-Za-z0-9-]{1,127}$",var.metrics_collector.client_ca.name)) &&
+        can(regex("^[0-9a-f]{32}$",var.metrics_collector.client_ca.version)) &&
+        !contains([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)],lower(var.metrics_collector.client_ca.name))
+      ))
     )
     error_message = "Use a reviewed immutable collector digest and two distinct pinned TLS secret references."
   }
@@ -20,7 +26,9 @@ variable "metrics_collector" {
 locals {
   metrics_collector_create = var.metrics_collector != null && local.health_app_ready && var.vault != null
   metrics_collector_name   = local.runtime_app_names["metrics-collector"]
-  metrics_collector_refs   = local.metrics_collector_create ? var.metrics_collector.tls_secrets : {}
+  metrics_mtls_requested = var.metrics_collector == null ? false : var.metrics_collector.client_ca != null
+  metrics_collector_refs = local.metrics_collector_create ? merge(var.metrics_collector.tls_secrets,
+    local.metrics_mtls_requested ? { client-ca = var.metrics_collector.client_ca } : {}) : {}
 }
 
 resource "terraform_data" "metrics_collector_gate" {
@@ -32,7 +40,7 @@ resource "terraform_data" "metrics_collector_gate" {
     }
     precondition {
       condition = length(setintersection(
-        toset([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)]),
+        toset([for item in values(local.metrics_collector_refs) : lower(item.name)]),
         toset(concat(
           [for item in values(local.db_tls_refs) : lower(item.name)],
           [for item in values(local.portal_refs) : lower(item.name)],
@@ -165,5 +173,6 @@ output "metrics_collector_acceptance" {
   value = local.metrics_collector_create ? {
     app_name = azurerm_container_app.metrics[0].name
     endpoint = "https://${local.metrics_collector_name}:4318/v1/metrics"
+    client_certificate_required = local.metrics_mtls_requested
   } : null
 }

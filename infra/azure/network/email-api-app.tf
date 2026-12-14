@@ -106,7 +106,8 @@ resource "azurerm_container_app" "email_api" {
     type = "UserAssigned"
     identity_ids = concat(
       [azurerm_user_assigned_identity.workload["pull"].id,azurerm_user_assigned_identity.email_api_tls[0].id],
-      [for capability in sort(tolist(local.email_api_required)) : azurerm_user_assigned_identity.database[capability].id]
+      [for capability in sort(tolist(local.email_api_required)) : azurerm_user_assigned_identity.database[capability].id],
+      contains(keys(local.metrics_publisher_refs),"api") ? [azurerm_user_assigned_identity.metrics_publisher["api"].id] : []
     )
   }
   registry {
@@ -118,6 +119,14 @@ resource "azurerm_container_app" "email_api" {
     content {
       name = secret.key
       identity = azurerm_user_assigned_identity.email_api_tls[0].id
+      key_vault_secret_id = "https://${var.vault.name}.vault.azure.net/secrets/${secret.value.name}/${secret.value.version}"
+    }
+  }
+  dynamic "secret" {
+    for_each = lookup(local.metrics_publisher_refs,"api",{})
+    content {
+      name = secret.key
+      identity = azurerm_user_assigned_identity.metrics_publisher["api"].id
       key_vault_secret_id = "https://${var.vault.name}.vault.azure.net/secrets/${secret.value.name}/${secret.value.version}"
     }
   }
@@ -148,6 +157,13 @@ resource "azurerm_container_app" "email_api" {
       }
       dynamic "env" {
         for_each = local.email_api_refs
+        content {
+          name = env.value.env
+          secret_name = env.key
+        }
+      }
+      dynamic "env" {
+        for_each = lookup(local.metrics_publisher_refs,"api",{})
         content {
           name = env.value.env
           secret_name = env.key
@@ -184,6 +200,8 @@ resource "azurerm_container_app" "email_api" {
     terraform_data.email_api_gate,
     terraform_data.runtime_image_gate,
     terraform_data.telemetry_gate,
+    terraform_data.metrics_publisher_gate,
+    azurerm_role_assignment.metrics_publisher,
     azurerm_role_assignment.email_api_tls,
     azurerm_role_assignment.registry_pull,
     azurerm_private_endpoint.registry,
