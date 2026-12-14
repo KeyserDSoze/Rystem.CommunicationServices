@@ -386,3 +386,18 @@ Only resolver function rystem_api_key_feedback_resolve(uuid) and bounce function
 ### Schema 37: hard-bounce metadata invariant (#101)
 
 Offline migration repairs inconsistent hard suppression release flags and enforces a CHECK; fresh hard inserts explicitly set false. Existing bounce function signature/grants unchanged; manual default unchanged. See ADR 0067.
+
+### Opt-in public email API (#145, #146)
+
+Schema 37 unchanged. After provisioning and granting the existing five restricted capability roles, explicitly configure:
+
+```text
+EmailPublicApi__Enabled=true
+ConnectionStrings__PostgresApiKeyIngress=<dedicated ingress connection>
+ConnectionStrings__PostgresApiKeyAuthentication=<dedicated authentication connection>
+ConnectionStrings__PostgresApiKeySendAuthorization=<dedicated authorization connection>
+ConnectionStrings__PostgresEmailOutbox=<dedicated enqueue connection>
+ConnectionStrings__PostgresOutboxStatus=<dedicated status connection>
+```
+
+The host validates each role before mapping public routes, no fallback to owner/admin/tenant roles, no independent quota reservation before enqueue. See [public email API](public-email-api.md) and [container deployment](container-deployment.md). Do not expose HTTP without established trusted HTTPS.

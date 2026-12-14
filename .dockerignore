@@ -1,0 +1,15 @@
+# Only source and build configuration enter the context. Never copy local credentials,
+# database dumps, capture directories, test artifacts or repository history.
+**
+!global.json
+!Directory.Build.props
+!src/
+!src/backend/
+!src/backend/**
+**/bin
+**/obj
+**/.env
+**/.env.*
+**/*.pfx
+**/*.pem
+**/*.key

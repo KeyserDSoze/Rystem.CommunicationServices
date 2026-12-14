@@ -9,3 +9,5 @@ Responses: 202 with messageId, duplicate and relative Location for a new or exac
 `GET /api/email/messages/{id}`: same HTTPS and bearer admission. 200 with messageId, state, attemptCount, createdAt, completedAt, failure, temporaryBounces, hardBounces. State accepted_by_transport is not final delivery. Missing, foreign or inaccessible messages all 404. Responses are no-store. No body, recipients, sender, credential or tenant data in status. API remains disabled by default; deployment, trusted network ingress and end-to-end acceptance required.
 
 Acceptance (#146, ADR 0118): hosted HTTPS API exercises real five-role PostgreSQL deployment, strict malformed/duplicate JSON and body bounds, invalid/foreign/revoked key, current sender authorization, suppression, exact idempotency, scoped metadata-only status, rate limit and disabled/misconfigured startup. Tests use synthetic data and do not send SMTP. UTF-8 and deferred JSON string decoding failures return 400.
+
+See [container deployment preparation](container-deployment.md) for image targets and external configuration boundaries.
