@@ -1,0 +1,3 @@
+# ADR 0181 — Azure identities per database capability
+
+Issue #210, parent #9, related #207. Explicit opt-in set of the 13 current host database capability names; nonempty set requires auth and tenant, and private PostgreSQL must be configured. Each receives a distinct user-assigned managed identity with Terraform destruction guard, and outputs provide client IDs for the backend and principal IDs for SQL provisioning. No owner/migration identity, SQL grants, Azure data-plane role assignments or workload attachment. Name/role mapping and actual PostgreSQL principal creation are independent operator tasks; one process with multiple attached identities is not process-level isolation. Verify permissions, cloud limits and token renewal before release. Mock tests not executed.
