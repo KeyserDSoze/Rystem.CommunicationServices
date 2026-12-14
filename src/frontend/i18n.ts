@@ -16,6 +16,7 @@ const en = {
   forbidden: "You do not have permission for this action.", retry: "Retry",
   theme: "Switch theme", language: "Italiano", ready: "Your session is active.",
   foundation: "Domain, sender and API key management will be added to this console.",
+  apiKeys:"API keys",loadKeys:"Load API keys",noKeys:"No API keys.",revoked:"Revoked",expired:"Expired",activeKey:"Active",expires:"Expires",revoke:"Revoke key",revokeWarning:"Revocation permanently disables this credential.",confirmRevoke:"Confirm revocation",cancel:"Cancel",
   senders:"Senders",loadSenders:"Load senders",selectDomain:"Select a verified domain",senderAddress:"Sender address",createSender:"Create sender",noSenders:"No senders registered.",nextPage:"Next page",
   domains:"Domains",loadDomains:"Load domains",domainName:"Domain name",registerDomain:"Register domain",noDomains:"No domains registered.",verified:"Verified",notVerified:"Not verified",enabled:"Enabled",disabled:"Disabled",txtHelp:"Publish this exact TXT record in DNS.",verifyDomain:"Verify DNS",disable:"Disable",enable:"Enable",
 };
@@ -34,6 +35,7 @@ const it: typeof en = {
   forbidden: "Non hai il permesso per questa azione.", retry: "Riprova",
   theme: "Cambia tema", language: "English", ready: "La sessione è attiva.",
   foundation: "La gestione di domini, mittenti e chiavi API sarà aggiunta a questa console.",
+  apiKeys:"Chiavi API",loadKeys:"Carica chiavi API",noKeys:"Nessuna chiave API.",revoked:"Revocata",expired:"Scaduta",activeKey:"Attiva",expires:"Scadenza",revoke:"Revoca chiave",revokeWarning:"La revoca disabilita definitivamente questa credenziale.",confirmRevoke:"Conferma revoca",cancel:"Annulla",
   senders:"Mittenti",loadSenders:"Carica mittenti",selectDomain:"Seleziona un dominio verificato",senderAddress:"Indirizzo mittente",createSender:"Crea mittente",noSenders:"Nessun mittente registrato.",nextPage:"Pagina successiva",
   domains:"Domini",loadDomains:"Carica domini",domainName:"Nome dominio",registerDomain:"Registra dominio",noDomains:"Nessun dominio registrato.",verified:"Verificato",notVerified:"Non verificato",enabled:"Attivo",disabled:"Disattivato",txtHelp:"Pubblica questo record TXT esatto nel DNS.",verifyDomain:"Verifica DNS",disable:"Disattiva",enable:"Attiva",
 };

@@ -7,3 +7,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #178: tenant domain management, list up to 100, explicit registration, TXT instructions, verification and enable/disable. Same-origin fresh CSRF; no irreversible release. Synthetic acceptance pending.
 
 #179: tenant sender list and creation, verified domain selection, enable/disable, cursor pagination. Backend remains authorization authority.
+
+#180: scoped API key metadata, bounded cursor pages, explicit revocation confirmation. No credential retrieval or issuance; no browser persistent storage.

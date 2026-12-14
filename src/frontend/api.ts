@@ -127,3 +127,25 @@ export async function enableSender(id:string,enabled:boolean):Promise<void> {
   if(!uuid.test(id)) throw new ApiFailure(400);
   await request(senders+"/"+id+"/enabled","POST",{enabled},await token());
 }
+
+export interface KeyMetadata { id:string; name:string; expiresAt:string; revokedAt:string|null; replacedBy:string|null }
+function keyMetadata(value:unknown):KeyMetadata {
+  if(!value||typeof value!=="object") throw new ApiFailure(0);
+  const x=value as Partial<KeyMetadata>;
+  if(typeof x.id!=="string"||!uuid.test(x.id)||typeof x.name!=="string"||x.name.length>128||
+    typeof x.expiresAt!=="string"||x.expiresAt.length>64||!Number.isFinite(Date.parse(x.expiresAt))||
+    !(x.revokedAt===null||typeof x.revokedAt==="string"&&x.revokedAt.length<=64&&Number.isFinite(Date.parse(x.revokedAt)))||
+    !(x.replacedBy===null||typeof x.replacedBy==="string"&&uuid.test(x.replacedBy))) throw new ApiFailure(0);
+  return {id:x.id,name:x.name,expiresAt:x.expiresAt,revokedAt:x.revokedAt,replacedBy:x.replacedBy};
+}
+const keys="/api/admin/email/api-keys";
+export async function listKeys(after?:string):Promise<KeyMetadata[]> {
+  if(after&&!uuid.test(after)) throw new ApiFailure(400);
+  const x=await request(keys+"?limit=50"+(after?"&after="+after:""),"GET");
+  if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
+  return x.map(keyMetadata);
+}
+export async function revokeKey(id:string):Promise<void> {
+  if(!uuid.test(id)) throw new ApiFailure(400);
+  await request(keys+"/"+id+"/revoke","POST",{},await token());
+}
