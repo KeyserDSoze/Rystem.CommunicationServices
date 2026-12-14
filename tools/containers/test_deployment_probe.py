@@ -18,6 +18,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "https://localhost:1/")
             body = b""
+        elif self.server.mode in ("keyring","keyring-invalid","keyring-unsafe"):
+            if self.path == "/api/health":
+                self.send_response(200)
+                body = b"Healthy"
+            elif self.path == "/api/ready":
+                self.send_response(200)
+                self.send_header("Cache-Control","no-store")
+                body = (b'{"ready":true,"keyRingStartupVerified":1}' if self.server.mode == "keyring-invalid"
+                        else b'{"ready":true,"keyRingStartupVerified":true}')
+            elif self.server.mode == "keyring-unsafe" and self.path.startswith("/api/admin/"):
+                self.send_response(401)
+                body = b""
+            else:
+                self.send_response(404)
+                body = b""
         elif self.server.mode in ("health-only","health-only-unsafe"):
             if self.path == "/api/health":
                 self.send_response(200)
@@ -218,3 +233,23 @@ class DeploymentProbeTests(unittest.TestCase):
             with self.subTest(mode=mode),self.assertRaises(ValueError):
                 module.verify_acceptance(target,context,"DatabaseCheck")
         self.invoke("--app-service-profile","DatabaseCheck",success=False)
+
+    def test_keyring_startup_is_not_database_readiness(self):
+        spec=importlib.util.spec_from_file_location("deployment_probe",SCRIPT)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        context=ssl.create_default_context(cafile=str(self.cert))
+        target=module.origin(self.backend)
+        self.servers[0].mode="keyring"
+        report=module.verify_acceptance(target,context,"KeyRingCheck")
+        self.assertTrue(report["keyRingStartupVerified"])
+        self.assertFalse(report["databaseReadiness"])
+        self.assertFalse(report["privateNetworkVerified"])
+        for profile in ("HealthOnly","DatabaseCheck"):
+            with self.subTest(profile=profile),self.assertRaises(ValueError):
+                module.verify_acceptance(target,context,profile)
+        for mode in ("health-only","backend","keyring-invalid","keyring-unsafe"):
+            self.servers[0].mode=mode
+            with self.subTest(mode=mode),self.assertRaises(ValueError):
+                module.verify_acceptance(target,context,"KeyRingCheck")
+        self.invoke("--app-service-profile","KeyRingCheck",success=False)

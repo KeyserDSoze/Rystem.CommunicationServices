@@ -53,3 +53,14 @@ The production-only `KeyRingCheck` profile is mutually distinct from `DatabaseCh
 ## Optional private acceptance ring resources (#272)
 
 Select `app_service_health.keyring_check = { suffix = "lab", key_version = "<reviewed-nonzero-32-hex-version>" }`, with `database_check = false` and the private Blob/Key Vault foundations. Independently create an RSA key named `acceptance-lab-wrap` in the approved vault. Terraform creates a disposable private container `acceptance-lab-keys`, a distinct identity and two scope-limited grants (container read/write and key crypto). No production ring, artifact container, database identity or secret reader is attached. The configuration rejects collisions with the configured shared production ring and artifact names; it does not inspect unrelated existing resources in the subscription. Use a separate acceptance environment and review actual RBAC, DNS, version and key custody. Removing the option can plan deletion of the disposable acceptance container and grants, so explicitly review that destructive change; never place production keys there. The shared storage and operational ring destruction guards remain unchanged. No key creation, plan/apply, build, test or tag. See ADR 0243.
+
+## Explicit key-ring acceptance checks (#273)
+
+For the dedicated KeyRingCheck candidate, compare the resolved inventory with the independently reviewed image and mode using `review_app_service_candidate.py --profile KeyRingCheck` and use the explicit platform HTTPS probe:
+
+```sh
+python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-health-acceptance.azurewebsites.net \
+  --app-service-profile KeyRingCheck
+```
+
+This mode requires liveness, a 200/no-store exact readiness object containing boolean ready=true and keyRingStartupVerified=true, and absent admin/email routes. DatabaseCheck still requires only ready=true; HealthOnly requires 503/ready=false. JSON numeric aliases are rejected. The result distinguishes database readiness from the reported startup cryptographic roundtrip and does not claim live Key Vault/Blob availability or private network verification. Review actual role assignments, independent resources, persisted ring content and restart/rotation evidence separately. No live request, test or tag. See ADR 0244.

@@ -41,3 +41,12 @@ class AppServiceCandidateTests(unittest.TestCase):
         del self.value["runtime_profile"]
         with self.assertRaises(ValueError):
             review(self.value,NAME,DIGEST,"P0v3","DatabaseCheck")
+
+    def test_keyring_check_requires_exact_expected_mode(self):
+        self.value["runtime_profile"]="KeyRingCheck"
+        for profile in ("HealthOnly","DatabaseCheck"):
+            with self.subTest(profile=profile),self.assertRaises(ValueError):
+                review(self.value,NAME,DIGEST,"P0v3",profile)
+        result=review(self.value,NAME,DIGEST,"P0v3","KeyRingCheck")
+        self.assertEqual("KeyRingCheck",result["expectedProfile"])
+        self.assertFalse(result["deploymentVerified"])

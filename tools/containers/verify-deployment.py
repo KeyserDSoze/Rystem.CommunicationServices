@@ -103,21 +103,28 @@ def app_service_target(host):
     return host,443
 
 def verify_acceptance(target, context, profile):
-    if profile not in {"HealthOnly","DatabaseCheck"}:
+    if profile not in {"HealthOnly","DatabaseCheck","KeyRingCheck"}:
         raise ValueError()
     database_ready=profile=="DatabaseCheck"
+    keyring_ready=profile=="KeyRingCheck"
+    expected={"ready":database_ready or keyring_ready}
+    if keyring_ready:
+        expected["keyRingStartupVerified"]=True
     status, _, data = get(target,context,"/api/health")
     if status != 200 or data.strip() != b"Healthy":
         raise ValueError()
     status, headers, data = get(target,context,"/api/ready")
-    if status != (200 if database_ready else 503) or not no_store(headers) or json.loads(data) != {"ready":database_ready}:
+    if status != (200 if expected["ready"] else 503) or not no_store(headers):
+        raise ValueError()
+    payload=json.loads(data)
+    if not isinstance(payload,dict) or set(payload)!=set(expected) or any(payload[key] is not value for key,value in expected.items()):
         raise ValueError()
     for path in ("/api/admin/profile","/api/admin/auth/me","/api/admin/organizations/current",
                  "/api/email/messages/"+str(uuid.uuid4())):
         status, _, _ = get(target,context,path)
         if status != 404:
             raise ValueError()
-    return {"platformTls":True,"liveness":True,"databaseReadiness":database_ready,"expectedProfile":profile,
+    return {"platformTls":True,"liveness":True,"databaseReadiness":database_ready,"keyRingStartupVerified":keyring_ready,"expectedProfile":profile,
             "adminRoutesDenied":True,"emailRoutesDenied":True,"privateNetworkVerified":False}
 
 def verify_health_only(target, context):
@@ -176,7 +183,7 @@ def main():
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--backend", help="private HTTPS origin")
     mode.add_argument("--app-service-host", help="explicit reviewed App Service default DNS hostname, no URL")
-    parser.add_argument("--app-service-profile",choices=["HealthOnly","DatabaseCheck"],help="expected acceptance profile; default HealthOnly")
+    parser.add_argument("--app-service-profile",choices=["HealthOnly","DatabaseCheck","KeyRingCheck"],help="expected acceptance profile; default HealthOnly")
     parser.add_argument("--backend-ca")
     parser.add_argument("--edge", help="optional public HTTPS origin")
     parser.add_argument("--edge-ca")
