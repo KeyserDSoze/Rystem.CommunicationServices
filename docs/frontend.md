@@ -29,3 +29,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #189: opt-in DKIM public lifecycle, pending generation, exact TXT and segment instructions, explicit verification, expected-active activation/rotation and irrevocable revocation confirmation. No private material or automatic retry; synthetic coverage pending.
 
 #190: role-aware section navigation, overview, responsive width, inactive panels unmount and discard local state. Synthetic browser coverage adapted; validation pending.
+
+#191: explicit and foreground/restored-page session revalidation, dashboard cleared on checking or failure; failed logout requires explicit retry. Browser lifecycle and local logout are not proof of server revocation. Synthetic coverage pending.

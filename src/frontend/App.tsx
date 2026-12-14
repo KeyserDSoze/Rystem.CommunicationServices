@@ -21,7 +21,7 @@ function Field({ label, value, onChange, secret, dark }: FieldProps) {
   return <YStack gap="$2">
     <Paragraph fontWeight="600">{label}</Paragraph>
     <TextInput accessibilityLabel={label} value={value} onChangeText={onChange}
-      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false}
+      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} autoComplete="off"
       maxLength={secret ? 128 : 254}
       style={{ minHeight: 46, padding: 12, borderWidth: 1, borderRadius: 8,
         borderColor: dark ? "#64748b" : "#94a3b8", color: dark ? "#f8fafc" : "#172033",
@@ -37,6 +37,9 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const refreshPending = useRef(false);
+  const logoutPendingRef = useRef(false);
+  const [logoutPending, setLogoutPending] = useState(false);
   const [error, setError] = useState<TextKey | null>(null);
   const [notice, setNotice] = useState<TextKey | null>(null);
   const [username, setUsername] = useState("");
@@ -61,12 +64,31 @@ export default function App() {
       if (authenticated && status === 401) setSession(null);
       setError(status === 429 ? "throttled" : status === 403 ? "forbidden" :
         status === 409 ? "conflict" : status === 400 || status === 401 ? "invalid" : "unavailable");
-    } finally { clearPasswords(); running.current = false; setBusy(false); }
+    } finally {
+      clearPasswords(); running.current = false; setBusy(false);
+      if(refreshPending.current && !logoutPendingRef.current) { refreshPending.current=false; void refresh(); }
+    }
   }
   async function refresh() {
-    await perform(async () => { setSession(await api.currentSession()); setLoaded(true); });
+    if(logoutPendingRef.current) return;
+    if(running.current) { refreshPending.current=true; return; }
+    await perform(async () => {
+      setSession(null); setLoaded(false); setSection("overview");
+      setSession(await api.currentSession()); setLoaded(true);
+    });
   }
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    void refresh();
+    if(typeof document==="undefined" || typeof window==="undefined") return;
+    const onVisibility=()=>{
+      if(document.visibilityState==="hidden") { clearPasswords(); setLoaded(false); }
+      else if(document.visibilityState==="visible" && !logoutPendingRef.current) void refresh();
+    };
+    const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted && !logoutPendingRef.current) void refresh();};
+    document.addEventListener("visibilitychange",onVisibility);
+    window.addEventListener("pageshow",onPageShow);
+    return ()=>{document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pageshow",onPageShow);};
+  }, []);
   useEffect(() => { setSection("overview"); }, [session?.id, session?.tenantId, session?.isPlatformAdministrator, session?.mustChangePassword]);
   const activeSection = session && sectionsFor(session.isPlatformAdministrator).includes(section) ? section : "overview";
   const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator).includes(next)) return; setSection(next); setError(null); setNotice(null); };
@@ -89,10 +111,16 @@ export default function App() {
       setSession(null); setNotice("changed");
     }, true);
   };
-  const signOut = () => void perform(async () => {
-    await api.logout();
-    setSession(null);
-  }, true);
+  const signOut = () => {
+    if(running.current) return;
+    logoutPendingRef.current=true; setLogoutPending(true); refreshPending.current=false;
+    setSession(null); setSection("overview"); clearPasswords();
+    void perform(async () => {
+      try { await api.logout(); }
+      catch(failure) { if(!(failure instanceof api.ApiFailure && failure.status===401)) throw failure; }
+      logoutPendingRef.current=false; setLogoutPending(false); setLoaded(true);
+    });
+  };
 
   return <TamaguiProvider config={config} defaultTheme={theme}>
     <Theme name={theme}>
@@ -112,7 +140,10 @@ export default function App() {
             <YStack borderWidth={1} borderColor="$borderColor" borderRadius="$5" padding="$5" gap="$4">
               {error && <Paragraph accessibilityRole="alert" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>}
               {notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>}
-              {!loaded ? <>
+              {logoutPending ? <>
+                <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>
+                <Button disabled={busy} onPress={signOut}>{t("retryLogout")}</Button>
+              </> : !loaded ? <>
                 <Paragraph>{t("checking")}</Paragraph>
                 {!busy && <Button onPress={() => void refresh()}>{t("retry")}</Button>}
               </> : !session ? <>
@@ -135,6 +166,7 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
+                <Button disabled={busy} onPress={()=>void refresh()}>{t("refreshSession")}</Button>
                 <PortalNavigation platform={session.isPlatformAdministrator} section={activeSection} onSelect={navigate} language={language} busy={busy}/>
                 {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><Paragraph>{t("currentTenantId")}: {session.tenantId}</Paragraph></YStack>}
                 {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
