@@ -102,26 +102,32 @@ def app_service_target(host):
         raise ValueError()
     return host,443
 
-def verify_health_only(target, context):
+def verify_acceptance(target, context, profile):
+    if profile not in {"HealthOnly","DatabaseCheck"}:
+        raise ValueError()
+    database_ready=profile=="DatabaseCheck"
     status, _, data = get(target,context,"/api/health")
     if status != 200 or data.strip() != b"Healthy":
         raise ValueError()
     status, headers, data = get(target,context,"/api/ready")
-    if status != 503 or not no_store(headers) or json.loads(data) != {"ready":False}:
+    if status != (200 if database_ready else 503) or not no_store(headers) or json.loads(data) != {"ready":database_ready}:
         raise ValueError()
     for path in ("/api/admin/profile","/api/admin/auth/me","/api/admin/organizations/current",
                  "/api/email/messages/"+str(uuid.uuid4())):
         status, _, _ = get(target,context,path)
         if status != 404:
             raise ValueError()
-    return {"platformTls":True,"liveness":True,"databaseReadiness":False,
+    return {"platformTls":True,"liveness":True,"databaseReadiness":database_ready,"expectedProfile":profile,
             "adminRoutesDenied":True,"emailRoutesDenied":True,"privateNetworkVerified":False}
 
-def verify_app_service(host):
+def verify_health_only(target, context):
+    return verify_acceptance(target,context,"HealthOnly")
+
+def verify_app_service(host, profile="HealthOnly"):
     target=app_service_target(host)
     context=ssl.create_default_context()
     context.minimum_version=ssl.TLSVersion.TLSv1_2
-    return verify_health_only(target,context)
+    return verify_acceptance(target,context,profile)
 
 def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_ca=None,
            email_backend=None, email_backend_ca=None):
@@ -170,6 +176,7 @@ def main():
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--backend", help="private HTTPS origin")
     mode.add_argument("--app-service-host", help="explicit reviewed App Service default DNS hostname, no URL")
+    parser.add_argument("--app-service-profile",choices=["HealthOnly","DatabaseCheck"],help="expected acceptance profile; default HealthOnly")
     parser.add_argument("--backend-ca")
     parser.add_argument("--edge", help="optional public HTTPS origin")
     parser.add_argument("--edge-ca")
@@ -182,8 +189,10 @@ def main():
         if args.app_service_host is not None:
             if any(value is not None for value in (args.backend_ca,args.edge,args.edge_ca,args.admin,args.admin_ca,args.email_backend,args.email_backend_ca)):
                 raise ValueError()
-            result=verify_app_service(args.app_service_host)
+            result=verify_app_service(args.app_service_host,args.app_service_profile or "HealthOnly")
         else:
+            if args.app_service_profile is not None:
+                raise ValueError()
             result = verify(args.backend, args.backend_ca, args.edge, args.edge_ca, args.admin, args.admin_ca, args.email_backend, args.email_backend_ca)
     except (OSError, ValueError, UnicodeError, http.client.HTTPException):
         print("TLS deployment acceptance failed; review private configuration.", file=sys.stderr)

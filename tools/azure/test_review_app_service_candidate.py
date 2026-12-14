@@ -8,7 +8,7 @@ class AppServiceCandidateTests(unittest.TestCase):
     def setUp(self):
         self.value={"review_only":True,"name":NAME,"hostname":NAME+".azurewebsites.net",
                     "repository":"rystem/application","digest":DIGEST,"sku":"P0v3",
-                    "visibility":"private-endpoint"}
+                    "visibility":"private-endpoint","runtime_profile":"HealthOnly"}
 
     def invoke(self):
         return review(self.value,NAME,DIGEST,"P0v3")
@@ -30,3 +30,14 @@ class AppServiceCandidateTests(unittest.TestCase):
             with self.subTest(key=key),self.assertRaises(ValueError):
                 self.invoke()
             self.value=before
+
+    def test_database_check_must_be_explicit_and_inventory_mode_exact(self):
+        self.value["runtime_profile"]="DatabaseCheck"
+        with self.assertRaises(ValueError):
+            self.invoke()
+        result=review(self.value,NAME,DIGEST,"P0v3","DatabaseCheck")
+        self.assertEqual("DatabaseCheck",result["expectedProfile"])
+        self.assertFalse(result["deploymentVerified"])
+        del self.value["runtime_profile"]
+        with self.assertRaises(ValueError):
+            review(self.value,NAME,DIGEST,"P0v3","DatabaseCheck")

@@ -201,3 +201,20 @@ class DeploymentProbeTests(unittest.TestCase):
                                "--backend-ca",str(self.cert)],capture_output=True,timeout=10)
         self.assertEqual(1,result.returncode)
         self.assertEqual(b"",result.stdout)
+
+    def test_database_check_requires_ready_and_denies_application_routes(self):
+        spec=importlib.util.spec_from_file_location("deployment_probe",SCRIPT)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        context=ssl.create_default_context(cafile=str(self.cert))
+        target=module.origin(self.backend)
+        self.servers[0].mode="backend"
+        report=module.verify_acceptance(target,context,"DatabaseCheck")
+        self.assertTrue(report["databaseReadiness"])
+        self.assertEqual("DatabaseCheck",report["expectedProfile"])
+        self.assertFalse(report["privateNetworkVerified"])
+        for mode in ("health-only","email-backend-unsafe","backend-unsafe"):
+            self.servers[0].mode=mode
+            with self.subTest(mode=mode),self.assertRaises(ValueError):
+                module.verify_acceptance(target,context,"DatabaseCheck")
+        self.invoke("--app-service-profile","DatabaseCheck",success=False)

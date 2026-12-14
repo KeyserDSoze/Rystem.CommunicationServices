@@ -32,3 +32,16 @@ The new production-only `DatabaseCheck` profile requires administration and mail
 ## Optional PostgreSQL acceptance in the same private App Service (#269)
 
 Set `app_service_health.database_check = true` explicitly, alongside the private PostgreSQL foundation and both `Postgres` and `PostgresTenant` database capabilities. The existing App Service resource/plan and private endpoint are reused; default remains HealthOnly. The candidate attaches exactly the registry pull identity and the two existing database identities, with fixed role aliases and VerifyFull connection strings. Operator must provision the SQL principals independently and approve the isolated target; Terraform does not execute SQL or bootstrap. No other capability, administrative key ring or secret reader is attached. Existing operational auth/tenant roles are reused, not separate read-only SQL roles; use a dedicated acceptance environment and detach after the exercise. Output now includes `runtime_profile` to distinguish modes. No real plan/apply, build, database connection or tag. See ADR 0240.
+
+## Explicit database acceptance checks (#270)
+
+The candidate inventory must now contain `runtime_profile`. Re-export the output from the reviewed configuration rather than reusing a legacy metadata file without this field. The default expected profile is HealthOnly; for the optional DatabaseCheck candidate use:
+
+```sh
+python3 tools/azure/review_app_service_candidate.py --inventory /private/appservice.json \
+  --name rystem-lab-health-acceptance --digest sha256:<reviewed-digest> --sku P0v3 --profile DatabaseCheck
+python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-health-acceptance.azurewebsites.net \
+  --app-service-profile DatabaseCheck
+```
+
+DatabaseCheck requires a 200/no-store readiness response with ready=true, whereas HealthOnly requires 503/ready=false. Both require liveness and absent administration/email routes. This is a bounded GET-only probe, with no credential or message submission. The observed response cannot independently prove the running profile, startup role checks, SQL privileges, image identity, private routing or production readiness; inspect independent deployment evidence. No live request, tests or tag executed. See ADR 0241.
