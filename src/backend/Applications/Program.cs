@@ -21,6 +21,8 @@ if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",String
 }
 var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
+var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
+    verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
 // Only the serving host may load explicit version-pinned runtime secrets.
 if(!verifyRestoredDatabase && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
     builder.Configuration.GetValue("Administration:Enabled",true))
@@ -109,7 +111,7 @@ builder.Services.AddAuthorization(options =>
 });
 // The top-level using keeps the independent wrapping certificate alive until host exit.
 using var dataProtectionCertificate = verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly") ||
-    !builder.Configuration.GetValue("Administration:Enabled",true) ? null :
+    !builder.Configuration.GetValue("Administration:Enabled",true) || !RuntimeProfiles.MapsAdministration(runtimeProfile) ? null :
     PersistentDataProtection.Configure(builder.Services,builder.Configuration);
 builder.Services.AddAntiforgery();
 builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((options, settings) =>
@@ -128,6 +130,10 @@ using var backendTlsCertificate = verifyRestoredDatabase || builder.Configuratio
     ? null : PrivateBackendTls.Configure(builder);
 
 var app = builder.Build();
+// Reject late profile changes, including attempts to bypass early listener/key-ring decisions.
+if(RuntimeProfiles.Read(app.Configuration,app.Environment.IsProduction(),
+    verifyRestoredDatabase || app.Configuration.GetValue<bool>("Administration:InitializeOnly"))!=runtimeProfile)
+    throw new InvalidOperationException("Runtime profile changed during host construction.");
 if (verifyRestoredDatabase)
 {
     try
@@ -160,7 +166,8 @@ if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
 }
 
 // This is an explicit serving-host gate, never used by offline initialization or restore verification.
-KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
+if(RuntimeProfiles.MapsAdministration(runtimeProfile))
+    KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
 
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
 var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
@@ -219,7 +226,7 @@ if (enabled)
     });
     app.UseAuthentication();
     app.UseAuthorization();
-    app.MapAdminEndpoints();
+    if(RuntimeProfiles.MapsAdministration(runtimeProfile)) app.MapAdminEndpoints();
     if (publicEmailEnabled) app.MapPublicEmailEndpoints();
 }
 else

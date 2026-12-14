@@ -119,3 +119,7 @@ Select optional `email_candidate_profiles` from `api`, `dispatch`, `dns-refresh`
 ## Combined private portal and email review (#232)
 
 The extended runtime mock plan includes 20 distinct identity names, two environment-internal TLS apps on separate ports, the health-only app without ingress and the review-only email profile contract. The example keeps both portal and email profiles disabled. Review [the private TLS portal and email rollout gates](azure-runtime-rollout.md) before any deployment. No real cloud resources or public access configured. See ADR 0203.
+
+## Explicit runtime profiles (#233)
+
+`HostRuntime__Profile` defaults to `Combined` (existing behavior). Production-only alternatives: `Administration` (admin routes, optional DKIM administration, no worker/API), `EmailApi` (only public email routes, requires ExplicitPfx TLS), `Dispatch` (dispatch and DKIM enabled), `DnsRefresh` (domain refresh only), `Retention` (retention only). Each requires the corresponding explicit feature flags and rejects conflicting worker/API/DSN flags, offline initialization and development defaults. Nonadmin profiles do not use the administrative persistent key ring or admin cookies. All isolated profiles still require initialized administration security and auth/tenant database guards, so they do not yet isolate those SQL privileges. Use a disposable test DB and approved relay for eventual worker acceptance. See ADR 0204.

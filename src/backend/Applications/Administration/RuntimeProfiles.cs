@@ -1,0 +1,52 @@
+namespace Rystem.CommunicationServices.Applications.Administration;
+
+/// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention }
+
+public static class RuntimeProfiles
+{
+    public static bool MapsAdministration(RuntimeProfile profile) =>
+        profile is RuntimeProfile.Combined or RuntimeProfile.Administration;
+
+    public static RuntimeProfile Read(IConfiguration config,bool production,bool offline=false)
+    {
+        var profile=config["HostRuntime:Profile"] switch
+        {
+            null or "Combined"=>RuntimeProfile.Combined,
+            "Administration"=>RuntimeProfile.Administration,
+            "EmailApi"=>RuntimeProfile.EmailApi,
+            "Dispatch"=>RuntimeProfile.Dispatch,
+            "DnsRefresh"=>RuntimeProfile.DnsRefresh,
+            "Retention"=>RuntimeProfile.Retention,
+            _=>throw new InvalidOperationException("Unsupported runtime profile.")
+        };
+        if(profile==RuntimeProfile.Combined) return profile;
+        if(!production || offline || !config.GetValue("Administration:Enabled",true) ||
+            config.GetValue<bool>("Administration:InitializeOnly") ||
+            config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
+            !string.IsNullOrEmpty(config["Administration:InitialPassword"]))
+            throw new InvalidOperationException("Isolated runtime profiles require initialized production runtime security.");
+
+        RequireFlag(config,"EmailPublicApi:Enabled",profile==RuntimeProfile.EmailApi);
+        RequireFlag(config,"EmailOutbox:DispatchEnabled",profile==RuntimeProfile.Dispatch);
+        RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
+        RequireFlag(config,"EmailOutbox:RetentionEnabled",profile==RuntimeProfile.Retention);
+        RequireFlag(config,"EmailDsn:IntakeEnabled",false);
+        if(profile!=RuntimeProfile.Administration)
+        {
+            RequireFlag(config,"EmailDkim:Enabled",profile==RuntimeProfile.Dispatch);
+            if(config["DataProtection:Mode"] is not (null or "Default") ||
+                config.GetValue<bool>("DataProtection:VerifyOnStartup"))
+                throw new InvalidOperationException("Nonadministrative runtime must not use the administrative key ring.");
+        }
+        if(profile==RuntimeProfile.EmailApi && config["BackendTls:Mode"]!="ExplicitPfx")
+            throw new InvalidOperationException("Isolated email API requires direct backend TLS.");
+        return profile;
+    }
+
+    private static void RequireFlag(IConfiguration config,string key,bool expected)
+    {
+        if(config.GetValue<bool>(key)!=expected)
+            throw new InvalidOperationException("Runtime profile has conflicting feature flags.");
+    }
+}
