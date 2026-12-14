@@ -55,3 +55,7 @@ Set `KeyVaultSecrets__Mode=VersionPinned`, `KeyVaultSecrets__VaultName`, `KeyVau
 ## Scoped runtime secret reader (#212)
 
 Set `runtime_secret_names` only for existing approved secret names mapped to `DkimWrappingKey`, `SmtpPassword` or `DataProtectionCertificatePassword`. Terraform creates a dedicated reader and Key Vault Secrets User grants at each secret resource scope. No secret values or versions in state inputs. Use `runtime_secret_reader_client_id` for #211; the application pins versions, but Azure grants apply to the entire secret name, not only that version. Provision secrets first, verify RBAC and private access, and attach the reader only to the intended serving workload. No cloud apply or validation.
+
+## Artifact container and scoped identity (#213)
+
+Set `artifact_container_name` with private Blob enabled. A private ARM-managed container and dedicated identity receive only blob read/write data actions via a custom role at container scope. Output `artifact_storage_configuration` maps to the existing backend adapter settings. Azure read includes listing, and write may overwrite; conditional creation is enforced by the adapter, not by RBAC. No delete, management, storage key or delegation permission. Review role propagation and data-plane acceptance; do not treat this as immutable backup or WORM. No objects or live resources created.

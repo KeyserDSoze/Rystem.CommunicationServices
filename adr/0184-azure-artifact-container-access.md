@@ -1,0 +1,3 @@
+# ADR 0184 — Dedicated artifact container and scoped access
+
+Issue #213, parents #9/#10. Optional private ARM-managed container in the dedicated Blob account, separate identity and custom role assigned only to that container. Blob read/write data actions, no delete or management permissions. Azure read can include listing and write can overwrite: this is not WORM or enforcement of immutable semantics against a compromised identity. The existing adapter uses conditional creation and verifies content; storage-level immutability and lifecycle controls remain separate. No objects created, no data-plane acceptance, no workload attachment or apply. Mock tests pending.
