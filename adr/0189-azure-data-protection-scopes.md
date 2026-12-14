@@ -1,0 +1,3 @@
+# ADR 0189 — Shared key-ring infrastructure and scopes
+
+Issue #218, parents #9/#10. Dedicated private ring container, distinct managed identity, custom blob read/write role at ring container scope, and built-in Key Vault Crypto Service Encryption User at existing key-name scope. No key generation, secret values or automatic rotation in Terraform. Key-version pinning is an application control; Azure RBAC grants historical versions under the same key. Operator creates an appropriate RSA key and retains previous versions. Blob write permission permits mutation of the ring: limit identities, protect state and backups and test recovery. No apply, real RBAC or concurrent-write acceptance; mock tests pending.
