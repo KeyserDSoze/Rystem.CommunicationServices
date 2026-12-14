@@ -107,3 +107,7 @@ Set `database_application.tls` with distinct `pfx_secret_name`, `pfx_secret_vers
 ## Edge configuration handoff (#227)
 
 The offline edge renderer prepares distinct NGINX config generations for private administration and public email, with explicitly reviewed DNS names, upstream targets/ports and TLS certificate name. It does not create Azure edge resources, certificates, DNS or ingress; private TCP connectivity and public email routing still require independent deployment design and acceptance. See [container deployment](container-deployment.md) and ADR 0198.
+
+## Environment-only portal acceptance (#230)
+
+Optional `admin_portal` requires database TLS acceptance. Supply `image_digest` of `rystem/admin-portal` built with #229 for the actual backend app name, canonical `host` and `tls_secrets` map with exactly `edge-crt`, `edge-key`, `upstream-ca`, each containing existing Key Vault `name` and 32-hex `version`. The values must be PEM text matching the reviewed host and private backend trust. Separate identity with name-scoped reads, Secret volume mapped to the three existing NGINX TLS paths, no credentials in the image or env. Internal TCP port 9443 (container 8443) is reachable only from the same environment; private browser/VNet connectivity is a separate gate. TCP probes do not validate TLS. Verify ACA mount schema, permissions, actual image config, certificate chain and NGINX route acceptance, with no public access. No build/apply/deployment. See ADR 0201.
