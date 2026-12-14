@@ -32,3 +32,15 @@ The optional `metrics-collector` workload (#252) uses the exact two slots `serve
 ## Managed collector mutual TLS (#258)
 
 The version-1 manifest additionally accepts optional `client-ca` on `metrics-collector`, and optional paired `metrics-client-pfx` / `metrics-client-password` slots on `email-api`, `dispatch`, `dns-refresh` or `retention` (in addition to their base slots). A publisher pair is invalid without the collector's client CA reference. All names remain distinct across workloads. The operator must record the actual selected publishers, flags, trust configuration and identity attachments in the reviewed nonsecret runtime hashes; the manifest cannot infer them from a hash. Any change in a credential or CA reference blocks image-only rollback; preserve prior valid versions and review CA/leaf compatibility before activation. Legacy server-only manifests remain valid. No rollback or tag initiated.
+
+## Reconcile a release with its reviewed Terraform inventories (#262)
+
+Export the exact values of runtime_workload_inventory and runtime_secret_reference_inventory as separate JSON objects (not the all-output wrapper) from an independently reviewed plan or state. Store each as a private operator-owned regular file (0600). Run:
+
+```sh
+python3 tools/azure/reconcile_release_inventory.py --release /private/releases/source.json \
+  --workload-inventory /private/review/workloads.json --secret-inventory /private/review/secrets.json \
+  --prefix rystem-lab --vault-name rystem-lab-vault
+```
+
+The strict split TLS release contract requires exact workload set, deterministic names, repositories, digests, expected ports, allowed private visibility, and matching named secret versions with intended reader identity names. Unbound grants are deliberately refused for release-ready review. The inventory and manifest are operator-supplied metadata; this check does not establish that they come from the same real deployment, recompute configuration hashes, inspect actual RBAC, verify image provenance or authorize activation. Preserve the independently reviewed source evidence and do not put Terraform state or raw secret values into the review files. No Terraform or cloud command is executed by the tool. See ADR 0233.
