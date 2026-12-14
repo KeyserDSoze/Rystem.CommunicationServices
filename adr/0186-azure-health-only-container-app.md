@@ -1,0 +1,3 @@
+# ADR 0186 — Opt-in health-only Container App
+
+Issue #215, parent #9. Isolated initial deployment scaffold for a reviewed digest from the dedicated private registry, internal environment, pull identity only, one Consumption replica, no ingress or runtime secrets. Explicitly disable administration, database-dependent workers, email, telemetry and vault loading; use /api/health for platform probes (liveness only, not database readiness). No external endpoint or access to the private API. Platform-managed image pull identity may also be accessible inside the workload; it has only the dedicated registry pull grant. Private image publication, RBAC propagation, provider schema and live probe acceptance remain prerequisites. No cloud apply or tests run.
