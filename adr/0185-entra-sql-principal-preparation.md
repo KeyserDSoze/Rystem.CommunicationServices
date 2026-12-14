@@ -1,0 +1,3 @@
+# ADR 0185 — Offline Entra SQL principal mapping preparation
+
+Issue #214, parent #9. Read only the explicit Terraform database_capability_identities output, reject duplicate/noncanonical identities and unknown capabilities, produce a fresh SQL review artifact with fixed role aliases and object (principal) IDs, not client IDs. Use pgaadauth_create_principal_with_oid with nonadmin service mapping in postgres. Reject existing names; no role adoption, grants, SQL connection or execution. Operator independently verifies tenant/subscription/identity ownership, role aliases and applies exact existing schema grants after offline initialization. No claim Azure role mapping or transactions are validated. Tests pending.
