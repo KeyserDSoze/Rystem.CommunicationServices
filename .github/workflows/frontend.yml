@@ -2,10 +2,10 @@ name: Frontend CI
 on:
   push:
     branches: [main]
-    paths: ['src/frontend/**', '.github/workflows/frontend.yml']
+    paths: ['src/frontend/**', '.github/workflows/frontend.yml', 'tools/containers/portal_release.py', 'tools/containers/admin_preflight.py', 'tools/containers/preflight.py']
   pull_request:
     branches: [main]
-    paths: ['src/frontend/**', '.github/workflows/frontend.yml']
+    paths: ['src/frontend/**', '.github/workflows/frontend.yml', 'tools/containers/portal_release.py', 'tools/containers/admin_preflight.py', 'tools/containers/preflight.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,3 +36,19 @@ jobs:
             src/frontend/package-lock.json
             src/frontend/playwright-report/
           if-no-files-found: warn
+      - name: Prepare candidate portal artifact
+        run: |
+          set -euo pipefail
+          # Export metadata is a build-only file, never served by the portal.
+          if [ -f dist/metadata.json ] && [ ! -L dist/metadata.json ]; then
+            rm -- dist/metadata.json
+          fi
+          python3 ../../tools/containers/portal_release.py create --portal "$PWD/dist" --manifest "$PWD/portal-release.json" --commit "$GITHUB_SHA"
+          python3 ../../tools/containers/portal_release.py verify --portal "$PWD/dist" --manifest "$PWD/portal-release.json" --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portal-candidate-${{ github.sha }}
+          path: |
+            src/frontend/dist/
+            src/frontend/portal-release.json
+          if-no-files-found: error

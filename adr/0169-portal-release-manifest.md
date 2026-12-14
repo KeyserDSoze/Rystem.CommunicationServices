@@ -1,0 +1,3 @@
+# ADR 0169 — Candidate portal release integrity manifest
+
+Issue #198, parents #7/#10, related #6. Canonical external SHA-256 manifest binds exact allowed static file names, lengths and digests to an explicit Git revision. Reuse offline structural asset policy; reject missing/extra/link/changed files. CI prepares a candidate only after successful frontend steps, excludes known build-only metadata, verifies and uploads static export plus separate manifest. No automatic deployment or signature; trust the independently reviewed manifest and provenance. Unlocked dependency tree remains a release blocker; digests do not prove source reproducibility, absence of secrets or code safety. Quiescent trusted tree required. Tests pending.

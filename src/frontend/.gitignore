@@ -3,3 +3,4 @@ dist/
 .expo/
 playwright-report/
 test-results/
+portal-release.json
