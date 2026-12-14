@@ -1791,6 +1791,67 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await Assert.ThrowsAsync<InvalidOperationException>(()=>
                 Rystem.CommunicationServices.Applications.Administration.RestoredDatabaseVerification.ValidateAsync(
                     production.Services,conflict,CancellationToken.None));
+            if(Environment.GetEnvironmentVariable("RESTORE_VERIFY_APPHOST") is { } executable)
+            {
+                Assert.True(Path.IsPathFullyQualified(executable) && File.Exists(executable));
+                async Task<(int Exit,string Output,string Error)> RunVerifier(string runtimeConnection,
+                    bool initialize=false,bool mixedArguments=false)
+                {
+                    var start=new ProcessStartInfo(executable)
+                    {
+                        UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true
+                    };
+                    start.ArgumentList.Add("--verify-restored-database");
+                    if(mixedArguments) start.ArgumentList.Add("--unexpected");
+                    // Remove inherited application configuration; inject only
+                    // explicitly selected synthetic fixture values.
+                    foreach(var name in start.Environment.Keys.ToArray())
+                        if(name.StartsWith("ConnectionStrings__",StringComparison.OrdinalIgnoreCase) ||
+                            name.StartsWith("Administration__",StringComparison.OrdinalIgnoreCase) ||
+                            name.StartsWith("Email",StringComparison.OrdinalIgnoreCase) ||
+                            name.StartsWith("ASPNETCORE_",StringComparison.OrdinalIgnoreCase) ||
+                            name.StartsWith("DOTNET_",StringComparison.OrdinalIgnoreCase))
+                            start.Environment.Remove(name);
+                    start.Environment["DOTNET_ENVIRONMENT"]="Production";
+                    start.Environment["ASPNETCORE_ENVIRONMENT"]="Production";
+                    start.Environment["ConnectionStrings__Postgres"]=runtimeConnection;
+                    start.Environment["ConnectionStrings__PostgresTenant"]=RoleConnection(scoped);
+                    start.Environment["Administration__InitializeOnly"]=initialize?"true":"false";
+                    using var process=Process.Start(start)??throw new InvalidOperationException("Verifier process failed to start.");
+                    var stdout=process.StandardOutput.ReadToEndAsync();
+                    var stderr=process.StandardError.ReadToEndAsync();
+                    try
+                    {
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(75));
+                        return (process.ExitCode,await stdout,await stderr);
+                    }
+                    finally
+                    {
+                        if(!process.HasExited) process.Kill(entireProcessTree:true);
+                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    }
+                }
+                var verified=await RunVerifier(RoleConnection(runtime));
+                Assert.Equal(0,verified.Exit);
+                Assert.True(string.IsNullOrEmpty(verified.Error));
+                using(var output=JsonDocument.Parse(verified.Output))
+                {
+                    Assert.True(output.RootElement.GetProperty("verified").GetBoolean());
+                    Assert.Equal(PostgresAdministratorStore.SchemaVersion,output.RootElement.GetProperty("schemaVersion").GetInt32());
+                    Assert.Equal(2,output.RootElement.GetProperty("capabilityRoles").GetInt32());
+                }
+                foreach(var denied in new[]{
+                    await RunVerifier(ScopedConnection),
+                    await RunVerifier(RoleConnection(runtime),initialize:true),
+                    await RunVerifier(RoleConnection(runtime),mixedArguments:true)})
+                {
+                    Assert.Equal(1,denied.Exit);
+                    Assert.True(string.IsNullOrEmpty(denied.Output));
+                    Assert.True(denied.Error.Trim() is
+                        "Restored database verification failed; review private configuration." or
+                        "Restored database verification requires exactly one argument.");
+                }
+            }
             using var tenant = Client(production);
             Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
             await CompleteFirstAccess(platform, Initial, Replacement);
