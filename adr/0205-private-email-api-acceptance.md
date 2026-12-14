@@ -1,0 +1,3 @@
+# ADR 0205 — Private standalone email API acceptance
+
+Issue #234, parents #9/#5. Opt-in digest-pinned EmailApi profile, direct TLS with dedicated certificate identity and two versioned secret references; environment-only TCP 10443 to 8443. Five email capability identities plus existing auth/tenant guards, pull and TLS identity. No admin routes, ring, dispatch, DKIM, DNS worker, retention or DSN intake. No trusted forwarding configured; client admission uses actual observed peer, which may be shared by the platform. This app can enqueue messages when authenticated, so use disposable acceptance data and do not attach a real dispatch worker. No public ingress, proxy or real deployment. Provider and runtime validation pending.
