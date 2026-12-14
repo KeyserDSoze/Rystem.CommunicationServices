@@ -287,6 +287,20 @@ public sealed class DsnCollectorPipelineTests
                 Assert.Equal((store.Tenant,store.Message,Recipient,RecipientBounceKind.Hard),Assert.Single(store.Writes));
                 Assert.Empty(Directory.GetFiles(spool,"*.pending"));
             }
+            var receipt=Assert.Single(Directory.GetFiles(spool,"*.applied"));
+            var receiptBytes=File.ReadAllBytes(receipt);
+            Assert.Equal(198,receiptBytes.Length);
+            Assert.Equal(privateFile,File.GetUnixFileMode(receipt));
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock))
+            {
+                clock.Advance(301);
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(ledger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(DsnSpoolCycleResult.Idle,await pipeline.RunOneAsync(Ct));
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+                Assert.Equal(receiptBytes,File.ReadAllBytes(receipt));
+            }
             foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
             Assert.Equal(before.Count+1,Directory.GetFiles(source).Length);
             // A retired identity is reserved, not available for fresh attestation.

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Text;
 using Rystem.CommunicationServices.Business.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
@@ -17,6 +18,8 @@ public sealed class DsnCollectorSpool : IDisposable
 {
     public const int MaximumEntries=256;
     public const int MaximumAttempts=3;
+    public const int MaximumAppliedReceipts=4096;
+    private const int AppliedReceiptBytes=198;
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
     private const UnixFileMode PrivateDirectory=PrivateFile|UnixFileMode.UserExecute;
     private readonly string directory;
@@ -50,7 +53,7 @@ public sealed class DsnCollectorSpool : IDisposable
             CheckFile(lockPath);
             // A crash before publishing a packet leaves a temporary file. Preserve it for
             // review; it was never acknowledged as stored and must not be sent.
-            foreach(var entry in Entries().Where(x=>x.State=="tmp")) Move(entry,entry with {State="quarantine"});
+            foreach(var entry in Scan().Entries.Where(x=>x.State=="tmp")) Move(entry,entry with {State="quarantine"});
         }
         catch
         {
@@ -77,12 +80,14 @@ public sealed class DsnCollectorSpool : IDisposable
             copy=packet.ToArray();
             var authenticated=verifier.Verify(copy);
             if(authenticated is null) return DsnSpoolEnqueueResult.Rejected;
-            var entries=Entries();
+            var state=Scan();
             var id=retained?RetainedId(authenticated):Guid.NewGuid().ToString("N");
             // A reservation in ANY state blocks another publication, even if the
             // existing packet has expired or is incomplete. Never reset attempts.
-            if(retained && entries.Any(x=>x.Id==id)) return DsnSpoolEnqueueResult.Duplicate;
-            if(entries.Count>=capacity) return DsnSpoolEnqueueResult.Full;
+            if(retained && (state.Applied.Contains(id) || state.Entries.Any(x=>x.Id==id)))
+                return DsnSpoolEnqueueResult.Duplicate;
+            if(state.Entries.Count>=capacity || retained && state.Applied.Count>=MaximumAppliedReceipts)
+                return DsnSpoolEnqueueResult.Full;
             var entry=new Entry(id,0,clock.GetUtcNow().ToUnixTimeSeconds(),"tmp");
             var temporary=PathFor(entry);
             using(var file=new FileStream(temporary,new FileStreamOptions
@@ -117,7 +122,11 @@ public sealed class DsnCollectorSpool : IDisposable
         {
             EnsureOpen();
             var now=clock.GetUtcNow().ToUnixTimeSeconds();
-            var entry=Entries().Where(x=>x.State=="pending" && x.Due<=now)
+            var state=Scan();
+            // Never start a retained attempt without room for its acknowledgement.
+            // Legacy random-ID packets do not consume receipt slots.
+            var entry=state.Entries.Where(x=>x.State=="pending" && x.Due<=now &&
+                (!x.Id.StartsWith('r') || state.Applied.Count<MaximumAppliedReceipts))
                 .OrderBy(x=>x.Due).ThenBy(x=>x.Id,StringComparer.Ordinal).FirstOrDefault();
             if(entry is null) return DsnSpoolCycleResult.Idle;
             if(entry.Attempts>=MaximumAttempts) return Quarantine(entry);
@@ -147,6 +156,7 @@ public sealed class DsnCollectorSpool : IDisposable
             catch(Exception) { result=DsnDeliveryResult.Unconfirmed; }
             if(result==DsnDeliveryResult.Applied)
             {
+                if(next.Id.StartsWith('r')) PublishApplied(next,packet);
                 File.Delete(PathFor(next));
                 return DsnSpoolCycleResult.Applied;
             }
@@ -189,17 +199,73 @@ public sealed class DsnCollectorSpool : IDisposable
         return DsnSpoolCycleResult.Quarantined;
     }
 
-    private List<Entry> Entries()
+    private string AppliedPath(string id)=>Path.Combine(directory,id+".applied");
+
+    private static bool UpperDigest(string value)=>value.Length==64 &&
+        value.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
+
+    private static byte[] ReceiptBytes(string id,string packetDigest)
+    {
+        var body=Encoding.ASCII.GetBytes($"1\n{id}\n{packetDigest}\n");
+        return Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(body)+
+            Convert.ToHexString(SHA256.HashData(body))+"\n");
+    }
+
+    private void PublishApplied(Entry entry,byte[] packet)
+    {
+        var target=AppliedPath(entry.Id);
+        var temporary=target+".tmp";
+        var receipt=ReceiptBytes(entry.Id,Convert.ToHexString(SHA256.HashData(packet)));
+        // A partial receipt or receipt/packet overlap is deliberately fail-stop.
+        // Never silently infer acknowledgement or remove source on restart.
+        using(var file=new FileStream(temporary,new FileStreamOptions
+        {
+            Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+            UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough
+        }))
+        {
+            file.Write(receipt);
+            file.Flush(flushToDisk:true);
+        }
+        File.Move(temporary,target,overwrite:false);
+    }
+
+    private void ValidateApplied(string path,string id)
+    {
+        if(id.Length!=65 || !ValidId(id) || path!=AppliedPath(id))
+            throw new InvalidOperationException("Invalid applied receipt identity.");
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
+        if(file.Length!=AppliedReceiptBytes)
+            throw new InvalidOperationException("Invalid applied receipt length.");
+        var bytes=new byte[AppliedReceiptBytes];
+        file.ReadExactly(bytes);
+        if(file.ReadByte()!=-1) throw new InvalidOperationException("Invalid applied receipt length.");
+        var fields=Encoding.ASCII.GetString(bytes).Split('\n');
+        if(fields.Length!=5 || fields[0]!="1" || fields[1]!=id || !UpperDigest(fields[2]) ||
+            !bytes.AsSpan().SequenceEqual(ReceiptBytes(id,fields[2])))
+            throw new InvalidOperationException("Invalid applied receipt contents.");
+    }
+
+    private (List<Entry> Entries,HashSet<string> Applied) Scan()
     {
         CheckDirectory();
         var entries=new List<Entry>();
         var ids=new HashSet<string>(StringComparer.Ordinal);
+        var applied=new HashSet<string>(StringComparer.Ordinal);
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
             if(Path.GetFileName(path)==".collector.lock") continue;
-            if(entries.Count>=MaximumEntries) throw new InvalidOperationException("Private DSN spool exceeds its supported capacity.");
             CheckFile(path);
             var parts=Path.GetFileName(path).Split('.');
+            if(parts.Length==2 && parts[1]=="applied")
+            {
+                if(applied.Count>=MaximumAppliedReceipts || !ids.Add(parts[0]))
+                    throw new InvalidOperationException("Applied receipt capacity or identity conflict.");
+                ValidateApplied(path,parts[0]);
+                applied.Add(parts[0]);
+                continue;
+            }
+            if(entries.Count>=MaximumEntries) throw new InvalidOperationException("Private DSN spool exceeds its supported capacity.");
             if(parts.Length!=4 || !ValidId(parts[0]) ||
                 !int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out var attempts) || attempts is <0 or >MaximumAttempts ||
                 !long.TryParse(parts[2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var due) ||
@@ -210,7 +276,7 @@ public sealed class DsnCollectorSpool : IDisposable
                 throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
             entries.Add(entry);
         }
-        return entries;
+        return (entries,applied);
     }
 
     private void CheckDirectory()

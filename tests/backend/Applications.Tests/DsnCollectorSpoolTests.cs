@@ -73,6 +73,70 @@ public sealed class DsnCollectorSpoolTests
     }
 
     [Fact]
+    public async Task Applied_receipt_capacity_blocks_retained_attempts_but_not_legacy_delivery()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var dir=Directory.CreateTempSubdirectory("rystem-dsn-applied-");
+        try
+        {
+            var path=dir.FullName;
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var clock=new Clock();
+            var key=RandomNumberGenerator.GetBytes(32);
+            using var verifier=new HmacRelayAttestationVerifier("postfix-lab",key,clock);
+            var packet=Packet(key,clock);
+            var authenticated=verifier.Verify(packet);
+            Assert.NotNull(authenticated);
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData("RYSTEM-DSN-RETAINED-1\0"u8);
+            hash.AppendData(authenticated.Evidence.FeedbackToken.ToByteArray());
+            hash.AppendData(authenticated.Wire.Span);
+            var id="r"+Convert.ToHexString(hash.GetHashAndReset());
+            var pending=Path.Combine(path,$"{id}.0.{clock.GetUtcNow().ToUnixTimeSeconds()}.pending");
+            File.WriteAllBytes(pending,packet);
+            File.SetUnixFileMode(pending,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            string WriteReceipt(string receiptId)
+            {
+                var body=System.Text.Encoding.ASCII.GetBytes($"1\n{receiptId}\n{new string('A',64)}\n");
+                var bytes=System.Text.Encoding.ASCII.GetBytes(System.Text.Encoding.ASCII.GetString(body)+
+                    Convert.ToHexString(SHA256.HashData(body))+"\n");
+                var file=Path.Combine(path,receiptId+".applied");
+                File.WriteAllBytes(file,bytes);
+                if(OperatingSystem.IsLinux()) File.SetUnixFileMode(file,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+                return file;
+            }
+            string last="";
+            for(var i=0;i<DsnCollectorSpool.MaximumAppliedReceipts;i++)
+                last=WriteReceipt("r"+i.ToString("X64",System.Globalization.CultureInfo.InvariantCulture));
+            using(var spool=new DsnCollectorSpool(path,verifier,clock))
+            {
+                Assert.Equal(DsnSpoolCycleResult.Idle,await spool.RunOneAsync((_,_)=>throw new InvalidOperationException(),CancellationToken.None));
+                Assert.Equal(packet,File.ReadAllBytes(pending));
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await spool.EnqueueAsync(Packet(key,clock),CancellationToken.None));
+                Assert.Equal(DsnSpoolCycleResult.Applied,await spool.RunOneAsync((_,_)=>Task.FromResult(DsnDeliveryResult.Applied),CancellationToken.None));
+                Assert.Equal(packet,File.ReadAllBytes(pending));
+            }
+            var overflow=WriteReceipt("r"+new string('F',64));
+            Assert.Throws<InvalidOperationException>(()=>
+            {
+                if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+                using var spool=new DsnCollectorSpool(path,verifier,clock);
+            });
+            File.Delete(overflow); // Synthetic fixture cleanup only.
+            File.Delete(last);
+            using(var spool=new DsnCollectorSpool(path,verifier,clock))
+                Assert.Equal(DsnSpoolCycleResult.Applied,await spool.RunOneAsync((bytes,_)=>
+                {
+                    Assert.Equal(packet,bytes.ToArray());
+                    return Task.FromResult(DsnDeliveryResult.Applied);
+                },CancellationToken.None));
+            Assert.False(File.Exists(pending));
+            Assert.Equal(DsnCollectorSpool.MaximumAppliedReceipts,Directory.GetFiles(path,"*.applied").Length);
+        }
+        finally { dir.Delete(recursive:true); }
+    }
+
+    [Fact]
     public async Task Attempts_are_bounded_and_quarantine_counts_against_capacity()
     {
         if(!OperatingSystem.IsLinux()) return;

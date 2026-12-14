@@ -205,3 +205,5 @@ Native mixed Postfix fenced outbox to hosted PostgreSQL acceptance (#133, ADR 01
 Explicit collector staging from exact retained Postfix outcome (#134, ADR 0106); no production capture or automatic re-attestation.
 
 Outstanding retained DSN duplicate reservations (#135, ADR 0107); no dedup after acknowledged removal.
+
+Compact applied receipts for retained DSN reservations (#136, ADR 0108); bounded, no automatic eviction.

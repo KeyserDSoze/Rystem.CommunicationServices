@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual Linux collector process with disposable synthetic data."""
 import os
+import hashlib
 from pathlib import Path
 import signal
 import subprocess
@@ -98,6 +99,33 @@ class CollectorLifecycle(unittest.TestCase):
         self.assertTrue(second_retained.exists())
         self.assertEqual(len(list(self.spool.glob("*.quarantine"))), 2)
         self.assertEqual(list(self.spool.glob("*.pending")), [])
+
+    def test_applied_receipt_startup_and_interruption_fail_closed(self):
+        identity = "r" + os.urandom(32).hex().upper()
+        body = f"1\n{identity}\n{'A' * 64}\n".encode("ascii")
+        receipt = body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        applied = self.spool / (identity + ".applied")
+        self.private_file(applied, receipt)
+        process, retained = self.start_ready()
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        self.assertEqual(applied.read_bytes(), receipt)
+        partial = self.spool / (identity + ".applied.tmp")
+        self.private_file(partial, b"partial")
+        self.complete(self.launch(), 1)
+        self.assertTrue(partial.exists())
+        self.assertEqual(applied.read_bytes(), receipt)
+        partial.unlink()
+        pending = self.spool / (identity + ".1.0.pending")
+        self.private_file(pending, b"synthetic overlap")
+        self.complete(self.launch(), 1)
+        self.assertTrue(pending.exists())
+        self.assertEqual(applied.read_bytes(), receipt)
+        pending.unlink()
+        self.private_file(applied, receipt[:-1] + b"X")
+        self.complete(self.launch(), 1)
+        self.assertTrue(applied.exists())
+        self.assertTrue(retained.exists())
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))
