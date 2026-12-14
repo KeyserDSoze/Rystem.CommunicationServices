@@ -18,6 +18,7 @@ test("group mutations carry the returned version and explicit sender",async({pag
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Sender groups section",exact:true}).click();
  await page.getByRole("button",{name:"Load sender groups",exact:true}).click();
  await page.getByLabel("Group name",{exact:true}).fill("Operations");
  await page.getByRole("button",{name:"Create group",exact:true}).click();

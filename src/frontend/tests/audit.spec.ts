@@ -13,6 +13,7 @@ test("audit is bounded and rejects a response from another tenant",async({page})
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Audit section",exact:true}).click();
  await page.getByRole("button",{name:"Load latest 50 events",exact:true}).click();
  await expect(page.getByText("Organization renamed",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Show event details",exact:true}).click();

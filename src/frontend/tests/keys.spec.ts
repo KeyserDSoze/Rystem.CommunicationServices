@@ -21,6 +21,7 @@ test("key issuance and deliberate rotation only disclose transient credentials",
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"API keys section",exact:true}).click();
  await page.getByRole("button",{name:"New API key",exact:true}).click();
  await page.getByLabel("Key name",{exact:true}).fill("Integration");
  await page.getByRole("button",{name:"sales@example.test",exact:true}).click();

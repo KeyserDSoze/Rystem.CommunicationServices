@@ -17,6 +17,7 @@ test("platform creates tenant and confirms lifecycle changes",async({page})=>{
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Organizations section",exact:true}).click();
  await expect(page.getByRole("button",{name:"Load API keys",exact:true})).toHaveCount(0);
  await page.getByLabel("Organization name",{exact:true}).fill(org.name);
  await page.getByLabel("Initial administrator username",{exact:true}).fill("tenant-admin");

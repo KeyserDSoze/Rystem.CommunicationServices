@@ -20,6 +20,7 @@ test("tenant settings and membership stay scoped and require confirmation",async
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Membership section",exact:true}).click();
  await expect(page.getByRole("button",{name:"Create organization",exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"Load current organization",exact:true}).click();
  await page.getByLabel("Organization name",{exact:true}).fill("Renamed");

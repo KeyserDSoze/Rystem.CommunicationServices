@@ -23,6 +23,7 @@ test("DKIM activation uses explicit expected active key and confirmation",async(
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Domains section",exact:true}).click();
  await page.getByRole("button",{name:"Load domains",exact:true}).click();
  await page.getByRole("button",{name:"Load DKIM keys",exact:true}).click();
  await page.getByRole("button",{name:"Generate pending DKIM key",exact:true}).click();

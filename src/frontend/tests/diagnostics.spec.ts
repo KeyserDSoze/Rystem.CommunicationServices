@@ -12,6 +12,7 @@ test("publication diagnostics are explicit and fail closed on wrong domain",asyn
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Domains section",exact:true}).click();
  await page.getByRole("button",{name:"Load domains",exact:true}).click();
  await expect(page.getByRole("button",{name:"Check SPF and DMARC publication",exact:true})).toBeVisible();expect(calls).toBe(0);
  await page.getByRole("button",{name:"Check SPF and DMARC publication",exact:true}).click();

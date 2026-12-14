@@ -18,6 +18,7 @@ test("manual release requires reason and hold reconciliation is explicit",async(
    return route.fulfill({status:404});
  });
  await page.goto("/");
+ await page.getByRole("button",{name:"Suppressions section",exact:true}).click();
  await page.getByRole("button",{name:"Load suppressions and hold",exact:true}).click();
  await expect(page.getByText("Protected from manual release.",{exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"Review manual release",exact:true})).toHaveCount(1);

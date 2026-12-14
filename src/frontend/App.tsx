@@ -3,6 +3,7 @@ import { ScrollView, TextInput, useColorScheme } from "react-native";
 import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTamagui } from "tamagui";
 import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
+import { PortalNavigation, Section, sectionsFor } from "./PortalNavigation";
 import { AuditPanel } from "./AuditPanel";
 import { MembershipPanel } from "./MembershipPanel";
 import { OrganizationPanel } from "./OrganizationPanel";
@@ -32,6 +33,7 @@ export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">(systemTheme === "dark" ? "dark" : "light");
   const [language, setLanguage] = useState<Language>("en");
   const [session, setSession] = useState<api.Session | null>(null);
+  const [section, setSection] = useState<Section>("overview");
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -65,6 +67,9 @@ export default function App() {
     await perform(async () => { setSession(await api.currentSession()); setLoaded(true); });
   }
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => { setSection("overview"); }, [session?.id, session?.tenantId, session?.isPlatformAdministrator, session?.mustChangePassword]);
+  const activeSection = session && sectionsFor(session.isPlatformAdministrator).includes(section) ? section : "overview";
+  const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator).includes(next)) return; setSection(next); setError(null); setNotice(null); };
   const signIn = () => {
     const user = username.trim(), selected = tenant.trim(), secret = password;
     clearPasswords();
@@ -93,7 +98,7 @@ export default function App() {
     <Theme name={theme}>
       <YStack flex={1} backgroundColor="$background">
         <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }}>
-          <YStack width="100%" maxWidth={640} alignSelf="center" gap="$5" paddingVertical="$5">
+          <YStack width="100%" maxWidth={session && !session.mustChangePassword ? 1024 : 640} alignSelf="center" gap="$5" paddingVertical="$5">
             <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="$2">
               <YStack gap="$1">
                 <H2 size="$7">{t("title")}</H2>
@@ -130,9 +135,11 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
-                {session.isPlatformAdministrator && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {!session.isPlatformAdministrator && <><MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/></>}
-                <AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>
+                <PortalNavigation platform={session.isPlatformAdministrator} section={activeSection} onSelect={navigate} language={language} busy={busy}/>
+                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><Paragraph>{t("currentTenantId")}: {session.tenantId}</Paragraph></YStack>}
+                {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
+                {!session.isPlatformAdministrator && <>{activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}</>}
+                {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>
