@@ -102,3 +102,28 @@ export async function enableDomain(id:string,enabled:boolean): Promise<void> {
   if (!uuid.test(id)) throw new ApiFailure(400);
   await request(domains+"/"+id+"/enabled","POST",{enabled},await token());
 }
+
+export interface Sender { id:string; domainId:string; address:string; enabled:boolean; version:number }
+function sender(value:unknown):Sender {
+  if(!value||typeof value!=="object") throw new ApiFailure(0);
+  const x=value as Partial<Sender>;
+  if(typeof x.id!=="string"||!uuid.test(x.id)||typeof x.domainId!=="string"||!uuid.test(x.domainId)||
+    typeof x.address!=="string"||x.address.length>254||typeof x.enabled!=="boolean"||
+    typeof x.version!=="number"||!Number.isSafeInteger(x.version)||x.version<0) throw new ApiFailure(0);
+  return {id:x.id,domainId:x.domainId,address:x.address,enabled:x.enabled,version:x.version};
+}
+const senders="/api/admin/email/senders";
+export async function listSenders(after?:string):Promise<Sender[]> {
+  if(after&&!uuid.test(after)) throw new ApiFailure(400);
+  const x=await request(senders+"?limit=50"+(after?"&after="+after:""),"GET");
+  if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
+  return x.map(sender);
+}
+export async function createSender(domainId:string,address:string):Promise<void> {
+  if(!uuid.test(domainId)) throw new ApiFailure(400);
+  await request(senders,"POST",{domainId,address},await token());
+}
+export async function enableSender(id:string,enabled:boolean):Promise<void> {
+  if(!uuid.test(id)) throw new ApiFailure(400);
+  await request(senders+"/"+id+"/enabled","POST",{enabled},await token());
+}

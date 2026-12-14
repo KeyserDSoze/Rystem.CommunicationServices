@@ -4,6 +4,7 @@ import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTa
 import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
 import { DomainPanel } from "./DomainPanel";
+import { SenderPanel } from "./SenderPanel";
 import { Language, TextKey, translate } from "./i18n";
 
 const config = createTamagui(defaultConfig);
@@ -123,7 +124,7 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
-                {!session.isPlatformAdministrator && <DomainPanel key={session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+                {!session.isPlatformAdministrator && <><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/></>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>
