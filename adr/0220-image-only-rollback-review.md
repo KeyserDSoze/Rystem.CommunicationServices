@@ -1,0 +1,3 @@
+# ADR 0220 — Conservative offline image-only rollback review
+
+Issue #249, parents #9/#10. Strict private metadata manifest, known workload topology and secret slots, pinned image digests, independently reviewed configuration hashes, database generation/schema and key ring identity. Reject duplicates, unknown fields, shared secret names, unsafe file custody. Compare current and candidate without network or writes; block topology, configuration, secret, database or key ring differences. Operator-authored evidence is not signed provenance or proof of recovery. No automatic rollback or worker activation. No tests or tag.

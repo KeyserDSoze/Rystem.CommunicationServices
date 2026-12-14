@@ -1,0 +1,28 @@
+# Offline release comparison and rollback gate
+
+Issue #249, ADR 0220. This is a conservative image-only compatibility review, not a release publisher, a Terraform plan parser or proof of recoverability.
+
+For each reviewed deployment, record a private ASCII JSON manifest (regular file owned by the operator, mode 0600, no symlinks/hardlinks). The exact version-1 fields are:
+
+| Field | Contract |
+|---|---|
+| format | integer 1 |
+| revision | full 40-hex source commit |
+| environment | operator-reviewed environment identifier |
+| database_generation | stable nonzero 32-hex generation identifier of the actual database lineage |
+| schema_version | independently verified integer schema version |
+| foundation_sha256 | SHA-256 of reviewed nonsecret foundation configuration |
+| keyring | null without administration; otherwise account, container, application_name, vault, key_name, key_version |
+| workloads | explicit map of selected workload names |
+
+Each workload has exactly image_digest (sha256:...), runtime_config_sha256 (hash of reviewed canonical nonsecret configuration excluding the image digest), and secret_versions (map of exact slot names to objects containing name and pinned version, never values). Allowed slots: administration backend-pfx/backend-password; admin-portal and email-edge edge-crt/edge-key/upstream-ca; email-api api-pfx/api-password; dispatch DkimWrappingKey/SmtpPassword; health, dns-refresh and retention none. Secret names must be distinct across workloads. This format is for the reviewed split TLS topology, not legacy combined hosts or every possible future workload.
+
+The operator must derive both manifests from actual reviewed deployment evidence, using the same canonical configuration hashing process, including activation flags, endpoint settings, identity attachments and nonsecret key identifiers. Do not include passwords, tokens, private keys, raw connection secrets, or hashes of low-entropy secrets. A matching hash is not a signature or evidence that a referenced resource exists.
+
+```sh
+python3 tools/azure/release_rollback.py --current /private/releases/current.json --target /private/releases/previous.json
+```
+
+Exit 0 means only that supplied metadata admits an image-only candidate; exit 2 reports differences blocking that path, and exit 1 refuses invalid input. No changes are made. Topology, schema, database lineage, key ring, foundation, runtime config and secret-version differences block image-only rollback. The tool does not verify commit ancestry or deployment provenance.
+
+Before any actual rollback, require explicit operator approval, independent validation of image availability and trust, database compatibility and recovery evidence, worker quiescence and durable outbox reconciliation. Never automatically replay uncertain SMTP handoffs or restore expired/retired secrets. An image rollback cannot undo delivery, migrations or retention deletion. No deployment, tests or validation tag initiated.

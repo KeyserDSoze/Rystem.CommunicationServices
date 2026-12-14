@@ -53,3 +53,7 @@ Current guards still require auth/tenant roles in every app; route/worker isolat
 For rollback, stop new admission and worker activation explicitly, reconcile durable outbox leases and uncertain handoffs, preserve previous key versions and recovery artifacts, and review the previous image/configuration before restoring service. Never replay uncertain handoffs automatically or weaken authorization to restore service. An image rollback does not undo messages sent or data purged.
 
 The combined mock plan cannot establish actual provider schema, identity, network, authorization, delivery or recovery correctness. No manual validation or deployment performed.
+
+## Image-only rollback review (#249)
+
+Use the strict offline [release comparison contract](azure-release-rollback.md) before considering an image-only rollback. Any metadata difference in topology, database lineage/schema, key ring, configuration hashes or secret pins blocks that path. An eligible comparison still requires approved real recovery evidence, quiescence and reconciliation; it performs no deployment.
