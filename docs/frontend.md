@@ -25,3 +25,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #187: current-tenant recent administrative audit, 50/100 event limits, validated tenant identity, bilingual known event labels and expandable identifiers. No export. Synthetic coverage pending.
 
 #188: explicit SPF/DMARC publication diagnostics on claimed, enabled, verified domains. Publication-only scope, bounded status and policy summaries, no automatic query. Synthetic coverage pending.
+
+#189: opt-in DKIM public lifecycle, pending generation, exact TXT and segment instructions, explicit verification, expected-active activation/rotation and irrevocable revocation confirmation. No private material or automatic retry; synthetic coverage pending.

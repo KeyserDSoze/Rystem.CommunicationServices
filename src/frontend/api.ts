@@ -380,3 +380,54 @@ export async function diagnoseDomain(id:string):Promise<PublicationDiagnostics>{
  if(d.status!=="present"&&[d.policy,d.dkimAlignment,d.spfAlignment,d.testMode].some(v=>v!==null))throw new ApiFailure(0);
  return {domainId:id,scope:x.scope,spf:{status:s.status},dmarc:{status:d.status,policy:d.policy,dkimAlignment:d.dkimAlignment,spfAlignment:d.spfAlignment,testMode:d.testMode}};
 }
+
+export type DkimStatus="pending"|"active"|"retiring"|"revoked";
+export interface DkimKey {id:string;domainId:string;selector:string;txtName:string;txtValue:string;txtSegments:string[];createdAt:string;status:DkimStatus;publicationVerified:boolean;publicationVerifiedUntil:string|null}
+function dkimPath(domain:Domain):string{
+ if(!nonemptyId(domain.id))throw new ApiFailure(400);
+ return domains+"/"+domain.id+"/dkim";
+}
+function dkimKey(value:unknown,domain:Domain):DkimKey{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DkimKey>&{publicKey?:unknown};
+ if(!nonemptyId(x.id)||x.domainId!==domain.id||x.selector!=="s"+x.id.replace(/-/g,"").toLowerCase()||
+   x.txtName!==x.selector+"._domainkey."+domain.name||x.txtName.length>253||
+   typeof x.publicKey!=="string"||x.publicKey.length<1||x.publicKey.length>2048||!/^[A-Za-z0-9+/]+={0,2}$/.test(x.publicKey)||
+   x.txtValue!=="v=DKIM1; k=rsa; h=sha256; p="+x.publicKey||
+   !Array.isArray(x.txtSegments)||x.txtSegments.length<1||x.txtSegments.length>9||
+   !x.txtSegments.every(s=>typeof s==="string"&&s.length>=1&&s.length<=255)||x.txtSegments.join("")!==x.txtValue||
+   !validDate(x.createdAt)||!oneOf(x.status,["pending","active","retiring","revoked"] as const)||
+   typeof x.publicationVerified!=="boolean"||!(x.publicationVerifiedUntil===null||validDate(x.publicationVerifiedUntil))||
+   x.publicationVerified!==(x.publicationVerifiedUntil!==null))throw new ApiFailure(0);
+ return {id:x.id,domainId:domain.id,selector:x.selector,txtName:x.txtName,txtValue:x.txtValue,txtSegments:[...x.txtSegments],createdAt:x.createdAt,status:x.status,publicationVerified:x.publicationVerified,publicationVerifiedUntil:x.publicationVerifiedUntil};
+}
+export async function listDkimKeys(domain:Domain):Promise<DkimKey[]>{
+ const v=await request(dkimPath(domain),"GET");
+ if(!Array.isArray(v)||v.length>4)throw new ApiFailure(0);
+ const keys=v.map(x=>dkimKey(x,domain));
+ if(new Set(keys.map(x=>x.id)).size!==keys.length||keys.filter(x=>x.status==="active").length>1)throw new ApiFailure(0);
+ return keys;
+}
+export async function createDkimKey(domain:Domain):Promise<DkimKey>{
+ const path=dkimPath(domain),x=dkimKey(await request(path,"POST",{},await token()),domain);
+ if(x.status!=="pending")throw new ApiFailure(0);
+ return x;
+}
+function dkimKeyPath(domain:Domain,key:DkimKey):string{
+ if(!nonemptyId(key.id)||key.domainId!==domain.id)throw new ApiFailure(400);
+ return dkimPath(domain)+"/"+key.id;
+}
+export async function verifyDkimKey(domain:Domain,key:DkimKey):Promise<DkimKey>{
+ const path=dkimKeyPath(domain,key),x=dkimKey(await request(path+"/verify","POST",{},await token()),domain);
+ if(x.id!==key.id||!x.publicationVerified)throw new ApiFailure(0);
+ return x;
+}
+export async function activateDkimKey(domain:Domain,key:DkimKey,expectedActiveKeyId:string|null):Promise<void>{
+ if(key.status!=="pending"||!key.publicationVerified||!key.publicationVerifiedUntil||Date.parse(key.publicationVerifiedUntil)<=Date.now()||
+   !(expectedActiveKeyId===null||nonemptyId(expectedActiveKeyId))||expectedActiveKeyId===key.id)throw new ApiFailure(400);
+ await request(dkimKeyPath(domain,key)+"/activate","POST",{expectedActiveKeyId},await token());
+}
+export async function revokeDkimKey(domain:Domain,key:DkimKey):Promise<void>{
+ if(key.status==="revoked")throw new ApiFailure(400);
+ await request(dkimKeyPath(domain,key)+"/revoke","POST",{},await token());
+}

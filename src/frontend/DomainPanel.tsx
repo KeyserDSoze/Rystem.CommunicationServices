@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { TextInput } from "react-native";
 import { Button, H2, Paragraph, YStack, XStack } from "tamagui";
+import {DkimPanel} from "./DkimPanel";
 import {DomainDiagnosticsPanel} from "./DomainDiagnosticsPanel";
 import * as api from "./api";
 import { Language, translate } from "./i18n";
@@ -36,7 +37,8 @@ export function DomainPanel({language,dark,busy,perform}:{
         <Button disabled={busy||!item.enabled} onPress={()=>action(()=>api.verifyDomain(item.id))}>{t("verifyDomain")}</Button>
         <Button disabled={busy} onPress={()=>action(()=>api.enableDomain(item.id,!item.enabled))}>{t(item.enabled?"disable":"enable")}</Button>
       </XStack>
-      <DomainDiagnosticsPanel key={item.id+"-"+revision} domain={item} language={language} busy={busy} perform={perform}/>
+      <DomainDiagnosticsPanel key={"diagnostics-"+item.id+"-"+revision} domain={item} language={language} busy={busy} perform={perform}/>
+      <DkimPanel key={"dkim-"+item.id+"-"+revision} domain={item} language={language} busy={busy} perform={perform}/>
     </YStack>)}
   </YStack>;
 }
