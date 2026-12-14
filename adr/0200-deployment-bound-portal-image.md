@@ -1,0 +1,3 @@
+# ADR 0200 — Deployment-bound portal image context
+
+Issue #229, parents #7/#9. Extend the existing verified portal context with optional all-or-nothing explicit admin host, upstream DNS name/port and TLS peer name using the exact renderer from #227. No arbitrary config input, TLS data or build. Generate a review receipt with manifest and config hashes, source portal commit and pinned base image, excluded from Docker context. Receipt is not a signature, does not independently bind the config source checkout or built image digest; operator must verify both. Existing reference defaults preserved. Tests prepared, not run.

@@ -10,12 +10,19 @@ import shutil
 import stat
 import sys
 import tempfile
-from portal_release import verify, load, revision, digest
+from portal_release import verify, load, revision
+from render_edges import render_pair
 
 ROOT=Path(__file__).resolve().parents[2]
 CONFIGS=("admin-nginx.conf","admin-proxy.conf")
 
-def prepare(portal, manifest, commit, image, target):
+def prepare(portal, manifest, commit, image, target, admin_host=None, upstream=None, tls_name=None, upstream_port=8443):
+    settings=(admin_host,upstream,tls_name)
+    if any(v is not None for v in settings) and not all(v is not None for v in settings):
+        raise ValueError()
+    if admin_host is None and upstream_port!=8443:
+        raise ValueError()
+    rendered=render_pair('admin',admin_host,upstream,tls_name,upstream_port) if admin_host is not None else None
     revision(commit)
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}",image):
         raise ValueError()
@@ -57,7 +64,13 @@ def prepare(portal, manifest, commit, image, target):
             source=ROOT/"deploy/nginx"/name
             if source.is_symlink() or not source.is_file():
                 raise ValueError()
-            (work/name).write_bytes(source.read_bytes())
+            data=source.read_bytes() if rendered is None else rendered["nginx.conf" if name=="admin-nginx.conf" else name].encode("ascii")
+            (work/name).write_bytes(data)
+        # Review metadata stays outside the actual Docker context.
+        receipt={"version":1,"portalCommit":commit,"baseImage":image,
+                 "portalManifestSha256":hashlib.sha256(copied.read_bytes()).hexdigest(),
+                 "configs":{name:hashlib.sha256((work/name).read_bytes()).hexdigest() for name in CONFIGS}}
+        (work/"context-review.json").write_text(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n",encoding="ascii")
         (work/"Dockerfile").write_text(
             "FROM "+image+"\n"
             "LABEL org.opencontainers.image.revision="+commit+"\n"
@@ -83,9 +96,13 @@ def main():
     parser.add_argument("--commit",required=True)
     parser.add_argument("--nginx-image",required=True)
     parser.add_argument("--output",required=True,type=Path)
+    parser.add_argument("--admin-host")
+    parser.add_argument("--upstream")
+    parser.add_argument("--tls-name")
+    parser.add_argument("--upstream-port",type=int,default=8443)
     args=parser.parse_args()
     try:
-        print(json.dumps(prepare(args.portal,args.manifest,args.commit,args.nginx_image,args.output),separators=(",",":")))
+        print(json.dumps(prepare(args.portal,args.manifest,args.commit,args.nginx_image,args.output,args.admin_host,args.upstream,args.tls_name,args.upstream_port),separators=(",",":")))
     except (OSError,ValueError,TypeError,UnicodeError):
         print("Portal build context preparation failed; review local artifact.",file=sys.stderr)
         return 1

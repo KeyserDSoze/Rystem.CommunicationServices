@@ -29,11 +29,26 @@ class PortalImageTests(unittest.TestCase):
     def test_exact_minimal_context(self):
         result=prepare(self.portal,self.manifest,COMMIT,IMAGE,self.target)
         self.assertFalse(result["imageBuilt"])
-        self.assertEqual({"portal","portal-release.json","Dockerfile",".dockerignore","admin-nginx.conf","admin-proxy.conf"},
+        self.assertEqual({"portal","portal-release.json","context-review.json","Dockerfile",".dockerignore","admin-nginx.conf","admin-proxy.conf"},
                          {p.name for p in self.target.iterdir()})
         self.assertIn("FROM "+IMAGE,(self.target/"Dockerfile").read_text())
         self.assertIn("USER 101:101",(self.target/"Dockerfile").read_text())
         self.assertNotIn("portal-release.json",(self.target/"Dockerfile").read_text())
+
+    def test_reviewed_azure_target_and_receipt(self):
+        import json,hashlib
+        prepare(self.portal,self.manifest,COMMIT,IMAGE,self.target,"admin.example.org","rystem-lab-dbcheck","application.internal",8443)
+        self.assertIn("proxy_pass https://rystem-lab-dbcheck:8443;",(self.target/"admin-proxy.conf").read_text())
+        self.assertIn("server_name admin.example.org;",(self.target/"admin-nginx.conf").read_text())
+        receipt=json.loads((self.target/"context-review.json").read_text())
+        self.assertEqual(COMMIT,receipt["portalCommit"])
+        for name,sha in receipt["configs"].items():
+            self.assertEqual(sha,hashlib.sha256((self.target/name).read_bytes()).hexdigest())
+        self.assertNotIn("!context-review.json",(self.target/".dockerignore").read_text())
+
+    def test_partial_render_refused(self):
+        with self.assertRaises(ValueError):
+            prepare(self.portal,self.manifest,COMMIT,IMAGE,self.target,"admin.example.org")
 
     def test_reject_mutable_image_and_changed_asset(self):
         with self.assertRaises(ValueError): prepare(self.portal,self.manifest,COMMIT,"nginx:latest",self.target)
