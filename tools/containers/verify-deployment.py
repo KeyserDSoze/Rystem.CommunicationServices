@@ -39,6 +39,25 @@ def no_store(headers):
                for value in headers.get_all("Cache-Control", [])
                for part in value.split(","))
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+def require_readiness(data, expected):
+    # JSON's default decoder silently accepts duplicate keys; Python equality
+    # also treats numeric 0/1 as booleans. Neither is valid readiness evidence.
+    try:
+        payload = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_object)
+    except RecursionError:
+        raise ValueError() from None
+    if (not isinstance(payload, dict) or set(payload) != set(expected)
+            or any(payload[key] is not value for key, value in expected.items())):
+        raise ValueError()
+
 def verify_admin(target, ca=None):
     admin = origin(target)
     context = ssl.create_default_context(cafile=ca)
@@ -84,8 +103,9 @@ def verify_backend(target, ca):
     if status != 200 or data.strip() != b"Healthy":
         raise ValueError()
     status, headers, data = get(target, context, "/api/ready")
-    if status != 200 or not no_store(headers) or json.loads(data) != {"ready": True}:
+    if status != 200 or not no_store(headers):
         raise ValueError()
+    require_readiness(data, {"ready": True})
     return context
 
 def verify_bearer(target, context):
@@ -119,9 +139,7 @@ def verify_acceptance(target, context, profile):
     status, headers, data = get(target,context,"/api/ready")
     if status != (200 if expected["ready"] else 503) or not no_store(headers):
         raise ValueError()
-    payload=json.loads(data)
-    if not isinstance(payload,dict) or set(payload)!=set(expected) or any(payload[key] is not value for key,value in expected.items()):
-        raise ValueError()
+    require_readiness(data, expected)
     for path in ("/api/admin/profile","/api/admin/auth/me","/api/admin/organizations/current",
                  "/api/email/messages/"+str(uuid.uuid4())):
         status, _, _ = get(target,context,path)

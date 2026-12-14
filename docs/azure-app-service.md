@@ -93,3 +93,7 @@ Before considering an operational App Service administration mode, record indepe
 - A future reviewed application transport implementation that preserves secure cookies, CSRF, existing authentication/authorization, rate admission and fail-closed behavior. Do not set global ASPNETCORE_FORWARDEDHEADERS_ENABLED=true or infer a trusted client address from X-Forwarded-For.
 
 Keep the existing ACA direct-TLS operational topology unchanged until all evidence is reviewed. No operational App Service admin mode is introduced by this increment. No live probes, tests or tag. See ADR 0247.
+
+## Strict readiness JSON contract (#277)
+
+Both the operational direct HTTPS backend probe and all App Service acceptance profiles require a UTF-8 JSON object with the exact expected keys and actual boolean values. Duplicate member names (including identical values), numeric substitutes, unexpected members, malformed or deeply nested documents are refused rather than normalized into successful readiness evidence. Status codes, no-store, bounded response size and the existing route checks are unchanged. This improves the response contract only; it does not attest network identity or deployment provenance. Synthetic regression cases are prepared, not executed. See ADR 0248.

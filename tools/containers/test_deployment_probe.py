@@ -117,6 +117,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.send_response(404)
             body = b""
+        if self.path == "/api/ready" and hasattr(self.server, "readiness_override"):
+            body = self.server.readiness_override
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -291,3 +293,45 @@ class DeploymentProbeTests(unittest.TestCase):
             with self.subTest(mode=mode),self.assertRaises(ValueError):
                 module.verify_acceptance(target,context,"ProxyCheck")
         self.invoke("--app-service-profile","ProxyCheck",success=False)
+
+    def test_strict_readiness_json_across_profiles(self):
+        spec = importlib.util.spec_from_file_location("deployment_probe", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        context = ssl.create_default_context(cafile=str(self.cert))
+        target = module.origin(self.backend)
+        server = self.servers[0]
+        cases = (
+            ("backend", "DatabaseCheck", b'{"ready":true}'),
+            ("health-only", "HealthOnly", b'{"ready":false}'),
+            ("keyring", "KeyRingCheck", b'{"ready":true,"keyRingStartupVerified":true}'),
+            ("proxy", "ProxyCheck", b'{"ready":true,"proxyTransportVerified":true}'),
+        )
+        for mode, profile, valid in cases:
+            server.mode = mode
+            def verify():
+                module.verify_acceptance(target, context, profile)
+                if profile == "DatabaseCheck":
+                    module.verify_backend(target, str(self.cert))
+            server.readiness_override = valid
+            verify()
+            invalid = (
+                b'{"ready":false,' + valid[1:],  # conflicting duplicate
+                valid[:-1] + b',"ready":' + (b'false' if profile == "HealthOnly" else b'true') + b'}',
+                valid.replace(b'true', b'1').replace(b'false', b'0'),
+                valid[:-1] + b',"unexpected":true}',
+                valid.decode("ascii").encode("utf-16"),
+                b'\xff',
+                b'[' * 1200 + b'0' + b']' * 1200,
+                b'{"ready":',
+                b'[]',
+            )
+            for payload in invalid:
+                server.readiness_override = payload
+                with self.subTest(profile=profile, payload=payload[:80]):
+                    with self.assertRaises(ValueError):
+                        module.verify_acceptance(target, context, profile)
+                    if profile == "DatabaseCheck":
+                        with self.assertRaises(ValueError):
+                            module.verify_backend(target, str(self.cert))
+        del server.readiness_override
