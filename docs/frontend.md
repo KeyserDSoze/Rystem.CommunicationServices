@@ -21,3 +21,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #185: platform-only organization provisioning, UUID pages, explicit suspend/reactivate, temporary password confirmation and clearing, no impersonation. Synthetic browser coverage pending execution.
 
 #186: current tenant settings and rename, administrator creation and confirmed status changes, protected last administrator, transient temporary passwords. Membership list has no server pagination; UI renders in bounded increments. Synthetic tests pending.
+
+#187: current-tenant recent administrative audit, 50/100 event limits, validated tenant identity, bilingual known event labels and expandable identifiers. No export. Synthetic coverage pending.

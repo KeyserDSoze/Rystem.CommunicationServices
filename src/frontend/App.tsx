@@ -3,6 +3,7 @@ import { ScrollView, TextInput, useColorScheme } from "react-native";
 import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTamagui } from "tamagui";
 import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
+import { AuditPanel } from "./AuditPanel";
 import { MembershipPanel } from "./MembershipPanel";
 import { OrganizationPanel } from "./OrganizationPanel";
 import { DomainPanel } from "./DomainPanel";
@@ -131,6 +132,7 @@ export default function App() {
                 <Paragraph>{t("ready")}</Paragraph>
                 {session.isPlatformAdministrator && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {!session.isPlatformAdministrator && <><MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/></>}
+                <AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

@@ -344,3 +344,20 @@ export async function setAdministratorEnabled(id:string,enabled:boolean):Promise
  if(!nonemptyId(id))throw new ApiFailure(400);
  await request(administrators+"/"+id+"/enabled","POST",{enabled},await token());
 }
+
+export interface AuditEvent {id:string;tenantId:string;actorTenantId:string;actorAdministratorId:string;targetAdministratorId:string|null;action:string;occurredAt:string}
+export async function listAudit(tenantId:string,limit:50|100=50):Promise<AuditEvent[]>{
+ if(!nonemptyId(tenantId)||(limit!==50&&limit!==100))throw new ApiFailure(400);
+ const v=await request(currentOrganization+"/audit?limit="+limit,"GET");
+ if(!Array.isArray(v)||v.length>limit)throw new ApiFailure(0);
+ const items=v.map((entry:unknown):AuditEvent=>{
+   if(!entry||typeof entry!=="object")throw new ApiFailure(0);
+   const x=entry as Partial<AuditEvent>;
+   if(!nonemptyId(x.id)||x.tenantId!==tenantId||!nonemptyId(x.actorTenantId)||!nonemptyId(x.actorAdministratorId)||
+     !(x.targetAdministratorId===null||nonemptyId(x.targetAdministratorId))||typeof x.action!=="string"||
+     !/^[a-z][a-z0-9_.-]{0,99}$/.test(x.action)||!validDate(x.occurredAt))throw new ApiFailure(0);
+   return {id:x.id,tenantId,actorTenantId:x.actorTenantId,actorAdministratorId:x.actorAdministratorId,targetAdministratorId:x.targetAdministratorId,action:x.action,occurredAt:x.occurredAt};
+ });
+ if(new Set(items.map(x=>x.id)).size!==items.length)throw new ApiFailure(0);
+ return items;
+}
