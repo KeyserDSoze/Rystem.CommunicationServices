@@ -123,3 +123,7 @@ See [administrative TLS renewal runbook](admin-tls-renewal.md) for staged offlin
 ### Portal candidate artifact integrity (#198)
 
 Frontend CI prepares a candidate artifact after build and synthetic tests: static dist and external portal-release.json, bound to GITHUB_SHA. The known Expo metadata.json is build-only and excluded. All other unexpected files fail closed. On the operator host extract into a private staging tree, review provenance and normalize reviewed static directories to 0755/files to 0644. Verify with `python3 tools/containers/portal_release.py verify --portal /private/dist --manifest /private/portal-release.json --commit <reviewed-full-git-sha>`. Keep the manifest outside the served tree, obtain it independently from trusted CI, and use the exact verified tree for the read-only mount. A manifest is not a signature, secret scan or guarantee of reproducibility. Reviewed lockfile, dependency/image review and live acceptance remain mandatory. No deployment occurs in CI.
+
+### Explicit persistent Data Protection (#209)
+
+The Linux host supports optional certificate-encrypted filesystem key persistence; see [configuration](azure-deployment.md#persistent-data-protection-209). Provision separate trusted mounts and recovery of both ring and wrapping key. Existing Compose mounts/default mode remain unchanged; do not assume replicas or certificate rotation are validated.

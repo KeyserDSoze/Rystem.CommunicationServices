@@ -97,6 +97,10 @@ builder.Services.AddAuthorization(options =>
         policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")
             .RequireClaim(AdminAuthentication.PlatformClaim, "true"));
 });
+// The top-level using keeps the independent wrapping certificate alive until host exit.
+using var dataProtectionCertificate = verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly") ||
+    !builder.Configuration.GetValue("Administration:Enabled",true) ? null :
+    PersistentDataProtection.Configure(builder.Services,builder.Configuration);
 builder.Services.AddAntiforgery();
 builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((options, settings) =>
 {
