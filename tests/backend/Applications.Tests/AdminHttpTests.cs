@@ -85,6 +85,43 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await Post(client, "login", new { username, password }, await Csrf(client));
 
     [Fact]
+    public async Task Readiness_is_distinct_from_liveness_and_checks_supported_database_schema()
+    {
+        using var client=Client();
+        using(var response=await client.GetAsync("/api/ready"))
+        {
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore==true);
+            Assert.True((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("ready").GetBoolean());
+        }
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using(var command=new NpgsqlCommand("CREATE OR REPLACE FUNCTION rystem_schema_version() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 0'",db))
+            await command.ExecuteNonQueryAsync();
+        using(var response=await client.GetAsync("/api/ready"))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore==true);
+            var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.False(body.GetProperty("ready").GetBoolean());
+            Assert.Single(body.EnumerateObject());
+        }
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/health")).StatusCode);
+        await using var healthOnly=MakeFactory(null).WithWebHostBuilder(builder=>
+            builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["Administration:Enabled"]="false",
+                ["ConnectionStrings:Postgres"]=""
+            })));
+        using var probe=Client(healthOnly);
+        Assert.Equal(HttpStatusCode.OK,(await probe.GetAsync("/api/health")).StatusCode);
+        using var notReady=await probe.GetAsync("/api/ready");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,notReady.StatusCode);
+        Assert.True(notReady.Headers.CacheControl?.NoStore==true);
+        Assert.False((await notReady.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("ready").GetBoolean());
+    }
+
+    [Fact]
     public async Task Bootstrap_login_forced_change_and_old_sessions_revoked()
     {
         using var first = Client();

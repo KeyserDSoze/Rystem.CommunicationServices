@@ -135,6 +135,7 @@ if (publicEmailEnabled && !enabled)
     throw new InvalidOperationException("Public email API requires initialized administration and tenant security.");
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
+app.MapGet("/api/ready",ApplicationReadiness.CheckAsync).AllowAnonymous();
 if (enabled)
 {
     _ = app.Services.GetRequiredService<DomainAdmissionPolicy>();

@@ -231,3 +231,5 @@ Non-root application and collector container packaging (#147, ADR 0119): [contai
 Public HTTPS-to-hosted-Postfix acceptance (#148, ADR 0120) extends the isolated CI relay lab.
 
 Supervised protected capture inbox (#149, ADR 0121).
+
+Limited runtime database readiness (#150, ADR 0122): `/api/ready` distinct from liveness.

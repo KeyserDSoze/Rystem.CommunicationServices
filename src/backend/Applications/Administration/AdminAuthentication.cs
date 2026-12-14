@@ -30,7 +30,9 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         // Public email routes are Bearer-only; never resolve admin cookies here.
-        if (Request.Path.StartsWithSegments("/api/email",StringComparison.OrdinalIgnoreCase))
+        if (Request.Path.StartsWithSegments("/api/email",StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Request.Path.Value,"/api/health",StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Request.Path.Value,"/api/ready",StringComparison.OrdinalIgnoreCase))
             return AuthenticateResult.NoResult();
         if (!Request.Cookies.TryGetValue(settings.CookieName, out var token) || token is not { Length: 64 })
             return AuthenticateResult.NoResult();

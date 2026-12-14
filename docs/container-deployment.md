@@ -25,3 +25,7 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 - The production relay must be separately authenticated, TLS-protected, outbound-only and correctly configured for controlled DSN return path, no open relay, protected capture and recipient provenance. The existing Postfix Dockerfile under tools/smtp is a disposable lab, **not** a production relay.
 
 No secrets, deployment-specific compose topology, production relay, automatic capture, live public listener, Azure infrastructure or operational readiness is provisioned by this change. Validate real HTTPS, role guards, data protection, network restrictions, relay and DNS, retention and restore before exposing a deployment.
+
+## Limited readiness (#150)
+
+`GET /api/ready` returns only `{"ready":true}` (200) if administration is enabled and a bounded read of the runtime database schema version succeeds. Health-only mode, unavailable database or unsupported schema returns 503 with `{"ready":false}`; no-store, no diagnostics or credentials. `/api/health` remains liveness. This probe does not check every capability role, DNS, SMTP, worker backlog or DSN socket and must not be interpreted as a full delivery readiness guarantee. Startup privilege guards remain mandatory.
