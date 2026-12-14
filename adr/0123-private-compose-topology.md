@@ -1,0 +1,5 @@
+# ADR 0123 — Private Compose reference topology
+
+Status: accepted (#151, parent #5).
+
+Provide explicit operator-configured application and optional collector services using existing non-root images. Direct Kestrel TLS with external certificate; host loopback only. No forwarded-header trust, external database/DNS/relay provisioning, auto migration or development defaults. Collector profile uses network-none run-inbox and same private socket with app, separate spool/ledger/inbox and read-only key mount. All bind sources required and create_host_path false, read-only roots, dropped capabilities, no automatic restart, bounded stop grace. External runtime env file and private path config contain no defaults in source; Docker operator access is privileged. Persistent application HOME mount for Data Protection storage; actual restart/secure custody acceptance outstanding. CI validates rendered config using synthetic input only, separate from existing image smoke. Production deployment, NGINX, Mailpit and raw capture remain follow-ups.

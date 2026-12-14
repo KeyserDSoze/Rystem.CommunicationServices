@@ -1,0 +1,94 @@
+# Private reference topology. All state and credentials must be provisioned first.
+# Run from repository root with docker compose --env-file <private paths file> -f deploy/compose.yml.
+services:
+  application:
+    image: ${RYSTEM_APPLICATION_IMAGE:?reviewed application image required}
+    env_file:
+      - path: ${RYSTEM_RUNTIME_ENV:?private runtime environment file required}
+        required: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      Administration__Enabled: "true"
+      Administration__InitializeOnly: "false"
+      Administration__AllowDevelopmentDefaults: "false"
+      ASPNETCORE_URLS: https://0.0.0.0:8443
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /tls/server.pfx
+      EmailDsn__SocketDirectory: /socket
+      HOME: /state
+    ports:
+      - "127.0.0.1:${RYSTEM_HTTPS_PORT:-8443}:8443"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    volumes:
+      - type: bind
+        source: ${RYSTEM_TLS_DIR:?private TLS directory required}
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_APP_STATE_DIR:?private application state required}
+        target: /state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_SOCKET_DIR:?private socket directory required}
+        target: /socket
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+    restart: "no"
+
+  collector:
+    profiles: [collector]
+    image: ${RYSTEM_COLLECTOR_IMAGE:?reviewed collector image required}
+    command:
+      - run-inbox
+      - ${RYSTEM_COLLECTOR_ID:?collector identity required}
+      - ${RYSTEM_DSN_RETURN_PATH:?controlled return path required}
+      - /spool
+      - /socket
+      - /keys/attestation.key
+      - /ledger
+      - /inbox
+      - "1"
+      - --trust-protected-producer
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    volumes:
+      - type: bind
+        source: ${RYSTEM_SOCKET_DIR:?private socket directory required}
+        target: /socket
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_SPOOL_DIR:?private spool required}
+        target: /spool
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_LEDGER_DIR:?private ledger required}
+        target: /ledger
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_INBOX_DIR:?private capture inbox required}
+        target: /inbox
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RYSTEM_KEYS_DIR:?private collector key directory required}
+        target: /keys
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+    restart: "no"

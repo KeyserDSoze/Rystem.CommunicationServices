@@ -29,3 +29,35 @@ No secrets, deployment-specific compose topology, production relay, automatic ca
 ## Limited readiness (#150)
 
 `GET /api/ready` returns only `{"ready":true}` (200) if administration is enabled and a bounded read of the runtime database schema version succeeds. Health-only mode, unavailable database or unsupported schema returns 503 with `{"ready":false}`; no-store, no diagnostics or credentials. `/api/health` remains liveness. This probe does not check every capability role, DNS, SMTP, worker backlog or DSN socket and must not be interpreted as a full delivery readiness guarantee. Startup privilege guards remain mandatory.
+
+## Private reference Compose topology (#151)
+
+`deploy/compose.yml` starts the serving application with direct Kestrel HTTPS on container port 8443, published only to host loopback. PostgreSQL, DNS, production relay and credentials are external operator-managed dependencies, not automatically provisioned. The collector is an explicit `collector` profile, uses the supervised private inbox and network-none; its attestation key directory is read-only. No automatic restart after failure (supervisor/operator review). Both use read-only roots and dropped capabilities. No automatic migration or test-domain defaults.
+
+Create two private files outside the repository: a paths/env file containing the required RYSTEM_* variables below, and a runtime env file containing the actual restricted connection strings, resolver and feature configuration, TLS certificate password, and optional wrapping/attestation secrets. Restrict both to mode 0600. Never run `docker compose config` with real secrets in shared logs: it expands environment values. Docker administrators can inspect container configuration, so restrict daemon access; this reference is not a secret manager.
+
+```text
+RYSTEM_APPLICATION_IMAGE=<reviewed application image>
+RYSTEM_COLLECTOR_IMAGE=<reviewed collector image>
+RYSTEM_RUNTIME_ENV=<absolute private runtime env file>
+RYSTEM_TLS_DIR=<absolute private directory with server.pfx>
+RYSTEM_APP_STATE_DIR=<absolute private writable application state directory>
+RYSTEM_SOCKET_DIR=<absolute private shared Unix socket directory>
+RYSTEM_SPOOL_DIR=<absolute private spool>
+RYSTEM_LEDGER_DIR=<absolute private ledger>
+RYSTEM_INBOX_DIR=<absolute private producer inbox>
+RYSTEM_KEYS_DIR=<absolute private directory with attestation.key>
+RYSTEM_COLLECTOR_ID=<configured collector id>
+RYSTEM_DSN_RETURN_PATH=<controlled canonical return address>
+RYSTEM_HTTPS_PORT=8443
+```
+
+Provision all directories as separate nonnested directories under trusted ancestors, owned by the image non-root UID, mode 0700; private key file 0600 exactly 32 bytes. App state mount supplies HOME=/state for persistent ASP.NET Data Protection keys; protect the storage/backup and verify real restart behavior before release. Supply certificate password through ASPNETCORE_Kestrel__Certificates__Default__Password in runtime configuration, and ensure the certificate matches the client hostname. No plaintext HTTP proxy or forwarded-header trust is configured. Use external restricted PostgreSQL/DNS/SMTP endpoints reachable from the app network; no database or relay published by this manifest. Initialize schema separately with offline credentials before starting it.
+
+```sh
+docker compose --env-file /private/paths.env -f deploy/compose.yml up -d application
+# After intake, producer custody and evidence registration have been independently verified:
+docker compose --env-file /private/paths.env -f deploy/compose.yml --profile collector up -d collector
+```
+
+Do not start a second collector for the same spool. Stop it before offline spool administration; ledger registration must be coordinated with acquisition. No raw Postfix capture or publicly reachable listener is enabled. CI checks the rendered topology using only synthetic files; actual configured deployment, certificate validation, Data Protection persistence and network acceptance remain separate.

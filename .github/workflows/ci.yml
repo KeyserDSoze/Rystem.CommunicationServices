@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: bash tools/containers/check-compose.sh
       - run: bash tools/containers/run-smoke.sh
   backend:
     runs-on: ubuntu-latest
