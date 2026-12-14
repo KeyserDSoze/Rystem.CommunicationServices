@@ -29,7 +29,7 @@ variable "location" {
 }
 
 variable "vnet_cidr" {
-  description = "Canonical unused 10/8 IPv4 /20 selected by the network operator. Three /24 subnets are derived, without overlap."
+  description = "Canonical unused 10/8 IPv4 /20 selected by the network operator. Three base /24 subnets and one optional App Service /24 are derived, without overlap."
   type        = string
 
   validation {

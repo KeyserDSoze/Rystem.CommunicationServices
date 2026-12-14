@@ -50,3 +50,6 @@ metrics_collector = null
 
 # No implicit metrics client credentials.
 metrics_publisher_credentials = {}
+
+# Separate, paid App Service health acceptance candidate; disabled by default.
+app_service_health = null

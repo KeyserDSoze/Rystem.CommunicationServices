@@ -1,0 +1,3 @@
+# ADR 0236 — Optional private App Service health candidate
+
+Issue #265, parents #7/#9. Keep ACA unchanged and provide independent Linux App Service health-only image acceptance. Explicit paid plan and digest, dedicated integration subnet, separate pull-only identity, VNet image pull, private endpoint/DNS and no public access or basic publishing credentials. TLS terminates at the platform, not the existing Kestrel private TLS contract. No production features or credentials. Regional SKU, actual provider schema, DNS/TLS and pull behavior pending tagged and live acceptance. No test, apply or tag.
