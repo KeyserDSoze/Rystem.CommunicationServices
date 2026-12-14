@@ -33,7 +33,7 @@ test("tenant administration uses scoped routes and explicit revocation",async({p
    }
    if(path.endsWith("/domains")) return route.fulfill({json:domains});
    if(path.endsWith("/senders")) return route.fulfill({json:senders});
-   if(path.endsWith("/api-keys")) return route.fulfill({json:[{id:keyId,name:"Synthetic integration",expiresAt:"2099-01-01T00:00:00Z",revokedAt:revoked?"2026-12-14T00:00:00Z":null,replacedBy:null}]});
+   if(path.endsWith("/api-keys")) return route.fulfill({json:[{id:keyId,name:"Synthetic integration",createdAt:"2026-01-01T00:00:00Z",grants:[{action:"email.send",target:"sender",targetId:senderId}],expiresAt:"2099-01-01T00:00:00Z",revokedAt:revoked?"2026-12-14T00:00:00Z":null,replacedBy:null}]});
    return route.fulfill({status:404});
  });
  await page.goto("/");

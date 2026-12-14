@@ -126,7 +126,7 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
-                {!session.isPlatformAdministrator && <><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} busy={busy} perform={perform}/></>}
+                {!session.isPlatformAdministrator && <><DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/><KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/></>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

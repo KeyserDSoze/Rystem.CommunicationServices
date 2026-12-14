@@ -128,15 +128,27 @@ export async function enableSender(id:string,enabled:boolean):Promise<void> {
   await request(senders+"/"+id+"/enabled","POST",{enabled},await token());
 }
 
-export interface KeyMetadata { id:string; name:string; expiresAt:string; revokedAt:string|null; replacedBy:string|null }
+export interface KeyGrant { action:"email.send"; target:"sender"|"group"; targetId:string }
+export interface KeyMetadata { id:string; name:string; createdAt:string; expiresAt:string; revokedAt:string|null; replacedBy:string|null; grants:KeyGrant[] }
+const validDate=(x:unknown):x is string=>typeof x==="string"&&x.length<=64&&Number.isFinite(Date.parse(x));
+function keyGrants(value:unknown):KeyGrant[] {
+  if(!Array.isArray(value)||value.length<1||value.length>100) throw new ApiFailure(0);
+  const grants=value.map((entry:unknown):KeyGrant=>{
+    if(!entry||typeof entry!=="object") throw new ApiFailure(0);
+    const x=entry as Partial<KeyGrant>;
+    if(x.action!=="email.send"||(x.target!=="sender"&&x.target!=="group")||!nonemptyId(x.targetId)) throw new ApiFailure(0);
+    return {action:x.action,target:x.target,targetId:x.targetId};
+  });
+  if(new Set(grants.map(g=>g.target+":"+g.targetId.toLowerCase())).size!==grants.length) throw new ApiFailure(0);
+  return grants;
+}
 function keyMetadata(value:unknown):KeyMetadata {
   if(!value||typeof value!=="object") throw new ApiFailure(0);
   const x=value as Partial<KeyMetadata>;
-  if(typeof x.id!=="string"||!uuid.test(x.id)||typeof x.name!=="string"||x.name.length>128||
-    typeof x.expiresAt!=="string"||x.expiresAt.length>64||!Number.isFinite(Date.parse(x.expiresAt))||
-    !(x.revokedAt===null||typeof x.revokedAt==="string"&&x.revokedAt.length<=64&&Number.isFinite(Date.parse(x.revokedAt)))||
-    !(x.replacedBy===null||typeof x.replacedBy==="string"&&uuid.test(x.replacedBy))) throw new ApiFailure(0);
-  return {id:x.id,name:x.name,expiresAt:x.expiresAt,revokedAt:x.revokedAt,replacedBy:x.replacedBy};
+  if(!nonemptyId(x.id)||typeof x.name!=="string"||!validAdminName(x.name)||
+    !validDate(x.createdAt)||!validDate(x.expiresAt)||!(x.revokedAt===null||validDate(x.revokedAt))||
+    !(x.replacedBy===null||nonemptyId(x.replacedBy))) throw new ApiFailure(0);
+  return {id:x.id,name:x.name,createdAt:x.createdAt,expiresAt:x.expiresAt,revokedAt:x.revokedAt,replacedBy:x.replacedBy,grants:keyGrants(x.grants)};
 }
 const keys="/api/admin/email/api-keys";
 export async function listKeys(after?:string):Promise<KeyMetadata[]> {
@@ -185,4 +197,27 @@ export function enableGroup(id:string,enabled:boolean,expectedVersion:number):Pr
 export function setGroupMember(id:string,senderId:string,included:boolean,expectedVersion:number):Promise<SenderGroup> {
   if(!nonemptyId(senderId)) throw new ApiFailure(400);
   return groupMutation(id,"/members/"+senderId,expectedVersion,{included});
+}
+
+export interface IssuedKey { key:KeyMetadata; secret:string }
+export const validLifetime=(value:string)=>/^[1-9][0-9]{0,2}$/.test(value)&&Number(value)<=365;
+function issuedKey(value:unknown):IssuedKey {
+  if(!value||typeof value!=="object") throw new ApiFailure(0);
+  const x=value as Partial<IssuedKey>,key=keyMetadata(x.key);
+  if(typeof x.secret!=="string"||!/^rystem_v1_[0-9a-f]{32}\.[0-9a-f]{64}$/.test(x.secret)||
+    x.secret.slice(10,42)!==key.id.replace(/-/g,"").toLowerCase()||key.revokedAt!==null||key.replacedBy!==null) throw new ApiFailure(0);
+  return {key,secret:x.secret};
+}
+export async function issueKey(name:string,lifetimeDays:number,grants:KeyGrant[]):Promise<IssuedKey> {
+  if(!validAdminName(name)||!Number.isInteger(lifetimeDays)||lifetimeDays<1||lifetimeDays>365) throw new ApiFailure(400);
+  const result=issuedKey(await request(keys,"POST",{name,lifetimeDays,grants:keyGrants(grants)},await token()));
+  if(result.key.name!==name||result.key.grants.length!==grants.length||!grants.every(g=>result.key.grants.some(x=>x.target===g.target&&x.targetId.toLowerCase()===g.targetId.toLowerCase()))) throw new ApiFailure(0);
+  return result;
+}
+export async function rotateKey(previous:KeyMetadata,lifetimeDays:number):Promise<IssuedKey> {
+  if(!nonemptyId(previous.id)||!Number.isInteger(lifetimeDays)||lifetimeDays<1||lifetimeDays>365) throw new ApiFailure(400);
+  const result=issuedKey(await request(keys+"/"+previous.id+"/rotate","POST",{lifetimeDays},await token()));
+  if(result.key.id.toLowerCase()===previous.id.toLowerCase()||result.key.name!==previous.name||result.key.grants.length!==previous.grants.length||
+    !previous.grants.every(g=>result.key.grants.some(x=>x.target===g.target&&x.targetId.toLowerCase()===g.targetId.toLowerCase()))) throw new ApiFailure(0);
+  return result;
 }

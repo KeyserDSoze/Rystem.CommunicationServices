@@ -13,3 +13,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #181: intercepted browser acceptance of tenant domain registration and DNS verification, sender creation, and explicit key revocation. Synthetic routes only; real backend acceptance remains pending.
 
 #182: sender group list/create, explicit membership changes, enable/disable, server-returned expectedVersion and manual conflict reload. Synthetic coverage pending execution.
+
+#183: explicit scoped key issuance and confirmed rotation, transient credential disclosure (dismissal, page hide, two-minute timeout), bounded metadata and grant validation, manual inspection after uncertain results. No automatic retry or persistent storage. Synthetic tests pending execution; actual backend browser acceptance remains required.
