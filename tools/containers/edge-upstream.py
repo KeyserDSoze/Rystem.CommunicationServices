@@ -1,0 +1,35 @@
+import http.server
+import json
+import ssl
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        self.respond()
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.respond()
+    def respond(self):
+        body = json.dumps({
+            "path": self.path, "method": self.command,
+            "peer": self.headers.get("X-Forwarded-For"),
+            "host": self.headers.get("Host"),
+            "forwarded": self.headers.get("Forwarded"),
+            "proto": self.headers.get("X-Forwarded-Proto"),
+            "cookie": self.headers.get("Cookie"),
+            "authorization": self.headers.get("Authorization"),
+            "idempotency": self.headers.get("Idempotency-Key")
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "synthetic=ignored")
+        self.end_headers()
+        self.wfile.write(body)
+
+server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/tls/upstream.crt", "/tls/upstream.key")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()

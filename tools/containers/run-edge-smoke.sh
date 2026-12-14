@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Synthetic disposable CI only; no external listener or production secrets.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$root"
+work="$(mktemp -d)"
+network="rystem-edge-$$"
+edge="rystem-edge-$$"
+upstream="rystem-upstream-$$"
+cleanup() {
+  docker rm -f "$edge" "$upstream" >/dev/null 2>&1 || true
+  docker network rm "$network" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+for target in edge upstream; do
+  host=mail.example.test
+  if [ "$target" = upstream ]; then host=application.internal; fi
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$host" \
+    -addext "subjectAltName=DNS:$host" -addext 'basicConstraints=critical,CA:TRUE' \
+    -keyout "$work/$target.key" -out "$work/$target.crt" >/dev/null 2>&1
+  chmod 644 "$work/$target.key"
+done
+cp "$work/upstream.crt" "$work/upstream-ca.crt"
+# The private parent on the host remains 0700. Bind individual synthetic files.
+docker network create --internal --subnet 172.30.236.0/24 "$network" >/dev/null
+docker run -d --name "$upstream" --network "$network" --network-alias application \
+  --mount "type=bind,src=$work/upstream.crt,dst=/tls/upstream.crt,readonly" \
+  --mount "type=bind,src=$work/upstream.key,dst=/tls/upstream.key,readonly" \
+  --mount "type=bind,src=$root/tools/containers/edge-upstream.py,dst=/mock.py,readonly" \
+  python:3.13-alpine python /mock.py >/dev/null
+start_edge() {
+  docker run -d --name "$edge" --network "$network" --ip 172.30.236.10 \
+    --user 101:101 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+    --mount "type=bind,src=$root/deploy/nginx/nginx.conf,dst=/etc/nginx/nginx.conf,readonly" \
+    --mount "type=bind,src=$root/deploy/nginx/email-proxy.conf,dst=/etc/nginx/email-proxy.conf,readonly" \
+    --mount "type=bind,src=$work/edge.crt,dst=/tls/edge.crt,readonly" \
+    --mount "type=bind,src=$work/edge.key,dst=/tls/edge.key,readonly" \
+    --mount "type=bind,src=$work/upstream-ca.crt,dst=/tls/upstream-ca.crt,readonly" \
+    --entrypoint nginx nginx:stable-alpine -g 'daemon off;' >/dev/null
+}
+start_edge
+url=https://mail.example.test:8443
+request() {
+  curl --noproxy '*' --silent --show-error --max-time 5 --cacert "$work/edge.crt" \
+    --resolve mail.example.test:8443:172.30.236.10 "$@"
+}
+for i in $(seq 1 40); do
+  if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
+  sleep .5
+done
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/profile")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/ready")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages")" = 405
+test "$(request -o /dev/null -w '%{http_code}' -H 'Host: wrong.test' "$url/api/email/messages")" = 421
+request -D "$work/headers" -o "$work/result.json" -X POST -H 'Authorization: Bearer synthetic' \
+  -H 'Idempotency-Key: synthetic' -H 'X-Forwarded-For: 203.0.113.99' \
+  -H 'Forwarded: for=203.0.113.99' -H 'X-Forwarded-Proto: http' -H 'Cookie: synthetic=ignored' \
+  -d '{}' "$url/api/email/messages"
+python3 - "$work/result.json" <<'PY'
+import ipaddress, json, sys
+x=json.load(open(sys.argv[1]))
+assert x["path"] == "/api/email/messages" and x["method"] == "POST"
+assert ipaddress.ip_address(x["peer"]) != ipaddress.ip_address("203.0.113.99")
+assert x["host"] == "mail.example.test"
+assert x["forwarded"] is None and x["proto"] is None and x["cookie"] is None
+assert x["authorization"] == "Bearer synthetic" and x["idempotency"] == "synthetic"
+PY
+! grep -qi '^Set-Cookie:' "$work/headers"
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001")" = 200
+head -c 65537 /dev/zero > "$work/oversize"
+test "$(request -o /dev/null -w '%{http_code}' --data-binary @"$work/oversize" "$url/api/email/messages")" = 413
+docker rm -f "$edge" >/dev/null
+# Present a different CA. Backend verification must fail, never silently downgrade.
+cp "$work/edge.crt" "$work/upstream-ca.crt"
+start_edge
+for i in $(seq 1 40); do
+  if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
+  sleep .5
+done
+test "$(request -o /dev/null -w '%{http_code}' -d '{}' "$url/api/email/messages")" = 502
+echo "Isolated HTTPS edge acceptance passed."
