@@ -1,0 +1,3 @@
+# ADR 0207 — Independent DKIM publication refresh
+
+Issue #237, parents #5/#9. Existing DNS refresh store already exposes four restricted functions, including DKIM claim/complete. DkimRefreshService uses public key data only. Introduce explicit EmailDns:RefreshDkim with backward-compatible fallback to EmailDkim:Enabled when unset; standalone DNS workload explicitly enables publication refresh while disabling private-key generation and secret loading. Other isolated profiles reject the explicit refresh flag. No new grants, key material, external DNS queries or deployment performed. Synthetic configuration/mock tests prepared; real DNS lease and expiry acceptance pending. Supersedes domain-only DNS worker limitation in ADRs 0204/0206.

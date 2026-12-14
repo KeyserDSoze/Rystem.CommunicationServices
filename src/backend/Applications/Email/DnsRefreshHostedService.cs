@@ -21,11 +21,17 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
             services.GetRequiredService<TenantDatabase>(), cancellationToken);
         refresh = new DomainRefreshService(store, services.GetRequiredService<IDomainDns>(),
             services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
-        if (configuration.GetValue<bool>("EmailDkim:Enabled"))
+        if (RefreshDkimPublication(configuration))
             dkimRefresh = new DkimRefreshService(store, services.GetRequiredService<IDomainDns>(),
                 services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
         await base.StartAsync(cancellationToken);
     }
+
+    // Publication refresh only consumes public key data. Never resolve a
+    // private-key generator or wrapping secret in this worker.
+    public static bool RefreshDkimPublication(IConfiguration configuration) =>
+        configuration.GetValue<bool?>("EmailDns:RefreshDkim") ??
+        configuration.GetValue<bool>("EmailDkim:Enabled");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

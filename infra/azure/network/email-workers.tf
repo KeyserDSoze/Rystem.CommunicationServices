@@ -94,6 +94,7 @@ locals {
       EmailDns__AllowTestDomains = "false"
       EmailOutbox__DispatchEnabled = tostring(profile == "dispatch")
       EmailDns__RefreshEnabled = tostring(profile == "dns-refresh")
+      EmailDns__RefreshDkim = tostring(profile == "dns-refresh")
       EmailOutbox__RetentionEnabled = tostring(profile == "retention")
     },{
       for capability in local.worker_required[profile] :

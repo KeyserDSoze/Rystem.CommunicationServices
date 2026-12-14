@@ -32,6 +32,8 @@ public static class RuntimeProfiles
         RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
         RequireFlag(config,"EmailOutbox:RetentionEnabled",profile==RuntimeProfile.Retention);
         RequireFlag(config,"EmailDsn:IntakeEnabled",false);
+        if(profile!=RuntimeProfile.DnsRefresh)
+            RequireFlag(config,"EmailDns:RefreshDkim",false);
         if(profile!=RuntimeProfile.Administration)
         {
             RequireFlag(config,"EmailDkim:Enabled",profile==RuntimeProfile.Dispatch);

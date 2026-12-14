@@ -82,6 +82,10 @@ run "explicit_separate_workers" {
     error_message = "Exactly one worker per app; no public API or admin key ring."
   }
   assert {
+    condition = local.worker_flags["dns-refresh"]["EmailDns__RefreshDkim"] == "true" && local.worker_flags["dns-refresh"]["EmailDkim__Enabled"] == "false" && local.worker_flags["dns-refresh"]["KeyVaultSecrets__Mode"] == "Disabled"
+    error_message = "DNS publication checks never require the private wrapping key."
+  }
+  assert {
     condition = local.worker_flags["dispatch"]["KeyVaultSecrets__Mode"] == "VersionPinned" && local.worker_flags["retention"]["KeyVaultSecrets__Mode"] == "Disabled" && !contains(keys(local.worker_flags["dispatch"]),"EmailSmtp__Password") && !contains(keys(local.worker_flags["dispatch"]),"EmailDkim__WrappingKeyBase64")
     error_message = "Only dispatch reads pinned runtime secrets; values never in Terraform config."
   }
