@@ -16,6 +16,11 @@ public static class PersistentDataProtection
     {
         var mode=config["DataProtection:Mode"];
         if(mode is null or "Default") return null;
+        if(mode=="AzureBlobKeyVault")
+        {
+            AzureDataProtection.Configure(services,config);
+            return null;
+        }
         if(mode!="FileCertificate" || !OperatingSystem.IsLinux())
             throw new InvalidOperationException("Unsupported persistent data protection mode.");
         return ConfigureLinux(services,config);

@@ -71,3 +71,7 @@ Set `health_application_digest` to an independently reviewed sha256 digest of `r
 ## Runtime composition and rollout (#216)
 
 Combined mock plan covers all optional capability identities, scoped secret and artifact access and the health-only app together. Even when data services are selected, the health app attaches only the pull identity and has no ingress or data configuration. The synthetic example stays disabled by default. Follow [staged Azure runtime rollout gates](azure-runtime-rollout.md); no serving app, shared key-ring deployment, public email ingress, cloud apply or real acceptance yet.
+
+## Shared Azure Data Protection (#217)
+
+Select `DataProtection__Mode=AzureBlobKeyVault` with `DataProtection__ApplicationName` and `DataProtection__Azure__Account`, `__Container`, `__VaultName`, `__KeyName`, `__KeyVersion` (32 lowercase hex), `__ManagedIdentityClientId`. A dedicated existing private container stores `keys.xml`; the specified RSA Key Vault key wraps new Data Protection keys. No SAS, storage key, local certificate configuration or artifact-container reuse. Use the same application discriminator and ring only among intended replicas. Preserve previous key versions and encrypted ring backups, and validate real concurrent writes, restart/decryption and rollback. Key rotation requires a reviewed change of the pinned version; do not delete old wrapping keys. Official Azure SDK providers are used. No live cloud access or test execution. See ADR 0188 and https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview.
