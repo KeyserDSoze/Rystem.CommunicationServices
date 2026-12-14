@@ -51,10 +51,19 @@ request() {
   curl --noproxy '*' --silent --show-error --max-time 5 --cacert "$work/edge.crt" \
     --resolve admin.example.test:8443:172.30.237.10 "$@"
 }
-for i in $(seq 1 40); do
-  if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
-  sleep .5
-done
+# A TLS connection to NGINX alone is not upstream readiness. Wait for
+# the synthetic backend to respond successfully, not an arbitrary 502.
+wait_status() {
+  local path="$1" expected="$2" code=""
+  for i in $(seq 1 40); do
+    code="$(request -o /dev/null -w '%{http_code}' "$url$path" 2>/dev/null)" || code=""
+    if [ "$code" = "$expected" ]; then return 0; fi
+    sleep .5
+  done
+  printf 'Admin edge readiness failed: expected HTTP %s, observed %s\n' "$expected" "${code:-transport-error}" >&2
+  return 1
+}
+wait_status /api/admin/profile 200
 test "$(request "$url/")" = 'synthetic portal'
 request -D "$work/headers" -o /dev/null "$url/pwa/manifest.webmanifest"
 grep -qi '^Content-Type: application/manifest+json' "$work/headers"
@@ -67,10 +76,14 @@ for path in '/api/admin/auth/%6de' '/api/admin//auth/me' '/api/admin/auth/me?sec
 done
 test "$(request -o /dev/null -w '%{http_code}' -X POST "$url/api/admin/auth/me")" = 404
 test "$(request -o /dev/null -w '%{http_code}' -H 'Host: wrong.test' "$url/")" = 421
-request -D "$work/headers" -o "$work/result.json" -X POST -H 'Cookie: synthetic=present' \
+login_code="$(request -D "$work/headers" -o "$work/result.json" -w '%{http_code}' -X POST -H 'Cookie: synthetic=present' \
   -H 'X-CSRF-TOKEN: synthetic-csrf' -H 'Authorization: Bearer synthetic' \
   -H 'X-Forwarded-For: 203.0.113.99' -H 'Forwarded: for=203.0.113.99' \
-  -H 'X-Forwarded-Proto: http' -d '{}' "$url/api/admin/auth/login"
+  -H 'X-Forwarded-Proto: http' -d '{}' "$url/api/admin/auth/login")"
+if [ "$login_code" != 200 ]; then
+  printf 'Synthetic admin login forwarding failed: HTTP %s\n' "$login_code" >&2
+  exit 1
+fi
 python3 - "$work/result.json" <<'PY'
 import json, sys
 x=json.load(open(sys.argv[1]))
@@ -91,9 +104,6 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/cur
 docker rm -f "$edge" >/dev/null
 cp "$work/edge.crt" "$work/upstream-ca.crt"
 start_edge
-for i in $(seq 1 40); do
-  if request "$url/" -o /dev/null 2>/dev/null; then break; fi
-  sleep .5
-done
+wait_status / 200
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/me")" = 502
 echo "Isolated private admin HTTPS edge acceptance passed."

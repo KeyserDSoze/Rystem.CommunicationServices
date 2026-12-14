@@ -1,0 +1,3 @@
+# ADR 0218 — Admin edge smoke readiness
+
+Issue #247. Historical run 49311181294 failed JSON parsing in the admin edge smoke; the subsequent historical run passed. The previous readiness loop treated any HTTP response, including an upstream 502, as ready. Require HTTP 200 from the synthetic backend before proceeding; require 200 before JSON decoding and report only status on failure. After intentional trust replacement, wait for the static root to return 200 before checking rejection of the untrusted upstream. Preserve rate limits, exact route and TLS checks, never retry a login operation. The historical failure's precise cause is not established by its log. No new smoke run or validation tag.
