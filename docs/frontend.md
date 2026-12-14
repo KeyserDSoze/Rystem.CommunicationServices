@@ -19,3 +19,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #184: recipient suppression listing and add, reason/revision-fenced manual release, protected hard-bounce entries, explicit hold reconciliation. Address cursor only in POST JSON, fresh CSRF, no retry/persistence. Synthetic acceptance pending.
 
 #185: platform-only organization provisioning, UUID pages, explicit suspend/reactivate, temporary password confirmation and clearing, no impersonation. Synthetic browser coverage pending execution.
+
+#186: current tenant settings and rename, administrator creation and confirmed status changes, protected last administrator, transient temporary passwords. Membership list has no server pagination; UI renders in bounded increments. Synthetic tests pending.

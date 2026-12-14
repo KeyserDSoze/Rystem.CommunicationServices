@@ -1,0 +1,3 @@
+# ADR 0157 — Tenant organization and membership portal
+
+Issue #186, parent #6. Existing current-organization and membership APIs; validate returned tenant identity, never send a client tenant selector. Explicit temporary password confirmation and immediate field clearing, no storage. Protect platform and last enabled administrators in the UI while retaining server enforcement. Confirm status changes; a successful self-disable clears the local session. List has no server cursor; render in increments of 50 with a defensive client cap of 10,000 (server pagination remains future work). No automatic retry of ambiguous creation. Synthetic browser tests and actual backend acceptance remain separate.

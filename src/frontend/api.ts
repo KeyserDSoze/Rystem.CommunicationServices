@@ -307,3 +307,40 @@ export async function setOrganizationActive(id:string,active:boolean):Promise<vo
  if(!nonemptyId(id))throw new ApiFailure(400);
  await request(organizations+"/"+id+"/active","POST",{active},await token());
 }
+
+const currentOrganization=organizations+"/current";
+const administrators=currentOrganization+"/administrators";
+export async function readOrganization(tenantId:string):Promise<Organization>{
+ const x=organization(await request(currentOrganization,"GET"));
+ if(x.id!==tenantId)throw new ApiFailure(0);
+ return x;
+}
+export async function renameOrganization(name:string):Promise<void>{
+ if(!validOrganizationName(name))throw new ApiFailure(400);
+ await request(currentOrganization+"/name","POST",{name:name.trim()},await token());
+}
+export interface Administrator {id:string;tenantId:string;username:string;enabled:boolean;mustChangePassword:boolean;isPlatformAdministrator:boolean}
+function administrator(value:unknown,tenantId:string):Administrator{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<Administrator>;
+ if(!nonemptyId(x.id)||!nonemptyId(x.tenantId)||x.tenantId!==tenantId||typeof x.username!=="string"||!validUsername(x.username)||
+   typeof x.enabled!=="boolean"||typeof x.mustChangePassword!=="boolean"||typeof x.isPlatformAdministrator!=="boolean")throw new ApiFailure(0);
+ return {id:x.id,tenantId:x.tenantId,username:x.username,enabled:x.enabled,mustChangePassword:x.mustChangePassword,isPlatformAdministrator:x.isPlatformAdministrator};
+}
+export async function listAdministrators(tenantId:string):Promise<Administrator[]>{
+ const v=await request(administrators,"GET");
+ if(!Array.isArray(v)||v.length>10000)throw new ApiFailure(0);
+ const items=v.map(x=>administrator(x,tenantId));
+ if(new Set(items.map(x=>x.id)).size!==items.length)throw new ApiFailure(0);
+ return items;
+}
+export async function createAdministrator(tenantId:string,username:string,initialPassword:string):Promise<Administrator>{
+ if(!validUsername(username)||!validTemporaryPassword(initialPassword))throw new ApiFailure(400);
+ const x=administrator(await request(administrators,"POST",{username,initialPassword},await token()),tenantId);
+ if(x.username!==username||!x.enabled||!x.mustChangePassword||x.isPlatformAdministrator)throw new ApiFailure(0);
+ return x;
+}
+export async function setAdministratorEnabled(id:string,enabled:boolean):Promise<void>{
+ if(!nonemptyId(id))throw new ApiFailure(400);
+ await request(administrators+"/"+id+"/enabled","POST",{enabled},await token());
+}
