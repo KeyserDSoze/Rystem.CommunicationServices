@@ -34,7 +34,11 @@ public static class PublicEmailEndpoints
         };
     }
 
-    private static async Task<IResult> SubmitAsync(HttpContext http,ApiKeyIngress ingress,
+    private static Task<IResult> SubmitAsync(HttpContext http,ApiKeyIngress ingress,
+        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,PublicEmailRequestBudget budget,CancellationToken ct)=>
+        budget.RunAsync(http,ct,token=>SubmitCoreAsync(http,ingress,authorization,outbox,token));
+
+    private static async Task<IResult> SubmitCoreAsync(HttpContext http,ApiKeyIngress ingress,
         ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,CancellationToken ct)
     {
         var admitted=await ingress.AuthenticateAsync(http,ct);
@@ -134,7 +138,11 @@ public static class PublicEmailEndpoints
         return EmailSubmission.TryCreate(sender,from,recipients,subject,body,key);
     }
 
-    private static async Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
+    private static Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
+        OutboxStatusService status,PublicEmailRequestBudget budget,CancellationToken ct)=>
+        budget.RunAsync(http,ct,token=>StatusCoreAsync(id,http,ingress,status,token));
+
+    private static async Task<IResult> StatusCoreAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
         OutboxStatusService status,CancellationToken ct)
     {
         var admitted=await ingress.AuthenticateAsync(http,ct);

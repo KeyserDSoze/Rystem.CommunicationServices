@@ -11,6 +11,7 @@ public static class PublicEmailApiConfiguration
 {
     public static void AddPublicEmailApi(this IServiceCollection services)
     {
+        services.AddSingleton<PublicEmailRequestBudget>();
         services.AddSingleton(sp=>new PostgresApiKeyIngressStore(Connection(sp,"PostgresApiKeyIngress")));
         services.AddSingleton(sp=>new PostgresApiKeyAuthenticationStore(Connection(sp,"PostgresApiKeyAuthentication")));
         services.AddSingleton(sp=>new PostgresApiKeySendAuthorizationStore(Connection(sp,"PostgresApiKeySendAuthorization")));
