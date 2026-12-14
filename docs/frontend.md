@@ -9,3 +9,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #179: tenant sender list and creation, verified domain selection, enable/disable, cursor pagination. Backend remains authorization authority.
 
 #180: scoped API key metadata, bounded cursor pages, explicit revocation confirmation. No credential retrieval or issuance; no browser persistent storage.
+
+#181: intercepted browser acceptance of tenant domain registration and DNS verification, sender creation, and explicit key revocation. Synthetic routes only; real backend acceptance remains pending.
