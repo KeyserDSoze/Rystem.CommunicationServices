@@ -30,21 +30,25 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (refresh is null) return;
+        var telemetry=services.GetRequiredService<WorkerTelemetry>();
         while (!stoppingToken.IsCancellationRequested)
         {
             var delay = TimeSpan.FromSeconds(30);
+            var cycle=telemetry.Start(EmailWorker.DnsRefresh);
             try
             {
                 var domainWorked = await refresh.RunOnceAsync(stoppingToken);
                 var dkimWorked = dkimRefresh is not null && await dkimRefresh.RunOnceAsync(stoppingToken);
+                cycle.Complete(domainWorked || dkimWorked?WorkerOutcome.Worked:WorkerOutcome.Idle);
                 if (domainWorked || dkimWorked) delay = TimeSpan.FromSeconds(1);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch (Exception)
             {
                 // Do not log DNS names, challenge values, connection strings or SQL parameters.
                 logger.LogWarning("Periodic DNS refresh failed; lease recovery will retry.");
             }
+            finally { cycle.Dispose(); }
             await Task.Delay(delay, stoppingToken);
         }
     }

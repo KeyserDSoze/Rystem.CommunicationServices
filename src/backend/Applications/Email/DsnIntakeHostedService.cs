@@ -62,16 +62,24 @@ public sealed class DsnIntakeHostedService(IConfiguration configuration,IService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if(channel is null || intake is null) return;
+        var telemetry=services.GetRequiredService<WorkerTelemetry>();
         while(!stoppingToken.IsCancellationRequested)
         {
-            try { await channel.AcceptOneAsync(intake.ApplyAsync,stoppingToken); }
-            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            var cycle=telemetry.Start(EmailWorker.DsnIntake);
+            try
+            {
+                await channel.AcceptOneAsync(intake.ApplyAsync,stoppingToken);
+                cycle.Complete(WorkerOutcome.Completed);
+            }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch(Exception)
             {
+                cycle.Dispose();
                 logger.LogWarning("Local DSN intake channel failed.");
                 try { await Task.Delay(TimeSpan.FromSeconds(1),stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             }
+            finally { cycle.Dispose(); }
         }
     }
 

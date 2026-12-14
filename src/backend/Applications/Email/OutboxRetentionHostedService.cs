@@ -26,21 +26,25 @@ public sealed class OutboxRetentionHostedService(IConfiguration configuration,IS
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (retention is null) return;
+        var telemetry=services.GetRequiredService<WorkerTelemetry>();
         while (!stoppingToken.IsCancellationRequested)
         {
+            var cycle=telemetry.Start(EmailWorker.Retention);
             try
             {
                 var result=await retention.RunCycleAsync(stoppingToken);
+                cycle.Complete(result.Purged+result.Deleted>0?WorkerOutcome.Worked:WorkerOutcome.Idle);
                 if (result.Purged+result.Deleted>0)
                     logger.LogInformation("Outbox retention cycle purged {Purged} and deleted {Deleted} messages.",result.Purged,result.Deleted);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch (Exception)
             {
                 // Earlier batches may have committed; the next cycle safely resumes from database state.
                 // Never log exception objects, connection strings, SQL parameters or message data.
                 logger.LogWarning("Outbox retention cycle failed; maintenance will retry on the next cycle.");
             }
+            finally { cycle.Dispose(); }
             try { await Task.Delay(CycleDelay,stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }

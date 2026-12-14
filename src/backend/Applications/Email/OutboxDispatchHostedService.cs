@@ -41,9 +41,11 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if(dispatcher is null) return;
+        var telemetry=services.GetRequiredService<WorkerTelemetry>();
         while(!stoppingToken.IsCancellationRequested)
         {
             var delay=RecoveryDelay;
+            var cycle=telemetry.Start(EmailWorker.Dispatch);
             try
             {
                 var result=await dispatcher.RunOnceAsync(stoppingToken);
@@ -53,17 +55,24 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
                     DispatchCycleResult.RecoveryRequired=>RecoveryDelay,
                     _=>ActiveDelay
                 };
+                cycle.Complete(result switch
+                {
+                    DispatchCycleResult.Idle=>WorkerOutcome.Idle,
+                    DispatchCycleResult.RecoveryRequired=>WorkerOutcome.RecoveryRequired,
+                    _=>WorkerOutcome.Worked
+                });
                 if(result==DispatchCycleResult.RecoveryRequired)
                     logger.LogWarning("Outbox dispatch requires durable lease recovery.");
                 else if(result!=DispatchCycleResult.Idle)
                     logger.LogInformation("Outbox dispatch cycle outcome: {Outcome}.",result);
             }
-            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch(Exception)
             {
                 // No exception objects, message identifiers, payload, credentials or SMTP replies.
                 logger.LogWarning("Outbox dispatch cycle failed; durable recovery applies.");
             }
+            finally { cycle.Dispose(); }
             try { await Task.Delay(delay,stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
         }

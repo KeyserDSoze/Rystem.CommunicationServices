@@ -20,6 +20,7 @@ if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",String
 var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
 builder.Services.AddHealthChecks();
+builder.Services.AddSingleton<WorkerTelemetry>();
 // Register lazy factories independently of late host configuration. The
 // capability connections are resolved only when the final opt-in is enabled.
 builder.Services.AddPublicEmailApi();
