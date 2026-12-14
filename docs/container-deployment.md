@@ -147,3 +147,7 @@ Use `deploy/compose.admin-image.yml` instead of `deploy/compose.admin.yml` with 
 ### Deployment-bound image context (#229)
 
 For an Azure portal image, add `--admin-host admin.example.org --upstream rystem-lab-dbcheck --tls-name application.internal --upstream-port 8443` to the verified preparation command. All three names must be supplied together. The same strict edge renderer is used, with route and TLS policies intact. Review `context-review.json` (static manifest/config hashes, portal revision, base digest) alongside the exact config source checkout and actual built image digest. The receipt is excluded from Docker context and is not signed provenance. No credentials, certificates, image build or push.
+
+## Dedicated email edge image context (#238)
+
+Run `python3 tools/containers/prepare_email_edge_image.py --output /private/new-email-edge --nginx-image <reviewed-nginx@sha256:digest> --host mail.example.org --upstream rystem-lab-emailapi --tls-name email-api.internal --upstream-port 10443` to prepare an independent email-only context. The strict route, method, size and upstream TLS policies remain. The ACA variant strips forwarded client IP; backend peer-based rate buckets may aggregate many callers, so validate capacity and do not claim client-IP attribution. The original fixed-peer on-prem configuration is unchanged. Review hashes in `context-review.json` independently of the final image digest; no TLS files, static portal, build, push or live ingress. See ADR 0209.

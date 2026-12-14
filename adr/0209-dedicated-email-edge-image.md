@@ -1,0 +1,3 @@
+# ADR 0209 — Dedicated email edge image context
+
+Issue #238, parents #7/#9. Reuse the strict email-only NGINX renderer to prepare a minimal digest-pinned non-root image context, with explicit host/upstream/peer TLS name. For ACA acceptance, strip forwarded client address rather than trusting a dynamic proxy address; the backend uses its observed peer bucket and the edge has its existing bounded admission. Suppress upstream internal redirect instruction. No portal assets, certificates or credentials in the context. Review receipt records hashes, not signed provenance. Actual image build, private CA verification, source IP/NAT behavior and public network design remain separate. Existing fixed-peer on-prem proxy unchanged. Synthetic fixtures not executed.

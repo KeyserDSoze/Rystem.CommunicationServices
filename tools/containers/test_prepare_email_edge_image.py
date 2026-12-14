@@ -1,0 +1,39 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from prepare_email_edge_image import prepare
+
+class EmailEdgeImageTests(unittest.TestCase):
+    def test_exact_email_only_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"context"
+            result=prepare(output,"nginx@sha256:"+"a"*64,"mail.example.org","rystem-lab-emailapi","email-api.internal")
+            self.assertFalse(result["imageBuilt"])
+            self.assertEqual({"Dockerfile",".dockerignore","nginx.conf","email-proxy.conf","context-review.json"},
+                             {p.name for p in output.iterdir()})
+            config=(output/"nginx.conf").read_text()
+            proxy=(output/"email-proxy.conf").read_text()
+            self.assertIn("location = /api/email/messages",config)
+            self.assertNotIn("/api/admin/",config)
+            self.assertIn("proxy_pass https://rystem-lab-emailapi:10443;",proxy)
+            self.assertIn('proxy_set_header X-Forwarded-For "";',proxy)
+            self.assertIn("proxy_ssl_verify on;",proxy)
+            self.assertIn("proxy_ignore_headers X-Accel-Redirect;",proxy)
+            self.assertIn("USER 101:101",(output/"Dockerfile").read_text())
+            receipt=json.loads((output/"context-review.json").read_text())
+            self.assertEqual("backend-peer-only",receipt["clientIdentity"])
+            for name,digest in receipt["sha256"].items():
+                self.assertEqual(digest,hashlib.sha256((output/name).read_bytes()).hexdigest())
+            self.assertNotIn("!context-review.json",(output/".dockerignore").read_text())
+
+    def test_refuse_mutable_base_and_existing_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"context"
+            with self.assertRaises(ValueError):
+                prepare(output,"nginx:latest","mail.example.org","private-app","email-api.internal")
+            self.assertFalse(output.exists())
+            output.mkdir()
+            with self.assertRaises(ValueError):
+                prepare(output,"nginx@sha256:"+"a"*64,"mail.example.org","private-app","email-api.internal")
