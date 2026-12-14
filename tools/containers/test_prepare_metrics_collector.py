@@ -1,0 +1,53 @@
+import hashlib
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from prepare_metrics_collector import API_METRICS, WORKER_METRICS, config, prepare
+
+IMAGE="otel/opentelemetry-collector-contrib@sha256:"+"a"*64
+ROOT=Path(__file__).resolve().parents[2]
+
+class CollectorContextTests(unittest.TestCase):
+    def test_only_reviewed_metrics_pipeline(self):
+        value=config()
+        self.assertEqual({"metrics"},set(value["service"]["pipelines"]))
+        self.assertEqual({"http"},set(value["receivers"]["otlp"]["protocols"]))
+        receiver=value["receivers"]["otlp"]["protocols"]["http"]
+        self.assertEqual(262144,receiver["max_request_body_size"])
+        self.assertEqual("1.2",receiver["tls"]["min_version"])
+        self.assertEqual({"prometheus"},set(value["exporters"]))
+        self.assertEqual("127.0.0.1:8889",value["exporters"]["prometheus"]["endpoint"])
+        self.assertEqual("propagate",value["processors"]["filter/rystem"]["error_mode"])
+        self.assertEqual("propagate",value["processors"]["transform/rystem"]["error_mode"])
+
+    def test_metric_names_match_authored_backend_meters(self):
+        for file,names in (("PublicEmailRequestBudget.cs",API_METRICS),("WorkerTelemetry.cs",WORKER_METRICS)):
+            source=(ROOT/"src/backend/Applications/Email"/file).read_text()
+            actual=set(re.findall(r'Create(?:Counter|UpDownCounter|Histogram)<[^>]+>\("(rystem[.][^"]+)"',source))
+            self.assertEqual(set(names),actual)
+
+    def test_minimal_context_and_review_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"candidate"
+            result=prepare(output,IMAGE)
+            self.assertFalse(result["collectorStarted"])
+            self.assertEqual({"collector.yaml","Dockerfile",".dockerignore","context-review.json"},
+                             {p.name for p in output.iterdir()})
+            self.assertEqual(config(),json.loads((output/"collector.yaml").read_text()))
+            self.assertIn("USER 10001:10001",(output/"Dockerfile").read_text())
+            self.assertNotIn("!context-review.json",(output/".dockerignore").read_text())
+            receipt=json.loads((output/"context-review.json").read_text())
+            for name,digest in receipt["sha256"].items():
+                self.assertEqual(digest,hashlib.sha256((output/name).read_bytes()).hexdigest())
+            with self.assertRaises(ValueError):
+                prepare(output,IMAGE)
+
+    def test_mutable_or_unapproved_image_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"candidate"
+            for image in ("otel/opentelemetry-collector-contrib:latest","unknown@sha256:"+"b"*64):
+                with self.assertRaises(ValueError):
+                    prepare(output,image)
+            self.assertFalse(output.exists())

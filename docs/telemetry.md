@@ -10,3 +10,15 @@ Telemetry__MetricsEndpoint=https://private-collector.example:4318/v1/metrics
 Only the two explicitly authored meters, Rystem.CommunicationServices.PublicEmail and Rystem.CommunicationServices.Workers, are selected. Counts, duration and active work have fixed low-cardinality labels; no request paths, message/tenant identifiers, addresses, payloads, exception details, traces or logs. Exemplars disabled. Resource attributes are fixed service name and ephemeral random process instance ID (not a tenant ID); SDK may add its own implementation/version metadata. No runtime, HTTP, SQL or automatic instrumentation. Every export interval is 60 seconds with a five-second timeout; no public endpoint or persistent export spool. No ambient OTEL_* overrides, cookies, proxy, redirects or credential headers. TLS uses normal system trust; provision network access control and a private collector independently. The exporter is not used by offline initialization or recovery commands because hosted services are not started.
 
 Endpoint validation does not establish collector availability, private DNS or egress isolation. Do not configure arbitrary internet endpoints. No logs/traces export, Grafana dashboard, actual collector integration or cloud provisioning yet. Test unit configuration and verify live OTLP payload/resource allowlists before release.
+
+## Private metrics collector candidate (#250)
+
+Prepare a reviewed image context using:
+
+```sh
+python3 tools/containers/prepare_metrics_collector.py --output /private/new-metrics-context --collector-image otel/opentelemetry-collector-contrib@sha256:<reviewed-digest>
+```
+
+The generated non-root collector configuration accepts only an OTLP HTTP metrics pipeline over TLS at 4318. Mount server.crt and server.key externally at /tls with the appropriate private permissions for UID 10001. The receiver has a 256 KiB request bound, timeouts and memory limiter (review container limit separately). OTTL filters check authored meter/name/profile and known operation/worker/outcome values; transforms restrict resource and datapoint keys. Prometheus exposes metrics only on loopback 8889 with five-minute expiry. No external exporter or persistence is configured. A separately approved scraper sharing the collector network namespace would be required; do not publish the scrape port. Collector self-telemetry and error logs are not the application's aggregate metrics pipeline.
+
+The collector is a private acceptance candidate for trusted Rystem publishers, not a general untrusted OTLP service. Server TLS alone provides no client authentication; restrict connectivity and independently validate the pinned distribution, exact OTTL schema, actual metrics, labels, scope metadata, exemplars, resource cardinality and error handling before real use. Do not feed real message data or unknown publishers to it. Verify the image using the collector's configuration validation command in an isolated lab with synthetic TLS material before enabling application export. No collector run, image publication, Azure Monitor integration, test or tag. See ADR 0221.
