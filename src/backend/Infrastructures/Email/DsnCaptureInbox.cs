@@ -143,6 +143,81 @@ public static class DsnCaptureInbox
             entries.Count(x=>x.Temporary),completeBytes,temporaryBytes);
     }
 
+    /// <summary>Copy a staged package into separate private archive custody.
+    /// Staged is a local reservation state, not acknowledgement of delivery.</summary>
+    public static bool ArchiveStaged(string inbox,string archive,string captureId)
+    {
+        ProtectedDsnCaptureInput.ParseId(captureId);
+        inbox=ProtectedDsnCaptureInput.DirectoryPath(inbox);
+        archive=ProtectedDsnCaptureInput.DirectoryPath(archive);
+        ProtectedDsnCaptureInput.RequireSeparateDirectories(inbox,archive);
+        using var owner=TryAcquireProducerLock(inbox) ??
+            throw new InvalidOperationException("Capture inbox owner unavailable.");
+        var selected=Scan(inbox).SingleOrDefault(x=>x.Id==captureId && x.Staged) ??
+            throw new InvalidOperationException("Staged capture required.");
+        var package=ProtectedDsnCaptureInput.Read(selected.Path,1,MaximumPackage);
+        try
+        {
+            Parse(package);
+            var target=ArchivePath(archive,captureId);
+            var temporary=target+".tmp";
+            if(Exists(temporary)) throw new InvalidOperationException("Interrupted capture archive publication.");
+            if(Exists(target))
+            {
+                var old=ReadArchive(archive,captureId);
+                try
+                {
+                    if(!old.AsSpan().SequenceEqual(package)) throw new InvalidOperationException("Capture archive conflict.");
+                    return false;
+                }
+                finally { CryptographicOperations.ZeroMemory(old); }
+            }
+            using(var file=new FileStream(temporary,new FileStreamOptions
+            {Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=PrivateFile,Options=FileOptions.WriteThrough}))
+            {
+                file.Write(package);
+                file.Flush(flushToDisk:true);
+            }
+            File.Move(temporary,target,overwrite:false);
+            return true;
+        }
+        finally { CryptographicOperations.ZeroMemory(package); }
+    }
+
+    /// <summary>Structural verification independent of the source inbox.
+    /// Does not establish custody, relay provenance or delivery acknowledgement.</summary>
+    public static int VerifyArchive(string archive,string captureId)
+    {
+        var bytes=ReadArchive(archive,captureId);
+        try { return bytes.Length; }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static string ArchivePath(string archive,string captureId)=>Path.Combine(archive,captureId+".capture");
+
+    private static bool Exists(string path)=>
+        File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
+
+    private static byte[] ReadArchive(string archive,string captureId)
+    {
+        ProtectedDsnCaptureInput.ParseId(captureId);
+        archive=ProtectedDsnCaptureInput.DirectoryPath(archive);
+        var target=ArchivePath(archive,captureId);
+        if(Exists(target+".tmp")) throw new InvalidOperationException("Interrupted capture archive publication.");
+        var bytes=ProtectedDsnCaptureInput.Read(target,1,MaximumPackage);
+        try
+        {
+            Parse(bytes);
+            if(Exists(target+".tmp")) throw new InvalidOperationException("Interrupted capture archive publication.");
+            return bytes;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            throw;
+        }
+    }
+
     private static List<Entry> Scan(string inbox,bool inspect=false)
     {
         var entries=new List<Entry>();

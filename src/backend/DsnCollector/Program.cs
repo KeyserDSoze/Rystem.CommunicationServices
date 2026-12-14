@@ -21,6 +21,20 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="capture-archive-copy")
+    {
+        if(args.Length!=4) throw new ArgumentException("Explicit staged capture required.");
+        var stored=DsnCaptureInbox.ArchiveStaged(args[1],args[2],args[3]);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {stored,alreadyArchived=!stored}));
+        return 0;
+    }
+    if(args.Length>0 && args[0]=="capture-archive-verify")
+    {
+        if(args.Length!=3) throw new ArgumentException("Explicit capture archive required.");
+        var bytes=DsnCaptureInbox.VerifyArchive(args[1],args[2]);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {packages=1,bytes}));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="inspect-inbox")
     {
         if(args.Length!=2) throw new ArgumentException("Explicit capture inbox required.");
