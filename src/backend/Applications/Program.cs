@@ -155,6 +155,9 @@ if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
     return;
 }
 
+// This is an explicit serving-host gate, never used by offline initialization or restore verification.
+KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
+
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
 var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
 if (publicEmailEnabled && !enabled)

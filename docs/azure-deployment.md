@@ -91,3 +91,7 @@ Optional `database_application` supplies reviewed `image_digest`, a canonical tr
 ## Combined data runtime composition (#221)
 
 The synthetic full plan includes the shared key-ring infrastructure and both isolated acceptance workloads. It checks 18 distinct identity names, separate ring/artifact containers and explicit disabled email/secret/telemetry settings. Both workloads remain opt-in with no ingress. The example disables both. Updated [rollout gates](azure-runtime-rollout.md) distinguish database schema readiness from key-ring, DNSSEC, token renewal and authenticated serving acceptance. No test execution or deployment.
+
+## Persistent key-ring startup gate (#222)
+
+`DataProtection__VerifyOnStartup=true` opts into a synthetic protect/unprotect roundtrip using the configured persistent provider. The isolated database acceptance workload sets it explicitly. It fails startup for a rejected mode or unsuccessful roundtrip, may initialize a key in the ring and performs no user-data operation. This is not a read-only probe or proof of cross-replica/history recovery; verify those independently, along with actual SDK diagnostics, startup timing and scope enforcement. Default off, skipped by offline initialization and restore verification.

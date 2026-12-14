@@ -1,0 +1,3 @@
+# ADR 0193 — Explicit persistent key-ring startup verification
+
+Issue #222, parents #9/#10. Optional serving-host synthetic protect/unprotect roundtrip with random bytes and dedicated purpose, only for configured FileCertificate or AzureBlobKeyVault mode. No challenge or provider error details returned. Enable for isolated database acceptance workload. Actual startup can create a new persisted key; this is not a read-only probe, and synchronous SDK access can affect startup time. A successful roundtrip does not prove historical key recovery, cross-replica sharing, encryption of preexisting keys or independent network/role tests. No changes to offline initialization or restore mode; default off. Synthetic tests prepared, not executed.

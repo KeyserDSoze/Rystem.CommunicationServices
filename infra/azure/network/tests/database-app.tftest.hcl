@@ -85,7 +85,7 @@ run "private_database_acceptance" {
   }
 
   assert {
-    condition     = local.db_app_flags["DataProtection__Mode"] == "AzureBlobKeyVault" && local.db_app_flags["KeyVaultSecrets__Mode"] == "Disabled"
+    condition     = local.db_app_flags["DataProtection__Mode"] == "AzureBlobKeyVault" && local.db_app_flags["DataProtection__VerifyOnStartup"] == "true" && local.db_app_flags["KeyVaultSecrets__Mode"] == "Disabled"
     error_message = "Shared key ring only, no runtime secret snapshot."
   }
 

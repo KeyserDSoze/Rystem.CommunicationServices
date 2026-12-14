@@ -39,6 +39,7 @@ locals {
     EmailDns__RequireAuthenticatedData = tostring(var.database_application.require_dns_ad)
     EmailDns__AllowTestDomains = "false"
     DataProtection__Mode = "AzureBlobKeyVault"
+    DataProtection__VerifyOnStartup = "true"
     DataProtection__ApplicationName = var.shared_data_protection.application_name
     DataProtection__Azure__Account = azurerm_storage_account.blob[0].name
     DataProtection__Azure__Container = azurerm_storage_container.data_protection[0].name
