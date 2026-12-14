@@ -42,3 +42,16 @@ exec /usr/bin/python3 /opt/reviewed-rystem/tools/containers/certbot_stage_hook.p
 Register only for the intended lineage through Certbot's approved renewal configuration; use a staging account/configuration and separate staging trust and output before production. Review the wrapper, checkout and permissions as code executed by the Certbot operator (often root); do not run a writable checkout as root. The hook requires matching lineage and single domain, only the matching numbered archive fullchain/privkey files, owned private key and private output directory. It stages and verifies the certificate, exact SAN and separate trust before publishing generation-N. Repeating the same verified bytes is idempotent; an existing different generation is refused. No shell command is constructed from hook inputs. Quiescent protected paths and no concurrent publishers are required. The numeric generation is a local Certbot lineage counter, not a global release ID.
 
 The hook does not contact the CA, schedule renewals, update DNS, upload secrets, reload NGINX or activate a deployment. Configure DNS plugin credentials and renewal schedule independently; inspect successful staging and run the existing deployment acceptance before activation. A successful Certbot renewal is not evidence that the staging hook succeeded. No real hook run or validation tag. See ADR 0230.
+
+## Certificate-only release review (#263)
+
+After staging a new generation for a single public DNS SAN, review the current and proposed release manifests with `tools/containers/review_edge_rotation.py`. Use the same source revision, image digests, database/schema, key ring, foundation and nonsecret runtime hashes. The selected edge must change both certificate/key version pins under the existing secret names and nothing else; the upstream CA remains unchanged. This check is intentionally limited to the public-name split TLS release format.
+
+```sh
+python3 tools/containers/review_edge_rotation.py --current /private/releases/current.json \
+  --candidate /private/releases/renewed.json --profile email-edge --host mail.example.org \
+  --previous /private/email-generations/generation-1 --next-generation /private/email-generations/generation-2 \
+  --edge-trust /private/public-ca.pem --minimum-days 30
+```
+
+The previous leaf must still pass offline checks with a one-day margin; the new leaf must meet the chosen margin, be distinct and expire later. Both generations must have the exact expected DNS SAN and independent upstream trust. This permits key reuse when the operator's policy allows it; a different certificate does not prove a different private key. The tool does not prove that the local certificate/key bytes match the stated Key Vault versions. Independently upload and verify exact pinned version bindings in an approved maintenance window, preserve the old generation, and perform live acceptance. Do not treat this as approval to deploy or as emergency recovery for expired certificates. No issuance, upload, activation, tests or tag. See ADR 0234.

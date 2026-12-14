@@ -1,0 +1,3 @@
+# ADR 0234 — Certificate-only edge rotation review
+
+Issue #263. Keep immutable source revision, images, nonsecret config, database and all other metadata unchanged; allow precisely the selected edge certificate/key pins to change version with the same names. Verify both private TLS generations and exact public hostname, independent trust, unchanged upstream bundle, distinct leaf and increased expiry. Previous leaf must retain a one-day validity margin. Local bytes are not bound to actual Key Vault versions; independent binding and approval required. No activation, issuance, rollback, tests or tag.
