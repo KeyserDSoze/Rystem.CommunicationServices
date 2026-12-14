@@ -1,0 +1,3 @@
+# ADR 0163 — Online-only installable portal shell
+
+Issue #192, parent #6. Add a root-origin web manifest, deterministic PNG icons, external registration script and minimal service worker to the Expo static export. Worker only forwards root navigations to the network with no-store; never intercepts administrative API requests, creates CacheStorage entries, queues mutations or returns offline data. The portal remains usable without installation; browser-specific install UI must be validated independently. Serve from a dedicated secure origin at root, never share origin with public email ingress. This does not control every browser HTTP cache or password manager; ingress no-store and backend authorization remain mandatory. Synthetic Playwright checks pending execution.

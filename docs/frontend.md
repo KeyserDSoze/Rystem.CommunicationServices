@@ -31,3 +31,5 @@ Run from src/frontend with Node 22: npm install, npm run typecheck, npm run buil
 #190: role-aware section navigation, overview, responsive width, inactive panels unmount and discard local state. Synthetic browser coverage adapted; validation pending.
 
 #191: explicit and foreground/restored-page session revalidation, dashboard cleared on checking or failure; failed logout requires explicit retry. Browser lifecycle and local logout are not proof of server revocation. Synthetic coverage pending.
+
+#192: online-only PWA manifest, generated icons, external registration and network-only root navigation worker added to npm run build. No API interception, CacheStorage, offline mode or queued writes. Installation UX across browsers and trusted HTTPS deployment remain unverified.

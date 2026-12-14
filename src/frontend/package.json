@@ -6,7 +6,7 @@
   "scripts": {
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "build": "expo export --platform web",
+    "build": "expo export --platform web && node scripts/prepare-pwa.mjs",
     "test": "playwright test"
   },
   "dependencies": {
