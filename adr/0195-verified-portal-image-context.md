@@ -1,0 +1,3 @@
+# ADR 0195 — Verified private portal image build context
+
+Issue #224, parents #7/#6. Stage only independently reviewed static manifest assets, exact NGINX reference configs and a digest-pinned base. Recheck staged file hashes, exclude manifest from Docker build context and never bake TLS keys or runtime secrets. Non-root 101:101 reference entrypoint. A context is not a built/signed image; source revision and NGINX config provenance must be independently reviewed. Operator-controlled quiescent paths required; no hostile concurrent filesystem guarantee. No lockfile or image acceptance claims. Tests pending.

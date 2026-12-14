@@ -131,3 +131,7 @@ The Linux host supports optional certificate-encrypted filesystem key persistenc
 ### Private ingress route contract (#223)
 
 The private NGINX map now admits the existing POST domain release endpoint and matches audit case-sensitively. A static contract checks literal admin endpoint mappings against ingress rules, and the synthetic smoke fixture covers forwarding and denial. Backend authorization/CSRF remain mandatory. This is not a frontend release button or production authorization test. No public email edge changes. See ADR 0194.
+
+### Portal image packaging (#224)
+
+After independently reviewing the static export, SHA-256 manifest, source checkout and pinned NGINX digest, run `python3 tools/containers/prepare_portal_image.py --portal /private/dist --manifest /private/portal-release.json --commit <reviewed-full-sha> --nginx-image <reviewed-nginx@sha256:digest> --output /private/new-context`. This stages only verified static files and the reference NGINX configs; manifest is excluded from Docker context. A subsequent explicitly approved Docker build from that context needs no package install or TLS secrets; provide certificates externally at runtime and retain the non-root/read-only constraints. Reference hostnames still require reviewed configuration. No image built, pushed, signed or deployed by preparation. See ADR 0195.
