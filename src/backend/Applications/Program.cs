@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Npgsql;
 using Rystem.CommunicationServices.Applications.Storage;
+using Rystem.CommunicationServices.Applications.Security;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
@@ -20,6 +21,15 @@ if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",String
 }
 var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
 if (verifyRestoredDatabase) builder.Logging.ClearProviders();
+// Only the serving host may load explicit version-pinned runtime secrets.
+if(!verifyRestoredDatabase && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
+    builder.Configuration.GetValue("Administration:Enabled",true))
+{
+    using var secretDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    try { await VersionedKeyVaultSecrets.ApplyAsync(builder.Configuration,secretDeadline.Token); }
+    catch(OperationCanceledException) when(secretDeadline.IsCancellationRequested)
+    { throw new InvalidOperationException("Versioned Key Vault secret acquisition timed out."); }
+}
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<WorkerTelemetry>();
 builder.Services.AddHostedService<AggregateMetricsExporter>();
