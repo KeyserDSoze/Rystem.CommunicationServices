@@ -818,6 +818,33 @@ class CollectorLifecycle(unittest.TestCase):
         overflow = inbox / (uuid.uuid4().hex + ".staged")
         self.private_file(overflow, original_package)
         stage(inspect, success=False)
+        overflow.unlink()  # Synthetic fixture only.
+        release = [str(EXECUTABLE), "capture-archive-release", str(inbox), str(archive),
+                   capture_id, "--confirm-archive-custody"]
+        stage(release[:-1], success=False)
+        staged.rename(ready)
+        stage(release, success=False)
+        ready.rename(staged)
+        self.private_file(temporary_archive, b"partial")
+        stage(release, success=False)
+        temporary_archive.unlink()
+        self.private_file(target, original_package[:-1] + bytes([original_package[-1] ^ 1]))
+        stage(release, success=False)
+        self.private_file(target, original_package)
+        self.assertEqual(staged.read_bytes(), original_package)
+        self.assertEqual(stage(release), {"removed": True})
+        self.assertFalse(staged.exists())
+        self.assertEqual(stage(release), {"removed": False})
+        self.assertEqual(stage(inspect)["remaining"], 1)
+        self.assertEqual(target.read_bytes(), original_package)
+        self.assertEqual(report.read_bytes(), wire())
+        self.assertEqual(original.read_bytes(), envelope)
+        self.assertEqual(outcome.read_bytes(), bounce)
+        self.assertEqual(len(list(self.spool.glob("*.pending"))), 1)
+        # Reclaimed capacity may be used for a fresh capture ID; old source
+        # report identity remains reserved by the spool, not by the inbox.
+        self.assertEqual(stage(new_publish), {"stored": True, "alreadyPublished": False})
+        self.assertEqual(stage(inspect)["remaining"], 0)
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

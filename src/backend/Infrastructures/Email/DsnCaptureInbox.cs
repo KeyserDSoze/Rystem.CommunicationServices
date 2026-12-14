@@ -193,6 +193,41 @@ public static class DsnCaptureInbox
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
+    /// <summary>Release only an exact staged inbox copy after independent
+    /// archive custody confirmation. Never infer acknowledgement or remove ledger/spool data.</summary>
+    public static bool ReleaseArchived(string inbox,string archive,string captureId,bool archiveCustodyConfirmed)
+    {
+        if(!archiveCustodyConfirmed) throw new ArgumentException("Explicit archive custody confirmation required.");
+        ProtectedDsnCaptureInput.ParseId(captureId);
+        inbox=ProtectedDsnCaptureInput.DirectoryPath(inbox);
+        archive=ProtectedDsnCaptureInput.DirectoryPath(archive);
+        ProtectedDsnCaptureInput.RequireSeparateDirectories(inbox,archive);
+        using var owner=TryAcquireProducerLock(inbox) ??
+            throw new InvalidOperationException("Capture inbox owner unavailable.");
+        var selected=Scan(inbox).SingleOrDefault(x=>x.Id==captureId);
+        if(selected is not null && !selected.Staged)
+            throw new InvalidOperationException("Staged capture required.");
+        var archived=ReadArchive(archive,captureId);
+        try
+        {
+            // Absence means there is no inbox copy to remove; it does not prove
+            // that a prior release or even a prior publication occurred.
+            if(selected is null) return false;
+            var package=ProtectedDsnCaptureInput.Read(selected.Path,1,MaximumPackage);
+            try
+            {
+                Parse(package);
+                if(!package.AsSpan().SequenceEqual(archived))
+                    throw new InvalidOperationException("Capture archive conflict.");
+                File.Delete(selected.Path);
+                Scan(inbox);
+                return true;
+            }
+            finally { CryptographicOperations.ZeroMemory(package); }
+        }
+        finally { CryptographicOperations.ZeroMemory(archived); }
+    }
+
     private static string ArchivePath(string archive,string captureId)=>Path.Combine(archive,captureId+".capture");
 
     private static bool Exists(string path)=>

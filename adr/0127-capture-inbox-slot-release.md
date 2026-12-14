@@ -1,0 +1,5 @@
+# ADR 0127 — Explicit release of archived capture inbox slots
+
+Status: accepted (#155, parent #5; depends on #154).
+
+After independently confirmed archive custody, explicit capture-archive-release under cooperating producer lock may remove one selected staged inbox copy. Strict structural scan, separate private nonnested archive, selected canonical archive validated and exact package byte comparison before deletion. Ready, partial, conflict, invalid or unknown spool structure refuses. If selected inbox package is absent and archive verifies, return removed:false (not proof of historical publication). No automatic deletion or delivery acknowledgement inference. Source report, ledger, spool and archive are untouched; release reclaims one bounded inbox slot. No permanent capture-ID tombstone; producer must never reuse IDs, exact report dedup remains in separate retained spool reservations. Trusted archive custody required; no cryptographic provenance or power-loss guarantee. Process tests exercise refusal, exact release/retry, preserved evidence and reclaimed slot using disposable data only.

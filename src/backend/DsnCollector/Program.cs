@@ -21,6 +21,14 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="capture-archive-release")
+    {
+        if(args.Length!=5 || args[4]!="--confirm-archive-custody")
+            throw new ArgumentException("Explicit archive custody confirmation required.");
+        var removed=DsnCaptureInbox.ReleaseArchived(args[1],args[2],args[3],archiveCustodyConfirmed:true);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {removed}));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="capture-archive-copy")
     {
         if(args.Length!=4) throw new ArgumentException("Explicit staged capture required.");

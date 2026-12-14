@@ -241,3 +241,5 @@ Protected inbox diagnostics (#152, ADR 0124).
 Native mixed Postfix DSN supervised inbox acceptance (#153, ADR 0125).
 
 Protected staged capture archive copy and verification (#154, ADR 0126).
+
+Explicit release of archived capture inbox slots (#155, ADR 0127).
