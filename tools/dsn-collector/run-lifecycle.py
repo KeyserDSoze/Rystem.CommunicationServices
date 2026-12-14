@@ -2,6 +2,7 @@
 """Exercise the actual Linux collector process with disposable synthetic data."""
 import os
 import hashlib
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import signal
@@ -289,6 +290,74 @@ class CollectorLifecycle(unittest.TestCase):
         partial.unlink()
         self.private_file(partial, b"partial")
         self.assertEqual(self.inspect_spool()["committedReceiptOverlaps"], 1)
+
+    def retention_plan(self, *candidates, success=True, confirm=True):
+        args = [str(EXECUTABLE), "receipt-retention-plan", str(self.spool)]
+        if confirm:
+            args.append("--confirm-closed")
+        completed = subprocess.run(args + list(candidates), stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=TIMEOUT, check=False)
+        self.assertEqual(completed.returncode, 0 if success else 1)
+        if not success:
+            self.assertTrue(completed.stdout == b"", "unexpected stdout")
+            self.assertTrue(completed.stderr == ERROR, "unexpected stderr")
+            return None
+        self.assertTrue(completed.stderr == b"", "unexpected stderr")
+        return json.loads(completed.stdout)
+
+    def test_receipt_retention_plan_never_releases_identity(self):
+        def receipt(identity):
+            body = f"1\n{identity}\n{'A' * 64}\n".encode("ascii")
+            path = self.spool / (identity + ".applied")
+            self.private_file(path, body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n")
+            return path
+
+        def selection(identity, days):
+            closed = datetime.now(timezone.utc) - timedelta(days=days)
+            return identity + "@" + closed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        first, second, unknown = ["r" + os.urandom(32).hex().upper() for _ in range(3)]
+        applied, recent = receipt(first), receipt(second)
+        old, young, absent = selection(first, 31), selection(second, 29), selection(unknown, 40)
+        # Fresh file mtime is deliberately unrelated to independently supplied closure.
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (applied, recent)}
+        self.assertEqual(self.retention_plan(old, young, absent), {
+            "requested": 3, "eligible": 1, "unknown": 1, "uncertain": 0,
+            "tooRecent": 1, "eligibleLogicalBytes": 198, "minimumRetentionDays": 30,
+        })
+        self.retention_plan(old, confirm=False, success=False)
+        self.retention_plan(success=False)
+        self.retention_plan(old, old, success=False)
+        self.retention_plan(old, selection(first, 35), success=False)
+        self.retention_plan(old.lower(), success=False)
+        self.retention_plan(selection(first, -1), success=False)
+        self.retention_plan(first + "@1970-01-01T00:00:00Z", success=False)
+        self.retention_plan(old[:-1] + "+00:00", success=False)
+        self.retention_plan(*[selection("r" + f"{i:064X}", 40) for i in range(17)], success=False)
+        pending = self.spool / (uuid.uuid4().hex + ".0.0.pending")
+        self.private_file(pending, b"unrelated packet")
+        blocked = {"requested": 3, "eligible": 0, "unknown": 1, "uncertain": 2,
+                   "tooRecent": 0, "eligibleLogicalBytes": 0, "minimumRetentionDays": 30}
+        self.assertEqual(self.retention_plan(old, young, absent), blocked)
+        pending.unlink()
+        partial = self.spool / (first + ".applied.tmp")
+        self.private_file(partial, b"partial")
+        self.assertEqual(self.retention_plan(old, young, absent), blocked)
+        self.assertEqual(partial.read_bytes(), b"partial")
+        partial.unlink()
+        self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (applied, recent)}, before)
+        self.assertEqual(self.inspect_spool()["appliedReceipts"], 2)
+        original = applied.read_bytes()
+        self.private_file(applied, original[:-1] + b"X")
+        self.retention_plan(old, success=False)
+        self.assertEqual(applied.read_bytes(), original[:-1] + b"X")
+        self.private_file(applied, original)
+        process, retained = self.start_ready()
+        self.retention_plan(old, success=False)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        self.assertEqual(self.retention_plan(old, young, absent), blocked)
+        self.assertTrue(retained.exists())
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

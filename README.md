@@ -211,3 +211,5 @@ Compact applied receipts for retained DSN reservations (#136, ADR 0108); bounded
 Explicit offline recovery of committed DSN receipt overlap (#137, ADR 0109); no temporary promotion.
 
 Offline collector spool capacity and interrupted receipt inventory (#138, ADR 0110).
+
+Conservative offline receipt retention assessment (#139, ADR 0111); no deletion or capacity release.

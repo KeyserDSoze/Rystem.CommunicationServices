@@ -9,6 +9,17 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
 
+public sealed record DsnReceiptRetentionCandidate(string Id,DateTimeOffset ClosedAt)
+{
+    public override string ToString()=>"DsnReceiptRetentionCandidate [redacted]";
+}
+
+public sealed record DsnReceiptRetentionAssessment(int Requested,int Eligible,int Unknown,int Uncertain,
+    int TooRecent,long EligibleLogicalBytes)
+{
+    public override string ToString()=>"DsnReceiptRetentionAssessment [redacted]";
+}
+
 /// <summary>Structural offline inventory, not authenticated delivery status or disk quota.</summary>
 [SupportedOSPlatform("linux")]
 public sealed record DsnSpoolInventory(int PendingPackets,int AttemptedPendingPackets,
@@ -34,6 +45,8 @@ public sealed class DsnCollectorSpool : IDisposable
     public const int MaximumEntries=256;
     public const int MaximumAttempts=3;
     public const int MaximumAppliedReceipts=4096;
+    public const int MaximumRetentionBatch=16;
+    public static readonly TimeSpan MinimumReceiptRetention=TimeSpan.FromDays(30);
     private const int AppliedReceiptBytes=198;
     private const UnixFileMode PrivateFile=UnixFileMode.UserRead|UnixFileMode.UserWrite;
     private const UnixFileMode PrivateDirectory=PrivateFile|UnixFileMode.UserExecute;
@@ -326,6 +339,45 @@ public sealed class DsnCollectorSpool : IDisposable
             temporaries.Count,temporaries.Values.Sum(),
             state.Entries.Count(x=>state.Applied.Contains(x.Id)),
             temporaries.Keys.Count(id=>state.Applied.Contains(id) || state.Entries.Any(x=>x.Id==id)));
+    }
+
+    /// <summary>Read-only retention assessment. Closure and absence of holds
+    /// must be independently established by the operator. File timestamps and
+    /// receipt contents do not prove closure. No deletion or capacity release.</summary>
+    public static DsnReceiptRetentionAssessment AssessReceiptRetention(string directory,DateTimeOffset now,
+        IReadOnlyList<DsnReceiptRetentionCandidate> candidates,bool closureConfirmed)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        ArgumentNullException.ThrowIfNull(candidates);
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            !closureConfirmed || now.Offset!=TimeSpan.Zero || now<=DateTimeOffset.UnixEpoch ||
+            candidates.Count is <1 or >MaximumRetentionBatch)
+            throw new ArgumentException("Explicit receipt retention configuration required.");
+        var selected=candidates.Take(MaximumRetentionBatch+1).ToArray();
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        if(selected.Length is <1 or >MaximumRetentionBatch)
+            throw new ArgumentException("Invalid receipt retention selection.");
+        foreach(var candidate in selected)
+            if(candidate is null || candidate.Id is not {Length:65} || !ValidId(candidate.Id) ||
+                candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+                candidate.ClosedAt>now || !ids.Add(candidate.Id))
+                throw new ArgumentException("Invalid receipt retention selection.");
+        directory=Path.GetFullPath(directory);
+        using var owner=AcquireOwnership(directory);
+        var temporaries=new Dictionary<string,long>(StringComparer.Ordinal);
+        var state=Scan(directory,receiptTemporaries:temporaries);
+        // Deliberately conservative: even an unrelated outstanding packet
+        // prevents assessment of known committed receipts as eligible.
+        var uncertain=state.Entries.Count!=0 || temporaries.Count!=0;
+        var eligible=0; var unknown=0; var blocked=0; var recent=0;
+        foreach(var candidate in selected)
+        {
+            if(!state.Applied.Contains(candidate.Id)) unknown++;
+            else if(uncertain) blocked++;
+            else if(now-candidate.ClosedAt<MinimumReceiptRetention) recent++;
+            else eligible++;
+        }
+        return new(selected.Length,eligible,unknown,blocked,recent,(long)eligible*AppliedReceiptBytes);
     }
 
     private (List<Entry> Entries,HashSet<string> Applied) Scan()=>Scan(directory);

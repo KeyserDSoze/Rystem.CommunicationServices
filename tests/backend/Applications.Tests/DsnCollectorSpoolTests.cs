@@ -73,6 +73,34 @@ public sealed class DsnCollectorSpoolTests
     }
 
     [Fact]
+    public void Receipt_retention_boundary_is_inclusive_and_never_uses_file_times()
+    {
+        if(!OperatingSystem.IsLinux()) return;
+        var root=Directory.CreateTempSubdirectory("rystem-receipt-retention-");
+        try
+        {
+            var directory=root.FullName;
+            File.SetUnixFileMode(directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var id="r"+new string('A',64);
+            var body=System.Text.Encoding.ASCII.GetBytes($"1\n{id}\n{new string('B',64)}\n");
+            var bytes=System.Text.Encoding.ASCII.GetBytes(System.Text.Encoding.ASCII.GetString(body)+
+                Convert.ToHexString(SHA256.HashData(body))+"\n");
+            var path=Path.Combine(directory,id+".applied");
+            File.WriteAllBytes(path,bytes);
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            var now=new DateTimeOffset(2026,12,8,10,0,0,TimeSpan.Zero);
+            var closed=now-DsnCollectorSpool.MinimumReceiptRetention;
+            var exact=DsnCollectorSpool.AssessReceiptRetention(directory,now,[new(id,closed)],true);
+            Assert.Equal(new DsnReceiptRetentionAssessment(1,1,0,0,0,198),exact);
+            var recent=DsnCollectorSpool.AssessReceiptRetention(directory,now,[new(id,closed.AddTicks(1))],true);
+            Assert.Equal(new DsnReceiptRetentionAssessment(1,0,0,0,1,0),recent);
+            Assert.Equal(bytes,File.ReadAllBytes(path));
+            Assert.Equal(1,DsnCollectorSpool.Inspect(directory).AppliedReceipts);
+        }
+        finally { root.Delete(recursive:true); }
+    }
+
+    [Fact]
     public async Task Applied_receipt_capacity_blocks_retained_attempts_but_not_legacy_delivery()
     {
         if(!OperatingSystem.IsLinux()) return;

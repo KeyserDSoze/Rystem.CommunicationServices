@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Globalization;
 using Rystem.CommunicationServices.Infrastructures.Email;
 
 if(!OperatingSystem.IsLinux())
@@ -20,6 +21,22 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="receipt-retention-plan")
+    {
+        if(args.Length<4 || args.Length>3+DsnCollectorSpool.MaximumRetentionBatch ||
+            args[2]!="--confirm-closed")
+            throw new ArgumentException("Explicit closed receipt selection required.");
+        var candidates=args.Skip(3).Select(ParseReceiptRetention).ToArray();
+        var plan=DsnCollectorSpool.AssessReceiptRetention(args[1],DateTimeOffset.UtcNow,candidates,closureConfirmed:true);
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            requested=plan.Requested,eligible=plan.Eligible,unknown=plan.Unknown,
+            uncertain=plan.Uncertain,tooRecent=plan.TooRecent,
+            eligibleLogicalBytes=plan.EligibleLogicalBytes,
+            minimumRetentionDays=(int)DsnCollectorSpool.MinimumReceiptRetention.TotalDays
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="inspect-spool")
     {
         if(args.Length!=2) throw new ArgumentException("Explicit private spool required.");
@@ -68,4 +85,16 @@ catch(Exception)
     // Do not emit exception details, arguments, file paths or sensitive data.
     Console.Error.WriteLine("DSN delivery host failed; review private configuration and spool.");
     return 1;
+}
+
+static DsnReceiptRetentionCandidate ParseReceiptRetention(string value)
+{
+    const string format="yyyy-MM-dd'T'HH:mm:ss'Z'";
+    if(value.Length!=86 || value[65]!='@' ||
+        !DateTimeOffset.TryParseExact(value[66..],format,CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var closed) ||
+        closed.ToString(format,CultureInfo.InvariantCulture)!=value[66..])
+        throw new ArgumentException("Invalid receipt retention candidate.");
+    // The spool validates the exact retained ID, uniqueness and closure bounds.
+    return new(value[..65],closed);
 }
