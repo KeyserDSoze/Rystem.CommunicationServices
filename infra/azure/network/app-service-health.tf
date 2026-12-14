@@ -257,3 +257,18 @@ output "app_service_health_acceptance" {
     runtime_profile = local.app_service_proxy_create ? "ProxyCheck" : local.app_service_keyring_create ? "KeyRingCheck" : local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
   } : null
 }
+
+output "app_service_proxy_acceptance" {
+  description = "Private review-only transport metadata for ProxyCheck; not proof of actual proxy identity or deployment."
+  sensitive   = true
+  value = local.app_service_proxy_create ? {
+    review_only        = true
+    name               = var.app_service_health.name
+    hostname           = azurerm_linux_web_app.health[0].default_hostname
+    digest             = var.app_service_health.image_digest
+    runtime_profile    = azurerm_linux_web_app.health[0].app_settings["HostRuntime__Profile"]
+    proxy_host         = azurerm_linux_web_app.health[0].app_settings["HostRuntime__ProxyHost"]
+    peers              = split(",",azurerm_linux_web_app.health[0].app_settings["HostRuntime__ProxyPeers"])
+    ambient_forwarding = azurerm_linux_web_app.health[0].app_settings["ASPNETCORE_FORWARDEDHEADERS_ENABLED"]
+  } : null
+}

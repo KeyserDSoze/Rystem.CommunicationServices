@@ -35,6 +35,10 @@ run "explicit_private_proxy_candidate" {
     error_message = "Explicit reviewed peers and no ambient forwarding."
   }
   assert {
+    condition = output.app_service_proxy_acceptance.review_only && output.app_service_proxy_acceptance.name == "rystem-lab-health-acceptance" && output.app_service_proxy_acceptance.hostname == "rystem-lab-health-acceptance.azurewebsites.net" && output.app_service_proxy_acceptance.digest == "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && output.app_service_proxy_acceptance.runtime_profile == "ProxyCheck" && output.app_service_proxy_acceptance.proxy_host == output.app_service_proxy_acceptance.hostname && join(",",output.app_service_proxy_acceptance.peers) == "10.1.2.3,172.16.0.4" && output.app_service_proxy_acceptance.ambient_forwarding == "false"
+    error_message = "Private transport inventory binds the exact configured peer set, resolved host, profile and image."
+  }
+  assert {
     condition = azurerm_linux_web_app.health[0].app_settings["Administration__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailPublicApi__Enabled"] == "false" && !contains(keys(azurerm_linux_web_app.health[0].app_settings),"ConnectionStrings__Postgres") && length(azurerm_user_assigned_identity.app_service_keyring) == 0
     error_message = "No operational services or credentials."
   }

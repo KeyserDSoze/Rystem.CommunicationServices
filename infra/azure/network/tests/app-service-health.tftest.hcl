@@ -13,6 +13,10 @@ run "default_absent" {
     condition = length(azurerm_linux_web_app.health) == 0 && length(azurerm_service_plan.health) == 0 && length(azurerm_subnet.app_service) == 0
     error_message = "No implicit App Service resources or cost."
   }
+  assert {
+    condition = output.app_service_proxy_acceptance == null
+    error_message = "No implicit proxy inventory."
+  }
 }
 
 run "private_health_only_independent_of_aca" {
@@ -49,6 +53,10 @@ run "private_health_only_independent_of_aca" {
   assert {
     condition = azurerm_private_dns_zone.app_service[0].name == "privatelink.azurewebsites.net" && toset(one(azurerm_private_endpoint.app_service[0].private_service_connection).subresource_names) == toset(["sites"])
     error_message = "Private incoming site connection and standard DNS zone."
+  }
+  assert {
+    condition = output.app_service_proxy_acceptance == null
+    error_message = "HealthOnly must not export proxy metadata."
   }
 }
 
@@ -104,6 +112,10 @@ run "private_database_acceptance" {
   assert {
     condition = output.app_service_health_acceptance.runtime_profile == "DatabaseCheck" && !azurerm_linux_web_app.health[0].public_network_access_enabled
     error_message = "Explicit candidate mode and private ingress."
+  }
+  assert {
+    condition = output.app_service_proxy_acceptance == null
+    error_message = "DatabaseCheck must not export proxy metadata."
   }
 }
 

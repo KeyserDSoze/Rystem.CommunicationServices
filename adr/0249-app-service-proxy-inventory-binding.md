@@ -1,0 +1,3 @@
+# ADR 0249 — App Service proxy inventory binding
+
+Issue #278. Preserve the base review inventory and export a separate sensitive ProxyCheck transport inventory from configured app settings and resolved hostname. Require independent expected hostname and exact canonical RFC1918 peer set, pinned digest, explicit mode and disabled ambient forwarding before offline metadata agreement; refuse proxy inputs for other profiles. Never print peer data. Metadata agreement is not platform attestation, private network verification or authorization to activate admin routes. Synthetic Python and Terraform fixtures prepared; no tests, tag or cloud operations.

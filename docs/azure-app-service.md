@@ -75,14 +75,14 @@ The existing acceptance App Service also accepts `proxy_check = { host = "<actua
 
 ## Explicit proxy transport acceptance and operational gate (#276)
 
-Review the resolved candidate inventory with `review_app_service_candidate.py --profile ProxyCheck` and the existing independently reviewed name, digest and SKU. From the approved private network, after an independently authorized deployment, use:
+Review the resolved candidate and separate transport inventories as described in #278 below, using the independently reviewed name, digest, SKU, hostname and exact peer set. From the approved private network, after an independently authorized deployment, use:
 
 ```sh
 python3 tools/containers/verify-deployment.py --app-service-host rystem-lab-health-acceptance.azurewebsites.net \
   --app-service-profile ProxyCheck
 ```
 
-This GET-only probe requires 200 Healthy, exact no-store boolean readiness `{"ready":true,"proxyTransportVerified":true}` and denied admin/email routes. It does not submit credentials, mutate scheme/identity or infer actual network access. The reported proxy condition is independent from database and key-ring readiness. The inventory comparison verifies selected mode and image metadata, not peer addresses or network policy.
+This GET-only probe requires 200 Healthy, exact no-store boolean readiness `{"ready":true,"proxyTransportVerified":true}` and denied admin/email routes. It does not submit credentials, mutate scheme/identity or infer actual network access. The reported proxy condition is independent from database and key-ring readiness. The offline inventory comparison checks configured metadata, not observed socket peers or network policy.
 
 Before considering an operational App Service administration mode, record independently reviewed evidence for each of the following, against the same pinned candidate and actual platform hostname:
 
@@ -97,3 +97,17 @@ Keep the existing ACA direct-TLS operational topology unchanged until all eviden
 ## Strict readiness JSON contract (#277)
 
 Both the operational direct HTTPS backend probe and all App Service acceptance profiles require a UTF-8 JSON object with the exact expected keys and actual boolean values. Duplicate member names (including identical values), numeric substitutes, unexpected members, malformed or deeply nested documents are refused rather than normalized into successful readiness evidence. Status codes, no-store, bounded response size and the existing route checks are unchanged. This improves the response contract only; it does not attest network identity or deployment provenance. Synthetic regression cases are prepared, not executed. See ADR 0248.
+
+## Bind the proxy inventory to independent transport review (#278)
+
+The existing `app_service_health_acceptance` schema is unchanged. Only ProxyCheck exports the additional sensitive `app_service_proxy_acceptance` output. Re-export both resolved outputs from the same reviewed configuration to operator-owned absolute-path files (0600, no links). Do not dump state, include the output in logs, or commit the private files. Terraform sensitivity suppresses normal display but does not encrypt state or prevent explicit JSON export.
+
+```sh
+python3 tools/azure/review_app_service_candidate.py --inventory /private/appservice.json \
+  --name rystem-lab-health-acceptance --digest sha256:<reviewed-digest> --sku P0v3 \
+  --profile ProxyCheck --proxy-inventory /private/appservice-proxy.json \
+  --proxy-host rystem-lab-health-acceptance.azurewebsites.net \
+  --proxy-peer 10.1.2.3 --proxy-peer 172.16.0.4
+```
+
+The example peers are synthetic, not recommended Azure addresses. Supply the actual independently reviewed hostname and 1–8 exact private immediate IPv4 peers; do not copy them from the candidate output to manufacture agreement. The reviewer rejects missing or unexpected metadata, a changed host/image/peer set, duplicate/noncanonical peers and ambient forwarding. Other profiles reject all proxy arguments and retain the prior inventory contract. Peer addresses are not printed by the tool; use a private shell and protect command history. Metadata agreement does not authenticate the proxy or establish that the platform sanitizes forwarded headers. No live probes, Terraform execution, tests or tag. See ADR 0249.
