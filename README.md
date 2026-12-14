@@ -255,3 +255,5 @@ Read-only TLS deployment acceptance probe (#160, ADR 0132).
 Bounded public API concurrent work and cooperative deadlines (#161, ADR 0133).
 
 Authenticated SMTP relay security acceptance without DATA (#162, ADR 0134).
+
+Raw URI and aggregate NGINX ingress admission hardening (#163, ADR 0135).

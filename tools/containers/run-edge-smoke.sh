@@ -54,6 +54,11 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/profile")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/ready")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages")" = 405
 test "$(request -o /dev/null -w '%{http_code}' -H 'Host: wrong.test' "$url/api/email/messages")" = 421
+for path in '/api/email/%6dessages' '/api/email//messages' '/api/email/messages?unused=1' '/api/email/messages/../admin'; do
+  test "$(request --path-as-is -o /dev/null -w '%{http_code}' "$url$path")" = 400
+done
+request -D "$work/denied-headers" -o /dev/null "$url/api/admin/profile"
+grep -qi '^Cache-Control: no-store' "$work/denied-headers"
 request -D "$work/headers" -o "$work/result.json" -X POST -H 'Authorization: Bearer synthetic' \
   -H 'Idempotency-Key: synthetic' -H 'X-Forwarded-For: 203.0.113.99' \
   -H 'Forwarded: for=203.0.113.99' -H 'X-Forwarded-Proto: http' -H 'Cookie: synthetic=ignored' \
@@ -71,6 +76,18 @@ PY
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001")" = 200
 head -c 65537 /dev/zero > "$work/oversize"
 test "$(request -o /dev/null -w '%{http_code}' --data-binary @"$work/oversize" "$url/api/email/messages")" = 413
+# Fixed synthetic burst from the same runner. At least one request must be
+# rejected by edge admission; never use real API credentials.
+for i in $(seq 1 24); do
+  (request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001" > "$work/burst-$i") &
+done
+wait
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+results = [p.read_text() for p in Path(sys.argv[1]).glob("burst-*")]
+assert len(results) == 24 and set(results) <= {"200", "429"} and "429" in results
+PY
 docker rm -f "$edge" >/dev/null
 # Present a different CA. Backend verification must fail, never silently downgrade.
 cp "$work/edge.crt" "$work/upstream-ca.crt"
