@@ -17,7 +17,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "https://localhost:1/")
             body = b""
-        elif self.server.mode == "backend":
+        elif self.server.mode in ("backend", "email-backend", "email-backend-unsafe", "backend-unsafe"):
             if self.path == "/api/health":
                 self.send_response(200)
                 body = b"Healthy"
@@ -25,6 +25,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(200)
                 body = b'{"ready":true}'
                 self.send_header("Cache-Control", "no-store")
+            elif self.path.startswith("/api/email/messages/") and self.server.mode in ("email-backend", "email-backend-unsafe", "backend-unsafe"):
+                self.send_response(401)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("WWW-Authenticate", "Bearer")
+                body = b""
+            elif self.path.startswith("/api/admin/") and self.server.mode == "email-backend-unsafe":
+                self.send_response(401)
+                body = b""
             else:
                 self.send_response(404)
                 body = b""
@@ -81,7 +89,7 @@ class DeploymentProbeTests(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.cert, key)
         self.servers = []
-        for mode in ("backend", "edge", "admin"):
+        for mode in ("backend", "edge", "admin", "email-backend"):
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
             server.mode = mode
             server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -91,7 +99,7 @@ class DeploymentProbeTests(unittest.TestCase):
             self.addCleanup(thread.join)
             self.addCleanup(server.shutdown)
             self.servers.append(server)
-        self.backend, self.edge, self.admin = ["https://localhost:" + str(s.server_port) for s in self.servers]
+        self.backend, self.edge, self.admin, self.email_backend = ["https://localhost:" + str(s.server_port) for s in self.servers]
 
     def invoke(self, *extra, success=True, backend=None, ca=True):
         args = [sys.executable, str(SCRIPT), "--backend", backend or self.backend]
@@ -126,3 +134,19 @@ class DeploymentProbeTests(unittest.TestCase):
         self.servers[2].mode = "admin-unsafe"
         self.invoke("--admin", self.admin, "--admin-ca", str(self.cert), success=False)
         self.invoke("--admin", self.backend, "--admin-ca", str(self.cert), success=False)
+
+    def test_isolated_email_backend_and_route_denial(self):
+        args = ("--email-backend", self.email_backend, "--email-backend-ca", str(self.cert))
+        result = self.invoke(*args, "--edge", self.edge, "--edge-ca", str(self.cert))
+        self.assertIn(b'"splitBackendRoutes":true', result.stdout)
+        self.assertIn(b'"emailBackendBearerRequired":true', result.stdout)
+        self.servers[3].mode = "email-backend-unsafe"
+        self.invoke(*args, success=False)
+        self.servers[3].mode = "email-backend"
+        self.servers[0].mode = "backend-unsafe"
+        self.invoke(*args, success=False)
+
+    def test_duplicate_origins_and_missing_email_backend(self):
+        self.invoke("--email-backend", self.backend, success=False)
+        self.invoke("--email-backend-ca", str(self.cert), success=False)
+        self.invoke("--edge", self.edge, "--email-backend", self.edge, success=False)

@@ -155,3 +155,7 @@ Run `python3 tools/containers/prepare_email_edge_image.py --output /private/new-
 ### Azure edge images (#243)
 
 Azure portal packaging requires `--azure-secret-volume`, with explicit host/upstream/TLS name. The dedicated Azure email edge uses native Secret volume names automatically. Review the `tlsLayout` receipt field: `azure-secret-volume` uses hyphenated filenames, `pem-files` preserves local Compose dotted PEM filenames. Never reuse the wrong image for a deployment. No credentials enter image contexts.
+
+## Split backend acceptance (#248)
+
+For separated administration and email API workloads, extend `tools/containers/verify-deployment.py` with `--email-backend https://email-api.internal:10443 --email-backend-ca /private/email-ca.pem`, using the actual approved reachable hostname and TLS port. All provided HTTPS origins must be distinct; explicit CA trust is independently reviewed. The administrative backend must deny the email status route, and the isolated email backend must deny admin routes, pass health/readiness and require Bearer for a synthetic status ID. The optional email edge and private portal checks remain available. GET-only; anonymous status admission may update throttling counters. Do not schedule frequent probes or infer delivery/authorization acceptance. No live probe or test executed. See ADR 0219.

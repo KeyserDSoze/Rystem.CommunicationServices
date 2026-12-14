@@ -76,19 +76,50 @@ def verify_admin(target, ca=None):
     return {"adminTls":True, "portalShell":True, "adminAuthenticationRequired":True,
             "adminPrivateRouteBoundary":True}
 
-def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_ca=None):
-    if (edge_ca and not edge) or (admin_ca and not admin):
-        raise ValueError()
-    upstream = origin(backend)
-    upstream_context = ssl.create_default_context(cafile=backend_ca)
-    upstream_context.minimum_version = ssl.TLSVersion.TLSv1_2
-    status, _, data = get(upstream, upstream_context, "/api/health")
+def verify_backend(target, ca):
+    context = ssl.create_default_context(cafile=ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    status, _, data = get(target, context, "/api/health")
     if status != 200 or data.strip() != b"Healthy":
         raise ValueError()
-    status, headers, data = get(upstream, upstream_context, "/api/ready")
+    status, headers, data = get(target, context, "/api/ready")
     if status != 200 or not no_store(headers) or json.loads(data) != {"ready": True}:
         raise ValueError()
+    return context
+
+def verify_bearer(target, context):
+    status, headers, _ = get(target, context, "/api/email/messages/" + str(uuid.uuid4()))
+    if status != 401 or not no_store(headers):
+        raise ValueError()
+    if not any(value.strip().lower() == "bearer" for value in headers.get_all("WWW-Authenticate", [])):
+        raise ValueError()
+
+def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_ca=None,
+           email_backend=None, email_backend_ca=None):
+    if (edge_ca and not edge) or (admin_ca and not admin) or (email_backend_ca and not email_backend):
+        raise ValueError()
+    # Resolve and compare all origin strings before making any request.
+    origins = [origin(value) for value in (backend, edge, admin, email_backend) if value]
+    if len(set(origins)) != len(origins):
+        raise ValueError()
+    upstream = origin(backend)
+    upstream_context = verify_backend(upstream, backend_ca)
     result = {"backendTls": True, "liveness": True, "databaseReadiness": True}
+    if email_backend:
+        # Split topology: administrative backend must not map the email API,
+        # and the email backend must not map the administrative API.
+        email_target = origin(email_backend)
+        email_context = verify_backend(email_target, email_backend_ca)
+        status, _, _ = get(upstream, upstream_context, "/api/email/messages/" + str(uuid.uuid4()))
+        if status != 404:
+            raise ValueError()
+        for path in ("/api/admin/profile", "/api/admin/auth/me"):
+            status, _, _ = get(email_target, email_context, path)
+            if status != 404:
+                raise ValueError()
+        verify_bearer(email_target, email_context)
+        result.update(emailBackendTls=True, emailBackendReadiness=True,
+                      splitBackendRoutes=True, emailBackendBearerRequired=True)
     if edge:
         public = origin(edge)
         context = ssl.create_default_context(cafile=edge_ca)
@@ -99,16 +130,9 @@ def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_
                 raise ValueError()
         # One unauthenticated GET consumes normal ingress admission. Do not
         # bypass rate limits or use a real message identifier or API key.
-        status, headers, _ = get(public, context, "/api/email/messages/" + str(uuid.uuid4()))
-        if status != 401 or not no_store(headers):
-            raise ValueError()
-        challenges = headers.get_all("WWW-Authenticate", [])
-        if not any(value.strip().lower() == "bearer" for value in challenges):
-            raise ValueError()
+        verify_bearer(public, context)
         result.update(edgeTls=True, privateRoutesDenied=True, bearerRequired=True)
     if admin:
-        if origin(admin) == upstream or (edge and origin(admin) == origin(edge)):
-            raise ValueError()
         result.update(verify_admin(admin, admin_ca))
     return result
 
@@ -120,9 +144,11 @@ def main():
     parser.add_argument("--edge-ca")
     parser.add_argument("--admin", help="optional separate private admin HTTPS origin")
     parser.add_argument("--admin-ca")
+    parser.add_argument("--email-backend", help="optional isolated private email API HTTPS origin")
+    parser.add_argument("--email-backend-ca")
     args = parser.parse_args()
     try:
-        result = verify(args.backend, args.backend_ca, args.edge, args.edge_ca, args.admin, args.admin_ca)
+        result = verify(args.backend, args.backend_ca, args.edge, args.edge_ca, args.admin, args.admin_ca, args.email_backend, args.email_backend_ca)
     except (OSError, ValueError, UnicodeError, http.client.HTTPException):
         print("TLS deployment acceptance failed; review private configuration.", file=sys.stderr)
         return 1
