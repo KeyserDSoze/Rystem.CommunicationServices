@@ -1,0 +1,45 @@
+using Npgsql;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
+
+namespace Rystem.CommunicationServices.Applications.Email;
+
+/// <summary>Explicit opt-in. No ambient fallback to privileged/admin connection strings.</summary>
+public static class PublicEmailApiConfiguration
+{
+    public static void AddPublicEmailApi(this IServiceCollection services)
+    {
+        services.AddSingleton(sp=>new PostgresApiKeyIngressStore(Connection(sp,"PostgresApiKeyIngress")));
+        services.AddSingleton(sp=>new PostgresApiKeyAuthenticationStore(Connection(sp,"PostgresApiKeyAuthentication")));
+        services.AddSingleton(sp=>new PostgresApiKeySendAuthorizationStore(Connection(sp,"PostgresApiKeySendAuthorization")));
+        services.AddSingleton(sp=>new PostgresEmailOutboxStore(Connection(sp,"PostgresEmailOutbox")));
+        services.AddSingleton(sp=>new PostgresOutboxStatusStore(Connection(sp,"PostgresOutboxStatus")));
+        services.AddSingleton(sp=>new ApiKeyIngress(sp.GetRequiredService<PostgresApiKeyIngressStore>(),
+            new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>())));
+        services.AddSingleton(sp=>new ApiKeySendAuthorizationService(sp.GetRequiredService<PostgresApiKeySendAuthorizationStore>(),
+            sp.GetRequiredService<DomainAdmissionPolicy>()));
+        services.AddSingleton(sp=>new EmailOutboxService(sp.GetRequiredService<PostgresEmailOutboxStore>(),
+            sp.GetRequiredService<DomainAdmissionPolicy>()));
+        services.AddSingleton(sp=>new OutboxStatusService(sp.GetRequiredService<PostgresOutboxStatusStore>()));
+    }
+
+    private static string Connection(IServiceProvider services,string name)=>
+        services.GetRequiredService<IConfiguration>().GetConnectionString(name) is { } connection &&
+            !string.IsNullOrWhiteSpace(connection)?connection:
+            throw new InvalidOperationException("Required public email database capability missing.");
+
+    public static async Task ValidatePublicEmailApiAsync(this IServiceProvider services,CancellationToken ct=default)
+    {
+        var runtime=services.GetRequiredService<NpgsqlDataSource>();
+        var tenant=services.GetRequiredService<TenantDatabase>();
+        // Each existing guard requires its exact restricted function set, no
+        // table grants or role membership and distinct runtime/tenant identity.
+        await services.GetRequiredService<PostgresApiKeyIngressStore>().ValidateAsync(runtime,tenant,ct);
+        await services.GetRequiredService<PostgresApiKeyAuthenticationStore>().ValidateAsync(runtime,tenant,ct);
+        await services.GetRequiredService<PostgresApiKeySendAuthorizationStore>().ValidateAsync(runtime,tenant,ct);
+        await services.GetRequiredService<PostgresEmailOutboxStore>().ValidateAsync(runtime,tenant,ct);
+        await services.GetRequiredService<PostgresOutboxStatusStore>().ValidateAsync(runtime,tenant,ct);
+    }
+}

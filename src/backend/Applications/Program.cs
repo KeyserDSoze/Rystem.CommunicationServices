@@ -6,11 +6,14 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Npgsql;
 using Rystem.CommunicationServices.Applications.Administration;
+using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHealthChecks();
+if (builder.Configuration.GetValue<bool>("EmailPublicApi:Enabled"))
+    builder.Services.AddPublicEmailApi();
 builder.Services.AddSingleton(sp => new AdminHttpOptions(
     sp.GetRequiredService<IConfiguration>().GetValue<bool>("Administration:AllowDevelopmentDefaults")));
 builder.Services.AddSingleton(sp =>
@@ -126,6 +129,9 @@ if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
 }
 
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
+var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
+if (publicEmailEnabled && !enabled)
+    throw new InvalidOperationException("Public email API requires initialized administration and tenant security.");
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
 if (enabled)
@@ -155,6 +161,9 @@ if (enabled)
             throw new InvalidOperationException("Database not initialized. Run offline initialization.");
     }
 
+    if (publicEmailEnabled)
+        await app.Services.ValidatePublicEmailApiAsync();
+
     if (app.Configuration.GetValue<bool>("EmailDkim:Enabled"))
         _ = app.Services.GetRequiredService<IDkimKeyGenerator>();
 
@@ -176,6 +185,7 @@ if (enabled)
     app.UseAuthentication();
     app.UseAuthorization();
     app.MapAdminEndpoints();
+    if (publicEmailEnabled) app.MapPublicEmailEndpoints();
 }
 else
 {

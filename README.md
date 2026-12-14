@@ -223,3 +223,5 @@ Atomic archived receipt retirement with persistent duplicate reservation (#142, 
 Protected offline Postfix capture registration (#143, ADR 0115).
 
 Offline retained DSN staging executable (#144, ADR 0116).
+
+Opt-in public HTTPS email submission and status API (#145, ADR 0117); see docs/public-email-api.md.

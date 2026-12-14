@@ -1,0 +1,163 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+
+namespace Rystem.CommunicationServices.Applications.Email;
+
+public static class PublicEmailEndpoints
+{
+    public const int MaximumRequestBytes=64*1024;
+    public const string Route="/api/email/messages";
+
+    public static void MapPublicEmailEndpoints(this WebApplication app)
+    {
+        // No MVC/body binding before the endpoint's ingress admission. Admin
+        // cookies and principals have no authority over either route.
+        app.MapPost(Route,SubmitAsync).AllowAnonymous();
+        app.MapGet(Route+"/{id:guid}",StatusAsync).AllowAnonymous();
+    }
+
+    private static IResult IngressFailure(HttpContext http,ApiKeyIngressStatus status)
+    {
+        if(status==ApiKeyIngressStatus.Invalid)
+        {
+            http.Response.Headers.WWWAuthenticate="Bearer";
+            return Results.Unauthorized();
+        }
+        return status switch
+        {
+            ApiKeyIngressStatus.Throttled=>Results.StatusCode(StatusCodes.Status429TooManyRequests),
+            ApiKeyIngressStatus.InsecureTransport=>Results.BadRequest(),
+            _=>Results.StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
+
+    private static async Task<IResult> SubmitAsync(HttpContext http,ApiKeyIngress ingress,
+        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,CancellationToken ct)
+    {
+        var admitted=await ingress.AuthenticateAsync(http,ct);
+        if(admitted.Status!=ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
+            return IngressFailure(http,admitted.Status);
+        var keys=http.Request.Headers["Idempotency-Key"];
+        var key=keys.Count==1?keys[0]:null;
+        if(!EmailSubmission.IsValidIdempotencyKey(key)) return Results.BadRequest();
+        if(!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if(http.Request.ContentLength>MaximumRequestBytes)
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        // Kestrel also has a 64 KiB limit, but enforce it independently for
+        // chunked bodies and alternate/test hosting implementations.
+        var bytes=new byte[MaximumRequestBytes+1];
+        EmailSubmission? submission;
+        try
+        {
+            var count=0;
+            while(count<bytes.Length)
+            {
+                var read=await http.Request.Body.ReadAsync(bytes.AsMemory(count),ct);
+                if(read==0) break;
+                count+=read;
+            }
+            if(count>MaximumRequestBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=8});
+            submission=ParseSubmission(document.RootElement,key!);
+        }
+        catch(JsonException) { return Results.BadRequest(); }
+        catch(BadHttpRequestException e) when(e.StatusCode==StatusCodes.Status413PayloadTooLarge)
+        { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        if(submission is null) return Results.BadRequest();
+        var fence=await authorization.AuthorizeAsync(admitted.Identity,submission.SenderId,submission.From,ct);
+        if(fence is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var result=await outbox.EnqueueAsync(fence,submission,ct);
+        switch(result.Status)
+        {
+            case OutboxEnqueueStatus.Enqueued:
+            case OutboxEnqueueStatus.Duplicate:
+                if(result.MessageId is not Guid id || id==Guid.Empty)
+                    return Results.StatusCode(StatusCodes.Status500InternalServerError);
+                return Results.Accepted(Route+"/"+id.ToString("D"),
+                    new {messageId=id,duplicate=result.Status==OutboxEnqueueStatus.Duplicate});
+            case OutboxEnqueueStatus.Conflict:
+                return Results.Conflict(new {code="idempotency_conflict"});
+            case OutboxEnqueueStatus.RecipientSuppressed:
+                return Results.Conflict(new {code="recipient_suppressed"});
+            case OutboxEnqueueStatus.Throttled:
+                http.Response.Headers.RetryAfter="60";
+                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            case OutboxEnqueueStatus.CapacityExceeded:
+                http.Response.Headers.RetryAfter="60";
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            default:
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+    }
+
+    private static EmailSubmission? ParseSubmission(JsonElement root,string key)
+    {
+        if(root.ValueKind!=JsonValueKind.Object) return null;
+        Guid sender=Guid.Empty;
+        string? from=null,subject=null,body=null;
+        List<string?>? recipients=null;
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var property in root.EnumerateObject())
+        {
+            if(!seen.Add(property.Name)) return null;
+            var value=property.Value;
+            switch(property.Name)
+            {
+                case "senderId" when value.ValueKind==JsonValueKind.String && value.TryGetGuid(out var id):
+                    sender=id; break;
+                case "from" when value.ValueKind==JsonValueKind.String:
+                    from=value.GetString(); break;
+                case "subject" when value.ValueKind==JsonValueKind.String:
+                    subject=value.GetString(); break;
+                case "textBody" when value.ValueKind==JsonValueKind.String:
+                    body=value.GetString(); break;
+                case "recipients" when value.ValueKind==JsonValueKind.Array:
+                    if(value.GetArrayLength() is <1 or >EmailSubmission.MaximumRecipients) return null;
+                    recipients=[];
+                    foreach(var item in value.EnumerateArray())
+                    {
+                        if(item.ValueKind!=JsonValueKind.String) return null;
+                        recipients.Add(item.GetString());
+                    }
+                    break;
+                default: return null;
+            }
+        }
+        return EmailSubmission.TryCreate(sender,from,recipients,subject,body,key);
+    }
+
+    private static async Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
+        OutboxStatusService status,CancellationToken ct)
+    {
+        var admitted=await ingress.AuthenticateAsync(http,ct);
+        if(admitted.Status!=ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
+            return IngressFailure(http,admitted.Status);
+        var found=await status.ReadAsync(admitted.Identity,id,ct);
+        if(found is null) return Results.NotFound();
+        return Results.Ok(new
+        {
+            messageId=found.MessageId,
+            state=found.State switch
+            {
+                OutboxMessageState.Pending=>"pending",OutboxMessageState.Leased=>"leased",
+                OutboxMessageState.HandingOff=>"handing_off",OutboxMessageState.AcceptedByTransport=>"accepted_by_transport",
+                OutboxMessageState.Failed=>"failed",OutboxMessageState.Uncertain=>"uncertain",
+                _=>throw new InvalidOperationException("Unsupported outbox state.")
+            },
+            attemptCount=found.AttemptCount,createdAt=found.CreatedAt,completedAt=found.CompletedAt,
+            failure=found.Failure switch
+            {
+                null=>null,OutboxMessageFailure.RetryExhausted=>"retry_exhausted",
+                OutboxMessageFailure.HandoffUnknown=>"handoff_unknown",
+                OutboxMessageFailure.AuthorizationDenied=>"authorization_denied",
+                OutboxMessageFailure.PermanentFailure=>"permanent_failure",
+                OutboxMessageFailure.RecipientSuppressed=>"recipient_suppressed",
+                _=>throw new InvalidOperationException("Unsupported outbox failure.")
+            },
+            temporaryBounces=found.TemporaryBounces,hardBounces=found.HardBounces
+        });
+    }
+}
