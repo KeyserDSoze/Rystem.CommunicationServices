@@ -15,7 +15,7 @@ variable "email_api_application" {
       can(regex("^sha256:[0-9a-f]{64}$", var.email_api_application.image_digest)) &&
       try(cidrhost("${var.email_api_application.dns_resolver}/32",0) == var.email_api_application.dns_resolver && can(regex("^10\\.", var.email_api_application.dns_resolver)),false) &&
       alltrue([for name in [var.email_api_application.pfx_secret_name,var.email_api_application.password_secret_name] : can(regex("^[A-Za-z0-9-]{1,127}$",name))]) &&
-      alltrue([for version in [var.email_api_application.pfx_secret_version,var.email_api_application.password_secret_version] : can(regex("^[0-9a-f]{32}$",version))]) &&
+      alltrue([for version in [var.email_api_application.pfx_secret_version,var.email_api_application.password_secret_version] : (can(regex("^[0-9a-f]{32}$",version)) && version != strrep("0",32))]) &&
       lower(var.email_api_application.pfx_secret_name) != lower(var.email_api_application.password_secret_name)
     )
     error_message = "Use a reviewed digest, canonical private IPv4 resolver and distinct pinned TLS secrets."

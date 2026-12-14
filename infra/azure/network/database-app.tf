@@ -25,7 +25,7 @@ variable "database_application" {
   validation {
     condition = var.database_application == null ? true : var.database_application.tls == null ? true : (
       alltrue([for name in [var.database_application.tls.pfx_secret_name, var.database_application.tls.password_secret_name] : can(regex("^[A-Za-z0-9-]{1,127}$", name))]) &&
-      alltrue([for version in [var.database_application.tls.pfx_secret_version, var.database_application.tls.password_secret_version] : can(regex("^[0-9a-f]{32}$", version))]) &&
+      alltrue([for version in [var.database_application.tls.pfx_secret_version, var.database_application.tls.password_secret_version] : (can(regex("^[0-9a-f]{32}$", version)) && version != strrep("0",32))]) &&
       lower(var.database_application.tls.pfx_secret_name) != lower(var.database_application.tls.password_secret_name)
     )
     error_message = "TLS requires distinct explicit secret names and pinned versions."

@@ -318,4 +318,13 @@ run "explicit_split_workloads" {
     condition = toset(keys(azurerm_user_assigned_identity.metrics_publisher)) == toset(["api","dispatch"]) && length(azurerm_role_assignment.metrics_publisher) == 4 && length(azurerm_container_app.email_api[0].secret) == 4 && length(azurerm_container_app.email_worker["dispatch"].secret) == 2 && length(azurerm_container_app.email_worker["retention"].secret) == 0 && length(azurerm_container_app.email_worker["dns-refresh"].secret) == 0 && output.metrics_collector_acceptance.client_certificate_required
     error_message = "Only selected API/dispatch publishers receive independent mTLS secret pairs; collector receives client CA."
   }
+
+  assert {
+    condition = output.runtime_secret_reference_inventory.review_only && output.runtime_secret_reference_inventory.distinct_names && length(output.runtime_secret_reference_inventory.pinned) == 19 && length(output.runtime_secret_reference_inventory.unbound_grants) == 0
+    error_message = "All 19 versioned references and no unbound grants in the explicit split topology."
+  }
+  assert {
+    condition = output.runtime_secret_reference_inventory.pinned["email-api/metrics-client-pfx"].identity == "rystem-lab-metrics-api-client" && output.runtime_secret_reference_inventory.pinned["dispatch/SmtpPassword"].identity == "rystem-lab-secret-reader" && output.runtime_secret_reference_inventory.pinned["metrics-collector/client-ca"].workload == "metrics-collector"
+    error_message = "Reference ownership matches the dedicated credential boundaries."
+  }
 }

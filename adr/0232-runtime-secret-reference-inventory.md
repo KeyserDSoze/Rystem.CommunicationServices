@@ -1,0 +1,3 @@
+# ADR 0232 — Runtime secret reference inventory
+
+Issue #261. Derive review-only pinned metadata from actual configured TLS, dispatch and publisher reference maps, separately show name-scoped grants without workload pins. Retain component name-isolation gates and reject all-zero versions in input validation. No duplicate secret payloads, data sources, Key Vault reads or resource provisioning. Combined mock fixture covers 19 pinned references and ownership, additional tests default/unbound/zero cases. Output metadata requires protected custody; it does not prove applied permissions or existence. No tests or tag.
