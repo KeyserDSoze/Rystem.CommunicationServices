@@ -19,3 +19,7 @@ database_capabilities      = []
 runtime_secret_names       = {}
 artifact_container_name    = null
 health_application_digest  = null
+
+# Shared key ring and database-ready acceptance remain explicitly disabled.
+shared_data_protection = null
+database_application   = null

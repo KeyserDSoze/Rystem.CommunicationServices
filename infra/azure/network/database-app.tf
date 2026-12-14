@@ -19,8 +19,10 @@ variable "database_application" {
 
 locals {
   db_app_enabled = var.database_application != null
-  db_app_ready = local.health_app_ready && var.postgres != null && local.dp_create &&
+  db_app_ready = (
+    local.health_app_ready && var.postgres != null && local.dp_create &&
     contains(var.database_capabilities, "Postgres") && contains(var.database_capabilities, "PostgresTenant")
+  )
   db_app_create = local.db_app_enabled && local.db_app_ready
 
   # Construct from reviewed resources and fixed role aliases, never arbitrary

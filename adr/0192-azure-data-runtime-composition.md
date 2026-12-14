@@ -1,0 +1,3 @@
+# ADR 0192 — Shared key ring and database acceptance composition
+
+Issue #221, parents #9/#10. Extend the combined mocked plan to include 18 distinct identity names, separate artifact and ring containers and two isolated workloads. Health-only retains pull identity only; database acceptance uses pull/auth/tenant/ring, no ingress, mail, runtime secrets or telemetry. Keep opt-ins disabled in example. Parenthesize multiline foundation guard for HCL. No serving workload, cloud resource, real plan or manual tests. Existing role mapping, provider compatibility, private connectivity and recovery remain acceptance gates.

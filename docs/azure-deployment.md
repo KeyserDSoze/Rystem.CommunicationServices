@@ -87,3 +87,7 @@ Opt-in `ArtifactStorage__Mode=S3Compatible` with `ArtifactStorage__S3__Endpoint`
 ## Database-ready private acceptance workload (#220)
 
 Optional `database_application` supplies reviewed `image_digest`, a canonical trusted 10/8 IPv4 `dns_resolver` and `require_dns_ad=true`. The resolver is operator-provisioned and must validate DNSSEC; the Terraform root does not create it. Requires private registry/environment, PostgreSQL, explicit auth/tenant identities and shared Data Protection. One replica, no ingress, attaches only the pull, auth, tenant and ring identities even when other services are enabled. Fixed password-free connection strings with VerifyFull and mapped SQL aliases; review and provision principals, schema and exact grants independently before enabling. No migration, mail dispatch, public API, secret snapshot or telemetry. Platform probes use /api/health and /api/ready; readiness verifies schema version, not complete dependency or key-ring health. No HTTPS serving path yet. See ADR 0191.
+
+## Combined data runtime composition (#221)
+
+The synthetic full plan includes the shared key-ring infrastructure and both isolated acceptance workloads. It checks 18 distinct identity names, separate ring/artifact containers and explicit disabled email/secret/telemetry settings. Both workloads remain opt-in with no ingress. The example disables both. Updated [rollout gates](azure-runtime-rollout.md) distinguish database schema readiness from key-ring, DNSSEC, token renewal and authenticated serving acceptance. No test execution or deployment.

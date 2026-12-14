@@ -34,6 +34,17 @@ variables {
   }
   artifact_container_name = "opaque-artifacts"
   health_application_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  shared_data_protection = {
+    container_name   = "private-keys"
+    application_name = "rystem-synthetic"
+    key_name         = "wrapping-key"
+    key_version      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  database_application = {
+    image_digest   = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    dns_resolver   = "10.42.3.4"
+    require_dns_ad = true
+  }
 }
 
 run "all_optional_runtime_foundations" {
@@ -48,8 +59,8 @@ run "all_optional_runtime_foundations" {
     condition = length(distinct(concat(
       [for identity in azurerm_user_assigned_identity.database : identity.name],
       [for identity in azurerm_user_assigned_identity.workload : identity.name],
-      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name]
-    ))) == 17
+      [azurerm_user_assigned_identity.secret_reader[0].name, azurerm_user_assigned_identity.artifact[0].name, azurerm_user_assigned_identity.data_protection[0].name]
+    ))) == 18
     error_message = "Every identity name must be distinct."
   }
 
@@ -68,9 +79,25 @@ run "all_optional_runtime_foundations" {
       !startswith(setting.name,"ConnectionStrings") &&
       !startswith(setting.name,"DatabaseAuthentication") &&
       !startswith(setting.name,"ArtifactStorage") &&
-      !startswith(setting.name,"KeyVaultSecrets__References")
+      !startswith(setting.name,"KeyVaultSecrets__References") &&
+      !startswith(setting.name,"DataProtection__")
     ])
     error_message = "Provisioning identities must not automatically activate data access."
+  }
+
+  assert {
+    condition     = length(azurerm_container_app.database) == 1 && length(one(azurerm_container_app.database[0].identity).identity_ids) == 4 && length(azurerm_container_app.database[0].ingress) == 0
+    error_message = "Database acceptance workload uses only four required identities and no ingress."
+  }
+
+  assert {
+    condition     = azurerm_storage_container.data_protection[0].name != azurerm_storage_container.artifact[0].name && length(azurerm_role_assignment.data_protection_blob) == 1 && length(azurerm_role_assignment.data_protection_key) == 1
+    error_message = "Key ring and artifact access remain separate."
+  }
+
+  assert {
+    condition     = local.db_app_flags["EmailPublicApi__Enabled"] == "false" && local.db_app_flags["EmailDkim__Enabled"] == "false" && local.db_app_flags["Telemetry__MetricsEnabled"] == "false" && local.db_app_flags["KeyVaultSecrets__Mode"] == "Disabled"
+    error_message = "Selecting all foundations never automatically enables dispatch, secret loading or telemetry."
   }
 
   assert {
