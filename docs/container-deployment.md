@@ -81,3 +81,5 @@ Ingress hardening (#163, ADR 0135): the reference edge rejects raw URI/normalize
 Production dispatch (#166, ADR 0137) requires both `EmailSmtp__Username` and `EmailSmtp__Password` in addition to the explicit host, port and mandatory TLS mode. Only Development and Testing hosts may use the existing unauthenticated isolated relay fixtures. No configuration flag bypasses this production check. Dispatch remains opt-in; credential validity and server policy must be checked independently with the relay probe. The SMTP adapter never falls back to anonymous delivery after authentication failure.
 
 See the [dedicated authenticated submission reference](postfix-acceptance.md#dedicated-authenticated-submission-reference-167) for a restricted Postfix policy and offline comparison. External SASL, maps, trust and actual relay validation remain mandatory.
+
+Before deployment, prepare coordinated encrypted backup generations and independent recovery verification as described in [backup and recovery](backup-recovery.md).

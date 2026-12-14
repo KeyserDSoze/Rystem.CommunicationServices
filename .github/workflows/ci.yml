@@ -43,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/containers -v
+      - run: python3 -m unittest discover -s tools/backup -v
       - run: bash tools/containers/check-compose.sh
       - run: bash tools/containers/run-smoke.sh
       - run: bash tools/containers/run-edge-smoke.sh

@@ -1,0 +1,27 @@
+# Backup and disaster recovery preparation
+
+## Scope and trust boundary
+
+A recoverable generation must include the PostgreSQL database and required cluster roles/grants, application Data Protection keys and DKIM wrapping secret, restricted configuration, TLS and trust material, collector attestation key, generation ledger, spool, capture inbox, archives and separately managed Postfix state. Do not copy a live PostgreSQL data directory or live queue as a consistent backup. Establish a maintenance fence (stop intake, dispatch, collectors and capture producers; verify no unresolved handoff), take supported PostgreSQL logical/physical backups and coordinate relay/collector custody. Protect independent DNS and certificate configuration. Do not assume a copied spool may be safely replayed after recovery.
+
+Use an independently approved encryption and key-custody process; never place plaintext secrets or backups in the repository. Keep recovery keys separately with access control and tested recovery procedures. For each coordinated generation place six **already encrypted** artifacts, with these exact names, in an otherwise empty 0700 directory owned by the operator:
+
+- database.enc — database backup
+- roles.enc — roles and grants, including separately protected credential material if needed
+- application-state.enc — application state and Data Protection
+- collector-state.enc — ledger, spool, inbox, archives, collector key material
+- postfix-state.enc — separately coordinated relay state
+- configuration.enc — protected runtime configuration, DKIM wrapping and trust material
+
+Each file must be regular, 0600, single-linked, nonempty, and at most 64 GiB. If a component is unused, document that explicitly inside its encrypted artifact. Use a generation UUID in lowercase N format and keep it in independent custody records.
+
+```sh
+python3 tools/backup/manifest.py seal /private/backup-generation <generationN> --confirm-encrypted-custody
+python3 tools/backup/manifest.py verify /private/backup-generation <generationN>
+```
+
+The manifest is deterministic canonical JSON containing generation, six exact names, logical sizes and SHA-256 values. Publication refuses overwrite; identical retry is a no-op. Independent verification recomputes all hashes, refuses missing, extra, unsafe, altered or partial files and returns aggregate counts only. Stop all writers while sealing/verifying. An interrupted manifest temporary is not auto-recovered. No encryption detection, signing, backup creation, directory fsync/power-loss durability, deletion or restoration is implemented. An attacker controlling artifacts and manifest can recompute hashes. Keep the manifest in independent protected custody; use authenticated encryption and independently verified backup provenance.
+
+## Recovery gate
+
+Restore only into an isolated environment with SMTP/network egress blocked and dispatch/DSN/capture disabled. Verify artifact integrity and decrypt using approved tooling; validate PostgreSQL schema, roles, tenant isolation, DKIM wrapping keys, Data Protection and retained spool/ledger/inbox integrity before any serving process. Reconcile ambiguous handoffs with independent relay evidence; never bulk replay or rewrite tokens. Independently validate DNS, certificates, relay restrictions, readiness and actual controlled end-to-end delivery. Require operator approval before reopening intake or dispatch. Test recovery regularly and record recovery point/time objectives and evidence separately. A verified manifest is not a successful recovery.
