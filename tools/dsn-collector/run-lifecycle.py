@@ -61,10 +61,11 @@ class CollectorLifecycle(unittest.TestCase):
         path.write_bytes(data)
         path.chmod(0o600)
 
-    def start_ready(self):
+    def start_ready(self, retained=False):
         # A fresh partial publication is quarantined only after acquiring the
         # spool lock. This is a startup witness, not a sleep-based readiness guess.
-        stem = f"{uuid.uuid4().hex}.0.0"
+        identity = "r" + os.urandom(32).hex().upper() if retained else uuid.uuid4().hex
+        stem = f"{identity}.0.0"
         temporary = self.spool / (stem + ".tmp")
         quarantine = self.spool / (stem + ".quarantine")
         marker = b"synthetic incomplete frame"
@@ -90,7 +91,7 @@ class CollectorLifecycle(unittest.TestCase):
         self.complete(first, 0)
         self.assertTrue(retained.exists())
 
-        second, second_retained = self.start_ready()
+        second, second_retained = self.start_ready(retained=True)
         self.assertTrue(retained.exists())
         second.send_signal(signal.SIGINT)
         self.complete(second, 0)

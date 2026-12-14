@@ -215,9 +215,61 @@ public sealed class DsnCollectorPipelineTests
                 Assert.NotNull(authenticated);
                 Assert.Equal(wire,authenticated.Wire.ToArray());
                 Assert.Equal(new DsnRecipient(Recipient,DsnAction.Failed,"5.1.1"),Assert.Single(authenticated.Evidence.Outcomes));
+                clock.Advance(1);
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
                 Assert.Equal(DsnSpoolEnqueueResult.Full,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,0,RelayAttestationTests.Wire(token,Recipient,"failed","5.7.1"),Ct));
+                Assert.Equal(initial,File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.pending"))));
+            }
+            // Reopen the spool, retaining the exact original signed packet despite
+            // a new timestamp and a new process-local producer instance.
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock,capacity:1))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(storeLedger,
                     identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
                 Assert.Equal(initial,File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.pending"))));
+            }
+            // Independent disposable spool: exercise retry, expiry and quarantine
+            // without altering the pending report used by the delivery test.
+            var retryClock=new Clock();
+            byte[] retryPacket;
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,otherSpool,socket,retryClock))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                retryPacket=File.ReadAllBytes(Assert.Single(Directory.GetFiles(otherSpool,"*.pending")));
+                Assert.Equal(DsnSpoolCycleResult.Deferred,await pipeline.RunOneAsync(Ct));
+                var attempted=Assert.Single(Directory.GetFiles(otherSpool,"*.1.*.pending"));
+                retryClock.Advance(1);
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(attempted,Assert.Single(Directory.GetFiles(otherSpool,"*.pending")));
+                Assert.Equal(retryPacket,File.ReadAllBytes(attempted));
+            }
+            retryClock.Advance(301);
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,otherSpool,socket,retryClock))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(DsnSpoolCycleResult.Quarantined,await pipeline.RunOneAsync(Ct));
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(retryPacket,File.ReadAllBytes(Assert.Single(Directory.GetFiles(otherSpool,"*.quarantine"))));
+                Assert.Empty(Directory.GetFiles(otherSpool,"*.pending"));
+                // Different exact report remains eligible, even for the same token.
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageRetainedOutcomeAsync(storeLedger,
+                    identity,token,PostfixOutcomeLog.Bounce,0,RelayAttestationTests.Wire(token,Recipient,"failed","5.7.1"),Ct));
+            }
+            var pending=Assert.Single(Directory.GetFiles(otherSpool,"*.pending"));
+            var parts=Path.GetFileName(pending).Split('.');
+            var wrong=Path.Combine(otherSpool,"r"+new string('F',64)+"."+string.Join('.',parts.Skip(1)));
+            File.Move(pending,wrong); // Synthetic filename corruption only.
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,otherSpool,socket,retryClock))
+            {
+                Assert.Equal(DsnSpoolCycleResult.Quarantined,await pipeline.RunOneAsync(Ct));
+                Assert.Empty(Directory.GetFiles(otherSpool,"*.pending"));
+                Assert.Equal(2,Directory.GetFiles(otherSpool,"*.quarantine").Length);
             }
             storeLedger.Dispose();
             var store=new Stub(token){Available=true};

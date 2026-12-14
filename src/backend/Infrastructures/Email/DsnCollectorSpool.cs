@@ -5,7 +5,7 @@ using Rystem.CommunicationServices.Business.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public enum DsnSpoolEnqueueResult { Stored, Rejected, Full }
+public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
 
 /// <summary>Private collector-only spool for existing authenticated packets.
@@ -59,7 +59,14 @@ public sealed class DsnCollectorSpool : IDisposable
         }
     }
 
-    public async Task<DsnSpoolEnqueueResult> EnqueueAsync(ReadOnlyMemory<byte> packet,CancellationToken ct)
+    public Task<DsnSpoolEnqueueResult> EnqueueAsync(ReadOnlyMemory<byte> packet,CancellationToken ct)=>
+        EnqueueCoreAsync(packet,false,ct);
+
+    // Only the retained-outcome path uses exact-report reservation identities.
+    internal Task<DsnSpoolEnqueueResult> EnqueueRetainedAsync(ReadOnlyMemory<byte> packet,CancellationToken ct)=>
+        EnqueueCoreAsync(packet,true,ct);
+
+    private async Task<DsnSpoolEnqueueResult> EnqueueCoreAsync(ReadOnlyMemory<byte> packet,bool retained,CancellationToken ct)
     {
         if(packet.Length is <1 or >HmacRelayAttestationVerifier.MaximumPacketBytes) return DsnSpoolEnqueueResult.Rejected;
         await gate.WaitAsync(ct);
@@ -68,9 +75,15 @@ public sealed class DsnCollectorSpool : IDisposable
         {
             EnsureOpen();
             copy=packet.ToArray();
-            if(verifier.Verify(copy) is null) return DsnSpoolEnqueueResult.Rejected;
-            if(Entries().Count>=capacity) return DsnSpoolEnqueueResult.Full;
-            var entry=new Entry(Guid.NewGuid(),0,clock.GetUtcNow().ToUnixTimeSeconds(),"tmp");
+            var authenticated=verifier.Verify(copy);
+            if(authenticated is null) return DsnSpoolEnqueueResult.Rejected;
+            var entries=Entries();
+            var id=retained?RetainedId(authenticated):Guid.NewGuid().ToString("N");
+            // A reservation in ANY state blocks another publication, even if the
+            // existing packet has expired or is incomplete. Never reset attempts.
+            if(retained && entries.Any(x=>x.Id==id)) return DsnSpoolEnqueueResult.Duplicate;
+            if(entries.Count>=capacity) return DsnSpoolEnqueueResult.Full;
+            var entry=new Entry(id,0,clock.GetUtcNow().ToUnixTimeSeconds(),"tmp");
             var temporary=PathFor(entry);
             using(var file=new FileStream(temporary,new FileStreamOptions
             {
@@ -105,7 +118,7 @@ public sealed class DsnCollectorSpool : IDisposable
             EnsureOpen();
             var now=clock.GetUtcNow().ToUnixTimeSeconds();
             var entry=Entries().Where(x=>x.State=="pending" && x.Due<=now)
-                .OrderBy(x=>x.Due).ThenBy(x=>x.Id).FirstOrDefault();
+                .OrderBy(x=>x.Due).ThenBy(x=>x.Id,StringComparer.Ordinal).FirstOrDefault();
             if(entry is null) return DsnSpoolCycleResult.Idle;
             if(entry.Attempts>=MaximumAttempts) return Quarantine(entry);
             var path=PathFor(entry);
@@ -118,7 +131,10 @@ public sealed class DsnCollectorSpool : IDisposable
                     if(file.ReadByte()!=-1) return Quarantine(entry);
                 }
             }
-            if(packet is null || verifier.Verify(packet) is null) return Quarantine(entry);
+            if(packet is null) return Quarantine(entry);
+            var authenticated=verifier.Verify(packet);
+            if(authenticated is null || entry.Id.StartsWith('r') && entry.Id!=RetainedId(authenticated))
+                return Quarantine(entry);
             ct.ThrowIfCancellationRequested();
             // Count the attempt BEFORE any delivery. A crash/cancellation cannot reset the
             // counter or cause an immediate replay. Include the client's 35s maximum budget.
@@ -144,10 +160,26 @@ public sealed class DsnCollectorSpool : IDisposable
         }
     }
 
-    private sealed record Entry(Guid Id,int Attempts,long Due,string State);
+    private sealed record Entry(string Id,int Attempts,long Due,string State);
+
+    // Token is fixed-width; report bytes are exact, not MIME-normalized. The
+    // producer has already matched the independent outcome set to that report.
+    // The full digest is private metadata, not a proof of provenance.
+    private static string RetainedId(AuthenticatedRelayReport report)
+    {
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("RYSTEM-DSN-RETAINED-1\0"u8);
+        hash.AppendData(report.Evidence.FeedbackToken.ToByteArray());
+        hash.AppendData(report.Wire.Span);
+        return "r"+Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    private static bool ValidId(string id)=>
+        id.Length==65 && id[0]=='r' && id.Skip(1).All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F') ||
+        Guid.TryParseExact(id,"N",out var guid) && guid!=Guid.Empty && id==guid.ToString("N");
 
     private string PathFor(Entry entry)=>Path.Combine(directory,string.Create(CultureInfo.InvariantCulture,
-        $"{entry.Id:N}.{entry.Attempts}.{entry.Due}.{entry.State}"));
+        $"{entry.Id}.{entry.Attempts}.{entry.Due}.{entry.State}"));
 
     private void Move(Entry from,Entry to)=>File.Move(PathFor(from),PathFor(to),overwrite:false);
 
@@ -161,19 +193,19 @@ public sealed class DsnCollectorSpool : IDisposable
     {
         CheckDirectory();
         var entries=new List<Entry>();
-        var ids=new HashSet<Guid>();
+        var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
             if(Path.GetFileName(path)==".collector.lock") continue;
             if(entries.Count>=MaximumEntries) throw new InvalidOperationException("Private DSN spool exceeds its supported capacity.");
             CheckFile(path);
             var parts=Path.GetFileName(path).Split('.');
-            if(parts.Length!=4 || !Guid.TryParseExact(parts[0],"N",out var id) || id==Guid.Empty ||
+            if(parts.Length!=4 || !ValidId(parts[0]) ||
                 !int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out var attempts) || attempts is <0 or >MaximumAttempts ||
                 !long.TryParse(parts[2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var due) ||
-                parts[3] is not ("tmp" or "pending" or "quarantine") || !ids.Add(id))
+                parts[3] is not ("tmp" or "pending" or "quarantine") || !ids.Add(parts[0]))
                 throw new InvalidOperationException("Unexpected entry in private DSN spool.");
-            var entry=new Entry(id,attempts,due,parts[3]);
+            var entry=new Entry(parts[0],attempts,due,parts[3]);
             if(!string.Equals(path,PathFor(entry),StringComparison.Ordinal) || parts[3]=="tmp" && attempts!=0)
                 throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
             entries.Add(entry);

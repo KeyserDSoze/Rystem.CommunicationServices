@@ -85,7 +85,8 @@ public sealed class DsnCollectorPipeline : IDisposable
     /// already-owned private ledger. The caller must independently verify capture
     /// provenance and select the identity, token, kind and slot without using the
     /// report as authority. No implicit latest selection, automatic re-attestation
-    /// or source removal. Owner keeps the ledger alive through the operation.</summary>
+    /// or source removal. Exact report reservations persist while pending or quarantined.
+    /// Duplicate is not a delivery acknowledgement. Owner keeps the ledger alive through the operation.</summary>
     public async Task<DsnSpoolEnqueueResult> StageRetainedOutcomeAsync(PostfixGenerationLedger ledger,
         PostfixRecordIdentity identity,Guid token,PostfixOutcomeLog kind,int slot,
         ReadOnlyMemory<byte> wire,CancellationToken ct)
@@ -94,7 +95,12 @@ public sealed class DsnCollectorPipeline : IDisposable
         ArgumentNullException.ThrowIfNull(ledger);
         ct.ThrowIfCancellationRequested();
         var evidence=ledger.ReadRetainedEvidence(identity,token,kind,slot,snapshots);
-        return evidence is null?DsnSpoolEnqueueResult.Rejected:await StageVerifiedAsync(evidence,wire,ct);
+        if(evidence is null) return DsnSpoolEnqueueResult.Rejected;
+        ct.ThrowIfCancellationRequested();
+        var packet=producer.Create(evidence,wire);
+        if(packet is null) return DsnSpoolEnqueueResult.Rejected;
+        try { return await spool.EnqueueRetainedAsync(packet,ct); }
+        finally { CryptographicOperations.ZeroMemory(packet); }
     }
 
     // One persisted attempt only; no caller-supplied transport or acknowledgement.
