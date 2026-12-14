@@ -25,7 +25,7 @@ var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environmen
     verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
 // Minimal acceptance hosts register no mail, secret, artifact, auth or telemetry services.
 // DatabaseCheck registers guarded pools; KeyRingCheck registers a dedicated synthetic ring.
-if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck)
+if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck or RuntimeProfile.ProxyCheck)
 {
     builder.Services.AddHealthChecks();
     var databaseCheck=runtimeProfile==RuntimeProfile.DatabaseCheck;
@@ -64,6 +64,11 @@ if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck o
             http.Response.Headers.CacheControl="no-store";
             return Results.Ok(new {ready=true,keyRingStartupVerified=true});
         });
+    }
+    else if(runtimeProfile==RuntimeProfile.ProxyCheck)
+    {
+        var proxy=ProxyCheckConfiguration.Parse(healthApp.Configuration);
+        healthApp.MapGet("/api/ready",(HttpContext http)=>proxy.Check(http));
     }
     else
     {

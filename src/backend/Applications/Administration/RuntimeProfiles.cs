@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck, KeyRingCheck }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck }
 
 public static class RuntimeProfiles
 {
@@ -21,14 +21,16 @@ public static class RuntimeProfiles
             "HealthOnly"=>RuntimeProfile.HealthOnly,
             "DatabaseCheck"=>RuntimeProfile.DatabaseCheck,
             "KeyRingCheck"=>RuntimeProfile.KeyRingCheck,
+            "ProxyCheck"=>RuntimeProfile.ProxyCheck,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
-        if(profile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck)
+        if(profile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck or RuntimeProfile.ProxyCheck)
         {
             ValidateHealthOnly(config,production,offline,profile==RuntimeProfile.KeyRingCheck);
             if(profile==RuntimeProfile.DatabaseCheck) DatabaseCheckConfiguration.Validate(config);
             if(profile==RuntimeProfile.KeyRingCheck) KeyRingCheckConfiguration.Validate(config);
+            if(profile==RuntimeProfile.ProxyCheck) _=ProxyCheckConfiguration.Parse(config);
             return profile;
         }
         if(!production || offline || !config.GetValue("Administration:Enabled",true) ||

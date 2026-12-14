@@ -1,0 +1,3 @@
+# ADR 0245 — Isolated proxy transport acceptance
+
+Issue #274. App Service TLS termination requires an explicit reviewed transport boundary. Add a minimal ProxyCheck profile with exact platform host, finite private immediate peer allowlist, single exact forwarded HTTPS scheme and no ambient forwarding. Do not modify request transport or identity. No credentials, DB, worker or administrative routes; existing operational HTTPS checks unchanged. Diagnostic readiness is not proof of header sanitization or stable peer addresses. Synthetic configuration/request fixtures prepared, no real proxy or tests/tag.
