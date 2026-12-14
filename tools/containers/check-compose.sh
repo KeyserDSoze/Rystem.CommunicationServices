@@ -87,3 +87,34 @@ assert Path(mounts["/tls"]["source"]) == Path(sys.argv[2]) / "admin-tls"
 assert mounts["/tls"]["source"] != next(v["source"] for v in app["volumes"] if v["target"] == "/tls")
 PY
 echo "Opt-in administrative overlay configuration accepted."
+
+
+# Alternative packaged portal image: no static bind mount, no secret env.
+mkdir -m 0700 "$work/admin-config"
+cat > "$work/admin-image.env" <<EOF
+RYSTEM_ADMIN_PORTAL_IMAGE=portal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+RYSTEM_ADMIN_CONFIG_DIR=$work/admin-config
+RYSTEM_ADMIN_TLS_DIR=$work/admin-tls
+RYSTEM_ADMIN_HTTPS_PORT=9443
+EOF
+docker compose --env-file "$work/paths.env" --env-file "$work/admin-image.env" -f deploy/compose.yml -f deploy/compose.admin-image.yml --profile admin config --format json > "$work/admin-image-config.json"
+python3 - "$work/admin-image-config.json" "$work" <<'PY'
+import json,sys
+from pathlib import Path
+services=json.load(open(sys.argv[1]))["services"]
+admin,app=services["admin-portal"],services["application"]
+assert admin["image"]=="portal@sha256:"+"a"*64
+assert admin["user"]=="101:101" and admin["read_only"]
+assert admin["cap_drop"]==["ALL"] and "no-new-privileges:true" in admin["security_opt"]
+assert admin["restart"]=="no" and admin["profiles"]==["admin"]
+assert len(admin["ports"])==1 and admin["ports"][0]["host_ip"]=="127.0.0.1"
+assert admin["ports"][0]["target"]==8443 and str(admin["ports"][0]["published"])=="9443"
+assert app["ports"][0]["host_ip"]=="127.0.0.1"
+assert not admin.get("environment") and not admin.get("env_file")
+mounts={v["target"]:v for v in admin["volumes"]}
+assert set(mounts)=={"/etc/nginx/nginx.conf","/etc/nginx/admin-proxy.conf","/tls"}
+assert all(v["type"]=="bind" and v["read_only"] and not v["bind"]["create_host_path"] for v in mounts.values())
+assert Path(mounts["/etc/nginx/nginx.conf"]["source"])==Path(sys.argv[2])/"admin-config/nginx.conf"
+assert Path(mounts["/tls"]["source"])==Path(sys.argv[2])/"admin-tls"
+PY
+echo "Packaged administrative overlay configuration accepted."

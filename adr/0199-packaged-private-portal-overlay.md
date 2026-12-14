@@ -1,0 +1,3 @@
+# ADR 0199 — Packaged private portal Compose overlay
+
+Issue #228, parents #7/#6. Alternative opt-in overlay for independently built/reviewed digest-pinned portal image with baked static export, runtime config pair and TLS mounts only. Keep loopback publication, non-root, read-only filesystem, capability drop and bounded tmpfs. Offline preflight checks explicit paths, distinct mounts/ports, private TLS file modes and exact rendered admin config for the fixed Compose application:8443 backend. It does not inspect image contents or verify actual cert trust, config syntax or deployment. Never combine with the static-mount overlay. Review image provenance, run base preflight, TLS checks and acceptance separately. Tests prepared, not run; no deployment.
