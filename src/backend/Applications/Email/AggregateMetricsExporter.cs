@@ -11,6 +11,7 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
 {
     private MeterProvider? provider;
     private X509Certificate2? trustRoot;
+    private X509Certificate2? publisherCertificate;
 
     public static Uri? Endpoint(IConfiguration configuration)
     {
@@ -59,6 +60,7 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         try
         {
             trustRoot=MetricsCollectorTrust.Load(configuration);
+            publisherCertificate=MetricsPublisherCertificate.Load(configuration,trustRoot);
             provider=Sdk.CreateMeterProviderBuilder()
                 .SetResourceBuilder(ResourceBuilder.CreateEmpty().AddAttributes(new Dictionary<string,object>
                 {
@@ -80,7 +82,12 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
                         {
                             AllowAutoRedirect=false,UseProxy=false,UseCookies=false
                         };
-                        if(trustRoot is not null) handler.SslOptions=MetricsCollectorTrust.Options(trustRoot);
+                        if(trustRoot is not null)
+                        {
+                            handler.SslOptions=MetricsCollectorTrust.Options(trustRoot);
+                            if(publisherCertificate is not null)
+                                handler.SslOptions.ClientCertificates=new X509CertificateCollection { publisherCertificate };
+                        }
                         return new HttpClient(handler){Timeout=TimeSpan.FromSeconds(5)};
                     };
                     reader.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds=60000;
@@ -104,6 +111,10 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
     public void Dispose()
     {
         try { Interlocked.Exchange(ref provider,null)?.Dispose(); }
-        finally { Interlocked.Exchange(ref trustRoot,null)?.Dispose(); }
+        finally
+        {
+            try { Interlocked.Exchange(ref publisherCertificate,null)?.Dispose(); }
+            finally { Interlocked.Exchange(ref trustRoot,null)?.Dispose(); }
+        }
     }
 }
