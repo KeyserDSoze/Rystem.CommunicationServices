@@ -68,3 +68,37 @@ export async function changePassword(oldPassword: string, newPassword: string): 
 export async function logout(): Promise<void> {
   await request(auth + "/logout", "POST", {}, await token());
 }
+
+export interface Domain {
+  id: string; name: string; txtName: string; txtValue: string;
+  verified: boolean; enabled: boolean; claimed: boolean;
+}
+function domain(value: unknown): Domain {
+  if (!value || typeof value !== "object") throw new ApiFailure(0);
+  const x = value as Partial<Domain>;
+  if (typeof x.id !== "string" || !uuid.test(x.id) ||
+      typeof x.name !== "string" || x.name.length > 253 ||
+      typeof x.txtName !== "string" || x.txtName.length > 300 ||
+      typeof x.txtValue !== "string" || x.txtValue.length > 512 ||
+      typeof x.verified !== "boolean" || typeof x.enabled !== "boolean" ||
+      typeof x.claimed !== "boolean") throw new ApiFailure(0);
+  return {id:x.id,name:x.name,txtName:x.txtName,txtValue:x.txtValue,
+    verified:x.verified,enabled:x.enabled,claimed:x.claimed};
+}
+const domains = "/api/admin/email/domains";
+export async function listDomains(): Promise<Domain[]> {
+  const values = await request(domains + "?limit=100", "GET");
+  if (!Array.isArray(values) || values.length > 100) throw new ApiFailure(0);
+  return values.map(domain);
+}
+export async function registerDomain(name:string): Promise<void> {
+  await request(domains,"POST",{name},await token());
+}
+export async function verifyDomain(id:string): Promise<void> {
+  if (!uuid.test(id)) throw new ApiFailure(400);
+  await request(domains+"/"+id+"/verify","POST",{},await token());
+}
+export async function enableDomain(id:string,enabled:boolean): Promise<void> {
+  if (!uuid.test(id)) throw new ApiFailure(400);
+  await request(domains+"/"+id+"/enabled","POST",{enabled},await token());
+}

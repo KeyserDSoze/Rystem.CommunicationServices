@@ -3,6 +3,7 @@ import { ScrollView, TextInput, useColorScheme } from "react-native";
 import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTamagui } from "tamagui";
 import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
+import { DomainPanel } from "./DomainPanel";
 import { Language, TextKey, translate } from "./i18n";
 
 const config = createTamagui(defaultConfig);
@@ -122,7 +123,7 @@ export default function App() {
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
                 <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
                 <Paragraph>{t("ready")}</Paragraph>
-                <Paragraph>{t("foundation")}</Paragraph>
+                {!session.isPlatformAdministrator && <DomainPanel key={session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

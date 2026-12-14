@@ -1,0 +1,39 @@
+import React, { useState } from "react";
+import { TextInput } from "react-native";
+import { Button, H2, Paragraph, YStack, XStack } from "tamagui";
+import * as api from "./api";
+import { Language, translate } from "./i18n";
+
+export function DomainPanel({language,dark,busy,perform}:{
+  language:Language; dark:boolean; busy:boolean;
+  perform:(action:()=>Promise<void>,authenticated?:boolean)=>Promise<void>;
+}) {
+  const [items,setItems]=useState<api.Domain[]>([]);
+  const [loaded,setLoaded]=useState(false);
+  const [name,setName]=useState("");
+  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
+  const reload=async()=>{setItems(await api.listDomains());setLoaded(true);};
+  const action=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
+  return <YStack gap="$3">
+    <H2 size="$6">{t("domains")}</H2>
+    <Button disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadDomains")}</Button>
+    <Paragraph>{t("domainName")}</Paragraph>
+    <TextInput accessibilityLabel={t("domainName")} value={name} onChangeText={setName}
+      autoCapitalize="none" autoCorrect={false} maxLength={253}
+      style={{minHeight:46,padding:12,borderWidth:1,borderRadius:8,
+        borderColor:dark?"#64748b":"#94a3b8",color:dark?"#f8fafc":"#172033"}}/>
+    <Button disabled={busy||!name.trim()} onPress={()=>action(async()=>{await api.registerDomain(name.trim());setName("");})}>{t("registerDomain")}</Button>
+    {loaded&&items.length===0&&<Paragraph>{t("noDomains")}</Paragraph>}
+    {items.map(item=><YStack key={item.id} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
+      <Paragraph fontWeight="600">{item.name}</Paragraph>
+      <Paragraph>{t(item.verified?"verified":"notVerified")} · {t(item.enabled?"enabled":"disabled")}</Paragraph>
+      <Paragraph>{t("txtHelp")}</Paragraph>
+      <Paragraph selectable>{item.txtName}</Paragraph>
+      <Paragraph selectable>{item.txtValue}</Paragraph>
+      <XStack flexWrap="wrap" gap="$2">
+        <Button disabled={busy||!item.enabled} onPress={()=>action(()=>api.verifyDomain(item.id))}>{t("verifyDomain")}</Button>
+        <Button disabled={busy} onPress={()=>action(()=>api.enableDomain(item.id,!item.enabled))}>{t(item.enabled?"disable":"enable")}</Button>
+      </XStack>
+    </YStack>)}
+  </YStack>;
+}
