@@ -361,3 +361,22 @@ export async function listAudit(tenantId:string,limit:50|100=50):Promise<AuditEv
  if(new Set(items.map(x=>x.id)).size!==items.length)throw new ApiFailure(0);
  return items;
 }
+
+type PublicationStatus="present"|"missing"|"multiple"|"unavailable"|"malformed";
+export interface PublicationDiagnostics {domainId:string;scope:"exact-owner-publication-only";spf:{status:PublicationStatus};dmarc:{status:PublicationStatus;policy:"none"|"quarantine"|"reject"|null;dkimAlignment:"r"|"s"|null;spfAlignment:"r"|"s"|null;testMode:"y"|"n"|null}}
+const oneOf=<T extends string>(x:unknown,values:readonly T[]):x is T=>typeof x==="string"&&values.includes(x as T);
+export async function diagnoseDomain(id:string):Promise<PublicationDiagnostics>{
+ if(!nonemptyId(id))throw new ApiFailure(400);
+ const v=await request(domains+"/"+id+"/diagnostics","POST",{},await token());
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as Partial<PublicationDiagnostics>,s=x.spf,d=x.dmarc;
+ if(x.domainId!==id||x.scope!=="exact-owner-publication-only"||!s||!d||
+   !oneOf(s.status,["present","missing","multiple","unavailable"] as const)||
+   !oneOf(d.status,["present","missing","multiple","unavailable","malformed"] as const)||
+   !(d.policy===null||oneOf(d.policy,["none","quarantine","reject"] as const))||
+   !(d.dkimAlignment===null||oneOf(d.dkimAlignment,["r","s"] as const))||
+   !(d.spfAlignment===null||oneOf(d.spfAlignment,["r","s"] as const))||
+   !(d.testMode===null||oneOf(d.testMode,["y","n"] as const)))throw new ApiFailure(0);
+ if(d.status!=="present"&&[d.policy,d.dkimAlignment,d.spfAlignment,d.testMode].some(v=>v!==null))throw new ApiFailure(0);
+ return {domainId:id,scope:x.scope,spf:{status:s.status},dmarc:{status:d.status,policy:d.policy,dkimAlignment:d.dkimAlignment,spfAlignment:d.spfAlignment,testMode:d.testMode}};
+}
