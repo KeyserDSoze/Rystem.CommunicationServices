@@ -1,0 +1,3 @@
+# ADR 0173 — Private dedicated container registry
+
+Issue #202, parent #9. Optional Premium ACR, no public network, anonymous pulls, local admin, or trusted network bypass. Private endpoint and DNS; dedicated data endpoint. Explicit legacy registry-level RBAC with AcrPull only for the separate pull identity, no push grant and no runtime secret access. Registry must be dedicated to this workload; ABAC repository-level grants are a possible future alternative. Enable ARM audience authentication for the Container Apps managed identity pull mechanism. No image upload, private runner, digest promotion, retention automation or apply. Validate DNS, role propagation, private data endpoint and real pulls from a reviewed environment. No tests run.
