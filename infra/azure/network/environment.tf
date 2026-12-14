@@ -25,7 +25,7 @@ resource "azurerm_container_app_environment" "internal" {
   infrastructure_subnet_id       = azurerm_subnet.apps.id
   internal_load_balancer_enabled = true
   public_network_access          = "Disabled"
-  logs_destination               = "none"
+  logs_destination               = "" # AzureRM empty value disables log export
 
   workload_profile {
     name                  = "Consumption"
@@ -87,7 +87,7 @@ resource "azurerm_application_insights" "this" {
   application_type              = "web"
   internet_ingestion_enabled    = false
   internet_query_enabled        = false
-  local_authentication_disabled = true
+  local_authentication_enabled  = false
   tags                          = local.tags
 }
 

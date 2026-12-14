@@ -80,7 +80,7 @@ resource "azurerm_role_definition" "data_protection_blob" {
 
 resource "azurerm_role_assignment" "data_protection_blob" {
   count                            = local.dp_create ? 1 : 0
-  scope                            = azurerm_storage_container.data_protection[0].resource_manager_id
+  scope                            = azurerm_storage_container.data_protection[0].id
   role_definition_id               = azurerm_role_definition.data_protection_blob[0].role_definition_resource_id
   principal_id                     = azurerm_user_assigned_identity.data_protection[0].principal_id
   principal_type                   = "ServicePrincipal"

@@ -1,0 +1,3 @@
+# ADR 0217 — Correct AzureRM validation diagnostics
+
+Issue #246. Historical run 49311367825 selected AzureRM 4.81.0 and rejected logs_destination="none". Use the accepted empty string to disable export and align environment/combined mock assertions. Replace deprecated local_authentication_disabled with explicit local_authentication_enabled=false for Insights, and use ARM resource IDs for containers created through storage_account_id instead of deprecated resource_manager_id. Keep private access, existing RBAC scopes and all destruction guards. Provider reference: https://registry.terraform.io/providers/hashicorp/azurerm/4.70.0/docs/resources/storage_container . No new validation run, tag or cloud action. Verify resolved provider behavior in the next tagged batch.

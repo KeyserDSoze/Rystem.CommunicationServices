@@ -52,7 +52,7 @@ run "combined_private_foundation" {
   }
 
   assert {
-    condition     = azurerm_container_app_environment.internal[0].logs_destination == "none" && !azurerm_application_insights.this[0].internet_ingestion_enabled && !azurerm_log_analytics_workspace.this[0].internet_ingestion_enabled
+    condition     = azurerm_container_app_environment.internal[0].logs_destination == "" && !azurerm_application_insights.this[0].internet_ingestion_enabled && !azurerm_log_analytics_workspace.this[0].internet_ingestion_enabled
     error_message = "Telemetry remains disconnected and public ingestion disabled."
   }
 }

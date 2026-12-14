@@ -57,7 +57,7 @@ resource "azurerm_role_definition" "artifact" {
 
 resource "azurerm_role_assignment" "artifact" {
   count                            = var.artifact_container_name != null && var.blob_storage != null ? 1 : 0
-  scope                            = azurerm_storage_container.artifact[0].resource_manager_id
+  scope                            = azurerm_storage_container.artifact[0].id
   role_definition_id               = azurerm_role_definition.artifact[0].role_definition_resource_id
   principal_id                     = azurerm_user_assigned_identity.artifact[0].principal_id
   principal_type                   = "ServicePrincipal"

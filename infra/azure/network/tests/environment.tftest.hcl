@@ -26,7 +26,7 @@ run "private_environment_and_disconnected_monitoring" {
     error_message = "The workload environment must be internal."
   }
   assert {
-    condition     = azurerm_container_app_environment.internal[0].logs_destination == "none" && one(azurerm_container_app_environment.internal[0].workload_profile).workload_profile_type == "Consumption"
+    condition     = azurerm_container_app_environment.internal[0].logs_destination == "" && one(azurerm_container_app_environment.internal[0].workload_profile).workload_profile_type == "Consumption"
     error_message = "No automatic log export; explicitly use workload profiles."
   }
   assert {
@@ -38,7 +38,7 @@ run "private_environment_and_disconnected_monitoring" {
     error_message = "No public ingestion or queries, and no local authentication."
   }
   assert {
-    condition     = !azurerm_application_insights.this[0].internet_ingestion_enabled && !azurerm_application_insights.this[0].internet_query_enabled && azurerm_application_insights.this[0].local_authentication_disabled
+    condition     = !azurerm_application_insights.this[0].internet_ingestion_enabled && !azurerm_application_insights.this[0].internet_query_enabled && !azurerm_application_insights.this[0].local_authentication_enabled
     error_message = "Insights must also reject internet ingestion/query and local auth."
   }
   assert {
