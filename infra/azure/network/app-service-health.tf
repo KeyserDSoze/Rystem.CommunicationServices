@@ -4,6 +4,7 @@ variable "app_service_health" {
     name         = string
     image_digest = string
     sku_name     = string
+    database_check = optional(bool,false)
   })
   default = null
 
@@ -20,21 +21,36 @@ variable "app_service_health" {
 }
 
 locals {
-  app_service_health_create = var.app_service_health != null && var.registry_name != null && var.enable_workload_identities
+  app_service_database_requested = var.app_service_health == null ? false : var.app_service_health.database_check
+  app_service_database_ready = var.postgres != null && contains(var.database_capabilities,"Postgres") && contains(var.database_capabilities,"PostgresTenant")
+  app_service_health_create = var.app_service_health != null && var.registry_name != null && var.enable_workload_identities && (!local.app_service_database_requested || local.app_service_database_ready)
+  app_service_database_create = local.app_service_health_create && local.app_service_database_requested
+  app_service_database_settings = local.app_service_database_create ? {
+    HostRuntime__Profile = "DatabaseCheck"
+    DatabaseAuthentication__Mode = "AzureManagedIdentity"
+    DatabaseAuthentication__ManagedIdentityClientIds__Postgres = azurerm_user_assigned_identity.database["Postgres"].client_id
+    DatabaseAuthentication__ManagedIdentityClientIds__PostgresTenant = azurerm_user_assigned_identity.database["PostgresTenant"].client_id
+    ConnectionStrings__Postgres = "Host=${azurerm_postgresql_flexible_server.this[0].fqdn};Database=rystem;Username=rystem_auth;Search Path=rystem;SSL Mode=VerifyFull"
+    ConnectionStrings__PostgresTenant = "Host=${azurerm_postgresql_flexible_server.this[0].fqdn};Database=rystem;Username=rystem_tenant;Search Path=rystem;SSL Mode=VerifyFull"
+  } : {}
   app_service_health_settings = merge(local.health_app_flags,{
     WEBSITES_PORT                     = "8080"
     WEBSITES_ENABLE_APP_SERVICE_STORAGE = "false"
     WEBSITE_WARMUP_PATH               = "/api/health"
     WEBSITE_WARMUP_STATUSES           = "200"
-  })
+  },local.app_service_database_settings)
 }
 
 resource "terraform_data" "app_service_health_gate" {
   count = var.app_service_health == null ? 0 : 1
   lifecycle {
     precondition {
-      condition     = local.app_service_health_create
-      error_message = "App Service health acceptance requires the private registry and workload identity foundation."
+      condition     = var.registry_name != null && var.enable_workload_identities
+      error_message = "App Service acceptance requires the private registry and workload identity foundation."
+    }
+    precondition {
+      condition     = !local.app_service_database_requested || local.app_service_database_ready
+      error_message = "DatabaseCheck requires private PostgreSQL and the two explicitly selected auth/tenant identities."
     }
   }
 }
@@ -101,7 +117,10 @@ resource "azurerm_linux_web_app" "health" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.app_service_pull[0].id]
+    identity_ids = concat([azurerm_user_assigned_identity.app_service_pull[0].id],local.app_service_database_create ? [
+      azurerm_user_assigned_identity.database["Postgres"].id,
+      azurerm_user_assigned_identity.database["PostgresTenant"].id
+    ] : [])
   }
 
   site_config {
@@ -123,7 +142,9 @@ resource "azurerm_linux_web_app" "health" {
   depends_on = [
     azurerm_role_assignment.app_service_pull,
     azurerm_private_endpoint.registry,
-    azurerm_private_dns_zone_virtual_network_link.registry
+    azurerm_private_dns_zone_virtual_network_link.registry,
+    azurerm_postgresql_flexible_server_active_directory_administrator.group,
+    azurerm_postgresql_flexible_server_database.application
   ]
 }
 
@@ -175,5 +196,6 @@ output "app_service_health_acceptance" {
     digest      = var.app_service_health.image_digest
     sku         = var.app_service_health.sku_name
     visibility  = "private-endpoint"
+    runtime_profile = local.app_service_database_create ? "DatabaseCheck" : "HealthOnly"
   } : null
 }

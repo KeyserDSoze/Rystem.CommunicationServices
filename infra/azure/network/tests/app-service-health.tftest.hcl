@@ -63,3 +63,61 @@ run "reject_missing_foundation" {
   }
   expect_failures = [terraform_data.app_service_health_gate]
 }
+
+run "private_database_acceptance" {
+  command = plan
+  variables {
+    registry_name = "rystemlabregistry"
+    enable_workload_identities = true
+    postgres = {
+      name = "rystem-lab-postgres"
+      tenant_id = "22222222-2222-4222-8222-222222222222"
+      admin_group_id = "33333333-3333-4333-8333-333333333333"
+      admin_group_name = "Synthetic DB operators"
+      sku_name = "GP_Standard_D2ds_v5"
+      storage_mb = 65536
+    }
+    database_capabilities = ["Postgres","PostgresTenant"]
+    app_service_health = {
+      name = "rystem-lab-health-acceptance"
+      image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      sku_name = "P0v3"
+      database_check = true
+    }
+  }
+  override_resource {
+    target = azurerm_postgresql_flexible_server.this[0]
+    values = { fqdn = "rystem-lab-postgres.postgres.database.azure.com" }
+  }
+  assert {
+    condition = local.app_service_database_create && length(one(azurerm_linux_web_app.health[0].identity).identity_ids) == 3 && length(azurerm_container_app_environment.internal) == 0
+    error_message = "Independent App Service, only pull/auth/tenant identity attachments."
+  }
+  assert {
+    condition = azurerm_linux_web_app.health[0].app_settings["HostRuntime__Profile"] == "DatabaseCheck" && azurerm_linux_web_app.health[0].app_settings["DatabaseAuthentication__Mode"] == "AzureManagedIdentity" && azurerm_linux_web_app.health[0].app_settings["ConnectionStrings__Postgres"] == "Host=rystem-lab-postgres.postgres.database.azure.com;Database=rystem;Username=rystem_auth;Search Path=rystem;SSL Mode=VerifyFull" && azurerm_linux_web_app.health[0].app_settings["ConnectionStrings__PostgresTenant"] == "Host=rystem-lab-postgres.postgres.database.azure.com;Database=rystem;Username=rystem_tenant;Search Path=rystem;SSL Mode=VerifyFull"
+    error_message = "Fixed aliases and TLS verified connection configuration."
+  }
+  assert {
+    condition = azurerm_linux_web_app.health[0].app_settings["Administration__Enabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["EmailOutbox__DispatchEnabled"] == "false" && azurerm_linux_web_app.health[0].app_settings["Telemetry__MetricsEnabled"] == "false" && !contains(keys(azurerm_linux_web_app.health[0].app_settings),"DataProtection__Mode") && length(azurerm_user_assigned_identity.data_protection) == 0
+    error_message = "No administrative key ring, operations or workers."
+  }
+  assert {
+    condition = output.app_service_health_acceptance.runtime_profile == "DatabaseCheck" && !azurerm_linux_web_app.health[0].public_network_access_enabled
+    error_message = "Explicit candidate mode and private ingress."
+  }
+}
+
+run "reject_database_acceptance_without_database" {
+  command = plan
+  variables {
+    registry_name = "rystemlabregistry"
+    enable_workload_identities = true
+    app_service_health = {
+      name = "rystem-lab-health-acceptance"
+      image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      sku_name = "P0v3"
+      database_check = true
+    }
+  }
+  expect_failures = [terraform_data.app_service_health_gate]
+}

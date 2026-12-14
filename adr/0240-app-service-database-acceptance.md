@@ -1,0 +1,3 @@
+# ADR 0240 — Explicit App Service database acceptance mode
+
+Issue #269. Extend the existing private App Service candidate with optional database_check (false by default), require private PostgreSQL and explicit auth/tenant identities. Reuse existing plan/site/endpoint, attach only pull plus two existing restricted role identities, construct fixed VerifyFull connections and select DatabaseCheck. No admin, mail, persistent ring or secret access. SQL principal mapping remains independent. Existing operational roles are not read-only; use isolated acceptance. Synthetic fixtures, no real plan/apply, tests or tag.
