@@ -11,3 +11,5 @@ Responses: 202 with messageId, duplicate and relative Location for a new or exac
 Acceptance (#146, ADR 0118): hosted HTTPS API exercises real five-role PostgreSQL deployment, strict malformed/duplicate JSON and body bounds, invalid/foreign/revoked key, current sender authorization, suppression, exact idempotency, scoped metadata-only status, rate limit and disabled/misconfigured startup. Tests use synthetic data and do not send SMTP. UTF-8 and deferred JSON string decoding failures return 400.
 
 See [container deployment preparation](container-deployment.md) for image targets and external configuration boundaries.
+
+Acceptance (#148, ADR 0120): the existing isolated real Postfix hosted-dispatch lab now submits its successful message through the actual role-validated HTTPS public API, asserts pending status, runs the hosted fenced DKIM/SMTP dispatch, then verifies accepted_by_transport and an exact idempotent public replay after restart. Existing stale/suppressed message assertions and independent captured-wire signature verification remain. No production SMTP or deployment.

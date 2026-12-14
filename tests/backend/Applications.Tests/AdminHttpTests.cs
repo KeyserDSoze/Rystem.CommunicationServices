@@ -526,9 +526,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
         var wrapping=RandomNumberGenerator.GetBytes(32);
         using var protector=new DkimKeyProtector("synthetic",wrapping);
         var protectedKey=protector.Generate(identity);
-        var roles=new[]{"worker_","signer_","enqueue_","sendauth_"}.Select(prefix=>prefix+Guid.NewGuid().ToString("N")).ToArray();
+        var roles=new[]{"worker_","signer_","enqueue_","sendauth_","ingress_","keyauth_","status_"}.Select(prefix=>prefix+Guid.NewGuid().ToString("N")).ToArray();
         var password=Guid.NewGuid().ToString("N");
-        var (worker,signer,enqueue,sendauth)=(roles[0],roles[1],roles[2],roles[3]);
+        var (worker,signer,enqueue,sendauth,ingress,keyauth,status)=(roles[0],roles[1],roles[2],roles[3],roles[4],roles[5],roles[6]);
         await using var db=new NpgsqlConnection(ScopedConnection);
         await db.OpenAsync();
         async Task Execute(string sql)
@@ -549,6 +549,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic dispatch lab');
                 INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                     VALUES ('{tenant}','{admin}','labadmin','unused',false,0);
@@ -576,7 +579,10 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var senderStore=new PostgresSenderStore(scoped,policy);
             var sender=(await senderStore.CreateAsync(actor,domain,"sender@mail.test",CancellationToken.None)).Sender!.Identity.Id;
             var keys=new PostgresApiKeyStore(scoped,policy);
-            var active=(await keys.IssueAsync(actor,"Active lab",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None)).Key!;
+            var activeIssue=await keys.IssueAsync(actor,"Active lab",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
+            Assert.Equal(DomainStatus.Success,activeIssue.Status);
+            var active=activeIssue.Key!;
+            var secret=activeIssue.Credential!.RevealOnce()!;
             var revoked=(await keys.IssueAsync(actor,"Revoked lab",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None)).Key!;
             string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
             await using var authStore=new PostgresApiKeySendAuthorizationStore(ConnectionFor(sendauth));
@@ -585,17 +591,68 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await outboxStore.ValidateAsync(runtime,scoped);
             var auth=new ApiKeySendAuthorizationService(authStore,policy);
             var outbox=new EmailOutboxService(outboxStore,policy);
-            async Task<(Guid Id,EmailSubmission Submission,ApiKeySendFence Fence)> Queue(Guid key,DateTimeOffset expires,string idempotency,string[] recipients)
+            const string publicRoute="/api/email/messages";
+            var publicSettings=new Dictionary<string,string?>
+            {
+                ["EmailPublicApi:Enabled"]="true",
+                ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
+                ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(keyauth),
+                ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
+                ["ConnectionStrings:PostgresEmailOutbox"]=ConnectionFor(enqueue),
+                ["ConnectionStrings:PostgresOutboxStatus"]=ConnectionFor(status)
+            };
+            WebApplicationFactory<Program> PublicHost()=>MakeFactory(null).WithWebHostBuilder(builder=>
+                builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(publicSettings)));
+            async Task<(Guid Id,bool Duplicate)> PublicSubmit(HttpClient client,EmailSubmission submission,CancellationToken ct)
+            {
+                using var request=new HttpRequestMessage(HttpMethod.Post,publicRoute)
+                {
+                    Content=JsonContent.Create(new {senderId=submission.SenderId,from=submission.From,
+                        recipients=submission.Recipients,subject=submission.Subject,textBody=submission.TextBody})
+                };
+                request.Headers.Authorization=new("Bearer",secret);
+                request.Headers.Add("Idempotency-Key",submission.IdempotencyKey);
+                using var response=await client.SendAsync(request,ct);
+                Assert.Equal(HttpStatusCode.Accepted,response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore==true);
+                var body=await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
+                var id=body.GetProperty("messageId").GetGuid();
+                Assert.Equal(publicRoute+"/"+id.ToString("D"),response.Headers.Location?.OriginalString);
+                return (id,body.GetProperty("duplicate").GetBoolean());
+            }
+            async Task VerifyPublicStatus(HttpClient client,Guid id,string expectedState,int expectedAttempts,CancellationToken ct)
+            {
+                using var request=new HttpRequestMessage(HttpMethod.Get,publicRoute+"/"+id.ToString("D"));
+                request.Headers.Authorization=new("Bearer",secret);
+                using var response=await client.SendAsync(request,ct);
+                Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore==true);
+                var body=await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
+                Assert.Equal(id,body.GetProperty("messageId").GetGuid());
+                Assert.Equal(expectedState,body.GetProperty("state").GetString());
+                Assert.Equal(expectedAttempts,body.GetProperty("attemptCount").GetInt32());
+                Assert.Equal(0,body.GetProperty("hardBounces").GetInt32());
+            }
+            async Task<(Guid Id,EmailSubmission Submission,ApiKeySendFence Fence)> Queue(Guid key,DateTimeOffset expires,string idempotency,string[] recipients,bool throughPublicApi=false)
             {
                 var fence=await auth.AuthorizeAsync(new AuthenticatedApiKey(tenant,key,expires),sender,"sender@mail.test",CancellationToken.None);
                 Assert.NotNull(fence);
                 var submission=EmailSubmission.TryCreate(sender,fence.Address,recipients,"Synthetic Postfix acceptance",
                     "Synthetic body\nSecond line è",idempotency)!;
+                if(throughPublicApi)
+                {
+                    await using var publicHost=PublicHost();
+                    using var client=Client(publicHost);
+                    var submitted=await PublicSubmit(client,submission,CancellationToken.None);
+                    Assert.False(submitted.Duplicate);
+                    await VerifyPublicStatus(client,submitted.Id,"pending",0,CancellationToken.None);
+                    return (submitted.Id,submission,fence);
+                }
                 var result=await outbox.EnqueueAsync(fence,submission,CancellationToken.None);
                 Assert.Equal(OutboxEnqueueStatus.Enqueued,result.Status);
                 return (result.MessageId!.Value,submission,fence);
             }
-            var good=await Queue(active.Id,active.ExpiresAt,"hosted-good",["first@lab.test","second@lab.test"]);
+            var good=await Queue(active.Id,active.ExpiresAt,"hosted-good",["first@lab.test","second@lab.test"],throughPublicApi:true);
             var stale=await Queue(revoked.Id,revoked.ExpiresAt,"hosted-revoked",["first@lab.test"]);
             var blocked=await Queue(active.Id,active.ExpiresAt,"hosted-blocked",["unknown@lab.test"]);
             await keys.RevokeAsync(actor,revoked.Id,CancellationToken.None);
@@ -609,6 +666,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 ["ConnectionStrings:PostgresOutboxWorker"]=ConnectionFor(worker),
                 ["ConnectionStrings:PostgresDkimSigning"]=ConnectionFor(signer)
             };
+            foreach(var pair in publicSettings) settings.Add(pair.Key,pair.Value);
             WebApplicationFactory<Program> Host()=>MakeFactory(null).WithWebHostBuilder(builder=>
                 builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings)));
             async Task<(string State,string? Reason,int Attempts)> State(Guid id,CancellationToken ct)
@@ -643,6 +701,11 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 Assert.Equal(("sent",(string?)null,1),await State(good.Id,timeout.Token));
                 Assert.Equal(("failed","authorization_denied",1),await State(stale.Id,timeout.Token));
                 Assert.Equal(("failed","recipient_suppressed",1),await State(blocked.Id,timeout.Token));
+                await VerifyPublicStatus(client,good.Id,"accepted_by_transport",1,timeout.Token);
+                var publicReplay=await PublicSubmit(client,good.Submission,timeout.Token);
+                Assert.Equal(good.Id,publicReplay.Id);
+                Assert.True(publicReplay.Duplicate);
+                await VerifyPublicStatus(client,good.Id,"accepted_by_transport",1,timeout.Token);
             }
             var replay=await outbox.EnqueueAsync(good.Fence,good.Submission,timeout.Token);
             Assert.Equal(OutboxEnqueueStatus.Duplicate,replay.Status);

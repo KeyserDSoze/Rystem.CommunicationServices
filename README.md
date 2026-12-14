@@ -227,3 +227,5 @@ Offline retained DSN staging executable (#144, ADR 0116).
 Opt-in public HTTPS email submission and status API (#145, ADR 0117); see docs/public-email-api.md.
 
 Non-root application and collector container packaging (#147, ADR 0119): [container deployment preparation](docs/container-deployment.md).
+
+Public HTTPS-to-hosted-Postfix acceptance (#148, ADR 0120) extends the isolated CI relay lab.
