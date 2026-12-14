@@ -301,6 +301,29 @@ public sealed class DsnCollectorPipelineTests
                 Assert.Empty(Directory.GetFiles(spool,"*.pending"));
                 Assert.Equal(receiptBytes,File.ReadAllBytes(receipt));
             }
+            var receiptArchive=root.CreateSubdirectory("receipt-archive").FullName;
+            File.SetUnixFileMode(receiptArchive,mode);
+            var receiptId=Path.GetFileNameWithoutExtension(receipt);
+            var receiptCandidate=new DsnReceiptRetentionCandidate(receiptId,clock.GetUtcNow()-DsnCollectorSpool.MinimumReceiptRetention);
+            Assert.Equal(DsnReceiptArchiveResult.Stored,DsnCollectorSpool.ArchiveClosedReceipt(
+                spool,receiptArchive,clock.GetUtcNow(),receiptCandidate,true));
+            Assert.Equal(DsnReceiptRetirementResult.Retired,DsnCollectorSpool.RetireArchivedReceipt(
+                spool,receiptArchive,clock.GetUtcNow(),receiptCandidate,true));
+            Assert.False(File.Exists(receipt));
+            Assert.Equal(receiptBytes,File.ReadAllBytes(Assert.Single(Directory.GetFiles(spool,"*.retired"))));
+            Assert.Equal(0,DsnCollectorSpool.Inspect(spool).AppliedReceipts);
+            Assert.Equal(1,DsnCollectorSpool.Inspect(spool).RetiredReceipts);
+            using(var ledger=new PostfixGenerationLedger(source,ReturnPath))
+            using(var pipeline=new DsnCollectorPipeline(Collector,key,ReturnPath,spool,socket,clock))
+            {
+                Assert.Equal(DsnSpoolEnqueueResult.Duplicate,await pipeline.StageRetainedOutcomeAsync(ledger,
+                    identity,token,PostfixOutcomeLog.Bounce,1,wire,Ct));
+                Assert.Equal(DsnSpoolCycleResult.Idle,await pipeline.RunOneAsync(Ct));
+                Assert.Empty(Directory.GetFiles(spool,"*.pending"));
+                Assert.Single(store.Writes);
+                Assert.Equal(DsnSpoolEnqueueResult.Stored,await pipeline.StageRetainedOutcomeAsync(ledger,
+                    identity,token,PostfixOutcomeLog.Bounce,0,RelayAttestationTests.Wire(token,Recipient,"failed","5.7.1"),Ct));
+            }
             foreach(var pair in before) Assert.Equal(pair.Value,File.ReadAllBytes(pair.Key));
             Assert.Equal(before.Count+1,Directory.GetFiles(source).Length);
             // A retired identity is reserved, not available for fresh attestation.

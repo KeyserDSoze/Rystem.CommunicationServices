@@ -217,3 +217,5 @@ Conservative offline receipt retention assessment (#139, ADR 0111); no deletion 
 Protected deterministic receipt archive copy (#140, ADR 0112); original dedup reservation retained.
 
 Independent read-only receipt archive verification (#141, ADR 0113); no retirement or capacity release.
+
+Atomic archived receipt retirement with persistent duplicate reservation (#142, ADR 0114).

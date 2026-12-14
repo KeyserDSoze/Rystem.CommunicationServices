@@ -9,6 +9,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public enum DsnSpoolEnqueueResult { Stored, Rejected, Full, Duplicate }
 public enum DsnSpoolCycleResult { Idle, Applied, Deferred, Quarantined }
 public enum DsnReceiptArchiveResult { Stored, AlreadyArchived, Rejected, Conflict }
+public enum DsnReceiptRetirementResult { Retired, AlreadyRetired, Rejected, Conflict, Full }
 
 public sealed record DsnReceiptArchiveVerification(int Receipts,int ReceiptBytes,int ArchiveBytes)
 {
@@ -33,6 +34,9 @@ public sealed record DsnSpoolInventory(int PendingPackets,int AttemptedPendingPa
     long PacketBytes,int AppliedReceipts,long AppliedReceiptBytes,int TemporaryReceipts,
     long TemporaryReceiptBytes,int CommittedReceiptOverlaps,int TemporaryReceiptOverlaps)
 {
+    public int RetiredReceipts {get;init;}
+    public int RetiredRemaining=>DsnCollectorSpool.MaximumRetiredReceipts-RetiredReceipts;
+    public long RetiredReceiptBytes=>(long)RetiredReceipts*198;
     public int OutstandingPackets=>RetainedPackets+LegacyPackets;
     public int OutstandingRemaining=>DsnCollectorSpool.MaximumEntries-OutstandingPackets;
     public int AppliedRemaining=>DsnCollectorSpool.MaximumAppliedReceipts-AppliedReceipts;
@@ -51,6 +55,7 @@ public sealed class DsnCollectorSpool : IDisposable
     public const int MaximumEntries=256;
     public const int MaximumAttempts=3;
     public const int MaximumAppliedReceipts=4096;
+    public const int MaximumRetiredReceipts=16384;
     public const int MaximumRetentionBatch=16;
     public static readonly TimeSpan MinimumReceiptRetention=TimeSpan.FromDays(30);
     private const int AppliedReceiptBytes=198;
@@ -113,7 +118,7 @@ public sealed class DsnCollectorSpool : IDisposable
             var id=retained?RetainedId(authenticated):Guid.NewGuid().ToString("N");
             // A reservation in ANY state blocks another publication, even if the
             // existing packet has expired or is incomplete. Never reset attempts.
-            if(retained && (state.Applied.Contains(id) || state.Entries.Any(x=>x.Id==id)))
+            if(retained && (state.Applied.Contains(id) || state.Retired.Contains(id) || state.Entries.Any(x=>x.Id==id)))
                 return DsnSpoolEnqueueResult.Duplicate;
             if(state.Entries.Count>=capacity || retained && state.Applied.Count>=MaximumAppliedReceipts)
                 return DsnSpoolEnqueueResult.Full;
@@ -233,6 +238,7 @@ public sealed class DsnCollectorSpool : IDisposable
     private string AppliedPath(string id)=>AppliedPath(directory,id);
 
     private static string AppliedPath(string directory,string id)=>Path.Combine(directory,id+".applied");
+    private static string RetiredPath(string directory,string id)=>Path.Combine(directory,id+".retired");
 
     private static bool UpperDigest(string value)=>value.Length==64 &&
         value.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
@@ -265,8 +271,15 @@ public sealed class DsnCollectorSpool : IDisposable
 
     private static string ValidateApplied(string directory,string path,string id)
     {
-        if(id.Length!=65 || !ValidId(id) || path!=AppliedPath(directory,id))
+        if(path!=AppliedPath(directory,id))
             throw new InvalidOperationException("Invalid applied receipt identity.");
+        return ValidateReceiptFile(path,id);
+    }
+
+    private static string ValidateReceiptFile(string path,string id)
+    {
+        if(id.Length!=65 || !ValidId(id))
+            throw new InvalidOperationException("Invalid receipt identity.");
         using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);
         if(file.Length!=AppliedReceiptBytes)
             throw new InvalidOperationException("Invalid applied receipt length.");
@@ -353,7 +366,8 @@ public sealed class DsnCollectorSpool : IDisposable
             state.Applied.Count,(long)state.Applied.Count*AppliedReceiptBytes,
             temporaries.Count,temporaries.Values.Sum(),
             state.Entries.Count(x=>state.Applied.Contains(x.Id)),
-            temporaries.Keys.Count(id=>state.Applied.Contains(id) || state.Entries.Any(x=>x.Id==id)));
+            temporaries.Keys.Count(id=>state.Applied.Contains(id) || state.Retired.Contains(id) || state.Entries.Any(x=>x.Id==id)))
+        {RetiredReceipts=state.Retired.Count};
     }
 
     /// <summary>Read-only retention assessment. Closure and absence of holds
@@ -466,6 +480,14 @@ public sealed class DsnCollectorSpool : IDisposable
             throw new ArgumentException("Explicit receipt archive selection required.");
         archiveDirectory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
         CheckDirectory(archiveDirectory);
+        var bytes=ReadVerifiedArchive(archiveDirectory,id);
+        try { return new(1,AppliedReceiptBytes,ReceiptArchiveBytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static byte[] ReadVerifiedArchive(string archiveDirectory,string id)
+    {
+        CheckDirectory(archiveDirectory);
         var target=Path.Combine(archiveDirectory,id+".archive");
         if(PathExists(target+".tmp")) throw new InvalidOperationException("Incomplete receipt archive publication.");
         CheckFile(target);
@@ -481,7 +503,59 @@ public sealed class DsnCollectorSpool : IDisposable
             ValidateArchiveBytes(bytes,id);
             // Do not report a concurrently interrupted selected publication as verified.
             if(PathExists(target+".tmp")) throw new InvalidOperationException("Incomplete receipt archive publication.");
-            return new(1,AppliedReceiptBytes,ReceiptArchiveBytes);
+            return bytes;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            throw;
+        }
+    }
+
+    /// <summary>Retire one independently closed receipt only after independently
+    /// confirmed archive custody. Preserve exact receipt as a permanent duplicate
+    /// reservation in a separate bounded class. No automatic expiry or reuse.</summary>
+    public static DsnReceiptRetirementResult RetireArchivedReceipt(string directory,string archiveDirectory,
+        DateTimeOffset now,DsnReceiptRetentionCandidate candidate,bool archiveCustodyConfirmed)
+    {
+        if(!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("DSN spool requires Linux.");
+        if(string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) ||
+            string.IsNullOrWhiteSpace(archiveDirectory) || !Path.IsPathFullyQualified(archiveDirectory) ||
+            !archiveCustodyConfirmed || now.Offset!=TimeSpan.Zero || now<=DateTimeOffset.UnixEpoch ||
+            candidate is null || candidate.Id is not {Length:65} || !ValidId(candidate.Id) ||
+            candidate.ClosedAt.Offset!=TimeSpan.Zero || candidate.ClosedAt<=DateTimeOffset.UnixEpoch ||
+            candidate.ClosedAt>now)
+            throw new ArgumentException("Explicit receipt retirement configuration required.");
+        directory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        archiveDirectory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(archiveDirectory));
+        if(directory==archiveDirectory || Nested(directory,archiveDirectory) || Nested(archiveDirectory,directory))
+            throw new ArgumentException("Separate nonnested spool and archive required.");
+        CheckDirectory(archiveDirectory);
+        using var owner=AcquireOwnership(directory);
+        var temporaries=new Dictionary<string,long>(StringComparer.Ordinal);
+        var state=Scan(directory,receiptTemporaries:temporaries);
+        if(state.Entries.Count!=0 || temporaries.Count!=0 ||
+            now-candidate.ClosedAt<MinimumReceiptRetention) return DsnReceiptRetirementResult.Rejected;
+        var already=state.Retired.Contains(candidate.Id);
+        if(!already && !state.Applied.Contains(candidate.Id)) return DsnReceiptRetirementResult.Rejected;
+        if(!already && state.Retired.Count>=MaximumRetiredReceipts) return DsnReceiptRetirementResult.Full;
+
+        var bytes=ReadVerifiedArchive(archiveDirectory,candidate.Id);
+        try
+        {
+            var retired=RetiredPath(directory,candidate.Id);
+            var source=already?retired:AppliedPath(directory,candidate.Id);
+            CheckFile(source);
+            var digest=ValidateReceiptFile(source,candidate.Id);
+            if(System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(8,8))!=candidate.ClosedAt.UtcDateTime.Ticks ||
+                !bytes.AsSpan(16,AppliedReceiptBytes).SequenceEqual(ReceiptBytes(candidate.Id,digest)))
+                return DsnReceiptRetirementResult.Conflict;
+            if(already) return DsnReceiptRetirementResult.AlreadyRetired;
+            // Atomic rename preserves the identity and exact receipt bytes, with
+            // no deletion window or separate reservation publication.
+            File.Move(source,retired,overwrite:false);
+            Scan(directory);
+            return DsnReceiptRetirementResult.Retired;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -506,15 +580,16 @@ public sealed class DsnCollectorSpool : IDisposable
     private static bool PathExists(string path)=>
         File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
-    private (List<Entry> Entries,HashSet<string> Applied) Scan()=>Scan(directory);
+    private (List<Entry> Entries,HashSet<string> Applied,HashSet<string> Retired) Scan()=>Scan(directory);
 
-    private static (List<Entry> Entries,HashSet<string> Applied) Scan(string directory,string? recoveringId=null,
+    private static (List<Entry> Entries,HashSet<string> Applied,HashSet<string> Retired) Scan(string directory,string? recoveringId=null,
         Dictionary<string,long>? receiptTemporaries=null)
     {
         CheckDirectory(directory);
         var entries=new List<Entry>();
         var ids=new HashSet<string>(StringComparer.Ordinal);
         var applied=new HashSet<string>(StringComparer.Ordinal);
+        var retired=new HashSet<string>(StringComparer.Ordinal);
         foreach(var path in Directory.EnumerateFileSystemEntries(directory))
         {
             if(Path.GetFileName(path)==".collector.lock") continue;
@@ -530,6 +605,14 @@ public sealed class DsnCollectorSpool : IDisposable
                     length>AppliedReceiptBytes || receiptTemporaries.Count>=MaximumAppliedReceipts ||
                     !receiptTemporaries.TryAdd(id,length))
                     throw new InvalidOperationException("Invalid temporary applied receipt.");
+                continue;
+            }
+            if(parts.Length==2 && parts[1]=="retired")
+            {
+                if(retired.Count>=MaximumRetiredReceipts || !retired.Add(parts[0]) ||
+                    path!=RetiredPath(directory,parts[0]))
+                    throw new InvalidOperationException("Retired receipt capacity or identity conflict.");
+                ValidateReceiptFile(path,parts[0]);
                 continue;
             }
             if(parts.Length==2 && parts[1]=="applied")
@@ -550,9 +633,11 @@ public sealed class DsnCollectorSpool : IDisposable
                 throw new InvalidOperationException("Noncanonical entry in private DSN spool.");
             entries.Add(entry);
         }
+        if(applied.Overlaps(retired) || entries.Any(x=>retired.Contains(x.Id)))
+            throw new InvalidOperationException("Retired receipt identity conflict.");
         if(receiptTemporaries is null && entries.Any(x=>applied.Contains(x.Id) && x.Id!=recoveringId))
             throw new InvalidOperationException("Applied receipt overlaps a retained packet.");
-        return (entries,applied);
+        return (entries,applied,retired);
     }
 
     private static FileStream AcquireOwnership(string directory)

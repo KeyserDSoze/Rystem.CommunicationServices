@@ -230,7 +230,9 @@ class CollectorLifecycle(unittest.TestCase):
             "pendingPackets": 0, "attemptedPendingPackets": 0, "quarantinedPackets": 0,
             "temporaryPackets": 0, "retainedPackets": 0, "legacyPackets": 0, "packetBytes": 0,
             "appliedLimit": 4096, "appliedReceipts": 0, "appliedRemaining": 4096,
-            "appliedReceiptBytes": 0, "temporaryReceipts": 0, "temporaryReceiptBytes": 0,
+            "appliedReceiptBytes": 0, "retiredLimit": 16384, "retiredReceipts": 0,
+            "retiredRemaining": 16384, "retiredReceiptBytes": 0,
+            "temporaryReceipts": 0, "temporaryReceiptBytes": 0,
             "committedReceiptOverlaps": 0, "temporaryReceiptOverlaps": 0,
             "hasUncertainState": False,
         })
@@ -262,7 +264,9 @@ class CollectorLifecycle(unittest.TestCase):
             "temporaryPackets": 1, "retainedPackets": 1, "legacyPackets": 2,
             "packetBytes": len(packet) + retained.stat().st_size + len(b"unpublished"),
             "appliedLimit": 4096, "appliedReceipts": 1, "appliedRemaining": 4095,
-            "appliedReceiptBytes": 198, "temporaryReceipts": 2, "temporaryReceiptBytes": 7,
+            "appliedReceiptBytes": 198, "retiredLimit": 16384, "retiredReceipts": 0,
+            "retiredRemaining": 16384, "retiredReceiptBytes": 0,
+            "temporaryReceipts": 2, "temporaryReceiptBytes": 7,
             "committedReceiptOverlaps": 1, "temporaryReceiptOverlaps": 1,
             "hasUncertainState": True,
         })
@@ -544,6 +548,89 @@ class CollectorLifecycle(unittest.TestCase):
         self.private_file(target, original)
         verify()
         self.assertEqual(target.read_bytes(), original)
+
+    def test_receipt_retirement_preserves_identity_and_refuses_conflicts(self):
+        archive = self.spool.parent / "archive"
+        archive.mkdir(mode=0o700)
+        archive.chmod(0o700)
+        identity = "r" + os.urandom(32).hex().upper()
+        body = f"1\n{identity}\n{'B' * 64}\n".encode("ascii")
+        receipt = body + hashlib.sha256(body).hexdigest().upper().encode("ascii") + b"\n"
+        source = self.spool / (identity + ".applied")
+        retired = source.with_suffix(".retired")
+        self.private_file(source, receipt)
+        closed = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=31)
+        candidate = identity + "@" + closed.strftime("%Y-%m-%dT%H:%M:%SZ")
+        def retire(selection=candidate, confirm=True, success=True):
+            args = [str(EXECUTABLE), "receipt-archive-retire", str(self.spool), str(archive)]
+            if confirm:
+                args.append("--confirm-archive-custody")
+            result = subprocess.run(args + [selection], stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=TIMEOUT, check=False)
+            self.assertEqual(result.returncode, 0 if success else 1)
+            if success:
+                self.assertEqual(result.stderr, b"")
+                return json.loads(result.stdout)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, ERROR)
+
+        retire(success=False)  # No archive yet.
+        copied = subprocess.run([str(EXECUTABLE), "receipt-archive-copy", str(self.spool),
+                                 str(archive), "--confirm-closed", candidate],
+                                capture_output=True, timeout=TIMEOUT, check=False)
+        self.assertEqual(copied.returncode, 0)
+        target = archive / (identity + ".archive")
+        archived = target.read_bytes()
+        before = (source.read_bytes(), source.stat().st_mode, source.stat().st_mtime_ns)
+        retire(confirm=False, success=False)
+        retire(identity + "@" + (closed - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), success=False)
+        partial = target.with_suffix(".archive.tmp")
+        self.private_file(partial, archived)
+        retire(success=False)
+        partial.unlink()
+        self.private_file(target, archived[:-1] + bytes([archived[-1] ^ 1]))
+        retire(success=False)
+        self.private_file(target, archived)
+        pending = self.spool / (uuid.uuid4().hex + ".0.0.pending")
+        self.private_file(pending, b"unrelated packet")
+        retire(success=False)
+        pending.unlink()
+        temporary = source.with_suffix(".applied.tmp")
+        self.private_file(temporary, b"partial")
+        retire(success=False)
+        temporary.unlink()
+        self.assertEqual((source.read_bytes(), source.stat().st_mode, source.stat().st_mtime_ns), before)
+        self.assertFalse(retired.exists())
+        self.assertEqual(retire(), {"retired": True, "alreadyRetired": False})
+        self.assertFalse(source.exists())
+        self.assertEqual((retired.read_bytes(), retired.stat().st_mode, retired.stat().st_mtime_ns), before)
+        self.assertEqual(target.read_bytes(), archived)
+        self.assertEqual(retire(), {"retired": False, "alreadyRetired": True})
+        inventory = self.inspect_spool()
+        self.assertEqual(inventory["appliedReceipts"], 0)
+        self.assertEqual(inventory["appliedRemaining"], 4096)
+        self.assertEqual(inventory["retiredReceipts"], 1)
+        self.assertEqual(inventory["retiredRemaining"], 16383)
+        self.assertEqual(inventory["retiredReceiptBytes"], 198)
+        self.private_file(source, receipt)
+        self.inspect_spool(success=False)
+        retire(success=False)
+        self.assertEqual(source.read_bytes(), receipt)
+        source.unlink()
+        collision = self.spool / (identity + ".1.0.pending")
+        self.private_file(collision, b"unexpected replay")
+        self.complete(self.launch(), 1)
+        self.assertTrue(collision.exists())
+        collision.unlink()
+        self.private_file(retired, receipt[:-1] + b"X")
+        self.complete(self.launch(), 1)
+        self.private_file(retired, receipt)
+        process, retained = self.start_ready()
+        retire(success=False)
+        process.send_signal(signal.SIGTERM)
+        self.complete(process, 0)
+        self.assertTrue(retained.exists())
+        self.assertEqual(retired.read_bytes(), receipt)
 
     def test_invalid_key_fails_before_ownership(self):
         self.private_file(self.key, os.urandom(31))

@@ -21,6 +21,21 @@ try
         context.Cancel=true;
         stop.Cancel();
     });
+    if(args.Length>0 && args[0]=="receipt-archive-retire")
+    {
+        if(args.Length!=5 || args[3]!="--confirm-archive-custody")
+            throw new ArgumentException("Explicit closed receipt archive custody confirmation required.");
+        var result=DsnCollectorSpool.RetireArchivedReceipt(args[1],args[2],DateTimeOffset.UtcNow,
+            ParseReceiptRetention(args[4]),archiveCustodyConfirmed:true);
+        if(result is not (DsnReceiptRetirementResult.Retired or DsnReceiptRetirementResult.AlreadyRetired))
+            throw new InvalidOperationException("Receipt retirement refused.");
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            retired=result==DsnReceiptRetirementResult.Retired,
+            alreadyRetired=result==DsnReceiptRetirementResult.AlreadyRetired
+        }));
+        return 0;
+    }
     if(args.Length>0 && args[0]=="receipt-archive-verify")
     {
         if(args.Length!=3) throw new ArgumentException("Explicit receipt archive selection required.");
@@ -82,6 +97,10 @@ try
             appliedReceipts=inventory.AppliedReceipts,
             appliedRemaining=inventory.AppliedRemaining,
             appliedReceiptBytes=inventory.AppliedReceiptBytes,
+            retiredLimit=DsnCollectorSpool.MaximumRetiredReceipts,
+            retiredReceipts=inventory.RetiredReceipts,
+            retiredRemaining=inventory.RetiredRemaining,
+            retiredReceiptBytes=inventory.RetiredReceiptBytes,
             temporaryReceipts=inventory.TemporaryReceipts,
             temporaryReceiptBytes=inventory.TemporaryReceiptBytes,
             committedReceiptOverlaps=inventory.CommittedReceiptOverlaps,
