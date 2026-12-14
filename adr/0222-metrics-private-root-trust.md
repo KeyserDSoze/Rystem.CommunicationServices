@@ -1,0 +1,3 @@
+# ADR 0222 — Exclusive private root for metrics TLS
+
+Issue #251. Optional canonical bounded public DER root, CA/key usage and validity checks; custom root chain policy only on metrics HttpClient, native TLS hostname checks, server-auth application policy and no AIA downloads or callbacks that bypass validation. No revocation retrieval in dedicated offline CA mode; independently review issuance/rotation/revocation response. Default system trust unchanged. Certificate is disposed after exporter shutdown. Reference Microsoft .NET SslClientAuthenticationOptions.CertificateChainPolicy. Synthetic configuration tests prepared; real TLS acceptance pending. No new test or tag.

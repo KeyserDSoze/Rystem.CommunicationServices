@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
@@ -9,6 +10,7 @@ namespace Rystem.CommunicationServices.Applications.Email;
 public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHostedService,IDisposable
 {
     private MeterProvider? provider;
+    private X509Certificate2? trustRoot;
 
     public static Uri? Endpoint(IConfiguration configuration)
     {
@@ -56,6 +58,7 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         var meters=MeterNames(profile);
         try
         {
+            trustRoot=MetricsCollectorTrust.Load(configuration);
             provider=Sdk.CreateMeterProviderBuilder()
                 .SetResourceBuilder(ResourceBuilder.CreateEmpty().AddAttributes(new Dictionary<string,object>
                 {
@@ -71,16 +74,22 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
                     options.Protocol=OtlpExportProtocol.HttpProtobuf;
                     options.Headers="";
                     options.TimeoutMilliseconds=5000;
-                    options.HttpClientFactory=()=>new HttpClient(new SocketsHttpHandler
+                    options.HttpClientFactory=()=>
                     {
-                        AllowAutoRedirect=false,UseProxy=false,UseCookies=false
-                    }){Timeout=TimeSpan.FromSeconds(5)};
+                        var handler=new SocketsHttpHandler
+                        {
+                            AllowAutoRedirect=false,UseProxy=false,UseCookies=false
+                        };
+                        if(trustRoot is not null) handler.SslOptions=MetricsCollectorTrust.Options(trustRoot);
+                        return new HttpClient(handler){Timeout=TimeSpan.FromSeconds(5)};
+                    };
                     reader.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds=60000;
                     reader.PeriodicExportingMetricReaderOptions.ExportTimeoutMilliseconds=5000;
                 }).Build();
         }
         catch(Exception)
         {
+            Dispose();
             throw new InvalidOperationException("Aggregate metrics exporter configuration refused.");
         }
         return Task.CompletedTask;
@@ -92,5 +101,9 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         return Task.CompletedTask;
     }
 
-    public void Dispose()=>Interlocked.Exchange(ref provider,null)?.Dispose();
+    public void Dispose()
+    {
+        try { Interlocked.Exchange(ref provider,null)?.Dispose(); }
+        finally { Interlocked.Exchange(ref trustRoot,null)?.Dispose(); }
+    }
 }
