@@ -409,3 +409,18 @@ CI for `12dcfe4` on tag `test-20261224-azuredns`: `CI` 51662915298, `Frontend CI
 | Green | The first load starts before paint (`useAutoLoad`). `npm test` 160, `npm run test:dev` 8, end to end 5, all passed. |
 
 CI for `58a8483` on tag `test-20261224-fieldlock`: `CI` 51677235805, `Frontend CI` 51677235808 and `Azure Terraform validation` 51677235831 passed.
+
+## Azure first installation readiness, offline, 2026-12-24
+
+| Item | Value |
+|---|---|
+| Revision | Rehearsal of `6565b3f`; the changes below are in the working tree on top of it, not committed. No file under `src/` or `deploy/` changed. |
+| Defect found | With a `rystem` database owned by another role, the committed `db-prepare` job failed (`permission denied for database rystem`). Terraform created that database through Azure, whose owner is not documented. |
+| Changes | The prepare job creates the database and checks the owner's grant; a `removed` block keeps an earlier state from deleting it. `dns_providers` selects Azure DNS, Cloudflare, Route 53 and Google Cloud DNS. The installer checks tools, settings, sign-in, permissions, resource group names and the PostgreSQL offer, registers `Microsoft.ContainerService`, retries Terraform once and follows a started job without starting a second one. |
+| Red phase | Terraform: `dns_providers` undeclared (4 passed, 1 failed, 10 skipped). `test_database_job` 2 of 4 failed. Database contract test and `removed` block test failed. `test_install`: 35 errors before the preflight existed. |
+| Green | Terraform 1.12.2: 15/15, `fmt -check` clean. `python3 -m unittest discover -s tools/azure`: 74/74. |
+| Rehearsal, fresh install | Local Docker, images built without BuildKit from committed sources, fake identity and Key Vault, Azurite, PostgreSQL 17 with TLS: seed, prepare, migrate, grant and reruns passed; a role bound to another identity was refused; five workloads ready; portal, send and setup browser tests 4/4; OpenAPI 200, unauthenticated send 401, administration route on the API host 404; rate limit followed the caller despite a forged `X-Forwarded-For`; `dnssec-failed.org` refused; a portal session survived recreation of the applications (key ring in blob storage, wrapped by the vault key). |
+| Rehearsal, upgrade | `12dcfe4` applications (schema 52) with data, then the current jobs and applications: migrations 52 to 55, send and setup tests 2/2 on the upgraded database. Between migration and the new revision the previous version answered 503. The database was already owned correctly; the installation files of earlier commits were not replayed. |
+| Rehearsal, changes | New database script: created the database on an empty server, reran, and refused one owned by another role. Browser tests 4/4 with all four DNS providers switched on; the portal offered exactly the selected ones. No provider connection was made. |
+| Rehearsal differences | NGINX instead of the Azure ingress, no IP restriction, simulated `pgaadauth` functions, stub zones for test domains, self-signed relay with the private relay address allowed, a six second wait after publishing a test record. |
+| Not exercised | No Azure access. Ingress restrictions and certificates, private endpoints, managed identities and role propagation, Entra database roles and `CREATE DATABASE` by the administrator, the answers of the permission and PostgreSQL offer checks, registry builds, real DNS providers. One unconfirmed [report](https://github.com/microsoft/azure-container-apps/issues/1804) says Container Apps jobs cannot read secrets of a vault behind a private endpoint; `db-migrate` reads one. No gate passed; CI not run. |

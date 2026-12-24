@@ -5,8 +5,17 @@ locals {
   # Managed certificates are refused behind IP restrictions, so only the open API takes a custom name.
   api_platform_host = "${local.api_name}.${azurerm_container_app_environment.this.default_domain}"
   api_host          = coalesce(var.api_hostname, local.api_platform_host)
-  dns_apply         = length(var.dns_provisioning_zone_ids) > 0
-  secret_uri        = "${azurerm_key_vault.this.vault_uri}secrets/"
+  # Zones listed for the platform identity also switch Azure DNS on.
+  dns_zones     = length(var.dns_provisioning_zone_ids) > 0
+  dns_providers = setunion(var.dns_providers, local.dns_zones ? ["azure_dns"] : [])
+  dns_apply     = length(local.dns_providers) > 0
+  dns_switches = {
+    azure_dns        = "EmailDns__Provisioning__AzureDns__Enabled"
+    cloudflare       = "EmailDns__Provisioning__Cloudflare__Enabled"
+    route53          = "EmailDns__Provisioning__Route53__Enabled"
+    google_cloud_dns = "EmailDns__Provisioning__GoogleCloudDns__Enabled"
+  }
+  secret_uri = "${azurerm_key_vault.this.vault_uri}secrets/"
   # Loopback TLS between the edge sidecar and the application; the certificate carries this name.
   backend_tls_name = "application.internal"
 
@@ -112,11 +121,13 @@ locals {
           DataProtection__Azure__ManagedIdentityClientId = azurerm_user_assigned_identity.secrets["keyring"].client_id
         },
         var.spf_include == null ? {} : { MailPlatform__SpfInclude = var.spf_include },
+        { for provider in local.dns_providers : local.dns_switches[provider] => "true" },
         local.dns_apply ? {
-          EmailDns__Provisioning__Enabled                           = "true"
-          EmailDns__Provisioning__AzureDns__Enabled                 = "true"
+          EmailDns__Provisioning__Enabled       = "true"
+          EmailDns__Provisioning__WrappingKeyId = "azure-1"
+        } : {},
+        local.dns_zones ? {
           EmailDns__Provisioning__AzureDns__ManagedIdentityClientId = azurerm_user_assigned_identity.dns[0].client_id
-          EmailDns__Provisioning__WrappingKeyId                     = "azure-1"
         } : {}
       )
       secret_env = merge(
@@ -248,7 +259,7 @@ locals {
 }
 
 resource "azurerm_user_assigned_identity" "dns" {
-  count               = local.dns_apply ? 1 : 0
+  count               = local.dns_zones ? 1 : 0
   name                = "${var.name}-dns-apply"
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
@@ -445,7 +456,6 @@ resource "azurerm_container_app" "app" {
     azurerm_role_assignment.keyring_key,
     azurerm_private_endpoint.data,
     azurerm_private_dns_zone_virtual_network_link.this,
-    azurerm_postgresql_flexible_server_database.application,
     azurerm_postgresql_flexible_server_configuration.connections,
   ]
 }

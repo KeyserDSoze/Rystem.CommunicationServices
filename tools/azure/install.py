@@ -9,10 +9,12 @@ virtual network. Safe to run again after a failure and to apply a newer commit. 
 """
 import argparse
 import dataclasses
+import fnmatch
 import getpass
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,8 +25,13 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 TERRAFORM = ROOT / "infra" / "azure" / "install"
-PROVIDERS = ("Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.DBforPostgreSQL", "Microsoft.KeyVault",
-             "Microsoft.ManagedIdentity", "Microsoft.Network", "Microsoft.OperationalInsights", "Microsoft.Storage")
+PROVIDERS = ("Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.ContainerService", "Microsoft.DBforPostgreSQL",
+             "Microsoft.KeyVault", "Microsoft.ManagedIdentity", "Microsoft.Network", "Microsoft.OperationalInsights",
+             "Microsoft.Storage")
+# What Contributor lacks is roleAssignments/write; a subscription without it fails halfway through.
+REQUIRED_ACTIONS = ("Microsoft.Resources/subscriptions/resourceGroups/write",
+                    "Microsoft.Authorization/roleAssignments/write")
+TIERS = {"B": "Burstable", "GP": "GeneralPurpose", "MO": "MemoryOptimized"}
 JOBS = ("seed", "db-prepare", "db-migrate", "db-grant")
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
            "relay-credential-key")
@@ -82,6 +89,17 @@ def execute(args, cwd=None, capture=True):
     return (result.stdout or "").strip()
 
 
+def allowed(permissions, action):
+    def matches(patterns):
+        return any(fnmatch.fnmatchcase(action.lower(), pattern.lower()) for pattern in patterns)
+
+    return any(matches(item.get("actions", [])) and not matches(item.get("notActions", [])) for item in permissions)
+
+
+def declared_variables():
+    return set(re.findall(r'^variable "([a-z0-9_]+)"', (TERRAFORM / "variables.tf").read_text(encoding="utf-8"), re.M))
+
+
 def stage_contexts(commit, directory):
     """One minimal build context per image, taken from the committed sources only."""
     archive = Path(directory) / "source.tar"
@@ -133,7 +151,7 @@ def ask_confirmation(text):
 
 class Installer:
     def __init__(self, settings, run=execute, password=ask_password, confirm=ask_confirmation, sleep=time.sleep,
-                 probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False):
+                 probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which):
         self.settings_file = Path(settings).resolve()
         self.run = run
         self.password = password
@@ -143,6 +161,7 @@ class Installer:
         self.stage = stage
         self.local_build = local_build
         self.assume_yes = assume_yes
+        self.which = which
 
     # Terraform ---------------------------------------------------------------------------------------------
 
@@ -159,8 +178,19 @@ class Installer:
         with tempfile.TemporaryDirectory() as directory:
             phase = Path(directory) / "phase.tfvars.json"
             phase.write_text(json.dumps({"images": images, "app_release": release}), encoding="utf-8")
-            self.terraform("apply", "-input=false", "-auto-approve", f"-state={self.state}",
-                           f"-var-file={self.settings_file}", f"-var-file={phase}")
+            for attempt in (1, 2):
+                try:
+                    self.terraform("apply", "-input=false", "-auto-approve", f"-state={self.state}",
+                                   f"-var-file={self.settings_file}", f"-var-file={phase}")
+                    break
+                except CommandError:
+                    if attempt == 2:
+                        raise InstallError(
+                            "Terraform failed twice; fix the cause shown above and run the installer again. If it "
+                            "says a resource already exists, an earlier run created it without recording it: see "
+                            "'Recover from a partial installation' in docs/azure-install.md.") from None
+                    print("Terraform failed; new permissions can take minutes to apply. Retrying in 90 seconds...")
+                    self.sleep(90)
         return self.outputs()
 
     # Steps ---------------------------------------------------------------------------------------------------
@@ -175,6 +205,9 @@ class Installer:
             raise InstallError(f"The settings need {', '.join(required)}.")
         if {"images", "app_release"} & settings.keys():
             raise InstallError("images and app_release are managed by the installer; remove them from the settings.")
+        unknown = sorted(settings.keys() - declared_variables())
+        if unknown:
+            raise InstallError(f"Unknown settings: {', '.join(unknown)}. See docs/azure-install.md.")
         self.settings = settings
         self.state = self.settings_file.parent / f"{settings['name']}.tfstate"
 
@@ -184,7 +217,22 @@ class Installer:
         if changes:
             raise InstallError(f"Commit or stash the changes of the checkout first:\n{changes}")
 
-    def prepare_subscription(self):
+    def require_tools(self):
+        needed = ["git", "az", "terraform", *(["docker"] if self.local_build else [])]
+        missing = [name for name in needed if self.which(name) is None]
+        if missing:
+            raise InstallError(f"Install {', '.join(missing)} first; see docs/azure-install.md.")
+        if not hasattr(tarfile, "data_filter"):
+            raise InstallError("This Python cannot extract archives safely; use Python 3.12 or later.")
+        try:
+            version = json.loads(self.run(["terraform", "version", "-json"]))["terraform_version"]
+            major, minor = (int(part) for part in version.split(".")[:2])
+        except (ValueError, KeyError) as error:
+            raise InstallError(f"Cannot read the Terraform version: {error}") from None
+        if major != 1 or minor < 9:
+            raise InstallError(f"Terraform 1.9 or a later 1.x is needed; this is {version}.")
+
+    def sign_in(self):
         subscription = self.settings["subscription_id"]
         try:
             self.run(["az", "account", "set", "--subscription", subscription])
@@ -193,6 +241,57 @@ class Installer:
             raise InstallError(f"Sign in with 'az login' first. {error.detail}") from None
         if active.lower() != subscription.lower():
             raise InstallError("The Azure CLI is not using the subscription of the settings.")
+
+    def check_permissions(self):
+        url = (f"https://management.azure.com/subscriptions/{self.settings['subscription_id']}"
+               "/providers/Microsoft.Authorization/permissions?api-version=2022-04-01")
+        try:
+            permissions = json.loads(self.run(["az", "rest", "--method", "get", "--url", url]))["value"]
+            missing = [action for action in REQUIRED_ACTIONS if not allowed(permissions, action)]
+        except (CommandError, ValueError, LookupError, TypeError, AttributeError):
+            print("Could not check your permissions; you need Owner, or Contributor plus "
+                  "Role Based Access Control Administrator, on the subscription.")
+            return
+        if missing:
+            raise InstallError(f"Your account may not {', '.join(missing)} on the subscription. Ask for Owner, or "
+                               "Contributor plus Role Based Access Control Administrator.")
+
+    def check_resource_groups(self):
+        if self.state.is_file():
+            return
+        for group in (f"{self.settings['name']}-rg", f"{self.settings['name']}-aca-rg"):
+            if self.run(["az", "group", "exists", "--name", group]) == "true":
+                raise InstallError(
+                    f"The resource group {group} exists but {self.state} does not. Restore that state file (an "
+                    "installation cannot be updated without it), choose another name, or delete the group if it "
+                    "holds nothing you need.")
+
+    def check_database_offer(self):
+        """New subscriptions are often refused PostgreSQL in some regions."""
+        location = self.settings["location"]
+        sku = self.settings.get("postgres_sku") or "B_Standard_B1ms"
+        try:
+            offer = json.loads(self.run(["az", "postgres", "flexible-server", "list-skus", "--location", location,
+                                         "--output", "json"]))[0]
+            restricted = any(item["name"] == "OfferRestricted" and item["status"] == "Enabled"
+                             for item in offer.get("supportedFeatures") or [])
+            editions = {item["name"].lower(): [size["name"] for size in item["supportedServerSkus"]]
+                        for item in offer["supportedServerEditions"]}
+            versions = [item["name"] for item in offer["supportedServerVersions"]]
+        except (CommandError, ValueError, LookupError, TypeError, AttributeError):
+            print(f"Could not check the PostgreSQL offer of {location}; Terraform reports it if it is missing.")
+            return
+        if restricted or not editions:
+            raise InstallError(f"Azure does not offer PostgreSQL in {location} to this subscription. "
+                               f"{offer.get('reason') or ''} Choose another location.")
+        tier, _, size = sku.partition("_")
+        sizes = editions.get(TIERS.get(tier, "").lower(), [])
+        if size.lower() not in (name.lower() for name in sizes):
+            raise InstallError(f"PostgreSQL {sku} is not offered in {location}; set postgres_sku or location.")
+        if "17" not in versions:
+            raise InstallError(f"PostgreSQL 17 is not offered in {location}; choose another location.")
+
+    def register_providers(self):
         print("Registering resource providers...")
         for namespace in PROVIDERS:
             self.run(["az", "provider", "register", "--namespace", namespace, "--wait"])
@@ -258,30 +357,57 @@ class Installer:
                       *target, "."], cwd=context, capture=False)
             self.run(["docker", "push", name], cwd=context, capture=False)
         else:
-            self.run(["az", "acr", "build", "--registry", registry["name"], "--image", reference,
-                      "--file", dockerfile, *target, "."], cwd=context, capture=False)
+            try:
+                self.run(["az", "acr", "build", "--registry", registry["name"], "--image", reference,
+                          "--file", dockerfile, *target, "."], cwd=context, capture=False)
+            except CommandError as error:
+                raise InstallError(
+                    f"The registry build of {image.repository} failed. {error.detail} If the message above is "
+                    "TasksOperationsNotAllowed (common with free credits) or 'toomanyrequests' (Docker Hub limit), "
+                    "run again with --local-build, which needs Docker.") from None
 
     def run_job(self, resource_group, job):
         name = f"{self.settings['name']}-{job}"
         scope = ["--name", name, "--resource-group", resource_group]
         for attempt in range(1, 4):
             print(f"Running job {name}...")
-            execution = self.run(["az", "containerapp", "job", "start", *scope, "--query", "name", "--output", "tsv"])
-            for _ in range(180):
-                status = self.run(["az", "containerapp", "job", "execution", "show", *scope, "--job-execution-name",
-                                   execution, "--query", "properties.status", "--output", "tsv"])
-                if status in ("Succeeded", "Failed", "Degraded", "Stopped"):
-                    break
-                self.sleep(10)
+            try:
+                execution = self.run(["az", "containerapp", "job", "start", *scope, "--query", "name",
+                                      "--output", "tsv"])
+            except CommandError as error:
+                status = f"not started ({error.detail[-500:]})"
+            else:
+                status = self.wait_for_job(name, scope, execution)
             if status == "Succeeded":
                 return
             if attempt < 3:
                 print(f"Job {name} ended as {status}; new permissions can take minutes. Retrying...")
                 self.sleep(90)
         raise InstallError(
-            f"Job {name} did not succeed; the applications were not changed. "
-            f"Read its log with: az containerapp job logs show --name {name} --resource-group {resource_group} "
-            f"--container {job}. Then run the installer again.")
+            f"Job {name} did not succeed; the applications were not changed. Read its log with "
+            f"(after: az extension add --name containerapp) "
+            f"az containerapp job logs show --name {name} --resource-group {resource_group} --container {job}. "
+            "Then run the installer again.")
+
+    def wait_for_job(self, name, scope, execution):
+        """A started execution is followed to its end: a second one must never run beside it."""
+        check = (f"Check it with: az containerapp job execution list --name {name} "
+                 f"--resource-group {scope[-1]}. Then run the installer again.")
+        errors = 0
+        for _ in range(180):
+            try:
+                status = self.run(["az", "containerapp", "job", "execution", "show", *scope, "--job-execution-name",
+                                   execution, "--query", "properties.status", "--output", "tsv"])
+                errors = 0
+            except CommandError as error:
+                errors += 1
+                if errors >= 6:
+                    raise InstallError(f"Cannot read the status of job {name}. {error.detail} {check}") from None
+                status = None
+            if status in ("Succeeded", "Failed", "Degraded", "Stopped"):
+                return status
+            self.sleep(10)
+        raise InstallError(f"Job {name} did not finish in 30 minutes. {check}")
 
     def bind_domain(self, resource_group, domain):
         scope = ["--resource-group", resource_group, "--name", domain["app_name"]]
@@ -305,12 +431,18 @@ class Installer:
 
     def install(self):
         self.load_settings()
+        self.require_tools()
         self.require_committed_sources()
+        # Everything that only reads comes before the question and before any change.
+        self.sign_in()
+        self.check_permissions()
+        self.check_resource_groups()
         name, location = self.settings["name"], self.settings["location"]
         if not self.assume_yes and not self.confirm(f"This creates or updates billable resources for '{name}' in {location} "
                             f"(subscription {self.settings['subscription_id']}); see docs/azure-install.md."):
             raise InstallError("Nothing was changed.")
-        self.prepare_subscription()
+        self.register_providers()
+        self.check_database_offer()
         self.terraform("init", "-input=false")
         previous = self.outputs().get("deployment") or {}
         images, release = previous.get("images"), previous.get("app_release")

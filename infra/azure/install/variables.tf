@@ -87,6 +87,17 @@ variable "dns_provisioning_zone_ids" {
   }
 }
 
+variable "dns_providers" {
+  description = "Other DNS providers the portal offers for one-click apply: cloudflare, route53, google_cloud_dns, and azure_dns for zones reached with their own application secret. Listed dns_provisioning_zone_ids already switch azure_dns on."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for provider in var.dns_providers : contains(["azure_dns", "cloudflare", "route53", "google_cloud_dns"], provider)])
+    error_message = "Choose from azure_dns, cloudflare, route53 and google_cloud_dns."
+  }
+}
+
 variable "postgres_sku" {
   description = "PostgreSQL Flexible Server compute. Burstable B1ms is the economy choice."
   type        = string

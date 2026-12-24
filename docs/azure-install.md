@@ -41,13 +41,14 @@ Not included: log ingestion beyond the 5 GB free per month (capped at 0.2 GB per
 **Azure**
 
 - A subscription where you are `Owner`, or `Contributor` plus `Role Based Access Control Administrator` (the installation creates role assignments).
-- The free trial may not allow registry builds; use `--local-build` with Docker then.
+- A subscription that runs on free credits may not allow registry builds; use `--local-build` with Docker then.
+- New subscriptions are often not offered PostgreSQL in some regions, or have low [Container Apps quotas](https://learn.microsoft.com/en-us/azure/container-apps/quotas). Choose another region or request a quota increase.
 
 **Workstation** (Linux, macOS or WSL)
 
 - [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli), signed in with `az login`
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 or later (tested with 1.12.2)
-- Python 3.10 or later and git
+- Python 3.12 or later (patched 3.10.12+ and 3.11.4+ also work) and git
 - A checkout of this repository without local changes: the images are built from the current commit
 
 **Values you choose**
@@ -58,6 +59,7 @@ Not included: log ingestion beyond the 5 GB free per month (capped at 0.2 GB per
 | Installation name | 3–20 lowercase letters, digits and hyphens. It names all resources. |
 | Operator IP ranges | The public IPv4 addresses that may open the portal, as CIDR (`203.0.113.10/32`). A changing address locks you out until you run the installer again. |
 | Initial password | 20–128 characters, asked once by the installer. |
+| DNS providers (optional) | Which DNS providers organizations may connect for one-click records, see [below](#one-click-dns-records). No provider credential is needed to install. |
 | API host name (optional) | For example `api.example.com`, not the domain apex. Without it Azure's host name is used. |
 | Mail relay (after installing) | Host, port 587 or 465, user and password. Entered in the portal. |
 
@@ -87,7 +89,9 @@ The installer asks for confirmation and the initial password, then:
 3. runs jobs inside the network that create the encryption keys and internal certificate, map the managed identities to database roles, migrate and grant;
 4. deploys the portal, the API and the workers, and prints their addresses.
 
-If a step fails, fix the cause and run the same command again. A failing database job leaves the previous application versions in place. New permissions can take some minutes to apply; jobs are retried automatically.
+Before it changes anything, the installer checks the tools and their versions, that the checkout has no local changes, the setting names, the Azure sign-in and subscription, your permissions, and that no resource group of the same name exists without its state file. After you confirm, it also registers the resource providers and checks that PostgreSQL 17 in the chosen size is offered in the region. It does not check quotas or whether a custom API name is free.
+
+If a step fails, fix the cause and run the same command again. A failing database job leaves the previous application versions in place. New permissions can take some minutes to apply; Terraform is retried once and jobs twice.
 
 ### Optional settings
 
@@ -96,10 +100,19 @@ If a step fails, fix the cause and run the same command again. A failing databas
 | `api_hostname` | Custom name of the public API with a free managed certificate. |
 | `dns_zone_id` | Resource ID of the Azure DNS zone (same subscription) holding `api_hostname`; the records are then created for you. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
-| `dns_provisioning_zone_ids` | Azure DNS zones the portal may write (one-click DNS records). Assign each to an organization in the portal. |
+| `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. Default none. |
+| `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. Assign each to an organization in the portal. |
 | `postgres_sku`, `postgres_storage_mb` | Default `B_Standard_B1ms`, 32 GiB. `B_Standard_B2s` or a `GP_` size for more load. |
 | `api_max_replicas` | 1 (default) to 3. |
 | `log_daily_quota_gb` | Default 0.2; `null` disables log export. |
+
+### One-click DNS records
+
+```json
+"dns_providers": ["cloudflare", "route53", "google_cloud_dns"]
+```
+
+This switches the providers on. Each organization then connects its own zone in the portal under *DNS connections*, with a credential limited to that zone (see [DNS providers](dns-providers.md)). The credentials are stored encrypted with a key kept in the Key Vault, and the applications reach the providers directly over HTTPS. `azure_dns` alone offers connections with an application secret; `dns_provisioning_zone_ids` adds the platform identity, without any secret. No provider has been tried with a real account yet.
 
 ### Custom API name
 
@@ -138,6 +151,7 @@ Plan a maintenance window: the database is migrated while the previous version s
 ## Troubleshooting
 
 ```bash
+az extension add --name containerapp   # needed for the job logs
 az containerapp logs show --resource-group acme-mail-rg --name acme-mail-api --container application
 az containerapp job logs show --resource-group acme-mail-rg --name acme-mail-db-migrate --container db-migrate
 ```
@@ -146,13 +160,30 @@ The same lines are kept for 30 days in the Log Analytics workspace `acme-mail-lo
 
 - **Portal refuses you (403):** your public address is not in `operator_ip_ranges`. Change it and run the installer again.
 - **Managed certificate fails:** check both DNS records and CAA, then run the installer again.
+- **Registry build fails** with `TasksOperationsNotAllowed` or `toomanyrequests`: run with `--local-build`.
+- **PostgreSQL or the environment cannot be created** in the region: choose another region (with a new name if resources already exist) or request quota.
+
+## Recover from a partial installation
+
+Running the installer again is enough in most cases. Terraform can also stop because a resource *already exists*: Azure created it, but the run ended before recording it.
+
+- **First installation, nothing to keep:** delete `<name>-rg` (and `<name>-aca-rg` if it remains), delete `<name>.tfstate*`, choose another `name` and install again.
+- **An app or job** holds no data: delete it (`az containerapp delete` or `az containerapp job delete`) and run the installer again.
+- **Anything else:** record it in the state with the address and resource ID shown in the error, then run the installer again:
+
+  ```bash
+  terraform -chdir=infra/azure/install import -state="$HOME/rystem-azure/<name>.tfstate" \
+    -var-file="$HOME/rystem-azure/mail.tfvars.json" '<address>' '<resource ID>'
+  ```
+
+Never delete the state file of an installation that holds data.
 
 ## Remove everything
 
 This deletes all messages, accounts and backups of the installation.
 
 1. If you set `dns_provisioning_zone_ids`, remove the `DNS Zone Contributor` assignments of the identity `<name>-dns-apply` on those zones. If you set `dns_zone_id` or published records yourself, delete the `CNAME` and `TXT` records.
-2. Delete the resource group (the Container Apps group `<name>-aca-rg` goes with its environment):
+2. Delete the resource group (the Container Apps group `<name>-aca-rg` goes with its environment). If the deletion stops at the virtual network, run it again after some minutes:
 
    ```bash
    az group delete --name acme-mail-rg
@@ -160,7 +191,7 @@ This deletes all messages, accounts and backups of the installation.
 
 3. Delete `<name>.tfstate` and `<name>.tfstate.backup`.
 
-Terraform destroy is deliberately blocked for the database, vault and key storage. The deleted Key Vault stays recoverable for 90 days and cannot be purged earlier; installing again with the same subscription and name within that time recovers it with its old secrets. Use a different name for a clean installation.
+Terraform destroy is deliberately blocked for the database, vault and key storage. The deleted Key Vault stays recoverable for 90 days and cannot be purged earlier; installing again with the same subscription and name within that time recovers it with its old keys and secrets, including the old initial password (role assignments are not recovered). Use a different name for a clean installation.
 
 ## Known limits
 

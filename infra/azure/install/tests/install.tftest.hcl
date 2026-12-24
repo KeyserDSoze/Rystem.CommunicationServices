@@ -331,6 +331,92 @@ run "custom_api_domain_and_azure_dns" {
   }
 }
 
+run "dns_providers_without_azure_zones" {
+  command = plan
+  variables {
+    dns_providers = ["cloudflare", "route53", "google_cloud_dns"]
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+    }
+  }
+
+  assert {
+    condition     = local.apps["portal"].env["EmailDns__Provisioning__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__Cloudflare__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__Route53__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__GoogleCloudDns__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__WrappingKeyId"] == "azure-1"
+    error_message = "Each listed provider is switched on."
+  }
+
+  assert {
+    condition     = jsonencode(local.apps["portal"].capabilities) == jsonencode(["Postgres", "PostgresTenant", "PostgresDnsProvisioning"]) && strcontains(local.apps["portal"].env["ConnectionStrings__PostgresDnsProvisioning"], "Username=rystem_dns_provisioning;") && local.apps["portal"].secret_env["EmailDns__Provisioning__WrappingKeyBase64"] == "dns-credential-key" && contains(keys(azurerm_role_assignment.app_secret), "portal/dns-credential-key")
+    error_message = "Applying needs the provisioning login and the wrapping key from the vault."
+  }
+
+  assert {
+    condition     = length(azurerm_user_assigned_identity.dns) == 0 && length(azurerm_role_assignment.dns_zone) == 0 && !contains(keys(local.apps["portal"].env), "EmailDns__Provisioning__AzureDns__Enabled") && !contains(keys(local.apps["portal"].env), "EmailDns__Provisioning__AzureDns__ManagedIdentityClientId")
+    error_message = "No Azure identity or zone role without Azure zones."
+  }
+
+  assert {
+    condition     = alltrue([for name in ["api", "dispatch", "dns", "retention"] : !anytrue([for key in keys(local.apps[name].env) : startswith(key, "EmailDns__Provisioning__")])])
+    error_message = "Only the portal applies DNS records."
+  }
+}
+
+run "azure_dns_with_application_secrets_only" {
+  command = plan
+  variables {
+    dns_providers = ["azure_dns"]
+  }
+
+  assert {
+    condition     = local.apps["portal"].env["EmailDns__Provisioning__AzureDns__Enabled"] == "true" && !contains(keys(local.apps["portal"].env), "EmailDns__Provisioning__AzureDns__ManagedIdentityClientId") && !contains(keys(local.apps["portal"].env), "EmailDns__Provisioning__Cloudflare__Enabled") && length(azurerm_user_assigned_identity.dns) == 0
+    error_message = "Azure connections with their own application need no platform identity."
+  }
+}
+
+run "azure_zones_and_other_providers" {
+  command = plan
+  variables {
+    dns_providers             = ["cloudflare"]
+    dns_provisioning_zone_ids = ["/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/dns/providers/Microsoft.Network/dnsZones/example.com"]
+  }
+
+  assert {
+    condition     = local.apps["portal"].env["EmailDns__Provisioning__AzureDns__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__Cloudflare__Enabled"] == "true" && local.apps["portal"].env["EmailDns__Provisioning__AzureDns__ManagedIdentityClientId"] != "" && !contains(keys(local.apps["portal"].env), "EmailDns__Provisioning__Route53__Enabled") && length(azurerm_role_assignment.dns_zone) == 1
+    error_message = "Listed zones switch Azure DNS on beside the chosen providers."
+  }
+}
+
+run "reject_unknown_dns_provider" {
+  command = plan
+  variables {
+    dns_providers = ["route-53"]
+  }
+  expect_failures = [var.dns_providers]
+}
+
 run "reject_open_portal" {
   command = plan
   variables {

@@ -53,6 +53,10 @@ The worker runs in the `Combined` and `Administration` profiles. A separate `Dns
 
 Keep the wrapping key with your backups: losing it means every stored credential has to be entered again. It can also come from Key Vault through the `DnsCredentialWrappingKey` slot of `KeyVaultSecrets`.
 
+## Azure installation
+
+With the [one-command installation](azure-install.md#one-click-dns-records) set `dns_providers` (and `dns_provisioning_zone_ids` for the platform identity) in the settings file and run the installer. It sets the variables above, the wrapping key from Key Vault and the database login; nothing else is needed.
+
 ## Azure: platform identity (no secret)
 
 For zones in the same Microsoft Entra directory as the platform.

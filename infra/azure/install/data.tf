@@ -44,14 +44,11 @@ resource "azurerm_postgresql_flexible_server_active_directory_administrator" "pr
   principal_type      = "ServicePrincipal"
 }
 
-resource "azurerm_postgresql_flexible_server_database" "application" {
-  name      = "rystem"
-  server_id = azurerm_postgresql_flexible_server.this.id
-  charset   = "UTF8"
-  collation = "en_US.utf8"
-
+# The prepare job creates the database. An earlier state that declares it must forget it, never delete it.
+removed {
+  from = azurerm_postgresql_flexible_server_database.application
   lifecycle {
-    prevent_destroy = true
+    destroy = false
   }
 }
 

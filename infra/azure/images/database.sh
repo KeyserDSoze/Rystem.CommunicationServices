@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-shot database steps of the Azure installation, with Entra tokens over verified TLS.
-#   DATABASE_STEP=prepare  map the managed identities to roles and create the schema
+#   DATABASE_STEP=prepare  create the database, map the managed identities to roles, create the schema
 #   DATABASE_STEP=grant    apply the grants of deploy/database/roles after a migration
 set -eu
 
@@ -24,13 +24,23 @@ principals() {
 SELECT pg_catalog.pgaadauth_create_principal_with_oid('$role', '$object', 'service', false, false)
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$role');
 DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pgaadauth_list_principals(false) WHERE rolname = '$role' AND objectid = '$object') THEN
+  -- The column names served differ from the documented ones, so both are read.
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pgaadauth_list_principals(false) AS p
+      WHERE coalesce(to_jsonb(p) ->> 'rolname', to_jsonb(p) ->> 'rolename') = '$role'
+        AND to_jsonb(p) ->> 'objectid' = '$object') THEN
     RAISE EXCEPTION 'Role $role exists but is not mapped to the identity of this installation';
   END IF;
 END \$\$;
 SQL
   done
-  echo 'GRANT CONNECT, CREATE ON DATABASE rystem TO rystem_owner;'
+  cat <<SQL
+GRANT CONNECT, CREATE ON DATABASE rystem TO rystem_owner;
+DO \$\$ BEGIN
+  IF NOT has_database_privilege('rystem_owner', 'rystem', 'CREATE') THEN
+    RAISE EXCEPTION 'The database rystem belongs to another role; drop it while empty and run again';
+  END IF;
+END \$\$;
+SQL
 }
 
 case "${DATABASE_STEP:-}" in
@@ -38,6 +48,9 @@ case "${DATABASE_STEP:-}" in
     sql="$(principals)"
     PGPASSWORD="$(token "${ADMIN_CLIENT_ID:?}")"
     export PGPASSWORD
+    # Created here so that the administrator owns it and can grant on it. Not allowed in a transaction.
+    printf '%s\n' "SELECT 'CREATE DATABASE rystem' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'rystem') \\gexec" |
+      PGUSER="${ADMIN_NAME:?}" PGDATABASE=postgres psql --no-psqlrc --quiet --output /dev/null --set ON_ERROR_STOP=1
     printf '%s\n' "$sql" | PGUSER="${ADMIN_NAME:?}" PGDATABASE=postgres run
     PGPASSWORD="$(token "${OWNER_CLIENT_ID:?}")"
     echo 'CREATE SCHEMA IF NOT EXISTS rystem AUTHORIZATION rystem_owner;' | PGUSER=rystem_owner run

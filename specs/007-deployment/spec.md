@@ -261,10 +261,11 @@ The GM-A installation is [`infra/azure/install`](../../infra/azure/install) with
 | Area | Present (offline tested) | Missing for the gates |
 |---|---|---|
 | Network and data | VNet, private PostgreSQL 17 (Entra only, 35-day backups), private Key Vault and Blob, Basic registry, private DNS, public Container Apps environment | Live verification |
-| Installation | One command; image builds; seed, prepare, migrate and grant jobs; secrets pinned by version | Run in a real subscription; protected remote state |
+| Installation | One command with read-only preflight checks; image builds; seed, prepare (creates the database), migrate and grant jobs; secrets pinned by version | Run in a real subscription; protected remote state |
 | Portal and API | External ingress, operator allow list, NGINX sidecars, managed certificate binding for a custom API name | Live exposure and client-address checks |
 | Workers | Dispatch (relay configured in the portal), DNS refresh with resolver sidecar, retention | Live relay send |
 | Certificates | Platform and managed certificates | Served-expiry view of 006 |
+| DNS automation | Azure DNS, Cloudflare, Route 53 and Google Cloud DNS selectable in the settings | Acceptance with real provider accounts |
 | Delivery | Relay | `delivery` role (feature 002), mail VM, static egress, reverse DNS, bounce reception |
 | Telemetry | Container logs to Log Analytics with a daily cap | Alerts |
 | Recovery | Point-in-time restore, soft delete, purge protection, offline review tools | Drill, upgrade and rollback runbook, mail-egress block on restore |

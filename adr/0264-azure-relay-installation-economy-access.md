@@ -7,6 +7,7 @@ Status: accepted for the access design (product owner, 2026-12-24); the remainin
 - The sending API and the administration portal use Azure Container Apps external ingress. The portal has an operator IP allow list and mandatory MFA. There is no Application Gateway, web application firewall or VPN.
 - A custom API host name uses a free managed certificate. The portal keeps the platform host name, because managed certificates do not work behind IP restrictions.
 - A separate Terraform root, `infra/azure/install`, leaves the acceptance root unchanged. A workstation installer uses only the management API; jobs inside the network handle secrets and the database.
+- The prepare job creates the database as the Entra administrator, not Terraform: a database created through Azure may belong to another role, on which grants only warn.
 - NGINX containers reuse `deploy/nginx` and reach the application over verified loopback TLS. DNS uses a validating Unbound container.
 
 ## Proposed, to review

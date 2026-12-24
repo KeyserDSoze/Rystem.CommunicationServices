@@ -138,7 +138,7 @@ resource "azurerm_container_app_job" "job" {
     azurerm_role_assignment.initial_password,
     azurerm_private_endpoint.data,
     azurerm_private_dns_zone_virtual_network_link.this,
-    azurerm_postgresql_flexible_server_database.application,
+    azurerm_postgresql_flexible_server_configuration.connections,
     azurerm_postgresql_flexible_server_active_directory_administrator.provisioner,
   ]
 }

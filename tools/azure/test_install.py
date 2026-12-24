@@ -12,6 +12,20 @@ ROOT = Path(__file__).resolve().parents[2]
 SUBSCRIPTION = "11111111-1111-4111-8111-111111111111"
 VAULT_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/mail-rg/providers/Microsoft.KeyVault/vaults/mail-kv"
 PASSWORD = "correct-horse-battery-staple-unique"
+OWNER = [{"actions": ["*"], "notActions": []}]
+CONTRIBUTOR = {"actions": ["*"], "notActions": ["Microsoft.Authorization/*/Delete", "Microsoft.Authorization/*/Write",
+                                                 "Microsoft.Authorization/elevateAccess/Action"]}
+
+
+def capability(sku="Standard_B1ms", restricted="Disabled", reason=None):
+    return [{"reason": reason, "supportedFeatures": [{"name": "OfferRestricted", "status": restricted}],
+             "supportedServerEditions": [] if restricted == "Enabled" else [
+                 {"name": "Burstable", "supportedServerSkus": [{"name": sku}]}],
+             "supportedServerVersions": [] if restricted == "Enabled" else [{"name": "16"}, {"name": "17"}]}]
+
+
+def installed(name):
+    return f"/usr/bin/{name}"
 
 
 class FakeAzure:
@@ -29,6 +43,13 @@ class FakeAzure:
         self.hostnames = []
         self.custom_domain = None
         self.changes = ""
+        self.permissions = OWNER
+        self.groups = set()
+        self.postgres = capability()
+        self.terraform_version = "1.12.2"
+        self.apply_errors = []
+        self.build_error = None
+        self.status_errors = 0
 
     def __call__(self, args, cwd=None, capture=True):
         self.calls.append(list(args))
@@ -41,14 +62,24 @@ class FakeAzure:
             return self.terraform(args)
         if line.startswith("az account show"):
             return SUBSCRIPTION
+        if line.startswith("az rest") and "Microsoft.Authorization/permissions" in line:
+            if self.permissions is None:
+                raise install.CommandError("az", "Not Found")
+            return json.dumps({"value": self.permissions})
         if line.startswith("az rest"):
             return self.rest(args)
+        if line.startswith("az group exists"):
+            return "true" if args[args.index("--name") + 1] in self.groups else "false"
+        if line.startswith("az postgres flexible-server list-skus"):
+            return json.dumps(self.postgres)
         if line.startswith("az acr repository show"):
             image = args[args.index("--image") + 1]
             if image not in self.images:
                 raise install.CommandError("az", "manifest unknown: not found")
             return "sha256:" + f"{sorted(self.images).index(image) + 1}" * 64
         if line.startswith("az acr build"):
+            if self.build_error:
+                raise install.CommandError("az", self.build_error)
             self.images.add(args[args.index("--image") + 1])
             return ""
         if line.startswith("docker push"):
@@ -60,6 +91,9 @@ class FakeAzure:
                 self.secrets.update(install.SECRETS)
             return f"{name}-run"
         if line.startswith("az containerapp job execution show"):
+            if self.status_errors:
+                self.status_errors -= 1
+                raise install.CommandError("az", "JobExecutionNotFound")
             name = args[args.index("--name") + 1]
             results = self.job_results.get(name)
             return results.pop(0) if results else "Succeeded"
@@ -68,6 +102,8 @@ class FakeAzure:
         return ""
 
     def terraform(self, args):
+        if "version" in args:
+            return json.dumps({"terraform_version": self.terraform_version})
         if "output" in args:
             outputs = {
                 "resource_group_name": "mail-rg",
@@ -80,6 +116,8 @@ class FakeAzure:
             }
             return json.dumps({name: {"value": value} for name, value in outputs.items()})
         if "apply" in args:
+            if self.apply_errors and self.apply_errors.pop(0):
+                raise install.CommandError("terraform", "")
             phase = [a for a in args if a.startswith("-var-file=")][-1].split("=", 1)[1]
             values = json.loads(Path(phase).read_text(encoding="utf-8"))
             self.applies.append(values)
@@ -135,7 +173,8 @@ class InstallerTests(unittest.TestCase):
 
         installer = install.Installer(
             self.settings, run=self.azure, password=password, confirm=options.pop("confirm", lambda text: True),
-            sleep=lambda seconds: None, probe=lambda url: True, stage=stage_nothing, **options)
+            sleep=lambda seconds: None, probe=lambda url: True, stage=stage_nothing,
+            which=options.pop("which", installed), **options)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             installer.install()
@@ -174,7 +213,7 @@ class InstallerTests(unittest.TestCase):
     def test_weak_initial_password_stops_before_any_image_or_job(self):
         installer = install.Installer(self.settings, run=self.azure, password=lambda: "short",
                                       confirm=lambda text: True, sleep=lambda s: None, probe=lambda u: True,
-                                      stage=stage_nothing)
+                                      stage=stage_nothing, which=installed)
         with self.assertRaises(install.InstallError), contextlib.redirect_stdout(io.StringIO()):
             installer.install()
         self.assertEqual([], self.commands("az", "acr", "build"))
@@ -251,6 +290,118 @@ class InstallerTests(unittest.TestCase):
         self.install()
         self.assertEqual([], self.commands("az", "containerapp", "hostname", "bind"))
 
+    def refused(self, message, **options):
+        with self.assertRaisesRegex(install.InstallError, message):
+            self.install(**options)
+        self.assertEqual([], self.azure.applies)
+
+    def test_a_misspelled_setting_is_refused_instead_of_ignored(self):
+        # Terraform only warns about an unknown variable in a variable file.
+        self.write_settings(dns_provider=["cloudflare"])
+        self.refused("dns_provider")
+        self.assertEqual([], self.azure.calls)
+
+    def test_dns_providers_are_a_setting(self):
+        self.write_settings(dns_providers=["cloudflare", "route53", "google_cloud_dns"])
+        self.install()
+        self.assertEqual(3, len(self.azure.applies))
+
+    def test_missing_tools_are_reported_together_before_anything_runs(self):
+        self.refused("az.*terraform|terraform.*az",
+                     which=lambda name: None if name in ("az", "terraform") else installed(name))
+        self.assertEqual([], self.azure.calls)
+
+    def test_docker_is_required_only_for_local_builds(self):
+        without_docker = lambda name: None if name == "docker" else installed(name)
+        self.refused("docker", which=without_docker, local_build=True)
+        self.install(which=without_docker)
+
+    def test_an_old_terraform_is_refused(self):
+        self.azure.terraform_version = "1.8.5"
+        self.refused("1.9")
+
+    def test_contributor_without_role_assignment_rights_is_refused(self):
+        self.azure.permissions = [CONTRIBUTOR]
+        self.refused("roleAssignments/write")
+        self.assertEqual([], self.commands("az", "provider", "register"))
+
+    def test_contributor_with_an_access_administrator_role_is_accepted(self):
+        self.azure.permissions = [CONTRIBUTOR, {"actions": ["Microsoft.Authorization/roleAssignments/*"],
+                                                "notActions": []}]
+        self.install()
+
+    def test_unreadable_permissions_only_warn(self):
+        self.azure.permissions = None
+        self.assertIn("Could not check your permissions", self.install())
+
+    def test_container_apps_needs_the_container_service_provider(self):
+        self.install()
+        registered = [call[call.index("--namespace") + 1] for call in self.commands("az", "provider", "register")]
+        self.assertIn("Microsoft.ContainerService", registered)
+
+    def test_an_existing_resource_group_without_state_is_not_touched(self):
+        for group in ("mail-rg", "mail-aca-rg"):
+            with self.subTest(group):
+                self.azure = FakeAzure()
+                self.azure.groups.add(group)
+                self.refused(group)
+
+    def test_an_existing_installation_with_its_state_is_updated(self):
+        (self.folder / "mail.tfstate").write_text("{}", encoding="utf-8")
+        self.azure.groups.update({"mail-rg", "mail-aca-rg"})
+        self.install()
+
+    def test_a_region_closed_to_the_subscription_stops_before_terraform_applies(self):
+        self.azure.postgres = capability(restricted="Enabled", reason="Provisioning is restricted in this region.")
+        self.refused("restricted in this region")
+
+    def test_an_unoffered_database_size_stops_before_terraform_applies(self):
+        self.azure.postgres = capability(sku="Standard_B2s")
+        self.refused("B_Standard_B1ms")
+
+    def test_an_unrecognized_region_answer_only_warns(self):
+        self.azure.postgres = {"unexpected": True}
+        self.assertIn("Could not check", self.install())
+
+    def test_a_failed_apply_is_retried_once_for_permissions_still_propagating(self):
+        self.azure.apply_errors = [False, False, True]
+        output = self.install()
+        self.assertIn("Retrying", output)
+        self.assertEqual(3, len(self.azure.applies))
+
+    def test_a_repeated_apply_failure_explains_how_to_recover(self):
+        self.azure.apply_errors = [True, True]
+        with self.assertRaisesRegex(install.InstallError, "already exists"):
+            self.install()
+        self.assertEqual([], self.started_jobs())
+
+    def test_a_status_that_cannot_be_read_yet_does_not_stop_a_running_job(self):
+        self.azure.status_errors = 2
+        self.install()
+        self.assertEqual(1, self.started_jobs().count("mail-seed"))
+
+    def test_an_unreadable_or_endless_job_is_never_started_twice(self):
+        for name, prepare in (("unreadable", lambda: setattr(self.azure, "status_errors", 1000)),
+                              ("endless", lambda: self.azure.job_results.update({"mail-seed": ["Running"] * 1000}))):
+            with self.subTest(name):
+                self.azure = FakeAzure()
+                (self.folder / "mail.tfstate").unlink(missing_ok=True)
+                prepare()
+                with self.assertRaisesRegex(install.InstallError, "mail-seed"):
+                    self.install()
+                self.assertEqual(1, self.started_jobs().count("mail-seed"))
+
+    def test_the_log_command_of_a_failed_job_names_the_extension_it_needs(self):
+        self.azure.job_results["mail-seed"] = ["Failed"] * 10
+        with self.assertRaisesRegex(install.InstallError, "az extension add --name containerapp"):
+            self.install()
+
+    def test_a_refused_registry_build_suggests_building_locally(self):
+        self.azure.build_error = "TasksOperationsNotAllowed"
+        with self.assertRaisesRegex(install.InstallError, "--local-build"):
+            self.install()
+        self.assertEqual([], self.started_jobs())
+
     def test_images_cover_the_terraform_contract_and_exist(self):
         variables = (ROOT / "infra" / "azure" / "install" / "variables.tf").read_text(encoding="utf-8")
         for key, image in install.IMAGES.items():
@@ -269,6 +420,17 @@ class InstallerTests(unittest.TestCase):
 
 
 class DatabaseContractTests(unittest.TestCase):
+    def test_only_the_prepare_job_creates_the_database(self):
+        # A database created through Azure may belong to another role, and grants on it then only warn.
+        for path in (ROOT / "infra" / "azure" / "install").glob("*.tf"):
+            self.assertNotIn('resource "azurerm_postgresql_flexible_server_database"',
+                             path.read_text(encoding="utf-8"), path.name)
+
+    def test_an_earlier_state_forgets_the_database_without_deleting_it(self):
+        data = (ROOT / "infra" / "azure" / "install" / "data.tf").read_text(encoding="utf-8")
+        self.assertRegex(data, r"removed \{\s+from = azurerm_postgresql_flexible_server_database\.application\s+"
+                               r"lifecycle \{\s+destroy = false\s+\}\s+\}")
+
     def test_every_capability_role_has_grants_and_an_identity(self):
         import prepare_sql_principals
         roles = {path.stem for path in (ROOT / "deploy" / "database" / "roles").glob("*.sql")}
