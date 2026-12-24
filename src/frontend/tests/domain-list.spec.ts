@@ -71,3 +71,21 @@ test("on a wide screen the record details are all visible",async({page})=>{
   await expect(record.getByRole("button",{name:"Copy Full name",exact:true})).toBeVisible();
   await expect(record.getByRole("button",{name:/^More details/})).toHaveCount(0);
 });
+
+// Text typed into a field that locks a moment later is silently lost.
+test("a field is never open for typing before its section's first load locks it",async({page})=>{
+  const api=mockApi({});
+  await api.attach(page);
+  await page.addInitScript(()=>{
+    const seen:boolean[]=[];(window as never as {locked:boolean[]}).locked=seen;
+    new MutationObserver(()=>{
+      const input=document.querySelector<HTMLInputElement>('input[aria-label="Domain name"]');
+      if(input&&seen.at(-1)!==input.readOnly)seen.push(input.readOnly);
+    }).observe(document,{subtree:true,childList:true,attributes:true});
+  });
+  await page.goto("/");
+  await section(page,"Domains section");
+  await expect(card(page)).toBeVisible();
+  await expect(page.getByLabel("Domain name",{exact:true})).toBeEditable();
+  expect(await page.evaluate(()=>(window as never as {locked:boolean[]}).locked)).toEqual([true,false]);
+});
