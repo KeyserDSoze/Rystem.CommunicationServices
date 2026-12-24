@@ -1,6 +1,6 @@
 # ADR 0001 — Portable modular monolith
 
-Status: accepted; incremental implementation. Issue #2.
+Status: accepted; incremental implementation. Issue #2. Superseded in part by ADR 0250 (inbound mail) and ADR 0252 (in-house SMTP and IMAP servers).
 
 Use .NET 11, one Communication bounded context with Domains, Business, Infrastructures, Applications. Dependencies point inward; API and adapters are composition roots. React Native Web with Expo/Tamagui and i18next EN/IT, responsive PWA and light/dark. NGINX serves static export at / and forwards /api unchanged to loopback ASP.NET Core in the same application container. Supervise processes; expose one HTTP port; production TLS at trusted ingress.
 
