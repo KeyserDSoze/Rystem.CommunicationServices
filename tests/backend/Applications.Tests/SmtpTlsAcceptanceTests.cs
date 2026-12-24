@@ -15,11 +15,13 @@ namespace Rystem.CommunicationServices.Tests;
 public sealed class SmtpTlsAcceptanceTests
 {
     [Theory]
-    [InlineData(SmtpRelayTls.StartTls,"smtp-starttls",false,true)]
-    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-implicit",false,true)]
-    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn",true,true)]
-    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn-denied",true,false)]
-    public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture,bool dsn,bool advertiseDsn)
+    [InlineData(SmtpRelayTls.StartTls,"smtp-starttls",false,true,"text")]
+    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-implicit",false,true,"text")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn",true,true,"text")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-dsn-denied",true,false,"text")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-html",false,true,"html")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-alternative",false,true,"both")]
+    public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture,bool dsn,bool advertiseDsn,string content)
     {
         // The isolated lab installs an ephemeral trusted loopback certificate.
         // Its independent verifier requires both exported fixtures, so CI cannot silently skip this test.
@@ -33,7 +35,9 @@ public sealed class SmtpTlsAcceptanceTests
         var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
             "mail.test",0,0,0,null,null);
         var submission=EmailSubmission.TryCreate(sender,fence.Address,["first@example.org","second@example.net"],
-            "Synthetic SMTP acceptance","Synthetic body\n.Second line è","smtp-test")!;
+            "Synthetic SMTP acceptance",
+            content=="html"?null:"Synthetic body\n.Second line è",
+            content=="text"?null:"<p>Synthetic body</p>\n<p>.Second line è</p>","smtp-test")!;
         var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow);
         Assert.NotNull(unsigned);

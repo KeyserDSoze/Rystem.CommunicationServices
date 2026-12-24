@@ -39,7 +39,7 @@ def check(directory):
 
 
 def check_smtp(directory):
-    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn"):
+    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn", "smtp-html", "smtp-alternative"):
         wire = (directory / (name + ".eml")).read_bytes()
         owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
         txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")

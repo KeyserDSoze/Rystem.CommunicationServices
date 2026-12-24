@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using MimeKit;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -36,13 +37,69 @@ public sealed class MailKitEmailTransportTests
         }
     }
 
-    private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage()
+    [Theory]
+    [InlineData("Synthetic body",null)]
+    [InlineData(null,"<p>Synthetic body</p>")]
+    [InlineData("Synthetic body","<p>Synthetic body è</p>")]
+    public async Task Composed_content_variants_reach_the_relay(string? text,string? html)
+    {
+        var (_,signed)=CreateMessage(text,html);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var send=transport.SendAsync(signed,timeout.Token);
+        var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+        Assert.Same(accept,await Task.WhenAny(accept,send));
+        (await accept).Dispose();
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+    }
+
+    [Fact]
+    public async Task Unexpected_mime_structures_are_rejected_before_connection()
+    {
+        var (_,signed)=CreateMessage("Synthetic body","<p>Synthetic body</p>");
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Action<MimeMessage>[] changes=
+        [
+            message=>{ var parts=(Multipart)message.Body!; var first=parts[0]; parts.RemoveAt(0); parts.Add(first); },
+            message=>((Multipart)message.Body!).RemoveAt(1),
+            message=>((Multipart)message.Body!).Add(new TextPart("plain"){Text="extra",ContentTransferEncoding=ContentEncoding.Base64}),
+            message=>((Multipart)message.Body!).ContentType.MediaSubtype="mixed",
+            message=>((Multipart)message.Body!)[1].Headers.Add("X-Extra","1"),
+            message=>((MimePart)((Multipart)message.Body!)[1]).ContentTransferEncoding=ContentEncoding.QuotedPrintable,
+            message=>((Multipart)message.Body!)[1].ContentDisposition=new ContentDisposition(ContentDisposition.Attachment),
+            message=>((Multipart)message.Body!).Preamble="hidden",
+            message=>((Multipart)message.Body!).Epilogue="hidden",
+            message=>message.Body=((Multipart)message.Body!)[1] is TextPart html
+                ?new TextPart("enriched"){Text=html.Text,ContentTransferEncoding=ContentEncoding.Base64}
+                :message.Body
+        ];
+        var format=FormatOptions.Default.Clone();
+        format.NewLineFormat=NewLineFormat.Dos;
+        format.EnsureNewLine=true;
+        foreach(var change in changes)
+        {
+            using var message=MimeMessage.Load(new MemoryStream(signed.CopyMime()));
+            change(message);
+            using var output=new MemoryStream();
+            message.WriteTo(format,output);
+            Assert.Equal(EmailTransportOutcome.Uncertain,
+                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            Assert.False(listener.Pending());
+        }
+    }
+
+    private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage(string? text="Synthetic body",string? html=null)
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
         var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
             "mail.test",0,0,0,null,null);
-        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic test","Synthetic body","test")!;
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic test",text,html,"test")!;
         var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow)!;
         using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));

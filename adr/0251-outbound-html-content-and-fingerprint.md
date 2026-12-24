@@ -13,3 +13,7 @@ The migration replaces the enqueue function signature and recreates the worker c
 This decision does not choose staged-upload authorization, attachment limits, object storage, scanner/provider policy, unavailable-scanner behavior, attachment retention or backup lifecycle. Those remain blocked by OQ-001 through OQ-004 and OQ-014 and require a separate ADR before attachment schema or runtime work.
 
 Verification is recorded in [`specs/evidenze.md`](../specs/evidenze.md). Local green tests establish implementation behavior only, not production readiness.
+
+## Correction, 2026-12-24
+
+The first HTML increment (`2ecc2bb`) composed HTML messages but the SMTP relay adapter still accepted only a single `text/plain` body, so HTML submissions ended as `uncertain` without reaching the relay. The adapter now accepts exactly the composer's three shapes (plain, HTML, or plain then HTML in `multipart/alternative`), each part base64 UTF-8. Evidence: `MailKitEmailTransportTests` and the `smtp-html` and `smtp-alternative` cases of the SMTP TLS laboratory, with independent DKIM verification of the received bytes. No delivery to a real relay or mailbox provider was tested.

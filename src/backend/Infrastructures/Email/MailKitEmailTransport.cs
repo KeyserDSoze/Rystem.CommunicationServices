@@ -113,14 +113,27 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
             !string.Equals(message.MessageId,envelope.InternetMessageId,StringComparison.Ordinal) ||
             message.To.Count!=envelope.Recipients.Count ||
             message.To.Any(address=>address is not MailboxAddress) ||
-            !message.To.Mailboxes.Select(x=>x.Address).SequenceEqual(envelope.Recipients,StringComparer.Ordinal) ||
-            message.Body is not TextPart body || !body.IsPlain ||
-            body.ContentTransferEncoding!=ContentEncoding.Base64 ||
-            !string.Equals(body.ContentType.Charset,"utf-8",StringComparison.OrdinalIgnoreCase) ||
-            body.Headers.Any(h=>!h.Field.Equals("Content-Type",StringComparison.OrdinalIgnoreCase) &&
-                !h.Field.Equals("Content-Transfer-Encoding",StringComparison.OrdinalIgnoreCase)))
+            !message.To.Mailboxes.Select(x=>x.Address).SequenceEqual(envelope.Recipients,StringComparer.Ordinal))
             return false;
-        return body.Headers.Count(h=>h.Id==HeaderId.ContentType)==1 &&
-            body.Headers.Count(h=>h.Id==HeaderId.ContentTransferEncoding)==1;
+        return IsComposedBody(message.Body);
     }
+
+    // Only the composer's shapes: one text part, or plain then HTML alternatives.
+    private static bool IsComposedBody(MimeEntity? body)
+    {
+        if(body is TextPart single) return IsTextPart(single,"plain") || IsTextPart(single,"html");
+        return body is Multipart parts && parts.ContentType.IsMimeType("multipart","alternative") &&
+            parts.Count==2 && string.IsNullOrEmpty(parts.Preamble) && string.IsNullOrEmpty(parts.Epilogue) &&
+            parts.Headers.Count==1 && parts.Headers[0].Id==HeaderId.ContentType &&
+            parts[0] is TextPart plain && IsTextPart(plain,"plain") &&
+            parts[1] is TextPart html && IsTextPart(html,"html");
+    }
+
+    private static bool IsTextPart(TextPart part,string subtype) =>
+        part.ContentType.IsMimeType("text",subtype) &&
+        part.ContentTransferEncoding==ContentEncoding.Base64 &&
+        string.Equals(part.ContentType.Charset,"utf-8",StringComparison.OrdinalIgnoreCase) &&
+        part.Headers.Count==2 &&
+        part.Headers.Count(h=>h.Id==HeaderId.ContentType)==1 &&
+        part.Headers.Count(h=>h.Id==HeaderId.ContentTransferEncoding)==1;
 }
