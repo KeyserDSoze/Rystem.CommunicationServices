@@ -1,4 +1,7 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  source          = "./tests/mocks"
+  override_during = plan
+}
 
 variables {
   subscription_id = "11111111-1111-4111-8111-111111111111"

@@ -20,7 +20,7 @@ class TagOnlyWorkflowTests(unittest.TestCase):
                 matches=re.findall(r"^on:[^\n]*\n(?:[ \t]+[^\n]*\n)*",source,re.MULTILINE)
                 self.assertEqual(["on:\n  push:\n    tags: ['"+tag+"']\n"],matches)
                 self.assertNotRegex(source,r"(?m)^[\"']on[\"']\s*:")
-                self.assertNotRegex(source,r"(?m)^on\s*:\s*[^\s]")
+                self.assertNotRegex(source,r"(?m)^on[ \t]*:[ \t]*[^ \t\r\n]")
 
     def test_azure_offline_and_provider_validation_are_both_present(self):
         source=(ROOT/".github"/"workflows"/"terraform.yml").read_text(encoding="utf-8")

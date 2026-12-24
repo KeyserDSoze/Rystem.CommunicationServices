@@ -1,4 +1,7 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  source          = "./tests/mocks"
+  override_during = plan
+}
 
 variables {
   subscription_id = "11111111-1111-4111-8111-111111111111"
@@ -95,7 +98,11 @@ run "private_database_acceptance" {
   }
   override_resource {
     target = azurerm_postgresql_flexible_server.this[0]
-    values = { fqdn = "rystem-lab-postgres.postgres.database.azure.com" }
+    override_during = plan
+    values = {
+      id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rystem-lab-rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/rystem-lab-postgres"
+      fqdn = "rystem-lab-postgres.postgres.database.azure.com"
+    }
   }
   assert {
     condition = local.app_service_database_create && length(one(azurerm_linux_web_app.health[0].identity).identity_ids) == 3 && length(azurerm_container_app_environment.internal) == 0

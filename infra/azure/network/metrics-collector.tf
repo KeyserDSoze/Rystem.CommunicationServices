@@ -11,11 +11,11 @@ variable "metrics_collector" {
     condition = var.metrics_collector == null ? true : (
       can(regex("^sha256:[0-9a-f]{64}$", var.metrics_collector.image_digest)) &&
       toset(keys(var.metrics_collector.tls_secrets)) == toset(["server-crt","server-key"]) &&
-      alltrue([for item in values(var.metrics_collector.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$",item.name)) && (can(regex("^[0-9a-f]{32}$",item.version)) && item.version != strrep("0",32))]) &&
+      alltrue([for item in values(var.metrics_collector.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$",item.name)) && (can(regex("^[0-9a-f]{32}$",item.version)) && item.version != "00000000000000000000000000000000")]) &&
       length(distinct([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)])) == 2 &&
       (var.metrics_collector.client_ca == null ? true : (
         can(regex("^[A-Za-z0-9-]{1,127}$",var.metrics_collector.client_ca.name)) &&
-        (can(regex("^[0-9a-f]{32}$",var.metrics_collector.client_ca.version)) && var.metrics_collector.client_ca.version != strrep("0",32)) &&
+        (can(regex("^[0-9a-f]{32}$",var.metrics_collector.client_ca.version)) && var.metrics_collector.client_ca.version != "00000000000000000000000000000000") &&
         !contains([for item in values(var.metrics_collector.tls_secrets) : lower(item.name)],lower(var.metrics_collector.client_ca.name))
       ))
     )

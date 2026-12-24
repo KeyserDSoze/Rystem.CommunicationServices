@@ -16,7 +16,7 @@ variable "email_edge" {
       can(regex("[a-z]", element(reverse(split(".", var.email_edge.host)), 0))) &&
       !contains(["application.internal","email-api.internal"],var.email_edge.host) &&
       toset(keys(var.email_edge.tls_secrets)) == toset(["edge-crt", "edge-key", "upstream-ca"]) &&
-      alltrue([for item in values(var.email_edge.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$", item.name)) && (can(regex("^[0-9a-f]{32}$", item.version)) && item.version != strrep("0",32))]) &&
+      alltrue([for item in values(var.email_edge.tls_secrets) : can(regex("^[A-Za-z0-9-]{1,127}$", item.name)) && (can(regex("^[0-9a-f]{32}$", item.version)) && item.version != "00000000000000000000000000000000")]) &&
       length(distinct([for item in values(var.email_edge.tls_secrets) : lower(item.name)])) == 3
     )
     error_message = "Use a reviewed digest, canonical distinct DNS host and exactly three distinct pinned TLS secret references."

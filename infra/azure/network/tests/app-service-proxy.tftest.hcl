@@ -1,4 +1,7 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  source          = "./tests/mocks"
+  override_during = plan
+}
 
 variables {
   subscription_id = "11111111-1111-4111-8111-111111111111"
@@ -24,7 +27,11 @@ run "explicit_private_proxy_candidate" {
   }
   override_resource {
     target = azurerm_linux_web_app.health[0]
-    values = { default_hostname = "rystem-lab-health-acceptance.azurewebsites.net" }
+    override_during = plan
+    values = {
+      id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rystem-lab-rg/providers/Microsoft.Web/sites/rystem-lab-health-acceptance"
+      default_hostname = "rystem-lab-health-acceptance.azurewebsites.net"
+    }
   }
   assert {
     condition = output.app_service_health_acceptance.runtime_profile == "ProxyCheck" && length(one(azurerm_linux_web_app.health[0].identity).identity_ids) == 1 && !azurerm_linux_web_app.health[0].public_network_access_enabled

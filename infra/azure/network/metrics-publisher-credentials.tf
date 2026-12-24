@@ -10,7 +10,7 @@ variable "metrics_publisher_credentials" {
     condition = alltrue([for profile, refs in var.metrics_publisher_credentials :
       contains(["api","dispatch","dns-refresh","retention"],profile) &&
       alltrue([for item in [refs.pfx,refs.password] : can(regex("^[A-Za-z0-9-]{1,127}$",item.name)) &&
-        can(regex("^[0-9a-f]{32}$",item.version)) && item.version != strrep("0",32)]) &&
+        can(regex("^[0-9a-f]{32}$",item.version)) && item.version != "00000000000000000000000000000000"]) &&
       lower(refs.pfx.name) != lower(refs.password.name)
     ])
     error_message = "Use known publisher profiles and distinct named, version-pinned PFX/password references."
@@ -51,7 +51,8 @@ resource "terraform_data" "metrics_publisher_gate" {
       error_message = "Publisher credentials require the explicitly configured managed mTLS collector."
     }
     precondition {
-      condition = toset(keys(var.metrics_publisher_credentials)) == local.telemetry_profiles
+      # Not `==`: the empty telemetry set is set(dynamic) and never equals an empty set(string).
+      condition = length(var.metrics_publisher_credentials) == length(local.telemetry_profiles) && alltrue([for profile in local.telemetry_profiles : contains(keys(var.metrics_publisher_credentials),profile)])
       error_message = "Exactly one distinct credential pair is required for every selected metrics publisher, with no extras."
     }
     precondition {

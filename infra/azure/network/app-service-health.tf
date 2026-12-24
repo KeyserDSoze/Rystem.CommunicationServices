@@ -21,7 +21,7 @@ variable "app_service_health" {
       can(regex("^[a-z][a-z0-9-]{1,58}[a-z0-9]$",var.app_service_health.name)) &&
       !strcontains(var.app_service_health.name,"--") &&
       can(regex("^sha256:[0-9a-f]{64}$",var.app_service_health.image_digest)) &&
-      var.app_service_health.image_digest != "sha256:${strrep("0",64)}" &&
+      var.app_service_health.image_digest != "sha256:0000000000000000000000000000000000000000000000000000000000000000" &&
       contains(["P0v3","P1v3"],var.app_service_health.sku_name)
     )
     error_message = "Use an explicitly reviewed globally unique name, immutable digest and supported Premium v3 plan."
@@ -33,7 +33,7 @@ variable "app_service_health" {
       can(regex("^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$",var.app_service_health.keyring_check.suffix)) &&
       !strcontains(var.app_service_health.keyring_check.suffix,"--") &&
       can(regex("^[0-9a-f]{32}$",var.app_service_health.keyring_check.key_version)) &&
-      var.app_service_health.keyring_check.key_version != strrep("0",32)
+      var.app_service_health.keyring_check.key_version != "00000000000000000000000000000000"
     )
     error_message = "KeyRingCheck requires a dedicated suffix, nonzero pinned key version and no simultaneous database check."
   }
@@ -174,6 +174,7 @@ resource "azurerm_linux_web_app" "health" {
     minimum_tls_version                     = "1.2"
     scm_minimum_tls_version                 = "1.2"
     health_check_path                       = "/api/health"
+    health_check_eviction_time_in_min       = 10
     vnet_route_all_enabled                  = true
     container_registry_use_managed_identity = true
     container_registry_managed_identity_client_id = azurerm_user_assigned_identity.app_service_pull[0].client_id

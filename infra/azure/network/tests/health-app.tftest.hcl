@@ -1,4 +1,7 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  source          = "./tests/mocks"
+  override_during = plan
+}
 
 variables {
   subscription_id = "11111111-1111-4111-8111-111111111111"
@@ -42,7 +45,11 @@ run "private_health_only" {
 
   override_resource {
     target = azurerm_container_registry.this[0]
-    values = { login_server = "rystemlabregistry.azurecr.io" }
+    override_during = plan
+    values = {
+      id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rystem-lab-rg/providers/Microsoft.ContainerRegistry/registries/rystemlabregistry"
+      login_server = "rystemlabregistry.azurecr.io"
+    }
   }
 
   assert {

@@ -51,7 +51,7 @@ resource "terraform_data" "runtime_image_gate" {
   for_each = local.runtime_requested_images
   lifecycle {
     precondition {
-      condition     = each.value != "sha256:${strrep("0", 64)}"
+      condition     = each.value != "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       error_message = "A zero digest is not a reviewed immutable workload image."
     }
   }

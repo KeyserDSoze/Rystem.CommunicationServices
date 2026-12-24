@@ -41,7 +41,7 @@ variable "dispatch_relay" {
       length(var.dispatch_relay.dsn_return_path) <= 254 &&
       can(regex("^[!-~]+@[a-z0-9.-]+$",var.dispatch_relay.dsn_return_path)) &&
       can(regex("^[A-Za-z0-9._-]{1,64}$",var.dispatch_relay.wrapping_key_id)) &&
-      alltrue([for version in [var.dispatch_relay.dkim_secret_version,var.dispatch_relay.smtp_secret_version] : (can(regex("^[0-9a-f]{32}$",version)) && version != strrep("0",32))])
+      alltrue([for version in [var.dispatch_relay.dkim_secret_version,var.dispatch_relay.smtp_secret_version] : (can(regex("^[0-9a-f]{32}$",version)) && version != "00000000000000000000000000000000")])
     )
     error_message = "Require reviewed canonical relay host, authenticated submission on 587/465 with matching TLS, return path, key ID and pinned secret versions."
   }
