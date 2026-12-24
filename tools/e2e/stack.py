@@ -272,7 +272,7 @@ def up(project, state, host):
         step("Building the portal")
         build_portal(state / "portal")
         step("Building the application image (slow the first time)")
-        compose(project, state, "build", "application", what="Application image build")
+        compose(project, state, "build", "application", "verify", what="Application image build")
         step("Starting PostgreSQL, DNS stub and mail capture")
         compose(project, state, "up", "-d", "--wait", "postgres", "dns", "mailpit")
         step("Creating database roles, migrating and granting")
