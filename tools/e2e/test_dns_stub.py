@@ -1,6 +1,8 @@
 """The stub answers TXT over UDP and TCP from a record file that changes while it runs."""
 import socket
 import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -38,6 +40,18 @@ def parse(packet):
         records.append((owner, kind, strings))
         at += 12 + size
     return identifier, flags, records
+
+
+class CommandLine(unittest.TestCase):
+    def test_options_may_come_between_the_command_and_its_values(self):
+        # Python 3.12.3 (Ubuntu 24.04) refuses this with a plain parse_args().
+        with tempfile.TemporaryDirectory() as folder:
+            records = str(Path(folder) / "records.json")
+            script = str(Path(__file__).with_name("dns_stub.py"))
+            run = subprocess.run([sys.executable, script, "add", "--records", records, "_a.example.org", "v=1"],
+                                 capture_output=True, text=True)
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertEqual({"_a.example.org": ["v=1"]}, dns_stub.load(Path(records)))
 
 
 class Records(unittest.TestCase):

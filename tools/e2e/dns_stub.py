@@ -152,7 +152,7 @@ def main():
     parser.add_argument("--records", required=True, type=Path)
     parser.add_argument("--address", default="0.0.0.0")
     parser.add_argument("--port", default=5353, type=int)
-    options = parser.parse_args()
+    options = parser.parse_intermixed_args()
     expected = {"serve": 0, "add": 2, "remove": 1, "list": 0}[options.command]
     if len(options.values) != expected:
         parser.error(f"{options.command} takes {expected} values")

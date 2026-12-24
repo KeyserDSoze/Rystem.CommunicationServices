@@ -320,7 +320,7 @@ def main(arguments=None):
     parser.add_argument("--state", type=Path, help="private folder for secrets and certificates")
     parser.add_argument("--host", default="rystem.localhost", help="browser host name (default: %(default)s)")
     parser.add_argument("--password-file", type=Path, help="up: also write the temporary password here (mode 0600)")
-    options = parser.parse_args(arguments)
+    options = parser.parse_intermixed_args(arguments)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", options.project):
         parser.error("a project name has lower case letters, digits, - and _")
     if not re.fullmatch(r"([a-z0-9-]+\.)*localhost", options.host):
