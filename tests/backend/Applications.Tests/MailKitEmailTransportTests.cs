@@ -115,6 +115,73 @@ public sealed class MailKitEmailTransportTests
         Assert.Equal(EmailTransportOutcome.Uncertain,await send);
     }
 
+    [Theory]
+    [InlineData("bücher.test")]
+    [InlineData("mail.bücher.test")]
+    public async Task Composed_and_signed_sender_on_an_internationalized_domain_reaches_the_relay(string domain)
+    {
+        var (_,signed)=CreateMessage(senderDomain:domain);
+        Assert.EndsWith(".test",signed.Envelope.From,StringComparison.Ordinal);
+        Assert.Contains("@xn--",signed.Envelope.From.Replace("@mail.","@",StringComparison.Ordinal),StringComparison.Ordinal);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var send=transport.SendAsync(signed,timeout.Token);
+        var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+        Assert.Same(accept,await Task.WhenAny(accept,send));
+        (await accept).Dispose();
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+    }
+
+    [Theory]
+    [InlineData("Acme Billing")]
+    [InlineData("Acme, Inc. \"Billing\" \\ Co")]
+    [InlineData("Ufficio  Fatturazione \u2013 Citt\u00e0")]
+    [InlineData("\u65e5\u672c\u8a9e\u306e\u9001\u4fe1\u8005\u65e5\u672c\u8a9e\u306e\u9001\u4fe1\u8005\u65e5\u672c\u8a9e\u306e\u9001\u4fe1\u8005\u65e5\u672c\u8a9e\u306e\u9001\u4fe1\u8005")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task Composed_and_signed_sender_names_reach_the_relay(string name)
+    {
+        var (_,signed)=CreateMessage(displayName:name);
+        Assert.Equal(name,signed.Envelope.FromDisplayName);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var send=transport.SendAsync(signed,timeout.Token);
+        var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+        Assert.Same(accept,await Task.WhenAny(accept,send));
+        (await accept).Dispose();
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+    }
+
+    [Theory]
+    [InlineData("Acme Billing")]
+    [InlineData(null)]
+    public async Task Only_the_configured_sender_name_is_accepted(string? configured)
+    {
+        var (_,signed)=CreateMessage(displayName:configured);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        string?[] names=["Other Name","acme billing","Acme Billing Ltd","billing@other.example",configured is null?"Acme Billing":""];
+        var format=FormatOptions.Default.Clone();
+        format.NewLineFormat=NewLineFormat.Dos;
+        format.EnsureNewLine=true;
+        foreach(var name in names)
+        {
+            using var message=MimeMessage.Load(new MemoryStream(signed.CopyMime()));
+            message.From.Clear();
+            message.From.Add(new MailboxAddress(name,signed.Envelope.From));
+            using var output=new MemoryStream();
+            message.WriteTo(format,output);
+            Assert.Equal(EmailTransportOutcome.Uncertain,
+                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            Assert.False(listener.Pending());
+        }
+    }
+
     [Fact]
     public async Task Long_address_lists_reach_the_relay()
     {
@@ -179,14 +246,16 @@ public sealed class MailKitEmailTransportTests
     }
 
     private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage(string? text="Synthetic body",string? html=null,
-        string[]? cc=null,string[]? bcc=null,string[]? replyTo=null,string to="recipient@example.org")
+        string[]? cc=null,string[]? bcc=null,string[]? replyTo=null,string to="recipient@example.org",string senderDomain="mail.test",
+        string? displayName=null)
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
-        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
-            "mail.test",0,0,0,null,null);
+        var ascii=DomainName.Normalize(senderDomain)!;
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@"+ascii,
+            ascii,0,0,0,null,null);
         var submission=EmailSubmission.TryCreate(sender,fence.Address,[to],"Synthetic test",text,html,"test",cc,bcc,replyTo)!;
-        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission,displayName);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow)!;
         using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
         var identity=new DkimKeyIdentity(tenant,fence.DomainId,Guid.NewGuid(),fence.DomainName);

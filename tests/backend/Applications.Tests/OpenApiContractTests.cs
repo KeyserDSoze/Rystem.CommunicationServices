@@ -1,0 +1,431 @@
+using System.Net;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+/// <summary>The published description must diverge from the hosted public API neither way.</summary>
+public sealed class OpenApiContractTests : IAsyncLifetime
+{
+    private const string DocumentRoute = "/api/email/openapi.json";
+    private const string Messages = "/api/email/messages";
+    private readonly string schema = "test_" + Guid.NewGuid().ToString("N");
+    private readonly string password = Guid.NewGuid().ToString("N");
+    private readonly string[] roles = new[] { "ingress_", "keyauth_", "sendauth_", "enqueue_", "status_" }
+        .Select(prefix => prefix + Guid.NewGuid().ToString("N")).ToArray();
+    private readonly string connection = Environment.GetEnvironmentVariable("TEST_POSTGRES")
+        ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
+    private string ScopedConnection => new NpgsqlConnectionStringBuilder(connection) { SearchPath = schema }.ConnectionString;
+    private WebApplicationFactory<Program> admin = null!;
+    private WebApplicationFactory<Program> host = null!;
+    private HttpClient client = null!;
+    private Guid sender;
+    private string secret = null!;
+    private Guid keyId;
+
+    public async Task InitializeAsync()
+    {
+        await Execute($"CREATE SCHEMA {schema}", connection);
+        // The first host migrates and bootstraps without the public API.
+        admin = Factory([]);
+        using (var initialized = Client(admin))
+            Assert.Equal(HttpStatusCode.OK, (await initialized.GetAsync("/api/health")).StatusCode);
+        var tenant = Guid.NewGuid();
+        var administrator = Guid.NewGuid();
+        var domain = Guid.NewGuid();
+        await Execute($"""
+            INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic contract');
+            INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                VALUES ('{tenant}','{administrator}','contract','unused',false,0);
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+            """);
+        var policy = admin.Services.GetRequiredService<DomainAdmissionPolicy>();
+        var scoped = admin.Services.GetRequiredService<TenantDatabase>();
+        var actor = new MembershipActor(tenant, administrator, 0);
+        sender = (await new PostgresSenderStore(scoped, policy).CreateAsync(actor, domain, "sender@mail.test", CancellationToken.None)).Sender!.Identity.Id;
+        var issued = await new PostgresApiKeyStore(scoped, policy).IssueAsync(actor, "Contract", 30, [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None);
+        secret = issued.Credential!.RevealOnce()!;
+        keyId = issued.Key!.Id;
+        var (ingress, keyauth, sendauth, enqueue, status) = (roles[0], roles[1], roles[2], roles[3], roles[4]);
+        foreach (var role in roles)
+            await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
+        await Execute($"""
+            GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
+                rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
+            """);
+        host = PublicHost();
+        client = Client(host);
+    }
+
+    public async Task DisposeAsync()
+    {
+        client?.Dispose();
+        if (host is not null) await host.DisposeAsync();
+        if (admin is not null) await admin.DisposeAsync();
+        NpgsqlConnection.ClearAllPools();
+        await Execute($"DROP SCHEMA IF EXISTS {schema} CASCADE", connection);
+        foreach (var role in roles) await Execute($"DROP OWNED BY {role}; DROP ROLE IF EXISTS {role}", connection);
+    }
+
+    private async Task Execute(string sql, string? target = null)
+    {
+        await using var db = new NpgsqlConnection(target ?? ScopedConnection);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, db);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private WebApplicationFactory<Program> Factory(Dictionary<string, string?> values, Action<IServiceCollection>? services = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Postgres"] = ScopedConnection,
+                    ["Administration:InitialPassword"] = "test-initial-secret-123456",
+                    ["Administration:AllowDevelopmentDefaults"] = "false"
+                });
+                config.AddInMemoryCollection(values);
+            });
+            if (services is not null) builder.ConfigureTestServices(services);
+        });
+
+    private WebApplicationFactory<Program> PublicHost(Action<IServiceCollection>? services = null)
+    {
+        string Role(int index) => new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = roles[index], Password = password }.ConnectionString;
+        return Factory(new()
+        {
+            ["EmailPublicApi:Enabled"] = "true",
+            ["ConnectionStrings:PostgresApiKeyIngress"] = Role(0),
+            ["ConnectionStrings:PostgresApiKeyAuthentication"] = Role(1),
+            ["ConnectionStrings:PostgresApiKeySendAuthorization"] = Role(2),
+            ["ConnectionStrings:PostgresEmailOutbox"] = Role(3),
+            ["ConnectionStrings:PostgresOutboxStatus"] = Role(4)
+        }, services);
+    }
+
+    private static HttpClient Client(WebApplicationFactory<Program> target, string scheme = "https") =>
+        target.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri(scheme + "://localhost"), AllowAutoRedirect = false
+        });
+
+    private async Task<JsonObject> Document() =>
+        JsonNode.Parse(await client.GetStringAsync(DocumentRoute))!.AsObject();
+
+    private static JsonNode Resolve(JsonObject document, JsonNode node)
+    {
+        while (node is JsonObject value && value["$ref"]?.GetValue<string>() is { } reference)
+            node = reference[2..].Split('/').Aggregate((JsonNode)document, (current, part) => current[part]!);
+        return node;
+    }
+
+    private static string[] Strings(JsonNode node) => node.AsArray().Where(x => x is not null).Select(x => x!.GetValue<string>()).Order().ToArray();
+
+    [Fact]
+    public async Task Is_served_anonymously_over_https_only_when_the_public_api_is_enabled()
+    {
+        using (var disabled = Client(admin))
+            Assert.Equal(HttpStatusCode.NotFound, (await disabled.GetAsync(DocumentRoute)).StatusCode);
+        using var response = await client.GetAsync(DocumentRoute);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType!.MediaType);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.StartsWith("3.1.", JsonNode.Parse(await response.Content.ReadAsStringAsync())!["openapi"]!.GetValue<string>(), StringComparison.Ordinal);
+        using var insecure = Client(host, "http");
+        using var refused = await insecure.GetAsync(DocumentRoute);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Empty(await refused.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync(DocumentRoute, null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Lists_exactly_the_public_operations_and_no_administration()
+    {
+        var document = await Document();
+        var hosted = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(x => x.RoutePattern.RawText!.StartsWith("/api/email", StringComparison.Ordinal))
+            .SelectMany(x => x.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
+                .Select(method => method + " " + Regex.Replace(x.RoutePattern.RawText!, @"\{(\w+):\w+\}", "{$1}")))
+            .Order().ToArray();
+        var described = document["paths"]!.AsObject()
+            .SelectMany(path => path.Value!.AsObject().Select(operation => operation.Key.ToUpperInvariant() + " " + path.Key))
+            .Order().ToArray();
+        Assert.Equal(hosted, described);
+        Assert.DoesNotContain("/api/admin", document.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        var scheme = document["components"]!["securitySchemes"]!["apiKey"]!;
+        Assert.Equal("http", scheme["type"]!.GetValue<string>());
+        Assert.Equal("bearer", scheme["scheme"]!.GetValue<string>());
+        Assert.NotNull(document["security"]!.AsArray().Single()!["apiKey"]);
+        Assert.Empty(document["paths"]![DocumentRoute]!["get"]!["security"]!.AsArray());
+    }
+
+    private JsonObject Request() => new()
+    {
+        ["senderId"] = sender, ["from"] = "sender@mail.test", ["recipients"] = new JsonArray("first@example.org"),
+        ["subject"] = "Synthetic subject", ["textBody"] = "Synthetic body"
+    };
+
+    // Non-ASCII stays raw UTF-8, so byte limits are probed without JSON escape inflation.
+    private static readonly JsonSerializerOptions RawUtf8 = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private async Task<HttpResponseMessage> Submit(JsonObject body, string idempotency) =>
+        await Send(client, HttpMethod.Post, Messages, secret, idempotency,
+            new StringContent(body.ToJsonString(RawUtf8), Encoding.UTF8, "application/json"));
+
+    private static async Task<HttpResponseMessage> Send(HttpClient target, HttpMethod method, string path,
+        string? credential, string? idempotency = null, HttpContent? content = null)
+    {
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        if (credential is not null) request.Headers.Authorization = new("Bearer", credential);
+        if (idempotency is not null) request.Headers.Add("Idempotency-Key", idempotency);
+        return await target.SendAsync(request);
+    }
+
+    // Each call gets a fresh quota window so limit probes do not throttle each other.
+    private async Task<HttpStatusCode> Probe(JsonObject body)
+    {
+        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget;");
+        using var response = await Submit(body, Guid.NewGuid().ToString("N"));
+        return response.StatusCode;
+    }
+
+    [Fact]
+    public async Task Request_properties_and_limits_match_the_host()
+    {
+        var document = await Document();
+        var submit = document["paths"]![Messages]!["post"]!;
+        var requestBody = Resolve(document, submit["requestBody"]!);
+        var body = Resolve(document, requestBody["content"]!["application/json"]!["schema"]!).AsObject();
+        var properties = body["properties"]!.AsObject().ToDictionary(x => x.Key, x => Resolve(document, x.Value!).AsObject());
+
+        Assert.Equal(PublicEmailEndpoints.RequestProperties.Order(), properties.Keys.Order());
+        Assert.False(body["additionalProperties"]!.GetValue<bool>());
+        int Value(JsonNode node, string name) => node[name]!.GetValue<int>();
+        Assert.Equal(PublicEmailEndpoints.MaximumRequestBytes, Value(requestBody, "x-maxBytes"));
+        Assert.Equal(EmailSubmission.MaximumRecipients, Value(body, "x-maxCombinedRecipients"));
+        foreach (var list in new[] { "recipients", "cc", "bcc" })
+            Assert.Equal(EmailSubmission.MaximumRecipients, Value(properties[list], "maxItems"));
+        Assert.Equal(1, Value(properties["recipients"], "minItems"));
+        Assert.Equal(EmailSubmission.MaximumReplyTo, Value(properties["replyTo"], "maxItems"));
+        Assert.Equal(EmailSubmission.MaximumSubjectBytes, Value(properties["subject"], "x-maxUtf8Bytes"));
+        foreach (var part in new[] { "textBody", "htmlBody" })
+            Assert.Equal(EmailSubmission.MaximumBodyBytes, Value(properties[part], "x-maxUtf8Bytes"));
+        var key = submit["parameters"]!.AsArray().Select(x => Resolve(document, x!)).Single(x => x["name"]!.GetValue<string>() == "Idempotency-Key");
+        Assert.True(key["required"]!.GetValue<bool>());
+        Assert.Equal(EmailSubmission.MaximumIdempotencyKeyLength, Value(key["schema"]!, "maxLength"));
+        var pattern = new Regex(key["schema"]!["pattern"]!.GetValue<string>());
+        for (var c = '!'; c <= '~'; c++)
+            Assert.Equal(EmailSubmission.IsValidIdempotencyKey(c.ToString()), pattern.IsMatch(c.ToString()));
+
+        // Required and optional members behave as declared.
+        var required = Strings(body["required"]!);
+        foreach (var name in Request().Select(x => x.Key).ToArray())
+        {
+            var without = Request();
+            without.Remove(name);
+            // textBody is one of the two alternatives, so removing the only body is refused as well.
+            Assert.Equal(required.Contains(name) || name == "textBody" ? HttpStatusCode.BadRequest : HttpStatusCode.Accepted, await Probe(without));
+        }
+        var full = Request();
+        full["htmlBody"] = "<p>Synthetic body</p>";
+        full["cc"] = new JsonArray("copy@example.org");
+        full["bcc"] = new JsonArray("hidden@example.org");
+        full["replyTo"] = new JsonArray("replies@example.org");
+        Assert.Equal(properties.Keys.Order(), full.Select(x => x.Key).Order());
+        Assert.Equal(HttpStatusCode.Accepted, await Probe(full));
+        foreach (var (name, property) in properties)
+        {
+            var nulled = full.DeepClone().AsObject();
+            nulled[name] = null;
+            var nullable = property["type"] is JsonArray types && Strings(types).Contains("null");
+            Assert.Equal(nullable ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest, await Probe(nulled));
+        }
+        var unknown = Request();
+        unknown["attachments"] = new JsonArray();
+        Assert.Equal(HttpStatusCode.BadRequest, await Probe(unknown));
+
+        async Task Boundary(string name, Func<int, JsonNode> value, int limit)
+        {
+            var request = Request();
+            request[name] = value(limit);
+            Assert.Equal(HttpStatusCode.Accepted, await Probe(request));
+            request[name] = value(limit + 1);
+            Assert.Equal(HttpStatusCode.BadRequest, await Probe(request));
+        }
+        static JsonArray Addresses(string prefix, int count) =>
+            new(Enumerable.Range(0, count).Select(i => (JsonNode)$"{prefix}{i}@example.org").ToArray());
+        await Boundary("recipients", n => Addresses("to", n), EmailSubmission.MaximumRecipients);
+        // The combined limit: one To address is already present.
+        await Boundary("cc", n => Addresses("cc", n), EmailSubmission.MaximumRecipients - 1);
+        await Boundary("bcc", n => Addresses("bcc", n), EmailSubmission.MaximumRecipients - 1);
+        await Boundary("replyTo", n => Addresses("r", n), EmailSubmission.MaximumReplyTo);
+        // Byte limits count UTF-8, not characters.
+        static JsonNode Bytes(int n) => new string('\u00e8', n / 2) + new string('a', n % 2);
+        await Boundary("subject", Bytes, EmailSubmission.MaximumSubjectBytes);
+        await Boundary("textBody", Bytes, EmailSubmission.MaximumBodyBytes);
+        await Boundary("htmlBody", Bytes, EmailSubmission.MaximumBodyBytes);
+
+        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget;");
+        using (var longest = await Submit(Request(), new string('k', EmailSubmission.MaximumIdempotencyKeyLength)))
+            Assert.Equal(HttpStatusCode.Accepted, longest.StatusCode);
+        using (var tooLong = await Submit(Request(), new string('k', EmailSubmission.MaximumIdempotencyKeyLength + 1)))
+            Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        var json = Request().ToJsonString();
+        foreach (var (length, expected) in new[] { (PublicEmailEndpoints.MaximumRequestBytes, HttpStatusCode.Accepted),
+            (PublicEmailEndpoints.MaximumRequestBytes + 1, HttpStatusCode.RequestEntityTooLarge) })
+        {
+            using var response = await Send(client, HttpMethod.Post, Messages, secret, "size-" + length,
+                new StringContent(json.PadRight(length), Encoding.UTF8, "application/json"));
+            Assert.Equal(expected, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Response_codes_headers_bodies_and_error_codes_match_the_host()
+    {
+        var document = await Document();
+        var observed = new HashSet<string>();
+        var errorCodes = new HashSet<string>();
+        const string status = Messages + "/{id}";
+
+        async Task<JsonNode?> Observe(string method, string path, HttpResponseMessage response, HttpStatusCode expected)
+        {
+            using (response)
+            {
+                Assert.Equal(expected, response.StatusCode);
+                var code = ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                observed.Add($"{method} {path} {code}");
+                var described = document["paths"]![path]![method]!["responses"]![code];
+                Assert.True(described is not null, $"{method} {path} {code} is not described");
+                described = Resolve(document, described!);
+                var headers = described["headers"]?.AsObject().Select(x => x.Key).ToArray() ?? [];
+                foreach (var header in new[] { "Retry-After", "WWW-Authenticate", "Location" })
+                    Assert.Equal(headers.Contains(header), response.Headers.Contains(header));
+                var text = await response.Content.ReadAsStringAsync();
+                if (described["content"] is not { } content)
+                {
+                    Assert.Empty(text);
+                    return null;
+                }
+                var value = JsonNode.Parse(text)!;
+                if (path != DocumentRoute)
+                {
+                    var body = Resolve(document, content["application/json"]!["schema"]!);
+                    Assert.Equal(body["properties"]!.AsObject().Select(x => x.Key).Order(), value.AsObject().Select(x => x.Key).Order());
+                    Assert.Equal(Strings(body["required"]!), value.AsObject().Select(x => x.Key).Order());
+                    if (value["code"] is { } error)
+                    {
+                        errorCodes.Add(error.GetValue<string>());
+                        Assert.Contains(error.GetValue<string>(), Strings(Resolve(document, body["properties"]!["code"]!)["enum"]!));
+                    }
+                }
+                return value;
+            }
+        }
+        Task<JsonNode?> Post(HttpResponseMessage response, HttpStatusCode expected) => Observe("post", Messages, response, expected);
+        Task<JsonNode?> Get(HttpResponseMessage response, HttpStatusCode expected) => Observe("get", status, response, expected);
+        StringContent Json(JsonObject body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var insecure = Client(host, "http");
+
+        var accepted = await Post(await Submit(Request(), "contract"), HttpStatusCode.Accepted);
+        var id = accepted!["messageId"]!.GetValue<Guid>();
+        await Post(await Send(insecure, HttpMethod.Post, Messages, secret, "contract", Json(Request())), HttpStatusCode.BadRequest);
+        await Post(await Send(client, HttpMethod.Post, Messages, null, "contract", Json(Request())), HttpStatusCode.Unauthorized);
+        var foreign = Request();
+        foreign["senderId"] = Guid.NewGuid();
+        await Post(await Submit(foreign, "denied"), HttpStatusCode.Forbidden);
+        var changed = Request();
+        changed["subject"] = "Changed";
+        await Post(await Submit(changed, "contract"), HttpStatusCode.Conflict);
+        await Execute("INSERT INTO email_recipient_suppressions(tenant_id,address,actor_id) SELECT tenant_id,'blocked@example.org',id FROM administrators WHERE username='contract'");
+        var blocked = Request();
+        blocked["recipients"] = new JsonArray("blocked@example.org");
+        await Post(await Submit(blocked, "blocked"), HttpStatusCode.Conflict);
+        await Post(await Send(client, HttpMethod.Post, Messages, secret, "large",
+            new StringContent(new string(' ', PublicEmailEndpoints.MaximumRequestBytes + 1), Encoding.UTF8, "application/json")), HttpStatusCode.RequestEntityTooLarge);
+        await Post(await Send(client, HttpMethod.Post, Messages, secret, "media", new StringContent("{}")), HttpStatusCode.UnsupportedMediaType);
+        await Execute($"UPDATE email_send_key_budget SET started_at=clock_timestamp(),attempts=60 WHERE key_id='{keyId}'");
+        await Post(await Submit(Request(), "quota"), HttpStatusCode.TooManyRequests);
+        await Execute("DELETE FROM email_send_key_budget; INSERT INTO email_bounce_holds(tenant_id) SELECT id FROM tenants WHERE name='Synthetic contract'");
+        await Post(await Submit(Request(), "held"), HttpStatusCode.ServiceUnavailable);
+        await Execute("DELETE FROM email_bounce_holds; DELETE FROM email_api_key_ingress_budget");
+
+        var found = await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.OK);
+        await Get(await Send(insecure, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.BadRequest);
+        await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, null), HttpStatusCode.Unauthorized);
+        await Get(await Send(client, HttpMethod.Get, Messages + "/" + Guid.NewGuid(), secret), HttpStatusCode.NotFound);
+
+        // Every persisted state and failure maps to a described value, and every described value is reachable.
+        var statusSchema = Resolve(document, Resolve(document, document["paths"]![status]!["get"]!["responses"]!["200"]!)["content"]!["application/json"]!["schema"]!);
+        var states = new HashSet<string> { found!["state"]!.GetValue<string>() };
+        var failures = new HashSet<string>();
+        foreach (var update in new[]
+        {
+            "state='leased',attempt_count=1,lease_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '1 minute'",
+            "state='handing_off'",
+            "state='sent',lease_id=NULL,lease_until=NULL,completed_at=clock_timestamp()",
+            "state='uncertain',failure_code='handoff_unknown'",
+            "state='failed',failure_code='retry_exhausted'", "failure_code='authorization_denied'",
+            "failure_code='permanent_failure'", "failure_code='recipient_suppressed'"
+        })
+        {
+            await Execute($"UPDATE email_outbox SET {update} WHERE id='{id}'; DELETE FROM email_api_key_ingress_budget;");
+            var value = await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.OK);
+            states.Add(value!["state"]!.GetValue<string>());
+            if (value["failure"] is { } failure) failures.Add(failure.GetValue<string>());
+        }
+        Assert.Equal(Strings(Resolve(document, statusSchema["properties"]!["state"]!)["enum"]!), states.Order());
+        Assert.Equal(Strings(Resolve(document, statusSchema["properties"]!["failure"]!)["enum"]!), failures.Order());
+
+        // Per-peer admission: both operations share it.
+        await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp(),attempts=30");
+        await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.TooManyRequests);
+        await Post(await Submit(Request(), "peer"), HttpStatusCode.TooManyRequests);
+        await Execute("DELETE FROM email_api_key_ingress_budget");
+
+        // A process-wide deadline makes both operations temporarily unavailable.
+        await using (var expired = PublicHost(services => services.AddSingleton(new PublicEmailRequestBudget(1, TimeSpan.FromTicks(1)))))
+        {
+            using var slow = Client(expired);
+            await Get(await Send(slow, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.ServiceUnavailable);
+            await Post(await Send(slow, HttpMethod.Post, Messages, secret, "slow", Json(Request())), HttpStatusCode.ServiceUnavailable);
+        }
+
+        await Observe("get", DocumentRoute, await client.GetAsync(DocumentRoute), HttpStatusCode.OK);
+        await Observe("get", DocumentRoute, await insecure.GetAsync(DocumentRoute), HttpStatusCode.BadRequest);
+
+        // 500 answers only internal states that cannot be produced from outside.
+        var described = document["paths"]!.AsObject()
+            .SelectMany(path => path.Value!.AsObject().SelectMany(operation => operation.Value!["responses"]!.AsObject()
+                .Where(response => response.Key != "500").Select(response => $"{operation.Key} {path.Key} {response.Key}")))
+            .Order().ToArray();
+        Assert.Equal(described, observed.Order());
+        Assert.Equal(Strings(document["components"]!["schemas"]!["Error"]!["properties"]!["code"]!["enum"]!), errorCodes.Order());
+    }
+}

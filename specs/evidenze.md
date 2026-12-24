@@ -75,3 +75,30 @@ Red runs, each with signature-only stubs or the unchanged component, followed by
 
 Not run: Postfix and Mailpit laboratories (they change the system trust store), CI, any real relay or mailbox provider. The Postfix hosted test was only updated for the new grant signature. Phase 4 local evidence does not establish production readiness.
 
+## Internationalized sender fix, sender display name and OpenAPI description verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Scope | Specification 001 T098, Phase 5 (T034–T040) and Phase 6 (T041–T043), ADR 0253, schema 40, issue #282. |
+| Revision | Uncommitted working tree on `main`, based on `7981e6b`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22.23.5; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing. |
+| Full test command | `dotnet test Rystem.CommunicationServices.slnx -c Release`, with `SSL_CERT_FILE` and `SMTP_TLS_PFX` pointing to a temporary private CA bundle and certificate (system trust store not changed). |
+| Full result | Domains.Tests: 157 passed; Applications.Tests: 482 passed, 2 skipped; total 639 passed, 2 skipped, 0 failed. |
+| DKIM | `tools/dkim/verify-fixtures.py`, with and without `--smtp` (dkimpy), verified 14 fixtures, including the captures `smtp-idn`, `smtp-name` and `smtp-name-unicode` and sender name tamper controls. |
+| Frontend | In `src/frontend`: `npm run typecheck` and `npm run build` succeeded; `npm test` 16 passed (synthetic HTTP responses). |
+| Edge and tooling | `run-edge-smoke.sh` and `run-admin-edge-smoke.sh` passed with real NGINX; `python3 -m unittest discover -s tools/containers` 60 tests, 10 skipped (non-root fixtures); `tools/openapi/validate.sh` accepted the description, and the validator rejected a copy with one required field removed. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| Sender on an `xn--` domain | 2 `MailKitEmailTransportTests` theory cases failed; `smtp-idn` failed in the TLS laboratory with the fix stashed. |
+| Display name domain rule | With a stub, 31 `SenderDisplayNameTests` failed and 5 passed. |
+| Persistence, admin API, composition, relay check, DKIM, dispatch, upgrade and grants | With signature-only stubs, 35 failed and 83 passed; 162 passed after implementation. |
+| Portal | `tests/senders.spec.ts` failed on the missing field. |
+| Admin edge | `test_admin_route_contract` failed because NGINX did not admit the new `display-name` route. |
+| OpenAPI description | The 4 `OpenApiContractTests` failed with 404. After green, three deliberate changes to the document (a limit, a status code, a request member) each failed a test. |
+
+Not run: CI (including the new validator step), Postfix and Mailpit laboratories (they change the system trust store), any real relay or mailbox provider. `tools/containers/check-compose.sh` fails on this host with `KeyError: 'create_host_path'` in the local Docker Compose output; neither the script nor the Compose files changed. The `npm install` lockfile was not kept. This local evidence does not establish delivery, header rendering at a mailbox provider or production readiness.
+
+CI for `7981e6b` (Cc, Bcc, Reply-To) on tag `test-20261224-recipients`: `CI` 51546910077, `Frontend CI` 51546910032 and `Azure Terraform validation` 51546909958 passed.

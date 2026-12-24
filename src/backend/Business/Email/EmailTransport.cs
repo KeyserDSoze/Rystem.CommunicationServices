@@ -6,10 +6,11 @@ namespace Rystem.CommunicationServices.Business.Email;
 // Derived only from the persisted lease. This is data, not permission to transmit.
 public sealed class OutboundEnvelope
 {
-    private OutboundEnvelope(Guid messageId,string from,string domain,EmailSubmission submission)
+    private OutboundEnvelope(Guid messageId,string from,string? fromDisplayName,string domain,EmailSubmission submission)
     {
         MessageId=messageId;
         From=from;
+        FromDisplayName=fromDisplayName;
         InternetMessageId=messageId.ToString("N")+"@"+domain;
         Recipients=Array.AsReadOnly(submission.EnvelopeRecipients.ToArray());
         To=Array.AsReadOnly(submission.Recipients.ToArray());
@@ -19,6 +20,8 @@ public sealed class OutboundEnvelope
 
     public Guid MessageId { get; }
     [JsonIgnore] public string From { get; }
+    /// <summary>The sender's configured name at acceptance, or null for the bare address.</summary>
+    [JsonIgnore] public string? FromDisplayName { get; }
     [JsonIgnore] public string InternetMessageId { get; }
     /// <summary>Every transport recipient, in To, Cc, Bcc order. Bcc has no other representation.</summary>
     [JsonIgnore] public IReadOnlyList<string> Recipients { get; }
@@ -28,6 +31,7 @@ public sealed class OutboundEnvelope
     public bool Matches(OutboundEnvelope other) =>
         MessageId==other.MessageId &&
         string.Equals(From,other.From,StringComparison.Ordinal) &&
+        string.Equals(FromDisplayName,other.FromDisplayName,StringComparison.Ordinal) &&
         string.Equals(InternetMessageId,other.InternetMessageId,StringComparison.Ordinal) &&
         Recipients.SequenceEqual(other.Recipients,StringComparer.Ordinal) &&
         To.SequenceEqual(other.To,StringComparer.Ordinal) &&
@@ -41,8 +45,9 @@ public sealed class OutboundEnvelope
             lease.Reference.TenantId!=lease.Fence.TenantId || lease.AttemptCount is <1 or >5 ||
             lease.Submission.SenderId!=lease.Fence.SenderId ||
             !string.Equals(lease.Submission.From,lease.Fence.Address,StringComparison.Ordinal) ||
+            !string.Equals(lease.FromDisplayName,SenderDisplayName.Normalize(lease.FromDisplayName),StringComparison.Ordinal) ||
             !ApiKeySendAuthorizationService.IsEligible(lease.Fence,policy)) return null;
-        return new(lease.Reference.MessageId,lease.Fence.Address,lease.Fence.DomainName,lease.Submission);
+        return new(lease.Reference.MessageId,lease.Fence.Address,lease.FromDisplayName,lease.Fence.DomainName,lease.Submission);
     }
 }
 

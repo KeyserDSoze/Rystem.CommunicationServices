@@ -60,29 +60,34 @@ Fingerprint numbers follow the [single version sequence](spec.md#idempotency-fin
 - [x] T031 [US3] Add `src/backend/Infrastructures/Administration/AdministrationMigration<next>.cs` (`to_count`, `cc_count`, `reply_to`, fingerprint version 3 constraints, enqueue/claim/retention functions) and update `PostgresAdministratorStore.cs`, `PostgresEmailOutboxStore.cs` and `PostgresOutboxWorkerStore.cs` including their grant guards.
 - [x] T032 [US3] Update parsing in `src/backend/Applications/Email/PublicEmailEndpoints.cs`, envelope in `src/backend/Business/Email/EmailTransport.cs`, composer and transport validation in `src/backend/Infrastructures/Email/`.
 - [x] T033 [US3] Update `docs/public-email-api.md`, `docs/email-submission.md` and `docs/database-runtime.md`; record evidence.
+- [x] T098 [US3] Fix DKIM signing and the relay check for senders on internationalized (`xn--`) domains in `src/backend/Infrastructures/Email/DkimMimeSigner.cs` and `MailKitEmailTransport.cs`; cover composition, signing and transport in `MailKitEmailTransportTests.cs`, and add the `smtp-idn` TLS lab case (found after phase 4).
 
 ## Phase 5 — MVP: sender display name [US5]
+
+Implemented and verified locally on 2026-12-24 (schema 40); red and green runs are in `specs/evidenze.md`. `SenderIdentity` is unchanged: the name and its profile version are on `StoredSender`, because they take no part in eligibility. CI is pending, so issue #282 stays open.
 
 Feature 002 T035 also mentions the display name; it is owned here, so do it once.
 
 ### Tests first
 
-- [ ] T034 [US5] Add `tests/backend/Domains.Tests/SenderDisplayNameTests.cs`: NFC, trimming, length, controls, bidirectional controls, `@ < >` (001-FR-022).
-- [ ] T035 [US5] In `tests/backend/Applications.Tests/SenderPersistenceTests.cs` and `AdminHttpTests.cs`: create/set/clear, CSRF, tenant isolation, `profileVersion` conflict, audit, unchanged `version`, queued message dispatched with the accepted name after a rename, purge, upgrade and restricted grants (001-FR-023).
-- [ ] T036 [US5] In `MimeKitEmailComposerTests.cs`, `MailKitEmailTransportTests.cs` and `DkimMimeSignerTests.cs`: ASCII, non-ASCII, quoted and long names on the wire with a valid signature and unchanged envelope.
-- [ ] T037 [P] [US5] Add `src/frontend/tests/senders.spec.ts`: create with name, rename, clear, rejected input, conflict, `en`/`it`; keep `tests/tenant.spec.ts` green.
+- [x] T034 [US5] Add `tests/backend/Domains.Tests/SenderDisplayNameTests.cs`: NFC, trimming, length, controls, bidirectional controls, `@ < >` (001-FR-022).
+- [x] T035 [US5] In `tests/backend/Applications.Tests/SenderPersistenceTests.cs` and `AdminHttpTests.cs`: create/set/clear, CSRF, tenant isolation, `profileVersion` conflict, audit, unchanged `version`, queued message dispatched with the accepted name after a rename, purge, upgrade and restricted grants (001-FR-023).
+- [x] T036 [US5] In `MimeKitEmailComposerTests.cs`, `MailKitEmailTransportTests.cs` and `DkimMimeSignerTests.cs`: ASCII, non-ASCII, quoted and long names on the wire with a valid signature and unchanged envelope.
+- [x] T037 [P] [US5] Add `src/frontend/tests/senders.spec.ts`: create with name, rename, clear, rejected input, conflict, `en`/`it`; keep `tests/tenant.spec.ts` green.
 
 ### Implementation
 
-- [ ] T038 [US5] Add `src/backend/Domains/Email/SenderDisplayName.cs`; extend `SenderIdentity.cs` and `src/backend/Business/Email/ISenderStore.cs`.
-- [ ] T039 [US5] Add the migration (`display_name`, `profile_version`, `from_display_name`, audit action, enqueue/claim/retention), update `PostgresSenderStore.cs`, `PostgresOutboxWorkerStore.cs`, `TenantDatabase.cs` and `SenderEndpoints.cs`; compose the name in `MimeKitEmailComposer.cs`.
-- [ ] T040 [US5] Update `src/frontend/SenderPanel.tsx`, `api.ts` and `i18n.ts`; update `docs/sender-administration.md` and `docs/database-runtime.md`; record evidence.
+- [x] T038 [US5] Add `src/backend/Domains/Email/SenderDisplayName.cs`; extend `SenderIdentity.cs` and `src/backend/Business/Email/ISenderStore.cs`.
+- [x] T039 [US5] Add the migration (`display_name`, `profile_version`, `from_display_name`, audit action, enqueue/claim/retention), update `PostgresSenderStore.cs`, `PostgresOutboxWorkerStore.cs`, `TenantDatabase.cs` and `SenderEndpoints.cs`; compose the name in `MimeKitEmailComposer.cs`.
+- [x] T040 [US5] Update `src/frontend/SenderPanel.tsx`, `api.ts` and `i18n.ts`; update `docs/sender-administration.md` and `docs/database-runtime.md`; record evidence.
 
 ## Phase 6 — MVP: OpenAPI description [US6]
 
-- [ ] T041 [US6] Add failing `tests/backend/Applications.Tests/OpenApiContractTests.cs`: served only when enabled, HTTPS, no admin routes, operations, request properties, limit values, response codes and error codes matching the host (001-FR-024, 001-FR-025).
-- [ ] T042 [US6] Add `src/backend/Applications/Email/openapi/email-v1.json`, embed it in `src/backend/Applications/Applications.csproj`, map `GET /api/email/openapi.json` in `PublicEmailEndpoints.cs`, add the exact location to `deploy/nginx/nginx.conf` and extend `tools/containers/run-edge-smoke.sh`.
-- [ ] T043 [US6] Add `tools/openapi/validate.sh` with a pinned independent validator, run it in `.github/workflows/ci.yml` (tag-only triggers unchanged), update `docs/public-email-api.md` and record evidence.
+Implemented and verified locally on 2026-12-24; evidence in `specs/evidenze.md`. The validator step has not run in CI yet.
+
+- [x] T041 [US6] Add failing `tests/backend/Applications.Tests/OpenApiContractTests.cs`: served only when enabled, HTTPS, no admin routes, operations, request properties, limit values, response codes and error codes matching the host (001-FR-024, 001-FR-025).
+- [x] T042 [US6] Add `src/backend/Applications/Email/openapi/email-v1.json`, embed it in `src/backend/Applications/Applications.csproj`, map `GET /api/email/openapi.json` in `PublicEmailEndpoints.cs`, add the exact location to `deploy/nginx/nginx.conf` and extend `tools/containers/run-edge-smoke.sh`.
+- [x] T043 [US6] Add `tools/openapi/validate.sh` with a pinned independent validator, run it in `.github/workflows/ci.yml` (tag-only triggers unchanged), update `docs/public-email-api.md` and record evidence.
 
 ## Phase 7 — MVP acceptance and release gate
 

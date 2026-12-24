@@ -75,17 +75,19 @@ public sealed class PostgresOutboxWorkerStore(NpgsqlDataSource dataSource) : IOu
             var toCount=reader.IsDBNull(21)?recipients.Length:reader.GetInt32(21);
             var ccCount=reader.IsDBNull(22)?0:reader.GetInt32(22);
             var replyTo=reader.IsDBNull(23)?[]:reader.GetFieldValue<string[]>(23);
+            var name=reader.IsDBNull(24)?null:reader.GetString(24);
             var submission=toCount>=0 && ccCount>=0 && toCount<=recipients.Length-ccCount
                 ?EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients[..toCount],subject,body,html,reader.GetString(15),
                     recipients[toCount..(toCount+ccCount)],recipients[(toCount+ccCount)..],replyTo)
                 :null;
             if (submission is not null && string.Equals(submission.From,fence.Address,StringComparison.Ordinal) &&
+                string.Equals(name,SenderDisplayName.Normalize(name),StringComparison.Ordinal) &&
                 submission.EnvelopeRecipients.SequenceEqual(recipients,StringComparer.Ordinal) &&
                 submission.ReplyTo.SequenceEqual(replyTo,StringComparer.Ordinal) &&
                 string.Equals(submission.TextBody,body,StringComparison.Ordinal) &&
                 string.Equals(submission.HtmlBody,html,StringComparison.Ordinal) &&
                 CryptographicOperations.FixedTimeEquals(submission.CopyFingerprint(),reader.GetFieldValue<byte[]>(16)))
-                lease=new(reference,reader.GetFieldValue<DateTimeOffset>(3),reader.GetInt32(4),fence,submission);
+                lease=new(reference,reader.GetFieldValue<DateTimeOffset>(3),reader.GetInt32(4),fence,submission,name);
         }
         // Corrupt or noncanonical payload is never handed to transport.
         if (lease is null) await CompleteAsync(reference,OutboxCompletion.PermanentFailure,ct);

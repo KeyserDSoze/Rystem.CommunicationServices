@@ -10,7 +10,8 @@ public sealed record OutboxLeaseReference(Guid TenantId, Guid MessageId, [proper
 }
 
 public sealed record OutboxLease(OutboxLeaseReference Reference, DateTimeOffset LeaseUntil, int AttemptCount,
-    [property:JsonIgnore] ApiKeySendFence Fence, [property:JsonIgnore] EmailSubmission Submission)
+    [property:JsonIgnore] ApiKeySendFence Fence, [property:JsonIgnore] EmailSubmission Submission,
+    [property:JsonIgnore] string? FromDisplayName = null)
 {
     public override string ToString() => "OutboxLease [redacted]";
 }

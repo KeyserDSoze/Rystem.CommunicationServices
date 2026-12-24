@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
@@ -14,6 +15,7 @@ public static class SenderEndpoints
         senders.MapGet("", ListSenders);
         senders.MapPost("", CreateSender).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         senders.MapPost("/{id:guid}/enabled", EnableSender).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        senders.MapPost("/{id:guid}/display-name", RenameSender).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
 
         var groups = app.MapGroup("/api/admin/email/sender-groups").RequireAuthorization(AdminEndpoints.ReadyPolicy);
         groups.MapGet("", ListGroups);
@@ -36,13 +38,27 @@ public static class SenderEndpoints
     private static async Task<IResult> CreateSender(CreateSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
     {
         if (request.DomainId is not Guid domainId || domainId == Guid.Empty) return Results.BadRequest();
-        return SenderResponse(await store.CreateAsync(Actor(http), domainId, request.Address, ct), StatusCodes.Status201Created);
+        return SenderResponse(await store.CreateAsync(Actor(http), domainId, request.Address, request.DisplayName, ct), StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> EnableSender(Guid id, EnableSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
     {
         if (request.Enabled is not bool enabled) return Results.BadRequest();
         return SenderResponse(await store.SetEnabledAsync(Actor(http), id, enabled, ct), StatusCodes.Status200OK);
+    }
+
+    private static async Task<IResult> RenameSender(Guid id, RenameSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
+    {
+        if (request.ExpectedVersion is not long version || version < 0) return Results.BadRequest();
+        // displayName must be present: null clears it, an omitted property is an incomplete request.
+        string? name = null;
+        if (request.DisplayName.ValueKind == JsonValueKind.String)
+        {
+            try { name = request.DisplayName.GetString(); }
+            catch (InvalidOperationException) { return Results.BadRequest(); } // unpaired surrogate escape
+        }
+        else if (request.DisplayName.ValueKind != JsonValueKind.Null) return Results.BadRequest();
+        return SenderResponse(await store.SetDisplayNameAsync(Actor(http), id, version, name, ct), StatusCodes.Status200OK);
     }
 
     private static async Task<IResult> ListGroups(Guid? after, int? limit, HttpContext http, ISenderGroupStore store, CancellationToken ct)
@@ -69,7 +85,8 @@ public static class SenderEndpoints
     }
 
     private static SenderDto PublicSender(StoredSender sender) =>
-        new(sender.Identity.Id, sender.Identity.DomainId, sender.Identity.Address, sender.Identity.Enabled, sender.Version);
+        new(sender.Identity.Id, sender.Identity.DomainId, sender.Identity.Address, sender.Identity.Enabled, sender.Version,
+            sender.DisplayName, sender.ProfileVersion);
 
     private static GroupDto PublicGroup(StoredSenderGroup group) =>
         new(group.Id, group.Name, group.Enabled, group.Version, group.SenderIds);
@@ -88,11 +105,13 @@ public static class SenderEndpoints
         _ => Results.BadRequest()
     };
 
-    public sealed record CreateSenderRequest(Guid? DomainId, string? Address);
+    public sealed record CreateSenderRequest(Guid? DomainId, string? Address, string? DisplayName);
+    public sealed record RenameSenderRequest(JsonElement DisplayName, long? ExpectedVersion);
     public sealed record EnableSenderRequest(bool? Enabled);
     public sealed record CreateGroupRequest(string? Name);
     public sealed record EnableGroupRequest(bool? Enabled, long? ExpectedVersion);
     public sealed record SetMemberRequest(bool? Included, long? ExpectedVersion);
-    public sealed record SenderDto(Guid Id, Guid DomainId, string Address, bool Enabled, long Version);
+    public sealed record SenderDto(Guid Id, Guid DomainId, string Address, bool Enabled, long Version,
+        string? DisplayName, long ProfileVersion);
     public sealed record GroupDto(Guid Id, string Name, bool Enabled, long Version, IReadOnlyList<Guid> SenderIds);
 }

@@ -52,7 +52,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT SELECT, UPDATE(name) ON tenants TO {role};
             GRANT SELECT, UPDATE(version) ON administrators TO {role};
             GRANT SELECT, UPDATE(verification_version) ON email_domains TO {role};
-            GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON email_senders TO {role};
+            GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {role};
             GRANT SELECT, INSERT ON email_sender_audit TO {role};
             GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {role};
             GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {role};
@@ -99,6 +99,164 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Assert.Equal(2, (await store.ListAsync(Actor, null, 100, Ct)).Senders!.Count);
         await using var count = source.CreateCommand("SELECT count(*) FROM email_sender_audit");
         Assert.Equal(4L, (long)(await count.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task Display_name_is_validated_normalized_profile_versioned_audited_and_tenant_scoped()
+    {
+        Assert.Equal(DomainStatus.Invalid, (await store.CreateAsync(Actor, domain, "a@mail.test", "billing@other.test", Ct)).Status);
+        Assert.Empty((await store.ListAsync(Actor, null, 100, Ct)).Senders!);
+        var created = (await store.CreateAsync(Actor, domain, "a@mail.test", "  Acme Billing ", Ct)).Sender!;
+        Assert.Equal("Acme Billing", created.DisplayName);
+        Assert.Equal((0L, 0L), (created.Version, created.ProfileVersion));
+        var plain = (await store.CreateAsync(Actor, domain, "b@mail.test", Ct)).Sender!;
+        Assert.Null(plain.DisplayName);
+        var id = created.Identity.Id;
+
+        var renamed = await store.SetDisplayNameAsync(Actor, id, 0, "Caffe\u0300", Ct);
+        Assert.Equal(DomainStatus.Success, renamed.Status);
+        Assert.Equal("Caff\u00e8", renamed.Sender!.DisplayName);
+        Assert.Equal((0L, 1L), (renamed.Sender.Version, renamed.Sender.ProfileVersion));
+        Assert.Equal(DomainStatus.Conflict, (await store.SetDisplayNameAsync(Actor, id, 0, "Stale", Ct)).Status);
+        Assert.Equal(DomainStatus.Invalid, (await store.SetDisplayNameAsync(Actor, id, 1, "Acme <hidden>", Ct)).Status);
+        Assert.Equal(DomainStatus.Invalid, (await store.SetDisplayNameAsync(Actor, id, 1, " ", Ct)).Status);
+        Assert.Equal(1L, (await store.SetDisplayNameAsync(Actor, id, 1, "Caff\u00e8", Ct)).Sender!.ProfileVersion);
+        Assert.Equal(DomainStatus.NotFound, (await store.SetDisplayNameAsync(new(foreignTenant, otherAdmin, 0), id, 1, "Foreign", Ct)).Status);
+        Assert.Equal(DomainStatus.Forbidden, (await store.SetDisplayNameAsync(Actor with { Version = 1 }, id, 1, "Stale actor", Ct)).Status);
+
+        // A disabled sender keeps its name and can still be renamed; enabling does not touch the profile.
+        var disabled = (await store.SetEnabledAsync(Actor, id, false, Ct)).Sender!;
+        Assert.Equal(("Caff\u00e8", 1L, 1L), (disabled.DisplayName, disabled.ProfileVersion, disabled.Version));
+        var cleared = (await store.SetDisplayNameAsync(Actor, id, 1, null, Ct)).Sender!;
+        Assert.Null(cleared.DisplayName);
+        Assert.Equal((2L, 1L), (cleared.ProfileVersion, cleared.Version));
+        var listed = Assert.Single((await store.ListAsync(Actor, null, 100, Ct)).Senders!, x => x.Identity.Id == id);
+        Assert.Equal(cleared with { Identity = cleared.Identity }, listed);
+        await using var count = source.CreateCommand(
+            $"SELECT count(*) FROM email_sender_audit WHERE sender_id='{id}' AND action='sender.display_name_changed'");
+        Assert.Equal(2L, (long)(await count.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task Concurrent_renames_against_one_profile_version_have_one_winner()
+    {
+        var id = (await store.CreateAsync(Actor, domain, "a@mail.test", Ct)).Sender!.Identity.Id;
+        var results = await Task.WhenAll(store.SetDisplayNameAsync(Actor, id, 0, "First", Ct),
+            store.SetDisplayNameAsync(Actor, id, 0, "Second", Ct));
+        var winner = Assert.Single(results, x => x.Status == DomainStatus.Success).Sender!;
+        Assert.Single(results, x => x.Status == DomainStatus.Conflict);
+        Assert.Equal(winner.DisplayName, Assert.Single((await store.ListAsync(Actor, null, 100, Ct)).Senders!).DisplayName);
+    }
+
+    [Fact]
+    public async Task Display_name_columns_require_exact_tenant_grants()
+    {
+        await using (var columns = source.CreateCommand($"""
+            SELECT count(*) FROM information_schema.columns WHERE table_schema='{schema}'
+                AND table_name='email_senders' AND column_name IN ('display_name','profile_version')
+            """))
+            Assert.Equal(2L, (long)(await columns.ExecuteScalarAsync())!);
+        await database.ValidateAsync();
+        foreach (var privilege in new[] { "INSERT(display_name)", "UPDATE(display_name)", "UPDATE(profile_version)" })
+        {
+            await Execute($"REVOKE {privilege} ON email_senders FROM {role}");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => database.ValidateAsync());
+            await Execute($"GRANT {privilege} ON email_senders TO {role}");
+        }
+        foreach (var privilege in new[] { "INSERT(profile_version)", "UPDATE(address)" })
+        {
+            await Execute($"GRANT {privilege} ON email_senders TO {role}");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => database.ValidateAsync());
+            await Execute($"REVOKE {privilege} ON email_senders FROM {role}");
+        }
+        await database.ValidateAsync();
+    }
+
+    [Fact]
+    public async Task Queued_message_keeps_the_accepted_name_after_rename_and_purge_clears_it()
+    {
+        var policy = new DomainAdmissionPolicy(allowTestDomains: true);
+        var keys = new PostgresApiKeyStore(database, policy);
+        var sender = (await store.CreateAsync(Actor, domain, "a@mail.test", "Accepted Name", Ct)).Sender!.Identity.Id;
+        var key = (await keys.IssueAsync(Actor, "Names", 30, [new("email.send", GrantTarget.Sender, sender)], Ct)).Key!;
+        var fence = new ApiKeySendFence(tenant, key.Id, sender, domain, "a@mail.test", "mail.test", 0, 0, 0, null, null);
+        var outboxRole = "outbox_" + Guid.NewGuid().ToString("N");
+        var workerRole = "worker_" + Guid.NewGuid().ToString("N");
+        var retentionRole = "retention_" + Guid.NewGuid().ToString("N");
+        await Execute($"""
+            CREATE ROLE {outboxRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            CREATE ROLE {workerRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            CREATE ROLE {retentionRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA {schema} TO {outboxRole},{workerRole},{retentionRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {outboxRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
+                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {workerRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {retentionRole};
+            """);
+        try
+        {
+            string ConnectionFor(string name) => new NpgsqlConnectionStringBuilder(connection)
+                { SearchPath = schema, Username = name, Password = password }.ConnectionString;
+            await using var outbox = new PostgresEmailOutboxStore(ConnectionFor(outboxRole));
+            await using var worker = new PostgresOutboxWorkerStore(ConnectionFor(workerRole));
+            await using var retention = new PostgresOutboxRetentionStore(ConnectionFor(retentionRole));
+            await outbox.ValidateAsync(source, database, Ct);
+            await worker.ValidateAsync(source, database, Ct);
+            await retention.ValidateAsync(source, database, Ct);
+            var service = new EmailOutboxService(outbox, policy);
+            async Task<(OutboxEnqueueStatus Status, Guid? Id)> Enqueue(string idempotency)
+            {
+                var result = await service.EnqueueAsync(fence, EmailSubmission.TryCreate(sender, fence.Address,
+                    ["b@example.net"], "Subject", "Body", idempotency)!, Ct);
+                return (result.Status, result.MessageId);
+            }
+            async Task<object?> Stored(Guid? id)
+            {
+                await using var command = source.CreateCommand($"SELECT from_display_name FROM email_outbox WHERE id='{id}'");
+                return await command.ExecuteScalarAsync(Ct);
+            }
+            var first = await Enqueue("first");
+            Assert.Equal(OutboxEnqueueStatus.Enqueued, first.Status);
+            Assert.Equal(DomainStatus.Success, (await store.SetDisplayNameAsync(Actor, sender, 0, "Renamed", Ct)).Status);
+            // The name is in no fingerprint: a retry after the rename is still the same message.
+            Assert.Equal((OutboxEnqueueStatus.Duplicate, first.Id), await Enqueue("first"));
+            var second = await Enqueue("second");
+            Assert.Equal(DomainStatus.Success, (await store.SetDisplayNameAsync(Actor, sender, 1, null, Ct)).Status);
+            var third = await Enqueue("third");
+            Assert.Equal("Accepted Name", await Stored(first.Id));
+            Assert.Equal("Renamed", await Stored(second.Id));
+            Assert.Equal(DBNull.Value, await Stored(third.Id));
+
+            var lifecycle = new OutboxWorkerLifecycle(worker, policy);
+            var leases = new Dictionary<Guid, OutboxLease>();
+            while (await worker.ClaimAsync(Ct) is { } lease) leases.Add(lease.Reference.MessageId, lease);
+            Assert.Equal("Accepted Name", leases[first.Id!.Value].FromDisplayName);
+            Assert.Equal("Renamed", leases[second.Id!.Value].FromDisplayName);
+            Assert.Null(leases[third.Id!.Value].FromDisplayName);
+            Assert.DoesNotContain("Accepted Name", JsonSerializer.Serialize(leases[first.Id.Value]), StringComparison.Ordinal);
+            var envelope = OutboundEnvelope.TryCreate(leases[first.Id.Value], policy)!;
+            Assert.Equal("Accepted Name", envelope.FromDisplayName);
+            // Renaming is not an authorization change, so the queued message may still start handoff.
+            Assert.NotNull(await lifecycle.BeginHandoffAsync(leases[first.Id.Value], SigningRevision, Ct));
+            Assert.True(await lifecycle.CompleteAsync(leases[first.Id.Value], OutboxCompletion.Accepted, Ct));
+
+            // A stored name the domain rule would not produce is never handed to transport.
+            await Execute($"UPDATE email_outbox SET from_display_name='  padded ',state='pending',lease_id=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()-interval '1 second' WHERE id='{second.Id}'");
+            Assert.Null(await worker.ClaimAsync(Ct));
+            await using (var state = source.CreateCommand($"SELECT state FROM email_outbox WHERE id='{second.Id}'"))
+                Assert.Equal("failed", await state.ExecuteScalarAsync(Ct));
+
+            await Execute($"UPDATE email_outbox SET completed_at=clock_timestamp()-interval '31 days' WHERE id='{first.Id}'");
+            Assert.Equal(1, (await retention.RunBatchAsync(Ct)).Purged);
+            Assert.Equal(DBNull.Value, await Stored(first.Id));
+            Assert.Equal((OutboxEnqueueStatus.Duplicate, first.Id), await Enqueue("first"));
+        }
+        finally
+        {
+            foreach (var name in new[] { outboxRole, workerRole, retentionRole })
+                await Execute($"DROP OWNED BY {name}; DROP ROLE {name}");
+        }
     }
 
     [Fact]
@@ -1090,7 +1248,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await Execute($"""
                     ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
                     UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
-                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39);
+                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39,40);
                     """);
                 await new PostgresAdministratorStore(source).MigrateAsync(Ct);
                 await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");

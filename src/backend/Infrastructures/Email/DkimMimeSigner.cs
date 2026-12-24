@@ -51,12 +51,12 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
 
     private static void ValidateMessage(MimeMessage message, DkimKeyIdentity expectedIdentity, string expectedFrom)
     {
+        // Parsing turns punycode domains back into Unicode; compare the encoded form.
+        var address = message.From.Count == 1 && message.From[0] is MailboxAddress from ? from.GetAddress(true) : null;
         if (message.Body is null || message.Headers.Count > 100 ||
             message.Headers.Count(h => h.Id == HeaderId.From) != 1 ||
-            message.From.Count != 1 || message.From[0] is not MailboxAddress from ||
-            !string.Equals(from.Address, expectedFrom, StringComparison.Ordinal) ||
-            !string.Equals(from.Address[(from.Address.LastIndexOf('@') + 1)..], expectedIdentity.DomainName, StringComparison.OrdinalIgnoreCase) ||
-            !from.Address.Contains('@') ||
+            !string.Equals(address, expectedFrom, StringComparison.Ordinal) || address is null || !address.Contains('@') ||
+            !string.Equals(address[(address.LastIndexOf('@') + 1)..], expectedIdentity.DomainName, StringComparison.OrdinalIgnoreCase) ||
             message.Headers.Any(h => Forbidden(h.Field)) ||
             SignedHeaders.Any(name => message.Headers.Count(h => h.Field.Equals(name, StringComparison.OrdinalIgnoreCase)) > 1))
             throw new ArgumentException("MIME sender or headers do not match the signing contract.");

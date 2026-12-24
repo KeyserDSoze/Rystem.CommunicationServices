@@ -10,6 +10,12 @@ public static class PublicEmailEndpoints
 {
     public const int MaximumRequestBytes=64*1024;
     public const string Route="/api/email/messages";
+    public const string DescriptionRoute="/api/email/openapi.json";
+    /// <summary>Every member the submission parser accepts; the published description must list the same set.</summary>
+    public static readonly IReadOnlySet<string> RequestProperties=new HashSet<string>(StringComparer.Ordinal)
+        {"senderId","from","recipients","cc","bcc","replyTo","subject","textBody","htmlBody"};
+    // Hand-maintained and held to the implementation by OpenApiContractTests.
+    private static readonly byte[] Description=ReadDescription();
 
     public static void MapPublicEmailEndpoints(this WebApplication app)
     {
@@ -17,6 +23,22 @@ public static class PublicEmailEndpoints
         // cookies and principals have no authority over either route.
         app.MapPost(Route,SubmitAsync).AllowAnonymous();
         app.MapGet(Route+"/{id:guid}",StatusAsync).AllowAnonymous();
+        app.MapGet(DescriptionRoute,Describe).AllowAnonymous();
+    }
+
+    private static IResult Describe(HttpContext http)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        return http.Request.IsHttps?Results.Bytes(Description,"application/json"):Results.BadRequest();
+    }
+
+    private static byte[] ReadDescription()
+    {
+        using var source=typeof(PublicEmailEndpoints).Assembly.GetManifestResourceStream("email-v1.json")
+            ?? throw new InvalidOperationException("The public API description is missing from the build.");
+        using var buffer=new MemoryStream();
+        source.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private static IResult IngressFailure(HttpContext http,ApiKeyIngressStatus status)
@@ -111,7 +133,7 @@ public static class PublicEmailEndpoints
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
         {
-            if(!seen.Add(property.Name)) return null;
+            if(!RequestProperties.Contains(property.Name) || !seen.Add(property.Name)) return null;
             var value=property.Value;
             switch(property.Name)
             {

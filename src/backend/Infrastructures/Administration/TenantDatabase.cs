@@ -82,10 +82,17 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_table_privilege(current_user, 'email_senders', 'INSERT')
                 AND NOT has_column_privilege(current_user, 'email_senders', 'enabled', 'INSERT')
                 AND NOT has_column_privilege(current_user, 'email_senders', 'version', 'INSERT')
+                AND NOT has_column_privilege(current_user, 'email_senders', 'profile_version', 'INSERT')
+                -- A role that manages senders also needs the schema 40 columns, so a missed regrant fails at startup.
+                AND (NOT has_column_privilege(current_user, 'email_senders', 'address', 'INSERT')
+                    OR has_column_privilege(current_user, 'email_senders', 'display_name', 'INSERT'))
+                AND (NOT has_column_privilege(current_user, 'email_senders', 'enabled', 'UPDATE')
+                    OR (has_column_privilege(current_user, 'email_senders', 'display_name', 'UPDATE')
+                        AND has_column_privilege(current_user, 'email_senders', 'profile_version', 'UPDATE')))
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_attribute a
                     WHERE a.attrelid = 'email_senders'::regclass AND a.attnum > 0 AND NOT a.attisdropped
-                        AND a.attname NOT IN ('enabled','version')
+                        AND a.attname NOT IN ('enabled','version','display_name','profile_version')
                         AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
                 )
                 AND NOT has_table_privilege(current_user, 'email_sender_audit', 'UPDATE,DELETE,TRUNCATE')

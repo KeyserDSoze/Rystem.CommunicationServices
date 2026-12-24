@@ -74,6 +74,14 @@ assert x["authorization"] == "Bearer synthetic" and x["idempotency"] == "synthet
 PY
 ! grep -qi '^Set-Cookie:' "$work/headers"
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001")" = 200
+# The public API description is the only other admitted path, and only for GET.
+request -o "$work/description.json" "$url/api/email/openapi.json"
+python3 - "$work/description.json" <<'PY'
+import json, sys
+x=json.load(open(sys.argv[1]))
+assert x["path"] == "/api/email/openapi.json" and x["method"] == "GET" and x["cookie"] is None
+PY
+test "$(request -o /dev/null -w '%{http_code}' -X POST "$url/api/email/openapi.json")" = 405
 head -c 65537 /dev/zero > "$work/oversize"
 test "$(request -o /dev/null -w '%{http_code}' --data-binary @"$work/oversize" "$url/api/email/messages")" = 413
 # Fixed synthetic burst from the same runner. At least one request must be

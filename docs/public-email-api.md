@@ -6,6 +6,14 @@ Opt-in with `EmailPublicApi:Enabled=true`; administration and migrated tenant se
 
 Responses: 202 with messageId, duplicate and relative Location for a new or exact duplicate enqueue; 400 malformed/insecure; 401 invalid bearer; 403 denied sender; 409 idempotency conflict or recipient suppressed (code only); 413 excessive body; 415 non-JSON; 429 rate limited, 503 capacity (Retry-After 60 seconds). No SMTP call in the endpoint.
 
+The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
+
+## OpenAPI description
+
+`GET /api/email/openapi.json` returns the OpenAPI 3.1 description of this API: authentication, idempotency, limits, error codes and retry rules. It is anonymous, HTTPS only, served only when the public API is enabled, and lists no administrative route. The public NGINX edge admits it for GET. The document is maintained by hand in `src/backend/Applications/Email/openapi/email-v1.json` and embedded in the application. `OpenApiContractTests` compares its operations, request members, limits, status codes, headers, response members and error, state and failure values with the running host; `tools/openapi/validate.sh` checks it with a pinned independent validator (Python with venv and PyPI access). Change the description together with the API.
+
+## Status
+
 `GET /api/email/messages/{id}`: same HTTPS and bearer admission. 200 with messageId, state, attemptCount, createdAt, completedAt, failure, temporaryBounces, hardBounces. State accepted_by_transport is not final delivery. Missing, foreign or inaccessible messages all 404. Responses are no-store. No body, recipients, sender, credential or tenant data in status. Bounce counts cover To, Cc and Bcc recipients. API remains disabled by default; deployment, trusted network ingress and end-to-end acceptance required.
 
 Acceptance (#146, ADR 0118): hosted HTTPS API exercises real five-role PostgreSQL deployment, strict malformed/duplicate JSON and body bounds, invalid/foreign/revoked key, current sender authorization, suppression, exact idempotency, scoped metadata-only status, rate limit and disabled/misconfigured startup. Tests use synthetic data and do not send SMTP. UTF-8 and deferred JSON string decoding failures return 400.

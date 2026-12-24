@@ -10,11 +10,16 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmissionPolicy policy) : ISenderStore
 {
     private const int MaximumSenders = 1000;
-    private const string Columns = "tenant_id,id,domain_id,address,enabled,version";
+    private const string Columns = "tenant_id,id,domain_id,address,enabled,version,display_name,profile_version";
 
-    public async Task<SenderResult> CreateAsync(MembershipActor actor, Guid domainId, string? address, CancellationToken ct)
+    public Task<SenderResult> CreateAsync(MembershipActor actor, Guid domainId, string? address, CancellationToken ct) =>
+        CreateAsync(actor, domainId, address, null, ct);
+
+    public async Task<SenderResult> CreateAsync(MembershipActor actor, Guid domainId, string? address, string? displayName, CancellationToken ct)
     {
-        if (actor.TenantId == Guid.Empty || domainId == Guid.Empty || SenderAddress.Normalize(address) is null)
+        var name = SenderDisplayName.Normalize(displayName);
+        if (actor.TenantId == Guid.Empty || domainId == Guid.Empty || SenderAddress.Normalize(address) is null ||
+            (displayName is not null && name is null))
             return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
@@ -29,8 +34,8 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumSenders) return new(DomainStatus.Conflict);
 
         await using var insert = new NpgsqlCommand("""
-            INSERT INTO email_senders(tenant_id,id,domain_id,address)
-            SELECT @tenant,@id,@domain,@address FROM email_domains
+            INSERT INTO email_senders(tenant_id,id,domain_id,address,display_name)
+            SELECT @tenant,@id,@domain,@address,@name FROM email_domains
             WHERE tenant_id=@tenant AND id=@domain AND claimed AND enabled AND NOT retired
                 AND verified_until > clock_timestamp()
             ON CONFLICT (tenant_id,domain_id,address) DO NOTHING
@@ -39,10 +44,11 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         insert.Parameters.AddWithValue("id", id);
         insert.Parameters.AddWithValue("domain", domainId);
         insert.Parameters.AddWithValue("address", identity.Address);
+        insert.Parameters.AddWithValue("name", NpgsqlDbType.Text, (object?)name ?? DBNull.Value);
         if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
         await AuditAsync(scope, actor, id, "sender.created", ct);
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(identity, 0));
+        return new(DomainStatus.Success, new(identity, 0, name));
     }
 
     public async Task<SenderResult> SetEnabledAsync(MembershipActor actor, Guid senderId, bool enabled, CancellationToken ct)
@@ -50,15 +56,7 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         if (actor.TenantId == Guid.Empty || senderId == Guid.Empty) return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
-        StoredSender current;
-        await using (var read = new NpgsqlCommand($"SELECT {Columns} FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE", scope.Connection, scope.Transaction))
-        {
-            read.Parameters.AddWithValue("tenant", actor.TenantId);
-            read.Parameters.AddWithValue("id", senderId);
-            await using var reader = await read.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) return new(DomainStatus.NotFound);
-            current = Read(reader);
-        }
+        if (await LockSenderAsync(scope, actor.TenantId, senderId, ct) is not { } current) return new(DomainStatus.NotFound);
         // Disabling remains possible even after domain retirement; enabling always rechecks eligibility.
         if (enabled)
         {
@@ -81,7 +79,33 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         if (await update.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
         await AuditAsync(scope, actor, senderId, enabled ? "sender.enabled" : "sender.disabled", ct);
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(current.Identity with { Enabled = enabled }, current.Version + 1));
+        return new(DomainStatus.Success, current with { Identity = current.Identity with { Enabled = enabled }, Version = current.Version + 1 });
+    }
+
+    public async Task<SenderResult> SetDisplayNameAsync(MembershipActor actor, Guid senderId, long expectedVersion, string? displayName, CancellationToken ct)
+    {
+        var name = SenderDisplayName.Normalize(displayName);
+        if (actor.TenantId == Guid.Empty || senderId == Guid.Empty || expectedVersion < 0 ||
+            (displayName is not null && name is null))
+            return new(DomainStatus.Invalid);
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
+        if (await LockSenderAsync(scope, actor.TenantId, senderId, ct) is not { } current) return new(DomainStatus.NotFound);
+        if (current.ProfileVersion != expectedVersion) return new(DomainStatus.Conflict);
+        if (string.Equals(current.DisplayName, name, StringComparison.Ordinal)) return new(DomainStatus.Success, current);
+
+        // version is left alone: a rename must not invalidate queued messages.
+        await using var update = new NpgsqlCommand("""
+            UPDATE email_senders SET display_name=@name, profile_version=profile_version+1
+            WHERE tenant_id=@tenant AND id=@id
+            """, scope.Connection, scope.Transaction);
+        update.Parameters.AddWithValue("tenant", actor.TenantId);
+        update.Parameters.AddWithValue("id", senderId);
+        update.Parameters.AddWithValue("name", NpgsqlDbType.Text, (object?)name ?? DBNull.Value);
+        if (await update.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
+        await AuditAsync(scope, actor, senderId, "sender.display_name_changed", ct);
+        await scope.Transaction.CommitAsync(ct);
+        return new(DomainStatus.Success, current with { DisplayName = name, ProfileVersion = current.ProfileVersion + 1 });
     }
 
     public async Task<SenderListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct)
@@ -100,7 +124,17 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
     }
 
     private static StoredSender Read(NpgsqlDataReader reader) =>
-        new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetBoolean(4)), reader.GetInt64(5));
+        new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetBoolean(4)), reader.GetInt64(5),
+            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7));
+
+    private static async Task<StoredSender?> LockSenderAsync(TenantTransaction scope, Guid tenantId, Guid senderId, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"SELECT {Columns} FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE", scope.Connection, scope.Transaction);
+        read.Parameters.AddWithValue("tenant", tenantId);
+        read.Parameters.AddWithValue("id", senderId);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Read(reader) : null;
+    }
 
     private static async Task<DateTimeOffset> NowAsync(TenantTransaction scope, CancellationToken ct)
     {

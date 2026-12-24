@@ -14,6 +14,8 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         var submission=lease.Submission;
         using var message=new MimeMessage();
         message.From.Add(new MailboxAddress(string.Empty,envelope.From));
+        if(envelope.FromDisplayName is { } name)
+            message.Headers[message.Headers.IndexOf(HeaderId.From)].SetRawValue(NamedMailbox(name,envelope.From));
         // Bcc recipients exist only in the transport envelope, never in a header.
         foreach(var recipient in envelope.To)
             message.To.Add(new MailboxAddress(string.Empty,recipient));
@@ -44,6 +46,41 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         using var output=new MemoryStream();
         message.WriteTo(options,output);
         return new OutboundEmail(envelope,output.ToArray());
+    }
+
+    private const string AtomSpecials="!#$%&'*+-/=?^_`{|}~";
+
+    // MimeKit's folding of names can lose repeated spaces or mix quoted and encoded words,
+    // so the header value is written here: atoms, one quoted string, or UTF-8 encoded words.
+    private static byte[] NamedMailbox(string name,string address)
+    {
+        string phrase;
+        if(name.All(c=>c is >=' ' and <='~'))
+            phrase=name.Split(' ').All(word=>word.Length>0 && word.All(c=>char.IsAsciiLetterOrDigit(c) || AtomSpecials.Contains(c)))
+                ?name:"\""+name.Replace("\\","\\\\",StringComparison.Ordinal).Replace("\"","\\\"",StringComparison.Ordinal)+"\"";
+        else
+            phrase=string.Join("\r\n ",EncodedWords(name));
+        // Keep the short form on one line; otherwise the address folds onto its own line.
+        var separator="From: ".Length+phrase.Length+address.Length+3<=76?" ":"\r\n ";
+        return Encoding.ASCII.GetBytes(" "+phrase+separator+"<"+address+">\r\n");
+    }
+
+    private static IEnumerable<string> EncodedWords(string value)
+    {
+        // 45 bytes encode to a 72-character word, inside the RFC 2047 limit; characters are never split.
+        var chunk=new List<byte>(45);
+        var buffer=new byte[4];
+        foreach(var rune in value.EnumerateRunes())
+        {
+            var length=rune.EncodeToUtf8(buffer);
+            if(chunk.Count+length>45)
+            {
+                yield return "=?utf-8?b?"+Convert.ToBase64String(chunk.ToArray())+"?=";
+                chunk.Clear();
+            }
+            chunk.AddRange(buffer.AsSpan(0,length));
+        }
+        yield return "=?utf-8?b?"+Convert.ToBase64String(chunk.ToArray())+"?=";
     }
 
     private static TextPart CreateTextPart(string mediaSubtype,string content)

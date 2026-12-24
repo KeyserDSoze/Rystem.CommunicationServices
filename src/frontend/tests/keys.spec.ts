@@ -16,7 +16,7 @@ test("key issuance and deliberate rotation only disclose transient credentials",
      if(path.endsWith("/"+id+"/rotate")){expect(req.postDataJSON()).toEqual({lifetimeDays:60});const replacement={...metadata,id:nextId};list=[{...metadata,revokedAt:"2026-12-14T00:00:00Z",replacedBy:nextId},replacement];return route.fulfill({status:201,json:{key:replacement,secret:secret(nextId)}});}
    }
    if(path.endsWith("/api-keys"))return route.fulfill({json:list});
-   if(path.endsWith("/senders"))return route.fulfill({json:[{id:senderId,domainId:"33333333-3333-4333-8333-333333333333",address:"sales@example.test",enabled:true,version:0}]});
+   if(path.endsWith("/senders"))return route.fulfill({json:[{id:senderId,domainId:"33333333-3333-4333-8333-333333333333",address:"sales@example.test",enabled:true,version:0,displayName:null,profileVersion:0}]});
    if(path.endsWith("/sender-groups"))return route.fulfill({json:[{id:groupId,name:"Operations",enabled:true,version:0,senderIds:[senderId]}]});
    return route.fulfill({status:404});
  });

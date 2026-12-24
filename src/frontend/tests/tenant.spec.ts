@@ -26,7 +26,7 @@ test("tenant administration uses scoped routes and explicit revocation",async({p
      }
      if(path.endsWith("/senders")){
        expect(request.postDataJSON()).toEqual({domainId,address:"sales@example.test"});
-       senders=[{id:senderId,domainId,address:"sales@example.test",enabled:true,version:0}];
+       senders=[{id:senderId,domainId,address:"sales@example.test",enabled:true,version:0,displayName:null,profileVersion:0}];
        return route.fulfill({status:201,json:senders[0]});
      }
      if(path.endsWith("/"+keyId+"/revoke")){revoked=true;return route.fulfill({status:204});}

@@ -112,7 +112,9 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
         if(required.Any(name=>message.Headers.Count(h=>h.Field.Equals(name,StringComparison.OrdinalIgnoreCase))!=1) ||
             message.Headers.Any(h=>!required.Contains(h.Field,StringComparer.OrdinalIgnoreCase)) ||
             message.From.Count!=1 || message.From[0] is not MailboxAddress from ||
-            !string.Equals(from.Address,envelope.From,StringComparison.Ordinal) ||
+            !string.Equals(from.GetAddress(true),envelope.From,StringComparison.Ordinal) ||
+            // Only the sender's configured name, or none when it has none.
+            !string.Equals(from.Name??string.Empty,envelope.FromDisplayName??string.Empty,StringComparison.Ordinal) ||
             !string.Equals(message.MessageId,envelope.InternetMessageId,StringComparison.Ordinal) ||
             !IsAddressList(message.To,envelope.To) ||
             !IsAddressList(message.Cc,envelope.Cc) ||

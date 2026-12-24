@@ -143,7 +143,7 @@ The display name is sender configuration, not a send request field. **Proposed d
 - `POST /api/admin/email/senders` accepts an optional `displayName`.
 - `POST /api/admin/email/senders/{id}/display-name` with `{"displayName": string|null, "expectedVersion": n}` sets or clears it; `expectedVersion` is the sender's `profileVersion`.
 - Sender responses add `displayName` and `profileVersion`. Renaming is audited and does not change the authorization `version`, so queued messages are not invalidated.
-- Rules: strict UTF-8 normalized to NFC, trimmed, 1–100 characters and at most 200 bytes; no control characters, line separators or bidirectional controls; no `@`, `<` or `>` (a name that looks like another address harms trust and spam scoring). **Proposed default (review).**
+- Rules: strict UTF-8 normalized to NFC, trimmed, 1–100 characters and at most 200 bytes; no control characters, line separators or bidirectional controls; no `@`, `<` or `>` (a name that looks like another address harms trust and spam scoring), and no `=?` (encoded-word syntax that recipients would decode into unchecked text). **Proposed default (review).**
 - The name is copied to the message at acceptance, is not part of the idempotency fingerprint and is purged with the payload.
 
 ### OpenAPI description (MVP)

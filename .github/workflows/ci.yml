@@ -83,6 +83,7 @@ jobs:
           DKIM_FIXTURE_DIR: ${{ runner.temp }}/dkim-fixtures
           RESTORE_VERIFY_APPHOST: ${{ github.workspace }}/src/backend/Applications/bin/Release/net11.0/Applications
       - run: /usr/bin/python3 tools/dkim/verify-fixtures.py "${{ runner.temp }}/dkim-fixtures"
+      - run: bash tools/openapi/validate.sh
       - run: python3 -m unittest discover -s tools/smtp -p 'test_*.py' -v
       - run: bash tools/smtp/run-tls-lab.sh
       - run: bash tools/smtp/run-postfix-lab.sh

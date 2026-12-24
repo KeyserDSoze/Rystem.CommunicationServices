@@ -22,6 +22,9 @@ public sealed class SmtpTlsAcceptanceTests
     [InlineData(SmtpRelayTls.StartTls,"smtp-html",false,true,"html")]
     [InlineData(SmtpRelayTls.StartTls,"smtp-alternative",false,true,"both")]
     [InlineData(SmtpRelayTls.StartTls,"smtp-roles",true,true,"roles")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-idn",false,true,"idn")]
+    [InlineData(SmtpRelayTls.ImplicitTls,"smtp-name",false,true,"name")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-name-unicode",true,true,"name-unicode")]
     public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture,bool dsn,bool advertiseDsn,string content)
     {
         // The isolated lab installs an ephemeral trusted loopback certificate.
@@ -33,16 +36,25 @@ public sealed class SmtpTlsAcceptanceTests
         using var certificate=X509CertificateLoader.LoadPkcs12FromFile(certificatePath,"synthetic-lab");
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
-        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
-            "mail.test",0,0,0,null,null);
+        var idn=content=="idn";
+        var domain=DomainName.Normalize(idn?"bücher.test":"mail.test")!;
+        var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@"+domain,
+            domain,0,0,0,null,null);
         var roles=content=="roles";
-        var submission=EmailSubmission.TryCreate(sender,fence.Address,["first@example.org","second@example.net"],
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,
+            idn?["first@bücher.example","second@example.net"]:["first@example.org","second@example.net"],
             "Synthetic SMTP acceptance",
             content=="html"?null:"Synthetic body\n.Second line è",
             content=="text"?null:"<p>Synthetic body</p>\n<p>.Second line è</p>","smtp-test",
             roles?["copy@example.org"]:null,roles?["hidden@example.net","secret@example.org"]:null,
             roles?["replies@example.net"]:null)!;
-        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var displayName=content switch
+        {
+            "name"=>"Acme, Inc. \"Billing\" \\ Support",
+            "name-unicode"=>"Ufficio Fatturazione \u2013 Citt\u00e0 di Forl\u00ec, societ\u00e0 per azioni  \u65e5\u672c",
+            _=>null
+        };
+        var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission,displayName);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow);
         Assert.NotNull(unsigned);
         using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
@@ -72,6 +84,18 @@ public sealed class SmtpTlsAcceptanceTests
         Assert.Equal(signed.CopyMime(),received);
         var wire=Encoding.ASCII.GetString(received);
         Assert.DoesNotContain(token.ToString("N"),wire,StringComparison.OrdinalIgnoreCase);
+        if(displayName is not null)
+        {
+            using var delivered=MimeKit.MimeMessage.Load(new MemoryStream(received));
+            var from=Assert.Single(delivered.From.Mailboxes);
+            Assert.Equal(displayName,from.Name);
+            Assert.Equal(fence.Address,from.Address);
+        }
+        if(idn)
+        {
+            Assert.Equal("sender@xn--bcher-kva.test",signed.Envelope.From);
+            Assert.Contains("\r\nFrom: sender@xn--bcher-kva.test\r\n","\r\n"+wire,StringComparison.Ordinal);
+        }
         if(roles)
         {
             // ReceiveAsync required one RCPT TO per envelope recipient before DATA.
@@ -79,7 +103,7 @@ public sealed class SmtpTlsAcceptanceTests
                 signed.Envelope.Recipients);
             Assert.Contains("\r\nCc: copy@example.org\r\n",wire,StringComparison.Ordinal);
             Assert.Contains("\r\nReply-To: replies@example.net\r\n",wire,StringComparison.Ordinal);
-            foreach(var hidden in new[]{"Bcc","hidden@","secret@"})
+            foreach(var hidden in new[]{"\r\nBcc:","hidden@","secret@"})
                 Assert.DoesNotContain(hidden,wire,StringComparison.OrdinalIgnoreCase);
         }
         Directory.CreateDirectory(directory);

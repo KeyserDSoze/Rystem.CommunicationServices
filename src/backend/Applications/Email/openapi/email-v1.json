@@ -1,0 +1,454 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Rystem Communication Services public email API",
+    "version": "1.0.0",
+    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nErrors and retries: only 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content) or `recipient_suppressed` (the whole message is refused until an administrator releases the address). Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
+  },
+  "security": [
+    {
+      "apiKey": []
+    }
+  ],
+  "paths": {
+    "/api/email/messages": {
+      "post": {
+        "operationId": "submitMessage",
+        "summary": "Submit one message",
+        "description": "At least one of textBody and htmlBody is required. An address appears once across recipients, cc and bcc. Bcc addresses receive the message and are written to no header. Unknown or repeated members are refused.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 65536,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for delivery, or an exact duplicate of an earlier submission.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request, invalid value, unknown member, missing or invalid Idempotency-Key, or a request that did not arrive over HTTPS."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "The API key may not send from this sender and address now."
+          },
+          "409": {
+            "description": "Refused because of the idempotency key or a suppressed recipient.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds 65536 bytes."
+          },
+          "415": {
+            "description": "The request body is not JSON."
+          },
+          "429": {
+            "$ref": "#/components/responses/Throttled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Unexpected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/email/messages/{id}": {
+      "get": {
+        "operationId": "getMessageStatus",
+        "summary": "Read the status of a message submitted with this API key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status metadata only; no content or addresses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not arrive over HTTPS."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "No such message for this API key."
+          },
+          "429": {
+            "$ref": "#/components/responses/Throttled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Unexpected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/email/openapi.json": {
+      "get": {
+        "operationId": "getDescription",
+        "summary": "This description",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not arrive over HTTPS."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        }
+      }
+    },
+    "headers": {
+      "Location": {
+        "description": "Relative status URL of the message.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds to wait before retrying.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "Challenge": {
+        "description": "Always Bearer.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing, malformed, expired or revoked API key.",
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/Challenge"
+          }
+        }
+      },
+      "Throttled": {
+        "description": "Rate limit reached.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      },
+      "Unexpected": {
+        "description": "Unexpected server error. Retry with the same Idempotency-Key."
+      },
+      "Unavailable": {
+        "description": "Busy, deadline reached, message capacity reached or delivery held after bounces.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Address": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 254,
+        "description": "Bare mailbox with an ASCII local part, without display name. The domain may be internationalized."
+      },
+      "SubmitRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-maxCombinedRecipients": 20,
+        "required": [
+          "senderId",
+          "from",
+          "recipients",
+          "subject"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "textBody"
+            ],
+            "properties": {
+              "textBody": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "htmlBody"
+            ],
+            "properties": {
+              "htmlBody": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ],
+        "properties": {
+          "senderId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Sender identifier given by the administrator."
+          },
+          "from": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 254,
+            "description": "The address of that sender."
+          },
+          "recipients": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "To addresses.",
+            "minItems": 1
+          },
+          "cc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Cc addresses. Null, empty and omitted are equivalent."
+          },
+          "bcc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Bcc addresses. Null, empty and omitted are equivalent."
+          },
+          "replyTo": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Reply-To mailboxes. They need not be senders and are not recipients."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "x-maxUtf8Bytes": 200,
+            "description": "Not blank, without control characters or line separators, at most 200 UTF-8 bytes."
+          },
+          "textBody": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 65536,
+            "x-maxUtf8Bytes": 32768,
+            "description": "Plain text body, at most 32768 UTF-8 bytes after CRLF is normalized to LF. No control characters except tab and line breaks. Empty or null means absent."
+          },
+          "htmlBody": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 65536,
+            "x-maxUtf8Bytes": 32768,
+            "description": "HTML body, at most 32768 UTF-8 bytes after CRLF is normalized to LF. No control characters except tab and line breaks. Empty or null means absent."
+          }
+        }
+      },
+      "Accepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messageId",
+          "duplicate"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "idempotency_conflict",
+              "recipient_suppressed"
+            ]
+          }
+        }
+      },
+      "MessageStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messageId",
+          "state",
+          "attemptCount",
+          "createdAt",
+          "completedAt",
+          "failure",
+          "temporaryBounces",
+          "hardBounces"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "leased",
+              "handing_off",
+              "accepted_by_transport",
+              "failed",
+              "uncertain"
+            ]
+          },
+          "attemptCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "retry_exhausted",
+              "handoff_unknown",
+              "authorization_denied",
+              "permanent_failure",
+              "recipient_suppressed",
+              null
+            ]
+          },
+          "temporaryBounces": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hardBounces": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

@@ -146,6 +146,8 @@ GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON
 GRANT SELECT, INSERT ON rystem.email_sender_audit TO rystem_tenant;
 ```
 
+Schema 40 adds column grants on `email_senders`; see its section below.
+
 Do not grant table-wide INSERT/UPDATE, identity column updates, audit updates/deletes or sender deletion. Existing tenant/domain locking grants remain required. See ADR 0030.
 
 ### Schema 20: sender groups (#65)
@@ -427,6 +429,17 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_
 ```
 
 The migration adds `to_count`, `cc_count` and `reply_to` to `email_outbox`, accepts fingerprint version 3 and keeps every envelope recipient in `recipients`. Existing rows are not rewritten. The retention function is replaced in place, keeps its grant and now also clears `reply_to`. Existing begin, complete, status, bounce, suppression and feedback grants are unchanged, and no table privileges are added. Reply-To and recipient addresses are personal data.
+
+### Schema 40: sender display name (ADR 0253)
+
+Upgrade offline: stop every application and worker process (mixed old and new processes are not supported), run the initialization of section 1, apply these grants, then start the processes together.
+
+```sql
+GRANT INSERT(display_name), UPDATE(display_name,profile_version) ON rystem.email_senders TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_outbox_worker;
+```
+
+Without the first grant, startup validation refuses a tenant role that can already create or enable senders; without the second, the worker refuses to start. The worker claim function is dropped and recreated because it returns one more column. The enqueue and retention functions keep their signatures and grants; enqueue now copies the sender's current name and retention clears it. The migration adds `display_name` and `profile_version` to `email_senders`, `from_display_name` to `email_outbox` and the audit action `sender.display_name_changed`. Existing senders and queued messages have no name. A display name can be personal data.
 
 ### Capability pool composition (#206)
 

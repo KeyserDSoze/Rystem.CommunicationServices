@@ -1,6 +1,6 @@
 # ADR 0253 — Address roles, fingerprint v3 and the MVP send contract
 
-Status: accepted for Cc, Bcc, Reply-To and fingerprint v3 (implemented, schema 39). The sender display name and OpenAPI decisions below follow the proposed defaults of [specification 001](../specs/001-outbound-content/spec.md), await product owner review and are not implemented. Extends ADR 0041 and ADR 0251.
+Status: accepted for Cc, Bcc, Reply-To and fingerprint v3 (implemented, schema 39). The sender display name (schema 40) and the OpenAPI description are implemented following the proposed defaults of [specification 001](../specs/001-outbound-content/spec.md), which still await product owner review. Extends ADR 0041 and ADR 0251.
 
 ## Address roles
 
@@ -8,7 +8,7 @@ Status: accepted for Cc, Bcc, Reply-To and fingerprint v3 (implemented, schema 3
 - `recipients` remains the To list and needs at least one address. To, Cc and Bcc hold at most 20 addresses in total, unique across the three lists after normalization. `replyTo` holds at most 5 unique mailboxes; it is not a recipient and need not be a verified sender.
 - Bcc addresses exist only in the SMTP envelope. The composer writes `To`, `Cc` and `Reply-To` and never a `Bcc` header. An address that the caller also uses as `from` or `replyTo` appears in that header because of that role.
 - Sender authorization, tenant suppression, bounce hold, quotas, idempotency, bounce feedback, feedback correlation and DSN requests apply to every envelope recipient. Suppression does not apply to `replyTo`.
-- The relay adapter keeps a closed header list: `Cc` and `Reply-To` are required exactly when the envelope has them, `Bcc` is refused, and the three address headers must hold exactly the envelope's bare mailboxes in order, without display names or groups. MimeKit turns punycode domains back into Unicode when parsing, so the comparison uses the encoded form; before this change a recipient on an internationalized domain was refused and ended as `uncertain`.
+- The relay adapter keeps a closed header list: `Cc` and `Reply-To` are required exactly when the envelope has them, `Bcc` is refused, and the three address headers must hold exactly the envelope's bare mailboxes in order, without display names or groups. `From` must hold the envelope address and exactly the sender's configured display name, or none. MimeKit turns punycode domains back into Unicode when parsing, so the comparison uses the encoded form; before this change a recipient on an internationalized domain was refused and ended as `uncertain`.
 
 ## Fingerprint v3
 
@@ -31,13 +31,17 @@ The enqueue function takes three more arguments and the worker claim returns thr
 
 Old application or worker processes cannot run against schema 39: stop them, migrate, grant and restart together.
 
-## Sender display name (planned)
+## Sender display name
 
 The display name is sender configuration, not a request field: optional, set by the tenant administrator, strict UTF-8 NFC, trimmed, 1–100 characters and at most 200 bytes, without control, line separator or bidirectional control characters and without `@`, `<` or `>`. It is copied to the message at acceptance, is in no fingerprint, is purged with the payload, and renaming does not change the authorization version.
 
-## OpenAPI description (planned)
+- Names containing the encoded-word marker `=?` are refused: recipients would decode it into text that the other rules never saw.
+- The composer writes the `From` value itself: atoms, one quoted string, or base64 UTF-8 encoded words of at most 75 characters. MimeKit 4.18's own folding lost repeated spaces or mixed quoted and encoded words for some valid names, so the received name differed from the configured one. The relay adapter still parses the message and compares the name.
+- `email_senders.profile_version` guards renames; `version` keeps fencing authorization. The enqueue function copies the name, so it keeps its signature; the worker claim returns one more column and is recreated.
 
-A reviewed, hand-maintained OpenAPI 3.1 JSON file kept with the code, served anonymously at `/api/email/openapi.json` over HTTPS only when the public API is enabled, without admin routes, with contract tests against the running host.
+## OpenAPI description
+
+A reviewed, hand-maintained OpenAPI 3.1 JSON file kept with the code, served anonymously at `/api/email/openapi.json` over HTTPS only when the public API is enabled, without admin routes, with contract tests against the running host. The document lists its own route. The contract tests exercise every described status code except 500, which answers only internal states that cannot be produced from outside. An independent validator with a fully pinned dependency set runs in CI. The reference public edge admits the description route for GET only; it is the third admitted path besides submission and status.
 
 ## Verification
 

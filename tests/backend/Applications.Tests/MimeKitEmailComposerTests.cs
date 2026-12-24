@@ -120,7 +120,7 @@ public sealed class MimeKitEmailComposerTests
         Assert.Equal(lease.Submission.ReplyTo,message.ReplyTo.Mailboxes.Select(x=>x.Address).ToArray());
         Assert.Empty(message.Bcc);
         var wire=Encoding.ASCII.GetString(bytes);
-        foreach(var hidden in new[]{"Bcc","hidden","secret"})
+        foreach(var hidden in new[]{"\r\nBcc:","hidden","secret"})
             Assert.DoesNotContain(hidden,wire,StringComparison.OrdinalIgnoreCase);
     }
 
@@ -137,6 +137,77 @@ public sealed class MimeKitEmailComposerTests
         Assert.False(envelope.Matches(Other(["x@example.net","y@example.net"],null)));
         Assert.False(envelope.Matches(Other(null,["x@example.net","y@example.net"])));
         Assert.False(envelope.Matches(Other(["x@example.net"],["y@example.net"],["r@example.net"])));
+        Assert.False(envelope.Matches(composer.Compose(lease with {FromDisplayName="Other name"},ServerDate)!.Envelope));
+    }
+
+    public static TheoryData<string> DisplayNames => new()
+    {
+        "Acme Billing", "Acme, Inc.", "Acme \"Best\" \\ Co (billing); [x]: y.", "two  spaces   here",
+        "\u00dcn\u00efcode \u00d1ame", "Caff\u00e8  Rossi, \"S.p.A.\"", "\u65e5\u672c\u8a9e\u306e\u9001\u4fe1\u8005", "Support \U0001F4EC team",
+        new string('a',100), new string('"',100), string.Concat(Enumerable.Repeat("word ",20)).Trim(),
+        new string('\u65e5',66), string.Concat(Enumerable.Repeat("\u00e9 ",50)).Trim()
+    };
+
+    [Theory]
+    [MemberData(nameof(DisplayNames))]
+    public void Composes_the_sender_name_on_a_seven_bit_wire_with_an_unchanged_envelope(string name)
+    {
+        Assert.Equal(name,SenderDisplayName.Normalize(name));
+        var lease=Lease() with {FromDisplayName=name};
+        var composed=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,ServerDate)!;
+        Assert.Equal(name,composed.Envelope.FromDisplayName);
+        Assert.Equal("Sales@mail.test",composed.Envelope.From);
+        Assert.Equal(lease.Submission.Recipients,composed.Envelope.Recipients);
+        AssertNamedWire(composed.CopyMime(),name);
+    }
+
+    [Fact]
+    public void Random_valid_sender_names_survive_parsing_and_reserialization()
+    {
+        string[] alphabet=["a","Z","1"," "," "," ",".",",","\"","\\","'","(",")","[","]",";",":","=","?","_","-","!",
+            "\u00e9","\u65e5","\U0001F600","\u00a0","\u3000","\u200b","\u0301","\u2026"];
+        var random=new Random(1);
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
+        var lease=Lease();
+        var checkedNames=0;
+        while(checkedNames<3000)
+        {
+            var plain=random.Next(2)==0;
+            var value=string.Concat(Enumerable.Range(0,random.Next(1,101))
+                .Select(_=>alphabet[random.Next(plain?23:alphabet.Length)]));
+            if(SenderDisplayName.Normalize(value) is not { } name) continue;
+            checkedNames++;
+            AssertNamedWire(composer.Compose(lease with {FromDisplayName=name},ServerDate)!.CopyMime(),name);
+        }
+    }
+
+    [Fact]
+    public void Omits_no_name_as_before_and_refuses_a_name_the_domain_rule_would_not_produce()
+    {
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
+        var bare=composer.Compose(Lease(),ServerDate)!;
+        Assert.Null(bare.Envelope.FromDisplayName);
+        Assert.StartsWith("From: Sales@mail.test\r\n",Encoding.ASCII.GetString(bare.CopyMime()),StringComparison.Ordinal);
+        foreach(var name in new[]{""," padded","a@b","a<b","line\r\nbreak","Caffe\u0300","=?utf-8?q?x?="})
+            Assert.Null(composer.Compose(Lease() with {FromDisplayName=name},ServerDate));
+    }
+
+    private static void AssertNamedWire(byte[] bytes,string name)
+    {
+        Assert.All(bytes,b=>Assert.InRange((int)b,0,126));
+        var wire=Encoding.ASCII.GetString(bytes);
+        Assert.All(wire.Split("\r\n"),line=>Assert.InRange(line.Length,0,998));
+        Assert.All(wire.Split(' ','\r','\n').Where(x=>x.StartsWith("=?",StringComparison.Ordinal)),x=>Assert.InRange(x.Length,1,75));
+        using var message=MimeMessage.Load(new MemoryStream(bytes));
+        var from=Assert.Single(message.From.Mailboxes);
+        Assert.Equal(name,from.Name);
+        Assert.Equal("Sales@mail.test",from.Address);
+        var options=FormatOptions.Default.Clone();
+        options.NewLineFormat=NewLineFormat.Dos;
+        options.EnsureNewLine=true;
+        using var rewritten=new MemoryStream();
+        message.WriteTo(options,rewritten);
+        Assert.Equal(bytes,rewritten.ToArray());
     }
 
     [Fact]

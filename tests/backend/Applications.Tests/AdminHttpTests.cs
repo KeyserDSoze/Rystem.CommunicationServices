@@ -655,7 +655,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var actor=new MembershipActor(tenant,admin,0);
             var policy=factory.Services.GetRequiredService<DomainAdmissionPolicy>();
             var scoped=factory.Services.GetRequiredService<TenantDatabase>();
-            var sender=(await new PostgresSenderStore(scoped,policy).CreateAsync(actor,domain,"sender@mail.test",CancellationToken.None)).Sender!.Identity.Id;
+            const string acceptedName="Ufficio Fatturazione \u2013 Citt\u00e0, S.p.A.";
+            var senders=new PostgresSenderStore(scoped,policy);
+            var sender=(await senders.CreateAsync(actor,domain,"sender@mail.test",acceptedName,CancellationToken.None)).Sender!.Identity.Id;
             var issued=await new PostgresApiKeyStore(scoped,policy).IssueAsync(actor,"Roles",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
             var secret=issued.Credential!.RevealOnce()!;
             var suppressions=new PostgresRecipientSuppressionStore(scoped);
@@ -758,6 +760,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             }
             Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(actor,"later@example.org",CancellationToken.None));
             Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(actor,"later@example.net",CancellationToken.None));
+            // Renaming between acceptance and dispatch changes neither the queued message nor its authorization.
+            Assert.Equal(DomainStatus.Success,(await senders.SetDisplayNameAsync(actor,sender,0,"Renamed Later",CancellationToken.None)).Status);
 
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
             async Task<(string State,string? Reason)> State(Guid id)
@@ -786,13 +790,15 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     var fence=new ApiKeySendFence(tenant,issued.Key!.Id,sender,domain,"sender@mail.test","mail.test",0,0,0,null,null);
                     var expected=OutboundEnvelope.TryCreate(new OutboxLease(new(tenant,good,Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,
                         EmailSubmission.TryCreate(sender,fence.Address,["first@example.org","second@example.net"],"Synthetic SMTP acceptance",
-                            "Synthetic body","<p>Synthetic body</p>","good",copy,hidden,replies)!),policy)!;
+                            "Synthetic body","<p>Synthetic body</p>","good",copy,hidden,replies)!,acceptedName),policy)!;
                     var received=await SmtpTlsAcceptanceTests.ReceiveAsync(listener,certificate,SmtpRelayTls.StartTls,expected,
                         false,true,Guid.Empty,timeout.Token);
                     var wire=System.Text.Encoding.ASCII.GetString(received);
+                    using(var delivered=MimeKit.MimeMessage.Load(new MemoryStream(received)))
+                        Assert.Equal(acceptedName,Assert.Single(delivered.From.Mailboxes).Name);
                     Assert.Contains("\r\nCc: copy@example.org\r\n",wire,StringComparison.Ordinal);
                     Assert.Contains("\r\nReply-To: replies@example.net\r\n",wire,StringComparison.Ordinal);
-                    foreach(var value in new[]{"Bcc","hidden@","secret@"})
+                    foreach(var value in new[]{"\r\nBcc:","hidden@","secret@"})
                         Assert.DoesNotContain(value,wire,StringComparison.OrdinalIgnoreCase);
                     Directory.CreateDirectory(directory);
                     await File.WriteAllBytesAsync(Path.Combine(directory,"smtp-hosted-roles.eml"),received,timeout.Token);
@@ -819,7 +825,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await Execute("SELECT * FROM rystem_api_key_outbox_retention()");
             Assert.Equal(true,await Scalar($"""
                 SELECT payload_purged_at IS NOT NULL AND recipients IS NULL AND reply_to IS NULL AND subject IS NULL
-                    AND text_body IS NULL AND html_body IS NULL FROM email_outbox WHERE id='{good}'
+                    AND text_body IS NULL AND html_body IS NULL AND from_display_name IS NULL FROM email_outbox WHERE id='{good}'
                 """));
             await using(var host=Host(publicSettings))
             {
@@ -854,16 +860,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             await using var cmd=new NpgsqlCommand(sql,db);
             await cmd.ExecuteNonQueryAsync();
         }
-        // Build a real schema 38 database from the shipped migrations before any host starts.
-        await Execute("CREATE TABLE rystem_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
-        var assembly=typeof(Rystem.CommunicationServices.Infrastructures.Administration.PostgresAdministratorStore).Assembly;
-        for(var version=1;version<=38;version++)
-        {
-            var sql=(string)assembly.GetType($"Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration{version:000}",true)!
-                .GetField("Sql",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
-            await Execute(sql.Replace("__SCHEMA__",schema,StringComparison.Ordinal));
-            await Execute($"INSERT INTO rystem_schema_migrations(version) VALUES ({version})");
-        }
+        await BuildSchemaAsync(db,38);
         var tenant=Guid.NewGuid();
         var admin=Guid.NewGuid();
         var domain=Guid.NewGuid();
@@ -878,7 +875,9 @@ public sealed class AdminHttpTests : IAsyncLifetime
         await using var source=NpgsqlDataSource.Create(ScopedConnection);
         await using var scoped=new TenantDatabase(source,null);
         var actor=new MembershipActor(tenant,admin,0);
-        var sender=(await new PostgresSenderStore(scoped,policy).CreateAsync(actor,domain,"sender@mail.test",CancellationToken.None)).Sender!.Identity.Id;
+        // The current sender store expects the latest columns, so the old row is written directly.
+        var sender=Guid.NewGuid();
+        await Execute($"INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domain}','sender@mail.test')");
         var issued=await new PostgresApiKeyStore(scoped,policy).IssueAsync(actor,"Upgrade",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
         var secret=issued.Credential!.RevealOnce()!;
         async Task<Guid> Legacy(string key,string? html)
@@ -962,7 +961,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 Assert.Empty(lease.Submission.Bcc);
             }
             // An upgrade repair replays the latest migrations over rows that already use v3.
-            await Execute("DELETE FROM rystem_schema_migrations WHERE version IN (38,39)");
+            await Execute("DELETE FROM rystem_schema_migrations WHERE version IN (38,39,40)");
             await new PostgresAdministratorStore(source).MigrateAsync();
             await using var repaired=new NpgsqlCommand($"""
                 SELECT (SELECT count(*) FROM email_outbox WHERE fingerprint_version=3 AND cc_count=1)=1
@@ -970,6 +969,138 @@ public sealed class AdminHttpTests : IAsyncLifetime
                         WHERE n.nspname='{schema}' AND p.proname='rystem_api_key_outbox_enqueue')
                 """,db);
             Assert.Equal(true,await repaired.ExecuteScalarAsync());
+        }
+        finally
+        {
+            foreach(var role in roles)
+                await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
+        }
+    }
+
+    // Builds an earlier database from the shipped migrations, as a deployment before an upgrade.
+    private async Task BuildSchemaAsync(NpgsqlConnection db,int upTo)
+    {
+        async Task Execute(string sql)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        await Execute("CREATE TABLE rystem_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+        var assembly=typeof(Rystem.CommunicationServices.Infrastructures.Administration.PostgresAdministratorStore).Assembly;
+        for(var version=1;version<=upTo;version++)
+        {
+            var sql=(string)assembly.GetType($"Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration{version:000}",true)!
+                .GetField("Sql",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
+            await Execute(sql.Replace("__SCHEMA__",schema,StringComparison.Ordinal));
+            await Execute($"INSERT INTO rystem_schema_migrations(version) VALUES ({version})");
+        }
+    }
+
+    [Fact]
+    public async Task Upgrade_from_schema_39_adds_sender_names_and_only_the_claim_needs_a_new_grant()
+    {
+        await using var db=new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        async Task Execute(string sql)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        async Task<object?> Scalar(string sql)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            return await cmd.ExecuteScalarAsync();
+        }
+        await BuildSchemaAsync(db,39);
+        var tenant=Guid.NewGuid();
+        var admin=Guid.NewGuid();
+        var domain=Guid.NewGuid();
+        var sender=Guid.NewGuid();
+        await Execute($"""
+            INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic upgrade');
+            INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                VALUES ('{tenant}','{admin}','upgradelab','unused',false,0);
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+            INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domain}','sender@mail.test');
+            """);
+        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
+        await using var source=NpgsqlDataSource.Create(ScopedConnection);
+        await using var scoped=new TenantDatabase(source,null);
+        var actor=new MembershipActor(tenant,admin,0);
+        var issued=await new PostgresApiKeyStore(scoped,policy).IssueAsync(actor,"Upgrade",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
+        var submission=EmailSubmission.TryCreate(sender,"sender@mail.test",["first@example.org"],"Subject","Body","queued")!;
+        Guid queued;
+        await using(var cmd=new NpgsqlCommand("""
+            SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'sender@mail.test','mail.test',
+                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'queued',@fingerprint,
+                ARRAY['first@example.org'],'Subject','Body',NULL::text,1,NULL,NULL,NULL)
+            """,db))
+        {
+            cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("key",issued.Key!.Id);
+            cmd.Parameters.AddWithValue("sender",sender);
+            cmd.Parameters.AddWithValue("domain",domain);
+            cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+            queued=(Guid)(await cmd.ExecuteScalarAsync())!;
+        }
+        var roles=new[]{"worker_","enqueue_","retention_"}.Select(prefix=>prefix+Guid.NewGuid().ToString("N")).ToArray();
+        var password=Guid.NewGuid().ToString("N");
+        var (worker,enqueue,retention)=(roles[0],roles[1],roles[2]);
+        const string enqueueSignature="rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])";
+        try
+        {
+            foreach(var role in roles)
+                await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
+            // Grants as a running schema 39 deployment holds them.
+            await Execute($"""
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
+                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
+                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION {enqueueSignature} TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {retention};
+                """);
+
+            using var initialized=Client();
+            Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
+            Assert.Equal(40,await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+            Assert.Equal(true,await Scalar($"SELECT display_name IS NULL AND profile_version=0 AND version=0 FROM email_senders WHERE id='{sender}'"));
+            Assert.Equal(true,await Scalar($"SELECT from_display_name IS NULL AND state='pending' FROM email_outbox WHERE id='{queued}'"));
+            Assert.Equal(true,await Scalar($"""
+                SELECT has_function_privilege('{enqueue}','{enqueueSignature}','EXECUTE')
+                    AND has_function_privilege('{retention}','rystem_api_key_outbox_retention()','EXECUTE')
+                    AND NOT has_function_privilege('{worker}','rystem_api_key_outbox_worker_claim()','EXECUTE')
+                """));
+            string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
+            var tenantDatabase=factory.Services.GetRequiredService<TenantDatabase>();
+            await using var runtime=NpgsqlDataSource.Create(ScopedConnection);
+            await using(var stale=new PostgresOutboxWorkerStore(ConnectionFor(worker)))
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>stale.ValidateAsync(runtime,tenantDatabase));
+            await Execute($"GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim() TO {worker}");
+
+            var names=new PostgresSenderStore(scoped,policy);
+            Assert.Equal(DomainStatus.Success,(await names.SetDisplayNameAsync(actor,sender,0,"Upgraded Sender",CancellationToken.None)).Status);
+            var lease=EmailSubmission.TryCreate(sender,"sender@mail.test",["first@example.org"],"Subject","Body","after")!;
+            await using var outbox=new PostgresEmailOutboxStore(ConnectionFor(enqueue));
+            await outbox.ValidateAsync(runtime,tenantDatabase,CancellationToken.None);
+            var fence=new ApiKeySendFence(tenant,issued.Key!.Id,sender,domain,"sender@mail.test","mail.test",0,0,0,null,null);
+            var after=await new EmailOutboxService(outbox,policy).EnqueueAsync(fence,lease,CancellationToken.None);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued,after.Status);
+            await using var workerStore=new PostgresOutboxWorkerStore(ConnectionFor(worker));
+            await workerStore.ValidateAsync(runtime,tenantDatabase);
+            var claimed=new Dictionary<Guid,string?>();
+            while(await workerStore.ClaimAsync(CancellationToken.None) is { } next)
+                claimed.Add(next.Reference.MessageId,next.FromDisplayName);
+            Assert.Equal(2,claimed.Count);
+            Assert.Null(claimed[queued]);
+            Assert.Equal("Upgraded Sender",claimed[after.MessageId!.Value]);
+            // Replaying the migration over populated rows keeps them.
+            await Execute("DELETE FROM rystem_schema_migrations WHERE version=40");
+            await new PostgresAdministratorStore(source).MigrateAsync();
+            Assert.Equal(true,await Scalar($"""
+                SELECT (SELECT display_name='Upgraded Sender' AND profile_version=1 FROM email_senders WHERE id='{sender}')
+                    AND (SELECT from_display_name='Upgraded Sender' FROM email_outbox WHERE id='{after.MessageId}')
+                """));
         }
         finally
         {
@@ -2153,7 +2284,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
-                GRANT SELECT, INSERT(tenant_id,id,domain_id,address), UPDATE(enabled,version) ON email_senders TO {scoped};
+                GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {scoped};
                 GRANT SELECT, INSERT ON email_sender_audit TO {scoped};
                 GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {scoped};
                 GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {scoped};
@@ -2607,6 +2738,85 @@ public sealed class AdminHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, memberPath, new { included = false, expectedVersion = 1 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, memberPath, new { included = true, expectedVersion = 2 }, await Csrf(first))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SenderPost(first, groupPath + "/enabled", new { enabled = false, expectedVersion = 2 }, await Csrf(first))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Sender_display_name_http_enforces_csrf_tenant_profile_version_and_validation()
+    {
+        var dns = new TestDns();
+        await using var host = MakeFactory(Initial).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns)));
+        using var platform = Client(host);
+        using var first = Client(host);
+        using var second = Client(host);
+        await ReadyTenant(platform, first);
+        var secondTenant = await Provision(platform, "Other naming tenant");
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantInitial)).StatusCode);
+        await CompleteFirstAccess(second, TenantInitial, TenantReplacement);
+        Assert.Equal(HttpStatusCode.OK, (await TenantLogin(second, secondTenant, TenantReplacement)).StatusCode);
+        var domain = await RegisterDomain(first, "names.test");
+        var domainId = domain.GetProperty("id").GetGuid();
+        dns.Records[domain.GetProperty("txtName").GetString()!] = [domain.GetProperty("txtValue").GetString()!];
+        Assert.Equal(HttpStatusCode.OK, (await DomainPost(first, "/" + domainId + "/verify", new { }, await Csrf(first))).StatusCode);
+
+        async Task<HttpResponseMessage> Raw(HttpClient client, string path, string json, string? csrf)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+                { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
+            return await client.SendAsync(request);
+        }
+        var csrf = await Csrf(first);
+        foreach (var invalid in new[] { "\"billing@names.test\"", "\"   \"", "\"\"", "\"Acme\\u202e\"", "\"Acme\\ud800\"", "7" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await Raw(first, SendersPath,
+                $$"""{"domainId":"{{domainId}}","address":"sales@names.test","displayName":{{invalid}}}""", csrf)).StatusCode);
+        Assert.Empty((await first.GetFromJsonAsync<JsonElement>(SendersPath)).EnumerateArray());
+
+        using var created = await SenderPost(first, SendersPath,
+            new { domainId, address = "sales@names.test", displayName = "Acme Billing" }, csrf);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var sender = await created.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Acme Billing", sender.GetProperty("displayName").GetString());
+        Assert.Equal(0L, sender.GetProperty("profileVersion").GetInt64());
+        using var bare = await SenderPost(first, SendersPath, new { domainId, address = "bare@names.test" }, csrf);
+        var unnamed = await bare.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonValueKind.Null, unnamed.GetProperty("displayName").ValueKind);
+        var id = sender.GetProperty("id").GetGuid();
+        var path = SendersPath + "/" + id + "/display-name";
+
+        using (var anonymous = Client(host))
+            Assert.Equal(HttpStatusCode.Unauthorized,
+                (await SenderPost(anonymous, path, new { displayName = "Anonymous", expectedVersion = 0 }, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SenderPost(first, path, new { displayName = "No token", expectedVersion = 0 }, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await SenderPost(second, path, new { displayName = "Foreign", expectedVersion = 0 }, await Csrf(second))).StatusCode);
+        // Both properties are required, so an incomplete body can never clear a name.
+        foreach (var invalid in new[]
+        {
+            """{"expectedVersion":0}""", """{"displayName":"Acme"}""", """{"displayName":7,"expectedVersion":0}""",
+            """{"displayName":"Acme","expectedVersion":-1}""", """{"displayName":"a<b","expectedVersion":0}""",
+            """{"displayName":"","expectedVersion":0}""", """{"displayName":"Acme\ud800","expectedVersion":0}""",
+            """{"displayName":"Acme\r\nBcc: hidden","expectedVersion":0}"""
+        })
+            Assert.Equal(HttpStatusCode.BadRequest, (await Raw(first, path, invalid, csrf)).StatusCode);
+
+        using var renamed = await SenderPost(first, path, new { displayName = "Support Team", expectedVersion = 0 }, csrf);
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        var body = await renamed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Support Team", body.GetProperty("displayName").GetString());
+        Assert.Equal(1L, body.GetProperty("profileVersion").GetInt64());
+        Assert.Equal(0L, body.GetProperty("version").GetInt64());
+        Assert.Equal(HttpStatusCode.Conflict, (await SenderPost(first, path, new { displayName = "Stale", expectedVersion = 0 }, csrf)).StatusCode);
+        using var cleared = await SenderPost(first, path, new { displayName = (string?)null, expectedVersion = 1 }, csrf);
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        var listed = Assert.Single((await first.GetFromJsonAsync<JsonElement>(SendersPath)).EnumerateArray(),
+            x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal(JsonValueKind.Null, listed.GetProperty("displayName").ValueKind);
+        Assert.Equal(2L, listed.GetProperty("profileVersion").GetInt64());
+        await using var db = new NpgsqlConnection(ScopedConnection);
+        await db.OpenAsync();
+        await using var audit = new NpgsqlCommand(
+            $"SELECT count(*) FROM email_sender_audit WHERE sender_id='{id}' AND action='sender.display_name_changed'", db);
+        Assert.Equal(2L, (long)(await audit.ExecuteScalarAsync())!);
     }
 
     private const string SuppressionsPath = "/api/admin/email/suppressions";

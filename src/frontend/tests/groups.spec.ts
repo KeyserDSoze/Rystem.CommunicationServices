@@ -14,7 +14,7 @@ test("group mutations carry the returned version and explicit sender",async({pag
      if(path.endsWith("/"+groupId+"/enabled")){expect(req.postDataJSON()).toEqual({enabled:false,expectedVersion:2});group={...group,enabled:false,version:3};return route.fulfill({json:group});}
    }
    if(path.endsWith("/sender-groups")) return route.fulfill({json:created?[group]:[]});
-   if(path.endsWith("/senders")) return route.fulfill({json:[{id:senderId,domainId:"33333333-3333-4333-8333-333333333333",address:"sales@example.test",enabled:true,version:0}]});
+   if(path.endsWith("/senders")) return route.fulfill({json:[{id:senderId,domainId:"33333333-3333-4333-8333-333333333333",address:"sales@example.test",enabled:true,version:0,displayName:null,profileVersion:0}]});
    return route.fulfill({status:404});
  });
  await page.goto("/");

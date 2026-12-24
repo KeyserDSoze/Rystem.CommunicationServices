@@ -1,5 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using MimeKit;
+using MimeKit.Cryptography;
+using Org.BouncyCastle.Crypto;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -110,6 +113,52 @@ public sealed class DkimMimeSignerTests
         Assert.Equal("copy@example.org",Assert.Single(message.Cc.Mailboxes).Address);
         Assert.Equal("replies@example.net",Assert.Single(message.ReplyTo.Mailboxes).Address);
         Assert.DoesNotContain("hidden",Encoding.ASCII.GetString(signed),StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("name-ascii","Acme, Inc. \"Billing\"")]
+    [InlineData("name-unicode","Ufficio Fatturazione \u2013 Citt\u00e0 di Forl\u00ec, societ\u00e0 per azioni")]
+    public void Sender_name_is_covered_by_the_signature(string fixture,string name)
+    {
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=Identity() with {DomainName="mail.test"};
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(identity.TenantId,Guid.NewGuid(),sender,identity.DomainId,"sender@mail.test",
+            identity.DomainName,0,0,0,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic DKIM test",
+            "Synthetic body",null,"sign")!;
+        var lease=new OutboxLease(new(identity.TenantId,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission,name);
+        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(true)).Compose(lease,DateTimeOffset.UtcNow)!;
+        var key=protector.Generate(identity);
+        var signed=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),key,identity,fence.Address);
+        using var message=MimeMessage.Load(new MemoryStream(signed));
+        Assert.Equal(name,Assert.Single(message.From.Mailboxes).Name);
+        var header=message.Headers[message.Headers.IndexOf(HeaderId.DkimSignature)];
+        // The published p= value is a PKCS#1 key; MimeKit's locator reads SubjectPublicKeyInfo.
+        using var rsa=RSA.Create();
+        rsa.ImportRSAPublicKey(Convert.FromBase64String(key.PublicKey.PublicKey),out _);
+        var verifier=new DkimVerifier(new Locator("v=DKIM1; k=rsa; p="+Convert.ToBase64String(rsa.ExportSubjectPublicKeyInfo())));
+        Assert.True(verifier.Verify(message,header));
+        var from=(MailboxAddress)message.From[0];
+        from.Name="Someone else";
+        Assert.False(verifier.Verify(message,header));
+        var directory=Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR");
+        if(directory is not null)
+        {
+            Directory.CreateDirectory(directory);
+            var prefix=Path.Combine(directory,fixture);
+            File.WriteAllBytes(prefix+".eml",signed);
+            File.WriteAllText(prefix+".owner",identity.TxtName);
+            File.WriteAllText(prefix+".txt",key.PublicKey.TxtValue);
+        }
+    }
+
+    private sealed class Locator(string txt) : DkimPublicKeyLocatorBase
+    {
+        public override AsymmetricKeyParameter LocatePublicKey(string methods,string domain,string selector,
+            CancellationToken cancellationToken=default) => GetPublicKey(txt);
+        public override Task<AsymmetricKeyParameter> LocatePublicKeyAsync(string methods,string domain,string selector,
+            CancellationToken cancellationToken=default) => Task.FromResult(GetPublicKey(txt));
     }
 
     [Fact]

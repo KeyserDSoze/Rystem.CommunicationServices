@@ -4,7 +4,30 @@ from pathlib import Path
 import dkim
 
 
+def tamper_name(wire):
+    # A character well inside the sender name, in a quoted string or an encoded word.
+    at = (b"\r\n" + wire).index(b"\r\nFrom: ") + len(b"From: ") + 12
+    return wire[:at] + (b"A" if wire[at:at + 1] != b"A" else b"B") + wire[at + 1:]
+
+
+def check_names(directory):
+    for name in ("name-ascii", "name-unicode"):
+        message = (directory / (name + ".eml")).read_bytes()
+        owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
+        txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")
+
+        def dnsfunc(request, timeout=5):
+            return txt if request.lower() == owner.lower() else None
+
+        if not dkim.verify(message, dnsfunc=dnsfunc, minkey=2048):
+            raise AssertionError(name + ": independent DKIM verification failed")
+        if dkim.verify(tamper_name(message), dnsfunc=dnsfunc, minkey=2048):
+            raise AssertionError(name + ": sender name tamper control failed")
+        print(name + ": independent DKIM verification and sender name tamper control passed")
+
+
 def check(directory):
+    check_names(directory)
     for name in ("plain", "multipart"):
         message = (directory / (name + ".eml")).read_bytes()
         owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
@@ -39,7 +62,8 @@ def check(directory):
 
 
 def check_smtp(directory):
-    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn", "smtp-html", "smtp-alternative", "smtp-roles", "smtp-hosted-roles"):
+    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn", "smtp-html", "smtp-alternative", "smtp-roles", "smtp-hosted-roles", "smtp-idn",
+                 "smtp-name", "smtp-name-unicode"):
         wire = (directory / (name + ".eml")).read_bytes()
         owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
         txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")
@@ -61,6 +85,9 @@ def check_smtp(directory):
             raise AssertionError(name + ": body tamper control failed")
         if dkim.verify(wire, dnsfunc=lambda *a, **k: None, minkey=2048):
             raise AssertionError(name + ": missing DNS key accepted")
+        if name.startswith("smtp-name") or name == "smtp-hosted-roles":
+            if verify(tamper_name(wire)):
+                raise AssertionError(name + ": sender name tamper control failed")
         if name.endswith("-roles"):
             headers = wire.split(b"\r\n\r\n", 1)[0].lower()
             if b"\r\nbcc:" in headers or b"hidden@" in wire or b"secret@" in wire:
