@@ -1,6 +1,7 @@
 import React,{useState} from "react";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Card,Muted} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 const actions:Record<string,TextKey>={
@@ -19,11 +20,13 @@ export function AuditPanel({session,language,busy,perform}:{
  const [limit,setLimit]=useState<50|100>(50);
  const [expanded,setExpanded]=useState<string|null>(null);
  const t=(key:TextKey)=>translate(language,key);
- const load=(count:50|100)=>void perform(async()=>{setExpanded(null);setItems(null);setLimit(count);setItems(await api.listAudit(session.tenantId,count));},true);
+ const read=async(count:50|100)=>{setExpanded(null);setItems(null);setLimit(count);setItems(await api.listAudit(session.tenantId,count));};
+ const load=(count:50|100)=>void perform(()=>read(count),true);
+ useAutoLoad(busy,perform,()=>read(50));
  return <YStack gap="$3">
    <Muted>{t("auditFeedHelp")}</Muted>
-   <XStack flexWrap="wrap" gap="$2"><Action disabled={busy} onPress={()=>load(50)}>{t("auditLatest50")}</Action>
-   <Action disabled={busy} onPress={()=>load(100)}>{t("auditLatest100")}</Action></XStack>
+   <XStack flexWrap="wrap" gap="$2"><Action disabled={busy} pressed={limit===50} onPress={()=>load(50)}>{t("auditLatest50")}</Action>
+   <Action disabled={busy} pressed={limit===100} onPress={()=>load(100)}>{t("auditLatest100")}</Action></XStack>
    {items&&<Paragraph>{t("auditShowing")}: {items.length} / {limit}</Paragraph>}
    {items?.length===0&&<Paragraph>{t("noAudit")}</Paragraph>}
    {items?.map(x=><Card key={x.id} gap="$1">

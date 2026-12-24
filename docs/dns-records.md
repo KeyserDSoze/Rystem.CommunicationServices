@@ -1,6 +1,6 @@
 # Setting up the DNS of your domain
 
-For organization administrators. The portal shows which records to create; you create them where your domain's DNS is managed (your registrar or DNS provider). The platform never changes your zone.
+For organization administrators. The portal shows which records to create; you create them where your domain's DNS is managed (your registrar or DNS provider). The platform changes your zone only if you connect it and confirm each change: with Azure DNS it can [add the records for you](dns-providers.md).
 
 ## Before you start
 
@@ -51,6 +51,10 @@ With your own relay, enter the include your provider documents (for example `inc
 ## DMARC
 
 `v=DMARC1; p=none` only observes and blocks nothing. A DMARC record you already publish is kept as it is.
+
+## Let the platform add the records
+
+If the domain's zone is in Azure DNS and the platform operator switched the integration on, connect it under *DNS connections* and use *Preview changes in Azure DNS* on the setup screen. See [one-click apply](dns-providers.md).
 
 ## Limits
 

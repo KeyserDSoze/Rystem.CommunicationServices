@@ -1,6 +1,7 @@
 import React,{useState} from "react";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Card} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
@@ -18,6 +19,7 @@ export function DkimPanel({domain,language,busy,perform}:{
    try{setKeys(await api.listDkimKeys(domain));}
    catch(e){if(e instanceof api.ApiFailure&&e.status===404){setUnavailable(true);return;}throw e;}
  };
+ useAutoLoad(busy,perform,load);
  const mutate=(action:()=>Promise<unknown>)=>void perform(async()=>{setKeys(null);setReview(null);setUncertain(true);await action();await load();setUncertain(false);},true);
  const ready=domain.claimed&&domain.enabled&&domain.verified;
  const active=keys?.find(x=>x.status==="active")??null;

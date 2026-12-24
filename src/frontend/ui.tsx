@@ -32,7 +32,7 @@ export function Action({children,onPress,kind="secondary",disabled=false,pressed
     hoverStyle={{backgroundColor:chosen.hover as never}} pressStyle={{opacity:0.8}}
     focusVisibleStyle={{outlineColor:c.accent as never,outlineStyle:"solid",outlineWidth:3,outlineOffset:2}}>
     <Button.Text ellipse={false} textAlign="center" fontWeight="600" fontSize={small?13:14} lineHeight={20}
-      color={chosen.text as never} aria-live={live?"polite":undefined} style={{wordBreak:"break-word"}}>{children}</Button.Text>
+      color={chosen.text as never} aria-live={live?"polite":undefined} flexShrink={1} style={{wordBreak:"break-word",whiteSpace:"normal"}}>{children}</Button.Text>
   </Button>;
 }
 

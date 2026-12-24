@@ -29,7 +29,6 @@ async function portal(page:Page,platform=false,domains=[domain]){
 }
 const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});
 const text=(page:Page,value:string)=>page.getByText(value,{exact:true});
-const open=async(page:Page,section:string,load:string)=>{await button(page,section).click();await button(page,load).click();};
 // The full value is on screen, and its control puts exactly that value on the clipboard.
 async function copies(page:Page,label:string,value:string){
  await expect(text(page,value).first()).toBeVisible();
@@ -43,18 +42,18 @@ test.beforeEach(async({context})=>{await context.grantPermissions(["clipboard-re
 test("organization, domain, DKIM, sender, group and key identifiers are shown in full and copied",async({page})=>{
  await portal(page);
  await copies(page,"Current organization ID",tenantId);
- await open(page,"Domains section","Load domains");
+ await button(page,"Domains section").click();
+ await button(page,"Advanced: example.test").click();
  await copies(page,"Domain ID",domainId);
  await copies(page,"TXT record name",domain.txtName);
  await copies(page,"TXT record value",domain.txtValue);
- await button(page,"Load DKIM keys").click();
  await copies(page,"DKIM TXT name",selector+"._domainkey.example.test");
  await copies(page,"DKIM TXT value",dkimValue);
- await open(page,"Senders section","Load senders");
+ await button(page,"Senders section").click();
  await copies(page,"Sender ID",senderId);
- await open(page,"Sender groups section","Load sender groups");
+ await button(page,"Sender groups section").click();
  await copies(page,"Group ID",groupId);
- await open(page,"API keys section","Load API keys");
+ await button(page,"API keys section").click();
  await copies(page,"API key ID",keyId);
 });
 
@@ -73,7 +72,7 @@ test("the one-time secret is copied and gone once dismissed",async({page})=>{
 
 test("the platform administrator copies organization identifiers",async({page})=>{
  await portal(page,true);
- await open(page,"Organizations section","Load organizations");
+ await button(page,"Organizations section").click();
  await copies(page,"Organization ID",tenantId);
  await page.getByLabel("Organization name",{exact:true}).fill("Created");
  await page.getByLabel("Initial administrator username",{exact:true}).fill("admin");
@@ -102,7 +101,7 @@ for(const [name,script] of [
 test("domain ownership proofs show when they expire or expired",async({page})=>{
  await portal(page,false,[domain,{...domain,id:otherId,name:"old.test",verified:false,verifiedUntil:past},
    {...domain,id:adminId,name:"new.test",verified:false,verifiedUntil:null}]);
- await open(page,"Domains section","Load domains");
+ await button(page,"Domains section").click();
  const local=(value:string)=>page.evaluate(x=>new Date(x).toLocaleString("en"),value);
  await expect(text(page,"Ownership proof valid until: "+await local(future))).toHaveCount(1);
  await expect(text(page,"Ownership proof expired: "+await local(past))).toHaveCount(1);

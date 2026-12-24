@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {AdminField} from "./AdminField";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -21,6 +22,7 @@ export function GroupPanel({language,dark,busy,perform}:{
    const result=await work();setItems(old=>old.map(x=>x.id===result.id?result:x));
  },true);
  const chosen=senders.find(s=>s.id===selected&&s.enabled);
+ useAutoLoad(busy,perform,reload);
  return <YStack gap="$3">
    <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadGroups")}</Action>
    {loaded&&<>

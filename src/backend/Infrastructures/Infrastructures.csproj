@@ -4,6 +4,8 @@
     <ProjectReference Include="../Business/Business.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="AWSSDK.S3" Version="4.0.104.3" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.ResourceManager.Dns" Version="1.1.1" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.30.2" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
     <PackageReference Include="DnsClient" Version="1.8.0" />

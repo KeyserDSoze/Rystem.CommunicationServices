@@ -1,5 +1,6 @@
-# Disposable local stack: real backend, portal edge, public API edge, PostgreSQL, a DNS stub and a
-# mail capture. Loopback only, secrets generated for each run, no mail leaves the machine.
+# Disposable local stack: real backend, portal edge, public API edge, PostgreSQL, a DNS stub, a
+# simulated Azure DNS over the stub's records and a mail capture. Loopback only, secrets generated for each
+# run, no mail leaves the machine and nothing reaches Azure.
 # Not for production. Start and stop it with tools/e2e/stack.py (docs/getting-started.md).
 x-connection: &connection Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8
 x-hardening: &hardening
@@ -58,6 +59,7 @@ services:
       RYSTEM_SIGNING_PASSWORD: ${RYSTEM_SIGNING_PASSWORD:?}
       RYSTEM_FEEDBACK_CORRELATION_PASSWORD: ${RYSTEM_FEEDBACK_CORRELATION_PASSWORD:?}
       RYSTEM_BOUNCE_FEEDBACK_PASSWORD: ${RYSTEM_BOUNCE_FEEDBACK_PASSWORD:?}
+      RYSTEM_DNS_PROVISIONING_PASSWORD: ${RYSTEM_DNS_PROVISIONING_PASSWORD:?}
     volumes:
       - ./database:/database:ro
     networks: [stack]
@@ -80,6 +82,9 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       target: application
+      args:
+        # This image reaches the stand-in below instead of Azure; the portal labels it as simulated.
+        SIMULATED_PROVIDERS: "true"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       DOTNET_ENVIRONMENT: Production
@@ -107,6 +112,13 @@ services:
       EmailDns__ResolverPort: "5353"
       # What the DNS records screen asks organizations on the platform relay to include in SPF.
       MailPlatform__SpfInclude: spf.mail.example.test
+      # One-click apply against the stand-in; the managed identity ID is not a real identity.
+      EmailDns__Provisioning__Enabled: "true"
+      EmailDns__Provisioning__AzureDns__Enabled: "true"
+      EmailDns__Provisioning__AzureDns__SimulatorUrl: http://azure-dns-simulator:8080
+      EmailDns__Provisioning__AzureDns__ManagedIdentityClientId: 00000000-0000-4000-8000-000000000001
+      EmailDns__Provisioning__WrappingKeyId: local-stack
+      EmailDns__Provisioning__WrappingKeyBase64: ${DNS_KEY:?}
       EmailSmtp__Host: mailpit
       EmailSmtp__Port: "1025"
       EmailSmtp__Tls: StartTls
@@ -123,6 +135,7 @@ services:
       ConnectionStrings__PostgresOutboxRetention: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_outbox_retention;Password=${RYSTEM_OUTBOX_RETENTION_PASSWORD:?}"
       ConnectionStrings__PostgresOutboxWorker: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_outbox_worker;Password=${RYSTEM_OUTBOX_WORKER_PASSWORD:?}"
       ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
+      ConnectionStrings__PostgresDnsProvisioning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_dns_provisioning;Password=${RYSTEM_DNS_PROVISIONING_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/application.pfx:/tls/application.pfx:ro
       - ${RYSTEM_STATE:?}/tls/relay.crt:/tls/relay.crt:ro
@@ -175,13 +188,29 @@ services:
     <<: *hardening
     image: python:3.13-alpine
     user: "65534:65534"
-    command: [python, /tools/dns_stub.py, serve, --records, /records/records.json]
+    command: [python, /tools/dns_stub.py, serve, --records, /records/records.json,
+      --name-server, ns1.simulated.test, --name-server, ns2.simulated.test]
     volumes:
       - ../tools/e2e/dns_stub.py:/tools/dns_stub.py:ro
       - ${RYSTEM_STATE:?}/dns:/records:ro
     networks:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.13
+    restart: unless-stopped
+
+  # Stands in for Azure DNS over the same records the stub answers. Not Azure.
+  azure-dns-simulator:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/azure_dns_simulator.py, --records, /records/records.json]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/azure_dns_simulator.py:/tools/azure_dns_simulator.py:ro
+      - ../tools/e2e/dns_stub.py:/tools/dns_stub.py:ro
+      - ${RYSTEM_STATE:?}/dns:/records
+    networks: [stack]
     restart: unless-stopped
 
   mailpit:

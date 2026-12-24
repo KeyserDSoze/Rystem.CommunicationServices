@@ -26,7 +26,7 @@ Upgrade to schema 13 offline and update role grants per [database runtime](datab
 
 ## DNS records and guided setup
 
-The portal lists every record a domain needs with its status and remedy, and leads from registration to ready to send: see the [tenant guide](dns-records.md), [admin API](admin-api.md#dns-records) and [ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md). Its check reads through the same trusted resolver and the same budgets as verification, and records no proof.
+The portal lists every record a domain needs with its status and remedy, and leads from registration to ready to send: see the [tenant guide](dns-records.md), [admin API](admin-api.md#dns-records) and [ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md). Its check reads through the same trusted resolver and the same budgets as verification, and records no proof. With a connected Azure DNS zone the platform can also [publish the records](dns-providers.md) after a preview and confirmation; the proofs are recorded the same way.
 
 ## Lifecycle (#29)
 

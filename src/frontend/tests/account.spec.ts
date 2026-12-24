@@ -58,7 +58,6 @@ test("an administrator resets a colleague after confirmation and the fields are 
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Membership section",exact:true}).click();
- await page.getByRole("button",{name:"Load administrators",exact:true}).click();
  // Neither the signed-in account nor the platform administrator can be reset.
  await expect(page.getByRole("button",{name:"Reset password",exact:true})).toHaveCount(1);
  const row=page.getByText("second-admin",{exact:true}).locator("..");
@@ -74,7 +73,7 @@ test("an administrator resets a colleague after confirmation and the fields are 
  await password.fill(temporary);await confirmation.fill(temporary);await expect(submit).toBeDisabled();
  await code.fill("123456");await submit.click();
  await expect(page.getByText("Code not accepted.",{exact:false})).toBeVisible();
- await page.getByRole("button",{name:"Load administrators",exact:true}).click();
+ await page.getByRole("button",{name:"Refresh administrators",exact:true}).click();
  await open.click();await expect(password).toHaveValue("");
  await password.fill(temporary);await confirmation.fill(temporary);
  await expect(code).toHaveValue("");await code.fill("123456");await submit.click();
@@ -96,7 +95,6 @@ test("reset and recovery have audit labels in both languages",async({page})=>{
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Audit section",exact:true}).click();
- await page.getByRole("button",{name:"Load latest 50 events",exact:true}).click();
  await expect(page.getByText("Administrator password reset",{exact:true})).toBeVisible();
  await expect(page.getByText("Administrator recovered offline",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Italiano",exact:true}).click();

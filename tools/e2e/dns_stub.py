@@ -1,7 +1,8 @@
 """TXT records for the local end-to-end stack, standing in for the domain's DNS. Not a DNS server
-for anything else: it answers only what was added to its record file.
+for anything else: it answers only what was added to its record file, and the name servers it is
+given for the simulated DNS provider.
 
-    dns_stub.py serve  --records FILE [--address A --port N]
+    dns_stub.py serve  --records FILE [--address A --port N] [--name-server HOST ...]
     dns_stub.py add    --records FILE NAME VALUE
     dns_stub.py remove --records FILE NAME
     dns_stub.py list   --records FILE
@@ -15,7 +16,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-TXT, OPT = 16, 41
+NS, TXT, OPT = 2, 16, 41
 NXDOMAIN, TRUNCATED = 3, 0x0200
 MAXIMUM_VALUE = 4096
 
@@ -82,7 +83,7 @@ def read_question(packet):
     return identifier, flags, packet[12:end], ".".join(labels).lower(), kind, size
 
 
-def answer(packet, records, limit=None):
+def answer(packet, records, limit=None, name_servers=()):
     """The reply to one query, or None. A limit of 65535 is what TCP carries."""
     try:
         identifier, flags, question, name, kind, size = read_question(packet)
@@ -97,6 +98,12 @@ def answer(packet, records, limit=None):
             strings = b"".join(bytes([len(data[i:i + 255])]) + data[i:i + 255] for i in range(0, len(data), 255))
             body += b"\xc0\x0c" + struct.pack("!2HIH", TXT, 1, 0, len(strings)) + strings
             count += 1
+    if kind == NS and name_servers:
+        values = values or []
+        for server in name_servers:
+            data = b"".join(bytes([len(label)]) + label.encode() for label in server.split(".")) + b"\0"
+            body += b"\xc0\x0c" + struct.pack("!2HIH", NS, 1, 0, len(data)) + data
+            count += 1
     # Response, authoritative, recursion available; the caller's recursion bit is echoed.
     reply = 0x8480 | (flags & 0x0100) | (NXDOMAIN if values is None else 0)
     if 12 + len(question) + len(body) > limit:
@@ -107,7 +114,7 @@ def answer(packet, records, limit=None):
 class Udp(socketserver.BaseRequestHandler):
     def handle(self):
         packet, channel = self.request
-        reply = answer(packet, load(self.server.records))
+        reply = answer(packet, load(self.server.records), name_servers=self.server.name_servers)
         if reply:
             channel.sendto(reply, self.client_address)
 
@@ -117,7 +124,8 @@ class Tcp(socketserver.StreamRequestHandler):
 
     def handle(self):
         while len(header := self.rfile.read(2)) == 2:
-            reply = answer(self.rfile.read(struct.unpack("!H", header)[0]), load(self.server.records), 0xFFFF)
+            reply = answer(self.rfile.read(struct.unpack("!H", header)[0]), load(self.server.records), 0xFFFF,
+                           self.server.name_servers)
             if not reply:
                 return
             self.wfile.write(struct.pack("!H", len(reply)) + reply)
@@ -132,15 +140,16 @@ class TcpServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
 
-def servers(records, address, port):
+def servers(records, address, port, name_servers=()):
     udp = UdpServer((address, port), Udp)
     tcp = TcpServer((address, udp.server_address[1]), Tcp)
     udp.records = tcp.records = records
+    udp.name_servers = tcp.name_servers = tuple(name_servers)
     return udp, tcp
 
 
-def serve(records, address, port):
-    udp, tcp = servers(records, address, port)
+def serve(records, address, port, name_servers=()):
+    udp, tcp = servers(records, address, port, name_servers)
     threading.Thread(target=udp.serve_forever, daemon=True).start()
     tcp.serve_forever()
 
@@ -152,12 +161,13 @@ def main():
     parser.add_argument("--records", required=True, type=Path)
     parser.add_argument("--address", default="0.0.0.0")
     parser.add_argument("--port", default=5353, type=int)
+    parser.add_argument("--name-server", action="append", default=[], type=normalize)
     options = parser.parse_intermixed_args()
     expected = {"serve": 0, "add": 2, "remove": 1, "list": 0}[options.command]
     if len(options.values) != expected:
         parser.error(f"{options.command} takes {expected} values")
     if options.command == "serve":
-        serve(options.records, options.address, options.port)
+        serve(options.records, options.address, options.port, options.name_server)
     elif options.command == "add":
         add(options.records, *options.values)
     elif options.command == "remove":

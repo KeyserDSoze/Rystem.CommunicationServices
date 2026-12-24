@@ -64,7 +64,7 @@ test("on a narrow screen the sections are behind a menu that closes after a choi
 test("actions are not stretched across the page",async({page})=>{
   await portal(page);
   await button(page,"Domains section").click();
-  for(const name of ["Load domains","Register domain","Sign out"]){
+  for(const name of ["Refresh domains","Register domain","Sign out"]){
     const box=(await button(page,name).boundingBox())!;
     expect(box.width,name).toBeLessThan(260);
   }
@@ -82,11 +82,12 @@ test("copied goes back to copy after a moment",async({page,context})=>{
 test("keyboard focus is visible",async({page})=>{
   await portal(page);
   await button(page,"Domains section").click();
+  await expect(button(page,"Refresh domains")).toBeEnabled();
   await page.getByLabel("Domain name",{exact:true}).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   const focused=page.locator(":focus");
-  await expect(focused).toHaveText("Load domains");
+  await expect(focused).toHaveText("Refresh domains");
   expect(await focused.evaluate(x=>getComputedStyle(x).outlineStyle)).toBe("solid");
 });

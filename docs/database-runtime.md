@@ -45,7 +45,10 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_platform_relay_read(uuid, uuid, bigint),
     rystem.rystem_platform_relay_save(uuid, uuid, bigint, text, integer, smallint, text, bytea, text, smallint, bigint),
     rystem.rystem_platform_relay_secret(uuid, uuid, bigint),
-    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint)
+    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint),
+    rystem.rystem_platform_dns_grant_list(uuid, uuid, bigint),
+    rystem.rystem_platform_dns_grant_create(uuid, uuid, bigint, uuid, uuid, text, text),
+    rystem.rystem_platform_dns_grant_revoke(uuid, uuid, bigint, uuid)
 TO rystem_auth;
 
 GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
@@ -57,6 +60,13 @@ GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enab
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at) ON rystem.email_dns_domain_settings TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(status, last_check, checked_at, revoked_at, secret_key_id, secret_envelope)
+    ON rystem.email_dns_connections TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dns_consents, rystem.email_dns_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at, calls) ON rystem.email_dns_provider_budget TO rystem_tenant;
+GRANT SELECT ON rystem.email_dns_zone_grants, rystem.email_dns_owned_values TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dns_plans TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(state, completed_at) ON rystem.email_dns_operations TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_dns_reserve_manual() TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION
@@ -587,3 +597,24 @@ Terraform #210 now defines optional per-capability user-assigned identities matc
 ### Schema 49: DNS domain settings (ADR 0262)
 
 Stop the application, run the upgrade with the owner connection and apply the tenant grants again (`deploy/database`). The migration adds `email_dns_domain_settings` (row-level security by tenant, no access for `PUBLIC`) and the audit action `domain.dns_settings_saved`. `rystem_tenant` needs `SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at)` on the table; no other role changes. No new configuration is required: `MailPlatform__SpfInclude` is optional.
+
+### Schema 50–52: DNS provider connections and apply (ADR 0262)
+
+Needed even when the integration stays off, because the runtime guards expect the new tables and grants.
+
+1. Back up, stop the application and run the initialization of section 1.
+2. Apply the grants of `deploy/database/roles/rystem_auth.sql` and `rystem_tenant.sql` again. `rystem_auth` gains the three `rystem_platform_dns_grant_*` functions. `rystem_tenant` gains access to the new tables (all with row-level security): connections, consents, audit, provider budget, zone assignments (read only), plans, operations and owned values (read only).
+3. To apply changes, create the login `rystem_dns_provisioning` and apply `roles/rystem_dns_provisioning.sql`. It has no table access and may only execute:
+
+```sql
+GRANT USAGE ON SCHEMA rystem TO rystem_dns_provisioning;
+GRANT EXECUTE ON FUNCTION rystem.rystem_dns_provision_claim(),
+    rystem.rystem_dns_provision_complete(uuid,uuid,uuid,text,jsonb)
+TO rystem_dns_provisioning;
+```
+
+With `provision.sh`, `prepare` now also needs `RYSTEM_DNS_PROVISIONING_PASSWORD`, whether or not the integration is used.
+
+4. Copy the updated `admin-nginx.conf` and `admin-proxy.conf`, then start. To switch the integration on, set `ConnectionStrings__PostgresDnsProvisioning` and the settings in [one-click apply](dns-providers.md). With Entra authentication the capability name is `PostgresDnsProvisioning`.
+
+The claim function also removes previews never submitted after one day and finished operations after 90 days; it runs only while the worker does.

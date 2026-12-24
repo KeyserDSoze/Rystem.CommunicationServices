@@ -30,6 +30,7 @@ locals {
     PostgresOutboxRetention     = "rystem_outbox_retention"
     PostgresFeedbackCorrelation = "rystem_feedback_correlation"
     PostgresRecipientBounce     = "rystem_bounce_feedback"
+    PostgresDnsProvisioning     = "rystem_dns_provisioning"
   }
   email_candidate_required = length(var.email_candidate_profiles) == 0 ? toset([]) : toset(concat(
     ["Postgres", "PostgresTenant"],

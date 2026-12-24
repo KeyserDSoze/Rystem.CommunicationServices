@@ -51,14 +51,16 @@ async function portal(page:Page,answer:()=>Answer,domains=1,signedIn=true){
    if(path.endsWith("/email/readiness"))return route.fulfill({status:404});
    if(path.endsWith("/domains")&&route.request().method()==="GET")
      return json(Array.from({length:domains},(_,n)=>domain(n+1)));
+   if(path.endsWith("/dkim"))return json([]);
    const {status,body}=answer();
    return route.fulfill({status,contentType:"application/json",body});
  });
  await page.goto("/");
 }
-async function openDomains(page:Page){
+// The manual verification of the nth domain, the action these tests take.
+async function openDomains(page:Page,n=1){
  await section(page,"Domains section");
- await page.getByRole("button",{name:"Load domains",exact:true}).click();
+ await page.getByRole("button",{name:`Advanced: d${n}.example.test`,exact:true}).click();
 }
 const refusal=(code:string,status:number):Answer=>({status,body:JSON.stringify({code,detail:"private-backend-detail"})});
 const alert=(page:Page)=>page.getByRole("alert");
@@ -114,7 +116,7 @@ test("unknown codes and unreadable answers fall back on the status",async({page}
 test("the message is visible on a narrow screen next to an action far down the page",async({page})=>{
  await page.setViewportSize({width:360,height:640});
  await portal(page,()=>refusal("dns_record_missing",422),8);
- await openDomains(page);
+ await openDomains(page,8);
  const last=page.getByRole("button",{name:"Verify DNS",exact:true}).last();
  await last.scrollIntoViewIfNeeded();
  await last.click();

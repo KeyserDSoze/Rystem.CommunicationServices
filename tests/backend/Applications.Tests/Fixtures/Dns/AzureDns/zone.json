@@ -1,0 +1,14 @@
+{
+  "id": "/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/synthetic-dns/providers/Microsoft.Network/dnszones/example.test",
+  "name": "example.test",
+  "type": "Microsoft.Network/dnszones",
+  "etag": "00000000-0000-0000-0000-000000000010",
+  "location": "global",
+  "tags": {},
+  "properties": {
+    "maxNumberOfRecordSets": 10000,
+    "numberOfRecordSets": 4,
+    "nameServers": ["ns1-01.azure-dns.com.", "ns2-01.azure-dns.net.", "ns3-01.azure-dns.org.", "ns4-01.azure-dns.info."],
+    "zoneType": "Public"
+  }
+}

@@ -14,11 +14,10 @@ test("audit is bounded and rejects a response from another tenant",async({page})
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Audit section",exact:true}).click();
- await page.getByRole("button",{name:"Load latest 50 events",exact:true}).click();
  await expect(page.getByText("Organization renamed",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Show event details",exact:true}).click();
  await expect(page.getByText("Actor organization ID: "+foreign,{exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Load latest 100 events",exact:true}).click();
+ await page.getByRole("button",{name:"Latest 100 events",exact:true}).click();
  await expect(page.getByText("Service unavailable. Try again.",{exact:true})).toBeVisible();
  await expect(page.getByText("Organization renamed",{exact:true})).toHaveCount(0);
  expect(calls).toBe(2);

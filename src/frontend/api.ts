@@ -8,7 +8,8 @@ export interface Session {
   mfaVerified?: boolean;
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
-export const errorCodes = ["already_exists","conflict","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
+export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
+  "dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
   "invalid_request","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
@@ -28,6 +29,8 @@ const auth = "/api/admin/auth";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function request(path: string, method: "GET" | "POST", body?: unknown, csrf?: string) {
+  // Anything may be different after a change: a read on its way is not shared any more.
+  if (method === "POST") pendingReadiness = null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -510,7 +513,14 @@ function readinessCheck(value:unknown):ReadinessCheck{
    !(x.until===null||validDate(x.until)))throw new ApiFailure(0);
  return {code:x.code,state:x.state,reason:x.reason,until:x.until};
 }
-export async function readReadiness():Promise<Readiness>{
+let pendingReadiness:Promise<Readiness>|null=null;
+/** Several screens ask: while one answer is on its way they share it, and nothing is kept afterwards. */
+export function readReadiness():Promise<Readiness>{
+ if(pendingReadiness)return pendingReadiness;
+ const read=fetchReadiness().finally(()=>{if(pendingReadiness===read)pendingReadiness=null;});
+ return pendingReadiness=read;
+}
+async function fetchReadiness():Promise<Readiness>{
  const v=await request("/api/admin/email/readiness","GET");
  if(!v||typeof v!=="object")throw new ApiFailure(0);
  const x=v as Partial<Readiness>;
@@ -680,4 +690,130 @@ export async function saveSpfInclude(id:string,spfInclude:string|null):Promise<D
  const path=dnsPath(id);
  if(spfInclude!==null&&spfInclude.length>300)throw new ApiFailure(400);
  return dnsView(await request(path+"/settings","POST",{spfInclude},await token()),id);
+}
+
+export const dnsConsentVersion="dns-consent-v1";
+export type DnsCredentialKind="managed_identity"|"service_principal";
+export type DnsConnectionState="active"|"check_failed"|"revoked";
+export type DnsProviderCheck="success"|"unauthorized"|"zone_not_found"|"conflict"|"rate_limited"|"unavailable"|"uncertain";
+export type DnsWritableType="TXT"|"MX";
+export interface DnsConnection {id:string;credential:DnsCredentialKind;zoneResourceId:string;zoneName:string;recordTypes:DnsWritableType[];
+  status:DnsConnectionState;lastCheck:DnsProviderCheck|null;checkedAt:string|null;createdAt:string;revokedAt:string|null}
+export interface DnsConnections {enabled:boolean;managedIdentity:boolean;servicePrincipal:boolean;simulated:boolean;consentVersion:string;
+  connections:DnsConnection[]}
+export interface NewDnsConnection {credential:DnsCredentialKind;zoneResourceId:string;recordTypes:DnsWritableType[];
+  directoryId?:string;applicationId?:string;clientSecret?:string}
+function dnsConnection(value:unknown):DnsConnection{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsConnection>&{provider?:unknown};
+ if(!nonemptyId(x.id)||x.provider!=="azure_dns"||!oneOf(x.credential,["managed_identity","service_principal"] as const)||
+   !text(x.zoneResourceId,500)||!text(x.zoneName,253)||!Array.isArray(x.recordTypes)||x.recordTypes.length<1||x.recordTypes.length>2||
+   !x.recordTypes.every(type=>oneOf(type,["TXT","MX"] as const))||!oneOf(x.status,["active","check_failed","revoked"] as const)||
+   !(x.lastCheck===null||oneOf(x.lastCheck,["success","unauthorized","zone_not_found","conflict","rate_limited","unavailable","uncertain"] as const))||
+   !(x.checkedAt===null||validDate(x.checkedAt))||!validDate(x.createdAt)||!(x.revokedAt===null||validDate(x.revokedAt)))throw new ApiFailure(0);
+ return {id:x.id,credential:x.credential,zoneResourceId:x.zoneResourceId,zoneName:x.zoneName,recordTypes:x.recordTypes,
+   status:x.status,lastCheck:x.lastCheck,checkedAt:x.checkedAt,createdAt:x.createdAt,revokedAt:x.revokedAt};
+}
+const dnsConnections="/api/admin/email/dns/connections";
+export async function listDnsConnections():Promise<DnsConnections>{
+ const v=await request(dnsConnections,"GET");
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as {azureDns?:{enabled?:unknown;managedIdentity?:unknown;servicePrincipal?:unknown};simulated?:unknown;consentVersion?:unknown;connections?:unknown};
+ const azure=x.azureDns;
+ if(!azure||typeof azure.enabled!=="boolean"||typeof azure.managedIdentity!=="boolean"||typeof azure.servicePrincipal!=="boolean"||
+   typeof x.simulated!=="boolean"||!text(x.consentVersion,64)||!Array.isArray(x.connections)||x.connections.length>100)throw new ApiFailure(0);
+ return {enabled:azure.enabled,managedIdentity:azure.managedIdentity,servicePrincipal:azure.servicePrincipal,simulated:x.simulated,
+   consentVersion:x.consentVersion,connections:x.connections.map(dnsConnection)};
+}
+/** Only after the administrator accepted the consent text shown for this version. */
+export async function createDnsConnection(input:NewDnsConnection):Promise<DnsConnection>{
+ return dnsConnection(await request(dnsConnections,"POST",
+   {provider:"azure_dns",credential:input.credential,zoneResourceId:input.zoneResourceId,recordTypes:input.recordTypes,
+     consentVersion:dnsConsentVersion,accepted:true,directoryId:input.directoryId,applicationId:input.applicationId,
+     clientSecret:input.clientSecret},await token()));
+}
+async function dnsConnectionAction(id:string,path:string,body:object):Promise<unknown>{
+ if(!nonemptyId(id))throw new ApiFailure(400);
+ return request(dnsConnections+"/"+id+path,"POST",body,await token());
+}
+export async function checkDnsConnection(id:string):Promise<DnsConnection>{
+ return dnsConnection(await dnsConnectionAction(id,"/check",{}));
+}
+export async function replaceDnsSecret(id:string,clientSecret:string):Promise<DnsConnection>{
+ return dnsConnection(await dnsConnectionAction(id,"/credential",{clientSecret}));
+}
+export async function revokeDnsConnection(id:string):Promise<void>{
+ await dnsConnectionAction(id,"/revoke",{});
+}
+
+export interface DnsZoneGrant {id:string;organizationId:string;organizationName:string;zoneResourceId:string;zoneName:string;createdAt:string;revokedAt:string|null}
+export interface DnsZoneGrants {managedIdentity:boolean;simulated:boolean;grants:DnsZoneGrant[]}
+function zoneGrant(value:unknown):DnsZoneGrant{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsZoneGrant>;
+ if(!nonemptyId(x.id)||!nonemptyId(x.organizationId)||!text(x.organizationName,200)||!text(x.zoneResourceId,500)||!text(x.zoneName,253)||
+   !validDate(x.createdAt)||!(x.revokedAt===null||validDate(x.revokedAt)))throw new ApiFailure(0);
+ return {id:x.id,organizationId:x.organizationId,organizationName:x.organizationName,zoneResourceId:x.zoneResourceId,zoneName:x.zoneName,
+   createdAt:x.createdAt,revokedAt:x.revokedAt};
+}
+const zoneGrants="/api/admin/platform/dns/zone-grants";
+export async function listZoneGrants():Promise<DnsZoneGrants>{
+ const v=await request(zoneGrants,"GET") as {managedIdentity?:unknown;simulated?:unknown;grants?:unknown}|null;
+ if(!v||typeof v.managedIdentity!=="boolean"||typeof v.simulated!=="boolean"||!Array.isArray(v.grants)||v.grants.length>500)throw new ApiFailure(0);
+ return {managedIdentity:v.managedIdentity,simulated:v.simulated,grants:v.grants.map(zoneGrant)};
+}
+export async function createZoneGrant(organizationId:string,zoneResourceId:string):Promise<void>{
+ if(!nonemptyId(organizationId))throw new ApiFailure(400);
+ zoneGrant(await request(zoneGrants,"POST",{organizationId,zoneResourceId},await token()));
+}
+export async function revokeZoneGrant(id:string):Promise<void>{
+ if(!nonemptyId(id))throw new ApiFailure(400);
+ await request(zoneGrants+"/"+id+"/revoke","POST",{},await token());
+}
+
+export type DnsChangeKind="create"|"add_value"|"satisfied"|"replace"|"remove"|"manual"|"blocked";
+export type DnsPlanBlock="name_servers_mismatch"|"name_servers_unverified"|"delegated";
+export type DnsOperationState="pending"|"applying"|"applied"|"partially_applied"|"conflict"|"failed"|"uncertain"|"cancelled";
+export type DnsChangeState="applied"|"conflict"|"failed"|"uncertain"|"cancelled";
+export interface DnsChange {id:string;purpose:DnsPurpose;name:string;type:string;kind:DnsChangeKind;add:string[];remove:string[];current:string[];
+  requiresApproval:boolean}
+export interface DnsPlan {id:string;expiresAt:string;blocked:DnsPlanBlock|null;changes:DnsChange[]}
+export interface DnsChangeResult {changeId:string;name:string;type:string;state:DnsChangeState;added:string[];removed:string[]}
+export interface DnsOperation {id:string;state:DnsOperationState;results:DnsChangeResult[]}
+const values=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(item=>typeof item==="string"&&item.length<=4096);
+function dnsChange(value:unknown):DnsChange{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsChange>;
+ if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc"] as const)||!text(x.name,253)||!text(x.type,8)||
+   !oneOf(x.kind,["create","add_value","satisfied","replace","remove","manual","blocked"] as const)||
+   !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean")throw new ApiFailure(0);
+ return {id:x.id,purpose:x.purpose,name:x.name,type:x.type,kind:x.kind,add:x.add,remove:x.remove,current:x.current,requiresApproval:x.requiresApproval};
+}
+function dnsOperation(value:unknown):DnsOperation{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsOperation>;
+ if(!nonemptyId(x.id)||!oneOf(x.state,["pending","applying","applied","partially_applied","conflict","failed","uncertain","cancelled"] as const)||
+   !Array.isArray(x.results)||x.results.length>100)throw new ApiFailure(0);
+ return {id:x.id,state:x.state,results:x.results.map((entry:unknown):DnsChangeResult=>{
+   const r=entry as Partial<DnsChangeResult>;
+   if(!r||!nonemptyId(r.changeId)||!text(r.name,253)||!text(r.type,8)||!oneOf(r.state,["applied","conflict","failed","uncertain","cancelled"] as const)||
+     !values(r.added)||!values(r.removed))throw new ApiFailure(0);
+   return {changeId:r.changeId,name:r.name,type:r.type,state:r.state,added:r.added,removed:r.removed};
+ })};
+}
+/** A preview; nothing is written until it is applied. */
+export async function previewDnsChanges(domainId:string,connectionId:string):Promise<DnsPlan>{
+ if(!nonemptyId(connectionId))throw new ApiFailure(400);
+ const v=await request(dnsPath(domainId)+"/plans","POST",{connectionId},await token()) as Partial<DnsPlan>|null;
+ if(!v||!nonemptyId(v.id)||!validDate(v.expiresAt)||!(v.blocked===null||oneOf(v.blocked,["name_servers_mismatch","name_servers_unverified","delegated"] as const))||
+   !Array.isArray(v.changes)||v.changes.length>100)throw new ApiFailure(0);
+ return {id:v.id,expiresAt:v.expiresAt,blocked:v.blocked,changes:v.changes.map(dnsChange)};
+}
+export async function applyDnsPlan(domainId:string,planId:string,approvedChangeIds:string[]):Promise<DnsOperation>{
+ if(!nonemptyId(planId)||!approvedChangeIds.every(nonemptyId))throw new ApiFailure(400);
+ return dnsOperation(await request(dnsPath(domainId)+"/plans/"+planId+"/apply","POST",{approvedChangeIds},await token()));
+}
+export async function readDnsOperation(domainId:string,operationId:string):Promise<DnsOperation>{
+ if(!nonemptyId(operationId))throw new ApiFailure(400);
+ return dnsOperation(await request(dnsPath(domainId)+"/operations/"+operationId,"GET"));
 }

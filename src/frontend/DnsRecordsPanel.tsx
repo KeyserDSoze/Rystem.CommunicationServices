@@ -1,4 +1,5 @@
 import React,{useState} from "react";
+import {useWindowDimensions} from "react-native";
 import {Paragraph,XStack,YStack} from "tamagui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
@@ -7,7 +8,7 @@ import {Language,TextKey,translate} from "./i18n";
 import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 
 export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC"};
-const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle"};
+export const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle"};
 const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy"};
 const statuses:Record<api.DnsStatus,{label:TextKey;mark:string;tone?:"good"|"warn"|"bad"}>={
   published:{label:"dnsPublished",mark:"✓",tone:"good"},missing:{label:"dnsMissing",mark:"✕",tone:"bad"},
@@ -48,6 +49,9 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
 }){
   const [include,setInclude]=useState(view.spfInclude.value??"");
   const [expanded,setExpanded]=useState(false);
+  const [detailed,setDetailed]=useState(false);
+  // On a narrow screen only what has to be typed is shown until more is asked for.
+  const narrow=useWindowDimensions().width<700;
   const t=(key:TextKey)=>translate(language,key);
   const c=useColors();
   const status=record.check?statuses[record.check.status]:null;
@@ -84,8 +88,12 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
         <CopyField language={language} label={t("dnsName")} value={record.relativeName} block/>
         {value!==null&&<CopyField language={language} label={t("dnsValue")} value={value} block/>}
         {addTerm&&view.spfInclude.value&&<CopyField language={language} label={t("dnsSpfAdd")} value={"include:"+view.spfInclude.value} block/>}
-        <CopyField language={language} label={t("dnsFullName")} value={record.name} block/>
-        <CopyField language={language} label={t("dnsTtl")} value={String(record.ttl)} block/>
+        {narrow&&<Action kind="quiet" expanded={detailed} label={t(detailed?"fewerDetails":"moreDetails")+": "+t(titles[record.purpose])}
+          onPress={()=>setDetailed(!detailed)}>{t(detailed?"fewerDetails":"moreDetails")}</Action>}
+        {(!narrow||detailed)&&<>
+          <CopyField language={language} label={t("dnsFullName")} value={record.name} block/>
+          <CopyField language={language} label={t("dnsTtl")} value={String(record.ttl)} block/>
+        </>}
       </YStack>
       {spf&&view.spfInclude.editable&&<YStack gap="$2">
         <Muted>{t("dnsIncludeHelp")}</Muted>

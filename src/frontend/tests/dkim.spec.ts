@@ -24,8 +24,7 @@ test("DKIM activation uses explicit expected active key and confirmation",async(
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Domains section",exact:true}).click();
- await page.getByRole("button",{name:"Load domains",exact:true}).click();
- await page.getByRole("button",{name:"Load DKIM keys",exact:true}).click();
+ await page.getByRole("button",{name:"Advanced: example.test",exact:true}).click();
  await page.getByRole("button",{name:"Generate pending DKIM key",exact:true}).click();
  await expect(page.getByRole("button",{name:"Activate DKIM key",exact:true})).toBeDisabled();
  await page.getByRole("button",{name:"Verify DKIM publication",exact:true}).click();

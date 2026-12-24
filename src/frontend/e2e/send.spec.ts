@@ -33,7 +33,6 @@ test("the platform organization reaches ready by sending the portal's example re
 
   // The platform relay saved in the portal replaces the deployment's one; here it is the capture server.
   await button(page,"Platform delivery section").click();
-  await button(page,"Load platform relay").click();
   await fillRelay(page,"mailpit","1025");
   await button(page,"Save platform relay").click();
   await expect(page.getByText("Platform relay saved.",{exact:true})).toBeVisible();
@@ -42,7 +41,6 @@ test("the platform organization reaches ready by sending the portal's example re
   await expect(page.getByText("Connection succeeded.",{exact:true})).toBeVisible();
 
   await button(page,"Delivery section").click();
-  await button(page,"Load delivery settings").click();
   // An organization's own relay may not point inside the deployment.
   await button(page,"Own SMTP relay").click();
   await fillRelay(page,"127.0.0.1","587");

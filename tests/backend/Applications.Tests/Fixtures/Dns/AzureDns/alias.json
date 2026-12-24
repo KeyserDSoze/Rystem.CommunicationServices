@@ -1,0 +1,14 @@
+{
+  "id": "/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/synthetic-dns/providers/Microsoft.Network/dnszones/example.test/CNAME/www",
+  "name": "www",
+  "type": "Microsoft.Network/dnszones/CNAME",
+  "etag": "33333333-3333-4333-8333-333333333333",
+  "properties": {
+    "fqdn": "www.example.test.",
+    "TTL": 3600,
+    "targetResource": {
+      "id": "/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/synthetic-web/providers/Microsoft.Network/trafficManagerProfiles/synthetic"
+    },
+    "provisioningState": "Succeeded"
+  }
+}

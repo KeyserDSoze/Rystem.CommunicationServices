@@ -26,7 +26,6 @@ test("the platform administrator saves and tests the platform relay and limits a
  const button=(name:string)=>page.getByRole("button",{name,exact:true});
  const field=(name:string)=>page.getByLabel(name,{exact:true});
  await button("Platform delivery section").click();
- await button("Load platform relay").click();
  await expect(page.getByText("No relay is saved here: the deployment's EmailSmtp settings are used.",{exact:true})).toBeVisible();
  await expect(button("Test platform relay")).toHaveCount(0);
  await field("Relay host").fill("smtp.example.com");
@@ -40,7 +39,6 @@ test("the platform administrator saves and tests the platform relay and limits a
  await button("Test platform relay").click();
  await expect(page.getByText("Connection succeeded.",{exact:true})).toBeVisible();
 
- await button("Load organizations").click();
  await button("Delivery options").click();
  await expect(page.getByText("Selected by the organization: Own SMTP relay",{exact:true})).toBeVisible();
  await button("Allow own SMTP relay ✓").click();

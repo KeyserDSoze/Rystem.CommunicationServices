@@ -14,7 +14,8 @@ public sealed class DeploymentRoleProvisioningTests
     [
         "rystem_auth", "rystem_tenant", "rystem_api_key_ingress", "rystem_api_key_auth", "rystem_api_key_send",
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
-        "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback"
+        "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
+        "rystem_dns_provisioning"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -70,6 +71,9 @@ public sealed class DeploymentRoleProvisioningTests
             await status.ValidateAsync(runtime, tenant, Ct);
             await using var dns = new PostgresDnsRefreshStore(As("rystem_dns_worker"));
             await dns.ValidateAsync(runtime, tenant, Ct);
+            await using var provisioning = new Rystem.CommunicationServices.Infrastructures.Dns.PostgresDnsOperationQueue(
+                NpgsqlDataSource.Create(As("rystem_dns_provisioning")));
+            await provisioning.ValidateAsync(runtime, tenant, Ct);
             await using var retention = new PostgresOutboxRetentionStore(As("rystem_outbox_retention"));
             await retention.ValidateAsync(runtime, tenant, Ct);
             await using var worker = new PostgresDeliveryStore(As("rystem_outbox_worker"));

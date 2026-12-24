@@ -32,7 +32,6 @@ test("sender display names can be set, renamed and removed against a profile ver
  const text=(value:string)=>page.getByText(value,{exact:true});
  await page.goto("/");
  await button("Senders section").click();
- await button("Load senders").click();
  await button("example.test").click();
  const address=page.getByLabel("Sender address",{exact:true}),name=page.getByLabel("Display name (optional)",{exact:true});
 
@@ -72,7 +71,7 @@ test("sender display names can be set, renamed and removed against a profile ver
  await editor.fill("Mine");
  await button("Save name").click();
  await expect(text("The state changed or the operation is not allowed. Reload before trying again.")).toBeVisible();
- await button("Load senders").click();
+ await button("Refresh senders").click();
  await expect(text("Changed Elsewhere")).toBeVisible();
  await expect(editor).toHaveCount(0);
 

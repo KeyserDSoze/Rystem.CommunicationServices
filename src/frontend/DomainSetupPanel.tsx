@@ -1,6 +1,8 @@
 import React,{useEffect,useState} from "react";
 import {H2,Paragraph,YStack} from "tamagui";
 import * as api from "./api";
+import {errorKey} from "./errors";
+import {DnsApplyPanel} from "./DnsApplyPanel";
 import {DnsRecordsPanel,recordNames} from "./DnsRecordsPanel";
 import {Language,TextKey,translate} from "./i18n";
 import type {Section} from "./PortalNavigation";
@@ -25,6 +27,19 @@ async function hasSender(domainId:string):Promise<boolean>{
   return false;
 }
 
+// "Ready" rests on proofs that a worker of the host renews, and the host may have it switched off.
+function RefreshWarning({language,color}:{language:Language;color:string}){
+  const [message,setMessage]=useState<TextKey|null>(null);
+  useEffect(()=>{
+    let live=true;
+    api.readReadiness().then(
+      value=>{if(live&&value.checks.some(x=>x.code==="dns_proof"&&x.reason==="refresh_disabled"))setMessage("setupRefreshOff");},
+      failure=>{if(live&&failure instanceof api.ApiFailure&&failure.status===429)setMessage(errorKey(failure));});
+    return ()=>{live=false;};
+  },[]);
+  return message&&<Paragraph fontSize={14} color={color as never}>{translate(language,message)}</Paragraph>;
+}
+
 /** The guided setup of one domain. Every step is read from the server; nothing is kept in the browser. */
 export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSelect}:{
   domain:api.Domain;language:Language;dark:boolean;busy:boolean;
@@ -33,7 +48,7 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
 }){
   const [view,setView]=useState<api.DnsView|null>(null);
   const [sender,setSender]=useState(false);
-  const [refreshOff,setRefreshOff]=useState(false);
+  const [providers,setProviders]=useState<api.DnsConnections|null>(null);
   const [problem,setProblem]=useState<api.ApiFailure|null>(null);
   const t=(key:TextKey)=>translate(language,key);
   const c=useColors();
@@ -68,8 +83,10 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const load=async()=>{
     setView(await api.readDnsRecords(domain.id));
     setSender(await hasSender(domain.id));
+    // Without the answer the records are still added by hand.
+    try{setProviders(await api.listDnsConnections());}
+    catch(failure){if(failure instanceof api.ApiFailure&&failure.status===401)throw failure;}
     await check();
-    setRefreshOff((await api.readReadiness()).checks.some(x=>x.code==="dns_proof"&&x.reason==="refresh_disabled"));
   };
   useEffect(()=>{run(load);},[]);
 
@@ -157,7 +174,7 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
       {done.ready&&<YStack testID="setup-ready" gap="$1">
         <Paragraph fontWeight="700" color={c.good as never}>✓ {t("setupStepReady")}</Paragraph>
         <Muted>{t("setupReadyHelp")}</Muted>
-        {refreshOff&&<Paragraph fontSize={14} color={c.warn as never}>{t("setupRefreshOff")}</Paragraph>}
+        <RefreshWarning language={language} color={c.warn}/>
       </YStack>}
       {step&&<Paragraph fontSize={15} lineHeight={22}><Paragraph fontSize={15} fontWeight="700">{t("summaryNext")}</Paragraph> {step.text}</Paragraph>}
       {trust.length>0&&<Muted>{t("summaryTrust")}</Muted>}
@@ -182,6 +199,8 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
         </YStack>;
       })}
     </Card>
+    {view.enabled&&providers?.enabled&&<DnsApplyPanel domain={domain} providers={providers} language={language} busy={busy} perform={perform}
+      onApplied={check} onSelect={onSelect}/>}
     <DnsRecordsPanel view={view} language={language} dark={dark} busy={busy} onSaveInclude={saveInclude} onDelivery={()=>onSelect("delivery")}/>
   </YStack>;
 }

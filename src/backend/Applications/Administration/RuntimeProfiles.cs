@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, DnsProvisioning, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck }
 
 public static class RuntimeProfiles
 {
@@ -18,6 +18,7 @@ public static class RuntimeProfiles
             "Dispatch"=>RuntimeProfile.Dispatch,
             "DnsRefresh"=>RuntimeProfile.DnsRefresh,
             "Retention"=>RuntimeProfile.Retention,
+            "DnsProvisioning"=>RuntimeProfile.DnsProvisioning,
             "HealthOnly"=>RuntimeProfile.HealthOnly,
             "DatabaseCheck"=>RuntimeProfile.DatabaseCheck,
             "KeyRingCheck"=>RuntimeProfile.KeyRingCheck,
@@ -44,6 +45,9 @@ public static class RuntimeProfiles
         RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
         RequireFlag(config,"EmailOutbox:RetentionEnabled",profile==RuntimeProfile.Retention);
         RequireFlag(config,"EmailDsn:IntakeEnabled",false);
+        // The administration may offer provisioning and apply it; the dedicated profile only applies it.
+        if(profile!=RuntimeProfile.Administration)
+            RequireFlag(config,"EmailDns:Provisioning:Enabled",profile==RuntimeProfile.DnsProvisioning);
         if(profile!=RuntimeProfile.DnsRefresh)
             RequireFlag(config,"EmailDns:RefreshDkim",false);
         if(profile!=RuntimeProfile.Administration)
@@ -72,7 +76,7 @@ public static class RuntimeProfiles
         foreach(var flag in new[]{
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
-            "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled",
+            "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled","EmailDns:Provisioning:Enabled",
             "DataProtection:VerifyOnStartup"})
             RequireFlag(config,flag,false);
     }

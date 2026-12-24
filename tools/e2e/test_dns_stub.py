@@ -106,6 +106,15 @@ class Records(unittest.TestCase):
         _, flags, answers = parse(dns_stub.answer(question("big.example-e2e.org"), records, 512))
         self.assertEqual((0x0200, []), (flags & 0x0200, answers))
 
+    def test_name_servers_are_answered_only_when_the_stub_is_given_them(self):
+        asked = question("example-e2e.org", 2)
+        _, flags, answers = parse(dns_stub.answer(asked, {}, 512, ("ns1.simulated.test", "ns2.simulated.test")))
+        self.assertEqual(0, flags & 0x000F)
+        self.assertEqual([2, 2], [kind for _, kind, _ in answers])
+        self.assertEqual([[b"ns1", b"simulated", b"test"], [b"ns2", b"simulated", b"test"]],
+                         [[part for part in strings if part] for _, _, strings in answers])
+        self.assertEqual((3, []), (parse(dns_stub.answer(asked, {}, 512))[1] & 0x000F, parse(dns_stub.answer(asked, {}, 512))[2]))
+
     def test_nonsense_is_ignored(self):
         for packet in (b"", b"short", question("a.org")[:-3], struct.pack("!6H", 1, 0x8000, 1, 0, 0, 0) + b"\0\0\x10\0\1"):
             self.assertIsNone(dns_stub.answer(packet, {}, 512))

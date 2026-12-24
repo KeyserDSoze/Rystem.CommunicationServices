@@ -38,6 +38,17 @@ public sealed class VersionedKeyVaultSecretsTests
     }
 
     [Fact]
+    public async Task TheDnsCredentialWrappingKeyHasItsOwnSlot()
+    {
+        var config=Config();
+        config[Prefix+"DnsCredentialWrappingKey:Name"]="synthetic-dns";
+        config[Prefix+"DnsCredentialWrappingKey:Version"]=new string('d',32);
+        var values=await VersionedKeyVaultSecrets.ReadAllAsync(VersionedKeyVaultSecrets.Parse(config)!,
+            (reference,ct)=>Task.FromResult(reference.Name),default);
+        Assert.Equal("synthetic-dns",values["EmailDns:Provisioning:WrappingKeyBase64"]);
+    }
+
+    [Fact]
     public void RejectsDirectValueConflictAndArbitraryConfiguration()
     {
         var config=Config();

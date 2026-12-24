@@ -3,6 +3,7 @@ import {AppState} from "react-native";
 import {AdminField} from "./AdminField";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Actions,Card,Muted} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -35,6 +36,7 @@ export function KeyPanel({language,dark,busy,perform}:{
    return ()=>{clearTimeout(timer);listener.remove();if(typeof document!=="undefined")document.removeEventListener("visibilitychange",hide);if(typeof window!=="undefined")window.removeEventListener("pagehide",clearSecret);};
  },[disclosed]);
  const reload=async()=>{setConfirm(null);setItems(await api.listKeys());setLoaded(true);};
+ useAutoLoad(busy,perform,reload);
  const clearForm=()=>{setIssuing(false);setName("");setChoices([]);setDays("30");setConfirm(null);};
  const disclose=(work:()=>Promise<api.IssuedKey>)=>void perform(async()=>{
    clearForm();setItems([]);setLoaded(false);setUncertain(true);

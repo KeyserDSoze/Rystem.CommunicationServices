@@ -35,9 +35,8 @@ test("the steps follow the server state from ownership to ready to send",async({
 
   api.state.senders=1;
   await page.getByRole("button",{name:"Open Senders",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Load senders",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Refresh senders",exact:true})).toBeVisible();
   await section(page,"Domains section");
-  await page.getByRole("button",{name:"Load domains",exact:true}).click();
   // Coming back resumes from what the server says.
   await page.getByRole("button",{name:"Set up domain",exact:true}).click();
   await expect(step(page,"ready")).toContainText("Done");
@@ -99,7 +98,7 @@ test("without a delivery method the domain is not ready and Delivery is one clic
   await openSetup(page);
   await expect(step(page,"ready")).toContainText("Current step");
   await page.getByRole("button",{name:"Open Delivery",exact:true}).first().click();
-  await expect(page.getByRole("button",{name:"Load delivery settings",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Refresh delivery settings",exact:true})).toBeVisible();
 });
 
 test("the screen is usable in Italian on a narrow screen",async({page})=>{

@@ -120,16 +120,29 @@ class Compose(unittest.TestCase):
         self.assertEqual("true", settings["EmailDelivery__AllowPrivatePlatformRelay"])
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
-        for name in ("application", "admin-portal", "email-edge", "dns", "mailpit", "verify"):
+        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
-        for name in ("application", "admin-portal", "email-edge", "dns", "verify"):
+        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
+
+    def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
+        application = self.services["application"]
+        self.assertEqual("true", application["build"]["args"]["SIMULATED_PROVIDERS"])
+        self.assertEqual("http://azure-dns-simulator:8080",
+                         application["environment"]["EmailDns__Provisioning__AzureDns__SimulatorUrl"])
+        self.assertIn("ARG SIMULATED_PROVIDERS=false", (stack.ROOT / "deploy/Dockerfile").read_text())
+        others = [path for path in (*(stack.ROOT / "deploy").rglob("*"), *(stack.ROOT / "infra").rglob("*.tf"))
+                  if path.is_file() and path != stack.COMPOSE and path.name != "Dockerfile"]
+        for path in others:
+            text = path.read_text(errors="ignore")
+            self.assertNotIn("SIMULATED_PROVIDERS", text, path)
+            self.assertNotIn("SimulatorUrl", text, path)
 
 
 if __name__ == "__main__":

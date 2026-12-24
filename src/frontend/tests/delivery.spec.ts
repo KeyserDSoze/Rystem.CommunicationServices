@@ -27,7 +27,6 @@ async function portal(page:Page,initial:object,writes:{path:string;body:unknown}
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Delivery section",exact:true}).click();
- await page.getByRole("button",{name:"Load delivery settings",exact:true}).click();
 }
 const field=(page:Page,name:string)=>page.getByLabel(name,{exact:true});
 const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});

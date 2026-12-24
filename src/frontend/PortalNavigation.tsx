@@ -2,17 +2,17 @@ import React from "react";
 import {Button,Paragraph,YStack} from "tamagui";
 import {Language,TextKey,translate} from "./i18n";
 import {useColors} from "./ui";
-export type Section="overview"|"organizations"|"membership"|"domains"|"senders"|"groups"|"keys"|"delivery"|"deliveryPlatform"|"suppressions"|"audit"|"account";
+export type Section="overview"|"organizations"|"membership"|"domains"|"dnsConnections"|"senders"|"groups"|"keys"|"delivery"|"deliveryPlatform"|"dnsZones"|"suppressions"|"audit"|"account";
 type Group={title:TextKey|null;items:Section[];platformOnly?:boolean};
 const groups:Group[]=[
   {title:null,items:["overview"]},
-  {title:"navGroupEmail",items:["domains","senders","groups","keys","delivery","suppressions"]},
+  {title:"navGroupEmail",items:["domains","dnsConnections","senders","groups","keys","delivery","suppressions"]},
   {title:"navGroupOrganization",items:["membership","audit","account"]},
   // The platform administrator manages its own organization like any other, and the list of organizations besides.
-  {title:"navGroupPlatform",items:["organizations","deliveryPlatform"],platformOnly:true}];
-const names:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",senders:"navSenders",groups:"navGroups",keys:"navKeys",delivery:"navDelivery",deliveryPlatform:"navDeliveryPlatform",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
+  {title:"navGroupPlatform",items:["organizations","deliveryPlatform","dnsZones"],platformOnly:true}];
+const names:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",dnsConnections:"navDnsConnections",senders:"navSenders",groups:"navGroups",keys:"navKeys",delivery:"navDelivery",deliveryPlatform:"navDeliveryPlatform",dnsZones:"navDnsZones",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
 /** The visible name of a section: its navigation label and the title of its page. */
-export const titles:Record<Section,TextKey>={overview:"pageOverview",organizations:"pageOrganizations",membership:"pageMembership",domains:"pageDomains",senders:"pageSenders",groups:"pageGroups",keys:"pageKeys",delivery:"pageDelivery",deliveryPlatform:"pageDeliveryPlatform",suppressions:"pageSuppressions",audit:"pageAudit",account:"pageAccount"};
+export const titles:Record<Section,TextKey>={overview:"pageOverview",organizations:"pageOrganizations",membership:"pageMembership",domains:"pageDomains",dnsConnections:"pageDnsConnections",senders:"pageSenders",groups:"pageGroups",keys:"pageKeys",delivery:"pageDelivery",deliveryPlatform:"pageDeliveryPlatform",dnsZones:"pageDnsZones",suppressions:"pageSuppressions",audit:"pageAudit",account:"pageAccount"};
 const visibleGroups=(platform:boolean)=>groups.filter(group=>platform||!group.platformOnly);
 export const sectionsFor=(platform:boolean):Section[]=>visibleGroups(platform).flatMap(group=>group.items);
 
@@ -32,7 +32,7 @@ export function PortalNavigation({platform,section,onSelect,language,busy}:{
           hoverStyle={{backgroundColor:(here?c.tint:c.subtle) as never}}
           focusVisibleStyle={{outlineColor:c.accent as never,outlineStyle:"solid",outlineWidth:3}}>
           <Button.Text ellipse={false} fontSize={14} lineHeight={20} fontWeight={here?"700":"400"}
-            color={(here?c.accent:c.text) as never}>{t(titles[item])}</Button.Text>
+            color={(here?c.accent:c.text) as never} flexShrink={1} textAlign="left" style={{whiteSpace:"normal"}}>{t(titles[item])}</Button.Text>
         </Button>;
       })}
     </YStack>)}

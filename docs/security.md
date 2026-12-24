@@ -225,7 +225,9 @@ Second factor (ADR 0258): every administrator signs in with a TOTP or single-use
 
 ## Tenant DNS records (specification 005)
 
-Record names and values are computed on the server from the organization's own domain, keys and settings; a caller never chooses a name to query. Lookups go only to the operator's resolver, follow at most 8 aliases and are bounded to ten per check, which spends the organization's DNS budget. The answer returns only values of the record's own kind, bounded and shown as text; they are not stored or logged. A check records no proof and renews none. The platform does not write to any zone and holds no DNS provider credential (ADR 0262).
+Record names and values are computed on the server from the organization's own domain, keys and settings; a caller never chooses a name to query. Lookups go only to the operator's resolver, follow at most 8 aliases and are bounded to ten per check, which spends the organization's DNS budget. The answer returns only values of the record's own kind, bounded and shown as text; they are not stored or logged. A check records no proof and renews none (ADR 0262).
+
+Writing to a zone is off by default ([one-click apply](dns-providers.md)). It needs a consent naming the zone and record types, a preview and a confirmation. The adapter reaches only the fixed Azure public-cloud endpoints, follows no redirect, bounds answers and never retries a write; a caller supplies a zone resource ID, strictly parsed, never a URL. Writes are limited to TXT and MX sets at the domain's own mail names and are conditional on what was read. Client secrets are write-only, encrypted with their own key bound to organization, connection and zone, erased on revocation and never returned or logged. The platform identity is used only for a zone a platform administrator assigned to exactly that organization, checked again at preview and apply; grant it DNS Zone Contributor on single zones, never wider. The worker's database login can only claim and report operations. Plans keep the current values relevant to each record; unrelated values of a zone are not stored.
 
 ## Edge response headers (specification 012)
 

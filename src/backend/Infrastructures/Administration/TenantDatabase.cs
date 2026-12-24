@@ -38,11 +38,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 20 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 28 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values')
                 )
                 AND NOT has_column_privilege(current_user,'tenants','active','UPDATE')
                 AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
@@ -134,6 +134,30 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_table_privilege(current_user, 'email_dns_domain_settings', 'DELETE,TRUNCATE')
                 AND NOT has_column_privilege(current_user, 'email_dns_domain_settings', 'tenant_id', 'UPDATE')
                 AND NOT has_column_privilege(current_user, 'email_dns_domain_settings', 'domain_id', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_dns_connections', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_dns_connections'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('status','last_check','checked_at','revoked_at','secret_key_id','secret_envelope')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_dns_consents', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dns_consents', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_dns_audit', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dns_audit', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_dns_zone_grants', 'INSERT,UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dns_zone_grants', 'INSERT,UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_dns_plans', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dns_plans', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_dns_operations', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_dns_operations'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('state','completed_at')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_dns_owned_values', 'INSERT,UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_dns_owned_values', 'INSERT,UPDATE')
                 AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

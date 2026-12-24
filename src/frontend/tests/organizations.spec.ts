@@ -18,7 +18,7 @@ test("platform creates tenant and confirms lifecycle changes",async({page})=>{
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Organizations section",exact:true}).click();
- await expect(page.getByRole("button",{name:"Load API keys",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Refresh API keys",exact:true})).toHaveCount(0);
  await page.getByLabel("Organization name",{exact:true}).fill(org.name);
  await page.getByLabel("Initial administrator username",{exact:true}).fill("tenant-admin");
  await page.getByLabel("Temporary password",{exact:true}).fill(password);
@@ -27,7 +27,7 @@ test("platform creates tenant and confirms lifecycle changes",async({page})=>{
  await expect(page.getByText(id,{exact:true})).toBeVisible();
  await expect(page.getByLabel("Temporary password",{exact:true})).toHaveValue("");
  await page.getByRole("button",{name:"Dismiss",exact:true}).click();
- await page.getByRole("button",{name:"Load organizations",exact:true}).click();
+ await page.getByRole("button",{name:"Refresh organizations",exact:true}).click();
  await expect(page.getByRole("button",{name:"Suspend organization",exact:true})).toHaveCount(1);
  await page.getByRole("button",{name:"Suspend organization",exact:true}).click();expect(writes).toBe(1);
  await page.getByRole("button",{name:"Confirm suspension",exact:true}).click();

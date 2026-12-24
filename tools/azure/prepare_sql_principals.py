@@ -22,6 +22,7 @@ ROLES = {
     "PostgresDkimSigning": "rystem_signing",
     "PostgresFeedbackCorrelation": "rystem_feedback_correlation",
     "PostgresRecipientBounce": "rystem_bounce_feedback",
+    "PostgresDnsProvisioning": "rystem_dns_provisioning",
 }
 
 def unique_object(pairs):

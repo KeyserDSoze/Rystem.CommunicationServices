@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Card,Muted,Subtitle} from "./ui";
 import {AdminField} from "./AdminField";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -25,6 +26,7 @@ export function OrganizationPanel({session,language,dark,busy,perform}:{
    return ()=>{if(typeof document!=="undefined")document.removeEventListener("visibilitychange",hide);};
  },[]);
  const reload=async()=>{setReview(null);setLoaded(false);setItems([]);setItems(await api.listOrganizations());setLoaded(true);};
+ useAutoLoad(busy,perform,reload);
  const create=()=>{
    const initialPassword=password;
    clearPasswords();

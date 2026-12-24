@@ -10,6 +10,7 @@ public static class VersionedKeyVaultSecrets
     private static readonly IReadOnlyDictionary<string,string> Slots=new Dictionary<string,string>(StringComparer.Ordinal)
     {
         ["DkimWrappingKey"]="EmailDkim:WrappingKeyBase64",
+        ["DnsCredentialWrappingKey"]="EmailDns:Provisioning:WrappingKeyBase64",
         ["SmtpPassword"]="EmailSmtp:Password",
         ["DataProtectionCertificatePassword"]="DataProtection:CertificatePassword"
     };

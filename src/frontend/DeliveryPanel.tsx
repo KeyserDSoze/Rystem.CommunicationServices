@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {Paragraph,XStack,YStack} from "tamagui";
 import {Action,Card} from "./ui";
 import {AdminField} from "./AdminField";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {RelayFields,testText,useRelayForm} from "./RelayFields";
@@ -23,6 +24,7 @@ export function DeliveryPanel({language,dark,busy,perform}:{
    setHours(String(next.retryWindowHours));form.show(next.relay);
  };
  const reload=async()=>{setView(null);setSaved(false);setResult(null);show(await api.readTransport());};
+ useAutoLoad(busy,perform,reload);
  const window=/^[1-9][0-9]{0,2}$/.test(hours)&&Number(hours)<=120?Number(hours):0;
  const save=()=>{
    if(!view||!choice)return;

@@ -33,7 +33,6 @@ test("a new organization follows the guided setup of its domain to ready to send
   const seen=await watch(member);
   await firstAccess(member,"owner",temporary,organization);
   await button(member,"Delivery section").click();
-  await button(member,"Load delivery settings").click();
   await button(member,"Platform relay").click();
   await button(member,"Save delivery settings").click();
   await expect(member.getByText("Delivery settings saved.")).toBeVisible();
@@ -71,14 +70,12 @@ test("a new organization follows the guided setup of its domain to ready to send
   await button(member,"Turn on DKIM signing").click();
   await expect(step(member,"activate")).toContainText("Done");
   await button(member,"Open Senders").click();
-  await button(member,"Load senders").click();
   await button(member,domain).click();
   await field(member,"Sender address").fill("hello@"+domain);
   await button(member,"Create sender").click();
   await expect(member.getByText("hello@"+domain,{exact:true})).toBeVisible();
 
   await button(member,"Domains section").click();
-  await button(member,"Load domains").click();
   await button(member,"Set up domain").click();
   for(const purpose of ["ownership","dkim","spf","dmarc"])await expect(card(member,purpose)).toContainText("Published");
   await expect(member.getByTestId("setup-ready")).toContainText("Ready to send");

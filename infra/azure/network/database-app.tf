@@ -56,7 +56,7 @@ locals {
 
   # Construct from reviewed resources and fixed role aliases, never arbitrary
   # connection-string or environment-variable input.
-  db_app_flags = local.db_app_create ? merge(local.health_app_flags, {
+  db_app_flags = local.db_app_create ? merge(local.health_app_flags, local.dns_app_flags, {
     HostRuntime__Profile = "Administration"
     Administration__Enabled = "true"
     DatabaseAuthentication__Mode = "AzureManagedIdentity"
@@ -138,7 +138,10 @@ resource "azurerm_container_app" "database" {
       azurerm_user_assigned_identity.database["Postgres"].id,
       azurerm_user_assigned_identity.database["PostgresTenant"].id,
       azurerm_user_assigned_identity.data_protection[0].id
-    ], local.db_tls_enabled ? [azurerm_user_assigned_identity.backend_tls[0].id] : [])
+    ], local.db_tls_enabled ? [azurerm_user_assigned_identity.backend_tls[0].id] : [], local.dns_create ? [
+      azurerm_user_assigned_identity.dns_provisioning[0].id,
+      azurerm_user_assigned_identity.database["PostgresDnsProvisioning"].id
+    ] : [])
   }
 
   registry {

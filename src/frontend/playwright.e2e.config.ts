@@ -14,5 +14,6 @@ export default defineConfig({
     launchOptions:{args:["--ignore-certificate-errors-spki-list="+info.spkiPin]}},
   projects:[{name:"portal",testMatch:/portal\.spec\.ts/},
     {name:"send",testMatch:/send\.spec\.ts/,dependencies:["portal"]},
-    {name:"setup",testMatch:/setup\.spec\.ts/,dependencies:["portal"]}]
+    {name:"setup",testMatch:/setup\.spec\.ts/,dependencies:["portal"]},
+    {name:"apply",testMatch:/dns-apply\.spec\.ts/,dependencies:["portal"]}]
 });

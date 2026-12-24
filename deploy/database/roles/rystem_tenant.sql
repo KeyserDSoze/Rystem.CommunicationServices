@@ -11,6 +11,13 @@ GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enab
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at) ON rystem.email_dns_domain_settings TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(status, last_check, checked_at, revoked_at, secret_key_id, secret_envelope)
+    ON rystem.email_dns_connections TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dns_consents, rystem.email_dns_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at, calls) ON rystem.email_dns_provider_budget TO rystem_tenant;
+GRANT SELECT ON rystem.email_dns_zone_grants, rystem.email_dns_owned_values TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dns_plans TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(state, completed_at) ON rystem.email_dns_operations TO rystem_tenant;
 
 GRANT SELECT(tenant_id, domain_id, id, public_key, created_at, publication_version, publication_verified_until,
         publication_domain_version, lifecycle_state),

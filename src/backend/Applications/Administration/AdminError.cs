@@ -6,10 +6,17 @@ public static class AdminError
 {
     public const string AlreadyExists="already_exists";
     public const string Conflict="conflict";
+    public const string ConsentRequired="consent_required";
     public const string CsrfInvalid="csrf_invalid";
     public const string DirectUnavailable="direct_unavailable";
+    public const string DnsApplyBlocked="dns_apply_blocked";
+    public const string DnsConnectionUnusable="dns_connection_unusable";
+    public const string DnsPlanExpired="dns_plan_expired";
+    public const string DnsProviderUnavailable="dns_provider_unavailable";
     public const string DnsRecordMissing="dns_record_missing";
     public const string DnsUnavailable="dns_unavailable";
+    public const string DnsZoneNotAssigned="dns_zone_not_assigned";
+    public const string DnsZoneUnrelated="dns_zone_unrelated";
     public const string DomainNotAllowed="domain_not_allowed";
     public const string DomainNotVerified="domain_not_verified";
     public const string DomainUnavailable="domain_unavailable";

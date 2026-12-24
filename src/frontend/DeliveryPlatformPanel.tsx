@@ -1,6 +1,7 @@
 import React,{useState} from "react";
 import {Paragraph,YStack} from "tamagui";
 import {Action,Card,Subtitle} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {transportTexts} from "./DeliveryPanel";
 import {Language,TextKey,translate} from "./i18n";
@@ -29,6 +30,7 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
  };
  const showPolicy=(next:api.DeliveryPolicy)=>{setPolicy(next);setAllowed(next.allowed);};
  const loadOrganizations=async(after?:string)=>{setPolicy(null);setOptionsSaved(false);setItems(null);setItems(await api.listOrganizations(after));};
+ useAutoLoad(busy,perform,async()=>{await loadRelay();await loadOrganizations();});
  const toggle=(kind:api.TransportKind)=>{setOptionsSaved(false);setAllowed(current=>current.includes(kind)?current.filter(x=>x!==kind):[...current,kind]);};
  return <YStack gap="$3">
    <Subtitle>{t("platformRelay")}</Subtitle>

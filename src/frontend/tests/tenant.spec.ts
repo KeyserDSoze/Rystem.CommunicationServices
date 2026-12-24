@@ -40,17 +40,16 @@ test("tenant administration uses scoped routes and explicit revocation",async({p
  await page.getByRole("button",{name:"Domains section",exact:true}).click();
  await page.getByLabel("Domain name",{exact:true}).fill("example.test");
  await page.getByRole("button",{name:"Register domain",exact:true}).click();
+ await page.getByRole("button",{name:"Advanced: example.test",exact:true}).click();
  await expect(page.getByText("synthetic-proof",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Verify DNS",exact:true}).click();
  await expect(page.getByText("Verified · Enabled",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Senders section",exact:true}).click();
- await page.getByRole("button",{name:"Load senders",exact:true}).click();
  await page.getByRole("button",{name:"example.test",exact:true}).click();
  await page.getByLabel("Sender address",{exact:true}).fill("sales@example.test");
  await page.getByRole("button",{name:"Create sender",exact:true}).click();
  await expect(page.getByText("sales@example.test",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"API keys section",exact:true}).click();
- await page.getByRole("button",{name:"Load API keys",exact:true}).click();
  await page.getByRole("button",{name:"Revoke key",exact:true}).click();
  expect(mutations).toBe(3);
  await page.getByRole("button",{name:"Cancel",exact:true}).click();

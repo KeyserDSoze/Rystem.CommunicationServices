@@ -52,36 +52,38 @@ Phases 0–2 notes (2026-12-24, [evidence](../evidenze.md)): sending records cov
 
 ## Phase 3 — Provider port, contract suite and Azure DNS (MVP)
 
-- [ ] T020 [005-US-03] Add `src/backend/Business/Mail/Dns/IDnsZoneProvider.cs`, `IDnsZoneResolver.cs` and the failing contract suite `tests/backend/Applications.Tests/DnsZoneProviderContractTests.cs` with fake `InMemoryDnsZoneProvider.cs`.
-- [ ] T021 [005-US-03] Add failing bounded-scope tests in `tests/backend/Applications.Tests/BoundedDnsZoneProviderTests.cs` (005-AC-15), then `src/backend/Infrastructures/Dns/BoundedDnsZoneProvider.cs`.
-- [ ] T022 [005-US-03] Add fixtures in `tests/backend/Applications.Tests/Fixtures/Dns/AzureDns/` and failing `AzureDnsZoneProviderTests.cs` (etag conflicts, apex, TXT segments, managed identity and service principal, strict resource ID).
-- [ ] T023 [005-US-03] Implement `src/backend/Infrastructures/Dns/AzureDns/AzureDnsZoneProvider.cs` and `AzureDnsCredentialFactory.cs` with fixed endpoints and bounded transport.
+- [x] T020 [005-US-03] Add `src/backend/Business/Mail/Dns/IDnsZoneProvider.cs`, `IDnsZoneResolver.cs` and the failing contract suite `tests/backend/Applications.Tests/DnsZoneProviderContractTests.cs` with fake `InMemoryDnsZoneProvider.cs`.
+- [x] T021 [005-US-03] Add failing bounded-scope tests in `tests/backend/Applications.Tests/BoundedDnsZoneProviderTests.cs` (005-AC-15), then `src/backend/Infrastructures/Dns/BoundedDnsZoneProvider.cs`.
+- [x] T022 [005-US-03] Add fixtures in `tests/backend/Applications.Tests/Fixtures/Dns/AzureDns/` and failing `AzureDnsZoneProviderTests.cs` (etag conflicts, apex, TXT segments, managed identity and service principal, strict resource ID).
+- [x] T023 [005-US-03] Implement `src/backend/Infrastructures/Dns/AzureDns/AzureDnsZoneProvider.cs` and `AzureDnsCredentialFactory.cs` with fixed endpoints and bounded transport.
 
 ## Phase 4 — Connections, consent and custody (MVP)
 
-- [ ] T024 [P] [005-US-02] Add failing envelope tests (wrong tenant/zone/key, tamper, redaction) in `tests/backend/Applications.Tests/DnsCredentialProtectorTests.cs`.
-- [ ] T025 [005-US-02] Add failing RLS, grant and revocation-erasure tests in `tests/backend/Applications.Tests/DnsConnectionPersistenceTests.cs` (005-AC-05–07).
-- [ ] T026 [005-US-02] Implement `src/backend/Infrastructures/Dns/DnsCredentialProtector.cs`, `src/backend/Business/Mail/Dns/DnsConnectionService.cs`, `IDnsConnectionStore.cs`.
-- [ ] T027 [005-US-02] Add `AdministrationMigration<next>.cs` for connections, consents, domain settings, audit and budget; implement `src/backend/Infrastructures/Dns/PostgresDnsConnectionStore.cs`; migration duties.
-- [ ] T028 [005-US-02] Add failing HTTP tests in `tests/backend/Applications.Tests/DnsConnectionHttpTests.cs`, then endpoints, configuration (`EmailDns:Provisioning:*`, disabled by default), `VersionedKeyVaultSecrets.cs` slot and `RuntimeProfiles.cs` rules.
-- [ ] T029 [005-US-02] Admit routes in `deploy/nginx/admin-nginx.conf`; add `src/frontend/DnsConnectionPanel.tsx` with consent and permission guidance, section in `PortalNavigation.tsx`/`App.tsx`, update `tests/navigation.spec.ts` and `tests/dns.spec.ts`.
-- [ ] T030 [005-US-02] Add failing zone-grant tests (other tenant, other zone, revoked grant, tenant administrator denied) in `tests/backend/Applications.Tests/DnsZoneGrantTests.cs` (005-AC-20), then `DnsZoneGrantService.cs`, its migration and store, platform endpoints, nginx rules and `src/frontend/DnsZoneGrantPanel.tsx`; migration duties.
-- [ ] T031 [005-US-02] Add failing Terraform tests `infra/azure/network/tests/dns-provisioning.tftest.hcl`, then `infra/azure/network/dns-provisioning.tf` (identity, zone-scoped role assignments, workload attachment, disabled by default) and `variables.tf`.
+- [x] T024 [P] [005-US-02] Add failing envelope tests (wrong tenant/zone/key, tamper, redaction) in `tests/backend/Applications.Tests/DnsCredentialProtectorTests.cs`.
+- [x] T025 [005-US-02] Add failing RLS, grant and revocation-erasure tests in `tests/backend/Applications.Tests/DnsConnectionPersistenceTests.cs` (005-AC-05–07).
+- [x] T026 [005-US-02] Implement `src/backend/Infrastructures/Dns/DnsCredentialProtector.cs`, `src/backend/Business/Mail/Dns/DnsConnectionService.cs`, `IDnsConnectionStore.cs`.
+- [x] T027 [005-US-02] Add `AdministrationMigration<next>.cs` for connections, consents, domain settings, audit and budget; implement `src/backend/Infrastructures/Dns/PostgresDnsConnectionStore.cs`; migration duties.
+- [x] T028 [005-US-02] Add failing HTTP tests in `tests/backend/Applications.Tests/DnsConnectionHttpTests.cs`, then endpoints, configuration (`EmailDns:Provisioning:*`, disabled by default), `VersionedKeyVaultSecrets.cs` slot and `RuntimeProfiles.cs` rules.
+- [x] T029 [005-US-02] Admit routes in `deploy/nginx/admin-nginx.conf`; add `src/frontend/DnsConnectionPanel.tsx` with consent and permission guidance, section in `PortalNavigation.tsx`/`App.tsx`, update `tests/navigation.spec.ts` and `tests/dns.spec.ts`.
+- [x] T030 [005-US-02] Add failing zone-grant tests (other tenant, other zone, revoked grant, tenant administrator denied) in `tests/backend/Applications.Tests/DnsZoneGrantTests.cs` (005-AC-20), then `DnsZoneGrantService.cs`, its migration and store, platform endpoints, nginx rules and `src/frontend/DnsZoneGrantPanel.tsx`; migration duties.
+- [x] T031 [005-US-02] Add failing Terraform tests `infra/azure/network/tests/dns-provisioning.tftest.hcl`, then `infra/azure/network/dns-provisioning.tf` (identity, zone-scoped role assignments, workload attachment, disabled by default) and `variables.tf`.
 
 ## Phase 5 — One-click preview and apply (MVP)
 
-- [ ] T032 [005-US-03] Add failing plan expiry, stale state, approval, idempotent apply, lease recovery and partial/uncertain tests in `tests/backend/Applications.Tests/DnsOperationTests.cs` (005-AC-08–11).
-- [ ] T033 [005-US-03] Implement `src/backend/Business/Mail/Dns/DnsPlanService.cs`, `DnsOperationService.cs`, `IDnsOperationStore.cs`, including name-server correspondence check.
-- [ ] T034 [005-US-03] Add `AdministrationMigration<next>.cs` (plans, operations, owned values with before/after, `rystem_dns_provision_*` functions) and `src/backend/Infrastructures/Dns/PostgresDnsOperationStore.cs`; migration duties including the new restricted role.
-- [ ] T035 [005-US-03] Implement `src/backend/Applications/Email/DnsProvisioningHostedService.cs` and the `DnsProvisioning` runtime profile with tests in `RuntimeProfilesTests.cs`.
-- [ ] T036 [005-US-03] Add plan/apply/operation endpoints, nginx rules and HTTP tests.
-- [ ] T037 [005-US-03] Add "Apply with provider", preview, approvals, progress, previous values and automatic re-check in `DnsRecordsPanel.tsx` with Playwright coverage (005-AC-19).
-- [ ] T038 [005-US-02] Document Azure DNS setup (managed identity assignment and least-privilege service principal, secret expiry) in `docs/dns-providers.md`.
+- [x] T032 [005-US-03] Add failing plan expiry, stale state, approval, idempotent apply, lease recovery and partial/uncertain tests in `tests/backend/Applications.Tests/DnsOperationTests.cs` (005-AC-08–11).
+- [x] T033 [005-US-03] Implement `src/backend/Business/Mail/Dns/DnsPlanService.cs`, `DnsOperationService.cs`, `IDnsOperationStore.cs`, including name-server correspondence check.
+- [x] T034 [005-US-03] Add `AdministrationMigration<next>.cs` (plans, operations, owned values with before/after, `rystem_dns_provision_*` functions) and `src/backend/Infrastructures/Dns/PostgresDnsOperationStore.cs`; migration duties including the new restricted role.
+- [x] T035 [005-US-03] Implement `src/backend/Applications/Email/DnsProvisioningHostedService.cs` and the `DnsProvisioning` runtime profile with tests in `RuntimeProfilesTests.cs`.
+- [x] T036 [005-US-03] Add plan/apply/operation endpoints, nginx rules and HTTP tests.
+- [x] T037 [005-US-03] Add "Apply with provider", preview, approvals, progress, previous values and automatic re-check in `DnsRecordsPanel.tsx` with Playwright coverage (005-AC-19).
+- [x] T038 [005-US-02] Document Azure DNS setup (managed identity assignment and least-privilege service principal, secret expiry) in `docs/dns-providers.md`.
+
+Phases 3–5 and MVP gate notes (2026-12-24, [evidence](../evidenze.md)): the Azure adapter is tested only against a stand-in; T041–T043 are open. `IDnsZoneResolver.cs` (listed in T020) is not written: its only consumer is the challenge publisher (T052–T053). The Terraform variable of T031 is in `dns-provisioning.tf`. The controls of T037 are in `src/frontend/DnsApplyPanel.tsx`. The local stack has a simulated provider, compiled only into its own image.
 
 ## MVP gate
 
-- [ ] T039 Verify tenant isolation, denied access, secret and response redaction, budgets and disabled-by-default startup; record evidence.
-- [ ] T040 Update `docs/admin-api.md`, `docs/email-domains.md`, `docs/security.md`, deployment environment references and the ADR.
+- [x] T039 Verify tenant isolation, denied access, secret and response redaction, budgets and disabled-by-default startup; record evidence.
+- [x] T040 Update `docs/admin-api.md`, `docs/email-domains.md`, `docs/security.md`, deployment environment references and the ADR.
 
 ## External acceptance (MVP, real accounts and public zones)
 

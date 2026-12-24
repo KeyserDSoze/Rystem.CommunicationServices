@@ -1,0 +1,13 @@
+{
+  "id": "/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/synthetic-dns/providers/Microsoft.Network/dnszones/example.test/MX/bounce",
+  "name": "bounce",
+  "type": "Microsoft.Network/dnszones/MX",
+  "etag": "22222222-2222-4222-8222-222222222222",
+  "properties": {
+    "fqdn": "bounce.example.test.",
+    "TTL": 3600,
+    "MXRecords": [{ "preference": 10, "exchange": "mx.platform.test." }],
+    "targetResource": {},
+    "provisioningState": "Succeeded"
+  }
+}

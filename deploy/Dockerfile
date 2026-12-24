@@ -6,7 +6,9 @@ FROM ${DOTNET_SDK_IMAGE} AS publish
 WORKDIR /src
 COPY global.json Directory.Build.props ./
 COPY src/backend/ src/backend/
-RUN dotnet publish src/backend/Applications/Applications.csproj -c Release --no-self-contained -o /publish/application
+# true only for the local end-to-end stack (deploy/compose.e2e.yml): compiles in the simulated DNS provider.
+ARG SIMULATED_PROVIDERS=false
+RUN dotnet publish src/backend/Applications/Applications.csproj -c Release --no-self-contained -o /publish/application -p:RystemSimulatedProviders=$SIMULATED_PROVIDERS
 RUN dotnet publish src/backend/DsnCollector/DsnCollector.csproj -c Release --no-self-contained -o /publish/collector
 RUN dotnet publish src/backend/PostfixLedgerAdmin/PostfixLedgerAdmin.csproj -c Release --no-self-contained -o /publish/ledger-admin
 

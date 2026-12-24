@@ -1,0 +1,105 @@
+import {test,expect,type Page} from "@playwright/test";
+import {dmarcValue,domainId,include,mockApi,name,openSetup,published,spfValue,txtName,txtValue,type State} from "./dns-mock";
+
+const connectionId="66666666-6666-4666-8666-666666666666",planId="77777777-7777-4777-8777-777777777777",operationId="88888888-8888-4888-8888-888888888888";
+const spfChange="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",dmarcChange="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const oldSpf="v=spf1 include:other.test -all",newSpf="v=spf1 include:other.test include:"+include+" -all";
+const connection={id:connectionId,provider:"azure_dns",credential:"managed_identity",
+  zoneResourceId:"/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/rg/providers/Microsoft.Network/dnsZones/acme.org",
+  zoneName:"acme.org",recordTypes:["TXT","MX"],directoryId:null,applicationId:null,status:"active",lastCheck:"success",
+  checkedAt:"2026-12-24T10:00:00Z",createdAt:"2026-12-24T09:00:00Z",revokedAt:null};
+const change=(id:string,purpose:string,recordName:string,kind:string,extra:object={})=>({id,purpose,name:recordName,type:"TXT",kind,ttl:3600,
+  add:[] as string[],remove:[] as string[],current:[] as string[],requiresApproval:false,reason:null,...extra});
+
+interface Options {connections?:object[];enabled?:boolean;simulated?:boolean;blocked?:string|null;refusal?:{status:number;code:string};
+  pending?:number;state?:string;language?:"en"|"it"}
+
+async function setup(page:Page,options:Options={},state:Partial<State>={}){
+  const api=mockApi(state);
+  await api.attach(page);
+  const posts:{path:string;body:unknown}[]=[];
+  let waiting=options.pending??1;
+  const changes=[change(dmarcChange,"dmarc","_dmarc."+name,"create",{add:[dmarcValue]}),
+    change(spfChange,"spf",name,"replace",{add:[newSpf],remove:[oldSpf],current:[oldSpf],requiresApproval:true,reason:"spf_include_missing"}),
+    change("cccccccc-cccc-4ccc-8ccc-cccccccccccc","ownership",txtName,"satisfied",{current:[txtValue]})];
+  const operation=(current:string)=>({id:operationId,planId,connectionId,state:current,createdAt:"2026-12-24T10:00:00Z",completedAt:null,
+    results:current==="pending"?[]:[{changeId:dmarcChange,name:"_dmarc."+name,type:"TXT",state:"applied",added:[dmarcValue],removed:[]},
+      {changeId:spfChange,name,type:"TXT",state:current==="applied"?"applied":"conflict",added:[newSpf],removed:[oldSpf]}]});
+  const dns="/api/admin/email/domains/"+domainId+"/dns";
+  await page.route(/\/api\/admin\/email\/(dns\/connections|domains\/[^/]+\/dns\/(plans|operations))/,route=>{
+    const request=route.request(),path=new URL(request.url()).pathname;
+    if(path==="/api/admin/email/dns/connections")return route.fulfill({json:{azureDns:{enabled:options.enabled??true,managedIdentity:true,servicePrincipal:true},
+      simulated:options.simulated??false,consentVersion:"dns-consent-v1",connections:options.connections??[connection]}});
+    if(path===dns+"/operations/"+operationId)return route.fulfill({json:operation(waiting-->0?"applying":options.state??"applied")});
+    posts.push({path,body:request.postDataJSON()});
+    if(options.refusal)return route.fulfill({status:options.refusal.status,json:{code:options.refusal.code}});
+    if(path===dns+"/plans")return route.fulfill({status:201,json:{id:planId,connectionId,expiresAt:"2099-01-01T00:00:00Z",blocked:options.blocked??null,changes}});
+    return route.fulfill({status:202,json:operation("pending")});
+  });
+  await openSetup(page,options.language);
+  return {api,posts};
+}
+const panel=(page:Page)=>page.getByTestId("dns-apply");
+
+test("one preview and one confirmation publish the changes, existing values only when approved",async({page})=>{
+  const {api,posts}=await setup(page);
+  await panel(page).getByRole("button",{name:"Preview changes in Azure DNS",exact:true}).click();
+  await expect(panel(page)).toContainText(dmarcValue);
+  await expect(panel(page)).toContainText(oldSpf);
+  await expect(panel(page)).toContainText("Already correct");
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toEqual({connectionId});
+  const approve=panel(page).getByRole("button",{name:/Replace the existing value of /});
+  await expect(approve).toHaveAttribute("aria-pressed","false");
+  api.state.checks={spf:published(spfValue)};
+  const checks=api.state.calls.filter(x=>x.endsWith("/dns/verify")).length;
+  await approve.click();
+  await panel(page).getByRole("button",{name:"Confirm and apply",exact:true}).click();
+  await expect(panel(page)).toContainText("Changes applied",{timeout:10000});
+  await expect(panel(page)).toContainText("Previous value");
+  expect(posts[1]).toEqual({path:"/api/admin/email/domains/"+domainId+"/dns/plans/"+planId+"/apply",body:{approvedChangeIds:[spfChange]}});
+  // The records are checked again by themselves.
+  await expect.poll(()=>api.state.calls.filter(x=>x.endsWith("/dns/verify")).length).toBeGreaterThan(checks);
+});
+
+test("without approval only safe changes are sent, and a conflict is reported",async({page})=>{
+  const {posts}=await setup(page,{state:"partially_applied",pending:0});
+  await panel(page).getByRole("button",{name:"Preview changes in Azure DNS",exact:true}).click();
+  await panel(page).getByRole("button",{name:"Confirm and apply",exact:true}).click();
+  await expect(panel(page)).toContainText("Only some changes were applied",{timeout:10000});
+  await expect(panel(page)).toContainText("Changed in the meantime");
+  expect(posts[1].body).toEqual({approvedChangeIds:[]});
+});
+
+test("a blocked plan is shown and cannot be applied",async({page})=>{
+  await setup(page,{blocked:"name_servers_mismatch"});
+  await panel(page).getByRole("button",{name:"Preview changes in Azure DNS",exact:true}).click();
+  await expect(panel(page)).toContainText("uses other name servers");
+  await expect(panel(page).getByRole("button",{name:"Confirm and apply",exact:true})).toBeDisabled();
+});
+
+test("without a connection for the zone the portal points to DNS connections",async({page})=>{
+  await setup(page,{connections:[{...connection,zoneName:"other.org"}]});
+  await expect(panel(page).getByRole("button",{name:/Preview changes/})).toHaveCount(0);
+  await panel(page).getByRole("button",{name:"Open DNS connections",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Refresh DNS connections",exact:true})).toBeVisible();
+});
+
+test("an installation without the integration shows nothing about it",async({page})=>{
+  await setup(page,{enabled:false,connections:[]});
+  await expect(page.getByTestId("dns-summary")).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("a simulated provider is labelled and an expired preview is explained",async({page})=>{
+  await setup(page,{simulated:true,refusal:{status:409,code:"dns_plan_expired"}});
+  await expect(panel(page)).toContainText("Simulated provider");
+  await panel(page).getByRole("button",{name:"Preview changes in Azure DNS",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("The preview expired");
+});
+
+test("the preview is in Italian too",async({page})=>{
+  await setup(page,{language:"it"});
+  await panel(page).getByRole("button",{name:"Anteprima delle modifiche in Azure DNS",exact:true}).click();
+  await expect(panel(page).getByRole("button",{name:"Conferma e applica",exact:true})).toBeVisible();
+});

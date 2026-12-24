@@ -1,1 +1,4 @@
-<Project><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>
+<Project><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <!-- Only the local end-to-end stack builds with the simulated DNS provider; an ordinary build does not contain it. -->
+  <PropertyGroup Condition="'$(RystemSimulatedProviders)'=='true'"><DefineConstants>$(DefineConstants);RYSTEM_SIMULATED_PROVIDERS</DefineConstants></PropertyGroup>
+</Project>

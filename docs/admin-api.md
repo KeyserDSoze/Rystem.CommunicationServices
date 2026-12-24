@@ -89,6 +89,32 @@ The answer holds `domainId`, `domain`, `zone` (the registrable domain), `claimed
 
 `MailPlatform__SpfInclude` on the administration host is the include for the platform relay, one host name such as `spf.example.net`; anything else stops startup.
 
+### Provider connections and apply
+
+Off unless `EmailDns__Provisioning__Enabled` and `…__AzureDns__Enabled` are true ([one-click apply](dns-providers.md)). Everything needs a ready session; the POSTs require CSRF.
+
+| Route | Behaviour |
+|---|---|
+| `GET email/dns/connections` | `azureDns` (`enabled`, `managedIdentity`, `servicePrincipal`), `simulated`, `consentVersion`, `connections` of the organization. Never a secret |
+| `POST email/dns/connections` | `provider` `azure_dns`, `credential` `managed_identity` or `service_principal`, `zoneResourceId`, `recordTypes` (`TXT`, `MX`), `consentVersion`, `accepted`, and for a service principal `directoryId`, `applicationId`, `clientSecret`. The zone must contain a domain of the organization. `201` with the connection; `status` is `active` or `check_failed` |
+| `POST email/dns/connections/{id}/check` | Reads the zone and records the result |
+| `POST email/dns/connections/{id}/credential` `{"clientSecret":"…"}` | Replaces the secret and checks |
+| `POST email/dns/connections/{id}/revoke` | Erases the secret and cancels waiting operations. Deletes no record |
+| `POST email/domains/{id}/dns/plans` `{"connectionId":"…"}` | `201` with `id`, `expiresAt` (10 minutes), `blocked` (null, `name_servers_mismatch`, `name_servers_unverified`, `delegated`) and `changes`: `id`, `purpose`, `name`, `type`, `kind` (`create`, `add_value`, `satisfied`, `replace`, `remove`, `manual`, `blocked`), `ttl`, `add`, `remove`, `current`, `requiresApproval`, `reason`. Writes nothing |
+| `POST email/domains/{id}/dns/plans/{planId}/apply` `{"approvedChangeIds":[…]}` | Submits the safe changes and the approved ones. `202` with the operation; `200` with the same operation when already submitted |
+| `GET email/domains/{id}/dns/operations` | Operations of the domain, newest first |
+| `GET email/domains/{id}/dns/operations/{operationId}` | `state` (`pending`, `applying`, `applied`, `partially_applied`, `conflict`, `failed`, `uncertain`, `cancelled`) and `results`: `changeId`, `name`, `type`, `state`, `added`, `removed` |
+
+Platform administrator only, for the platform's managed identity:
+
+| Route | Behaviour |
+|---|---|
+| `GET platform/dns/zone-grants` | `managedIdentity`, `simulated`, `grants` |
+| `POST platform/dns/zone-grants` `{"organizationId":"…","zoneResourceId":"…"}` | Assigns a zone to one organization; `409 already_exists` if assigned |
+| `POST platform/dns/zone-grants/{id}/revoke` | Ends the assignment |
+
+Provider calls are limited to 30 a minute per organization (`429`).
+
 ## Send readiness
 
 `GET email/readiness` ([ADR 0259](../adr/0259-send-readiness.md)) answers about the signed-in administrator's own organization, the platform's included. It needs a ready session (password replaced, second factor enrolled).
@@ -161,6 +187,12 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `direct_unavailable` | 400 | Direct delivery does not exist yet |
 | `transport_not_allowed` | 403 | The platform administrator does not allow this option |
 | `dns_record_missing` | 422 | The expected TXT record was not found |
+| `dns_zone_unrelated` | 400 | The zone contains none of the organization's domains, or not this one |
+| `dns_zone_not_assigned` | 403 | The platform administrator has not assigned this zone to the organization |
+| `dns_apply_blocked` | 409 | The preview cannot be applied (see its `blocked`) |
+| `dns_connection_unusable` | 409 | The connection is revoked, its access check fails or its secret cannot be read |
+| `dns_plan_expired` | 409 | The preview is older than ten minutes |
+| `dns_provider_unavailable` | 503 | The provider did not answer; nothing changed |
 | `throttled` | 429 | Too many attempts; see Retry-After |
 | `unexpected` | 500+ | Server error |
 | `dns_unavailable` | 503 | DNS could not be reached; nothing changed |

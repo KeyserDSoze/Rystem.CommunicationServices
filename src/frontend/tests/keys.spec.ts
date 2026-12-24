@@ -31,7 +31,7 @@ test("key issuance and deliberate rotation only disclose transient credentials",
  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("rystem_v1_");
  await page.getByRole("button",{name:"Hide credential permanently",exact:true}).click();
  await expect(page.getByText(secret(id),{exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"Load API keys",exact:true}).click();
+ await page.getByRole("button",{name:"Refresh API keys",exact:true}).click();
  await page.getByRole("button",{name:"Rotate key",exact:true}).click();
  expect(writes).toBe(1);
  await page.getByLabel("Lifetime (days, 1–365)",{exact:true}).fill("60");

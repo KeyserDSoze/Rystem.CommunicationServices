@@ -68,6 +68,22 @@ wait_status() {
 }
 wait_status /api/admin/profile 200
 test "$(request "$url/")" = 'synthetic portal'
+# Normal use is never limited: two administrators behind one address moving quickly through the
+# portal, with the parallel connections of their browsers. CSRF tokens make every change two requests.
+for i in $(seq 1 60); do
+  (request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness" > "$work/journey-$i") &
+  if [ $((i % 12)) = 0 ]; then wait; fi
+done
+python3 - "$work" <<'PY'
+from collections import Counter
+from pathlib import Path
+import sys
+codes = Counter(p.read_text() for p in Path(sys.argv[1]).glob("journey-*"))
+if codes != {"200": 60}:
+    sys.exit(f"Normal portal use was limited by the edge: {dict(codes)}")
+PY
+# Let the request budget of the journey drain before the other probes.
+sleep 4
 # Every protective header exactly once, whatever the upstream sends.
 require_headers() {
   local expected="$1"; shift
@@ -180,8 +196,8 @@ done
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness")" = 200
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/readiness")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness?tenant=synthetic")" = 400
-# A fixed synthetic burst: rejections carry the same headers.
-for i in $(seq 1 60); do
+# A fixed synthetic flood: it is still refused, and rejections carry the same headers and when to retry.
+for i in $(seq 1 300); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &
 done
 wait
@@ -190,7 +206,7 @@ from pathlib import Path
 import sys
 limited = [t for t in (p.read_text() for p in Path(sys.argv[1]).glob("burst-*")) if t.split(None, 2)[1] == "429"]
 assert limited, "no rejected request in the burst"
-for name in ("strict-transport-security", "content-security-policy", "cross-origin-resource-policy"):
+for name in ("strict-transport-security", "content-security-policy", "cross-origin-resource-policy", "retry-after"):
     assert sum(line.lower().startswith(name + ":") for line in limited[0].splitlines()) == 1, name
 PY
 docker rm -f "$edge" >/dev/null

@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {Paragraph,YStack} from "tamagui";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
 import {AdminField} from "./AdminField";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {RecoveryCodes,SecondFactorSetup} from "./MfaPanels";
@@ -25,6 +26,8 @@ export function AccountPanel({language,dark,busy,perform,onChanged,onFactorConfi
    if(typeof document!=="undefined")document.addEventListener("visibilitychange",hide);
    return ()=>{if(typeof document!=="undefined")document.removeEventListener("visibilitychange",hide);};
  },[]);
+ const status=async()=>setRemaining((await api.secondFactorStatus()).recoveryCodesRemaining);
+ useAutoLoad(busy,perform,status);
  const change=()=>{
    const old=oldPassword,next=newPassword;clearPasswords();
    void perform(async()=>{await api.changePassword(old,next);onChanged();},true);
@@ -52,7 +55,7 @@ export function AccountPanel({language,dark,busy,perform,onChanged,onFactorConfi
    <Card>
    <Subtitle>{t("secondFactorTitle")}</Subtitle>
    <Muted>{t("factorHelp")}</Muted>
-   <Action disabled={busy} onPress={()=>void perform(async()=>setRemaining((await api.secondFactorStatus()).recoveryCodesRemaining),true)}>{t("loadFactor")}</Action>
+   <Action disabled={busy} onPress={()=>void perform(status,true)}>{t("loadFactor")}</Action>
    {remaining!==null&&<Paragraph>{t("codesRemaining")}: {remaining}</Paragraph>}
    {!action&&<Actions><Action disabled={busy} onPress={()=>open("replace")}>{t("replaceFactor")}</Action>
      <Action disabled={busy} onPress={()=>open("codes")}>{t("newRecoveryCodes")}</Action></Actions>}

@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {AdminField} from "./AdminField";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -21,6 +22,7 @@ export function SenderPanel({language,dark,busy,perform}:{
  const reload=async()=>{const [s,d]=await Promise.all([api.listSenders(),api.listDomains()]);
    setEditing("");setItems(s);setDomains(d);setSelected(old=>d.some(x=>x.id===old&&x.enabled&&x.verified)?old:"");setLoaded(true);};
  const action=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
+ useAutoLoad(busy,perform,reload);
  return <YStack gap="$3">
    <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSenders")}</Action>
    {loaded&&<>

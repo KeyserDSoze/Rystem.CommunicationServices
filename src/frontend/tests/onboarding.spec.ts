@@ -53,7 +53,7 @@ test("a new organization sees what to do first and can go there",async({page})=>
  // What only waits for an earlier step is not listed again as something to act on.
  await expect(text(page,"Needs action")).toHaveCount(0);
  await button(page,"Open Domains").click();
- await expect(button(page,"Load domains")).toBeVisible();
+ await expect(button(page,"Refresh domains")).toBeVisible();
 });
 
 test("the guide resumes from server state and stores nothing",async({page})=>{
@@ -72,12 +72,12 @@ test("the guide resumes from server state and stores nothing",async({page})=>{
  await button(page,"Overview section").click();
  await statuses(page,["Done","Done","Done","Done","Current step","Blocked","Done","Blocked"]);
  await button(page,"Open Senders").click();
- await expect(button(page,"Load senders")).toBeVisible();
+ await expect(button(page,"Refresh senders")).toBeVisible();
  server.answer=readiness({api_key:["blocked","no_key"],test_message:["attention","none_recent"]});
  await button(page,"Overview section").click();
  await statuses(page,["Done","Done","Done","Done","Done","Current step","Done","Blocked"]);
  await button(page,"Open API keys").click();
- await expect(button(page,"Load API keys")).toBeVisible();
+ await expect(button(page,"Refresh API keys")).toBeVisible();
  await button(page,"Overview section").click();
  server.answer=untested();
  await button(page,"Check again").click();
@@ -92,7 +92,7 @@ test("a delivery method is chosen before the test message",async({page})=>{
  await statuses(page,["Done","Done","Done","Done","Done","Done","Current step","Blocked"]);
  await expect(step(page,"transport")).toContainText("Choose how email is sent. Messages are refused until you do.");
  await button(page,"Open Delivery").click();
- await expect(button(page,"Load delivery settings")).toBeVisible();
+ await expect(button(page,"Refresh delivery settings")).toBeVisible();
  server.answer=readiness({transport:["blocked","transport_not_allowed"],test_message:["attention","none_recent"]});
  await button(page,"Overview section").click();
  await expect(step(page,"transport")).toContainText("The platform operator no longer allows the chosen delivery method.");
@@ -142,14 +142,14 @@ test("a lapsing or held prerequisite is named with where to fix it",async({page}
  await expect(page.getByTestId("check-retention")).toContainText("Ask the platform operator");
  await expect(page.getByTestId("check-retention").getByRole("button")).toHaveCount(0);
  await page.getByTestId("check-dns_proof").getByRole("button",{name:"Open Domains",exact:true}).click();
- await expect(button(page,"Load domains")).toBeVisible();
+ await expect(button(page,"Refresh domains")).toBeVisible();
 
  server.answer=readiness({queue:["blocked","bounce_hold"]});
  await button(page,"Overview section").click();
  await expect(text(page,"Sending: blocked")).toBeVisible();
  await expect(page.getByTestId("check-queue")).toContainText("Sending is held after repeated bounces.");
  await page.getByTestId("check-queue").getByRole("button",{name:"Open Suppressions",exact:true}).click();
- await expect(button(page,"Load suppressions and hold")).toBeVisible();
+ await expect(button(page,"Refresh suppressions and hold")).toBeVisible();
 });
 
 test("an unusable answer is not shown and an ended session signs out",async({page})=>{

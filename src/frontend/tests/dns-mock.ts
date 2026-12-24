@@ -92,6 +92,5 @@ export async function openSetup(page:Page,language:"en"|"it"="en"){
     if(narrow)await menu.click();
   }
   await section(page,it?"Sezione domini":"Domains section");
-  await page.getByRole("button",{name:it?"Carica domini":"Load domains",exact:true}).click();
   await page.getByRole("button",{name:it?"Configura il dominio":"Set up domain",exact:true}).click();
 }

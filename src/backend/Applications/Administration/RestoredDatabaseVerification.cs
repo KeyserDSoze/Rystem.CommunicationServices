@@ -39,6 +39,12 @@ public static class RestoredDatabaseVerification
             await services.GetRequiredService<PostgresOutboxRetentionStore>().ValidateAsync(runtime,tenant,ct);
             roles++;
         }
+        if(services.GetRequiredService<Rystem.CommunicationServices.Business.Mail.Dns.DnsProvisioningSettings>().AzureDns)
+        {
+            await services.GetRequiredService<Rystem.CommunicationServices.Infrastructures.Dns.PostgresDnsOperationQueue>()
+                .ValidateAsync(runtime,tenant,ct);
+            roles++;
+        }
         if(configuration.GetValue<bool>("EmailOutbox:DispatchEnabled"))
         {
             await services.GetRequiredService<PostgresDeliveryStore>().ValidateAsync(runtime,tenant,ct);

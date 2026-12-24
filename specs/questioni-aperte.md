@@ -32,7 +32,7 @@ Where a spec says "Proposed default (review)", development uses that value until
 
 ## Settled by a spec default or a decision
 
-The OQ-005 proposed defaults of [specification 005](005-dns-provisioning/spec.md#open-decisions-oq-005) are in force unchanged as development defaults, not yet reviewed by the product owner. Manual setup uses: only values relevant to a record are shown, SPF for a relay ends `~all`, an existing SPF record gets a proposed merge, DMARC when absent is `p=none` without a report address, TTL 3600 s. Review the provider defaults before phases 3–5 ([ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md)).
+The OQ-005 proposed defaults of [specification 005](005-dns-provisioning/spec.md#open-decisions-oq-005) are in force unchanged as development defaults, not yet reviewed by the product owner. Manual setup uses: only values relevant to a record are shown, SPF for a relay ends `~all`, an existing SPF record gets a proposed merge, DMARC when absent is `p=none` without a report address, TTL 3600 s. Phases 3–5 were implemented for Azure DNS on these defaults; the product owner has still to review them ([ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md)).
 
 OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storage with PostgreSQL metadata), OQ-005 (Cloudflare, Azure DNS, Route 53, Google Cloud DNS), OQ-006 (full mailbox model), OQ-007 (OIDC and app passwords, 009), OQ-008 (004), OQ-009 (002), OQ-010 (003), OQ-011 (006), OQ-013 (007), OQ-014 (ClamAV; refuse as retryable when unavailable).
 

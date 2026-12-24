@@ -9,11 +9,12 @@ test("publication diagnostics are explicit and fail closed on wrong domain",asyn
    if(path.endsWith("/domains"))return route.fulfill({json:[{id,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"proof",verified:true,verifiedUntil:null,claimed:true,enabled:true}]});
    if(path.endsWith("/"+id+"/diagnostics")){calls++;expect(req.method()).toBe("POST");expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");expect(req.postDataJSON()).toEqual({});
      return route.fulfill({json:{domainId:calls===1?id:tenantId,scope:"exact-owner-publication-only",spf:{status:"present"},dmarc:{status:"present",policy:"reject",dkimAlignment:"s",spfAlignment:"r",testMode:"n"}}});}
+   if(path.endsWith("/dkim"))return route.fulfill({json:[]});
    return route.fulfill({status:404});
  });
  await page.goto("/");
  await page.getByRole("button",{name:"Domains section",exact:true}).click();
- await page.getByRole("button",{name:"Load domains",exact:true}).click();
+ await page.getByRole("button",{name:"Advanced: example.test",exact:true}).click();
  await expect(page.getByRole("button",{name:"Check SPF and DMARC publication",exact:true})).toBeVisible();expect(calls).toBe(0);
  await page.getByRole("button",{name:"Check SPF and DMARC publication",exact:true}).click();
  await expect(page.getByText("Published policy: reject",{exact:true})).toBeVisible();

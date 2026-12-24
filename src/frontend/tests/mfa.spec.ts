@@ -188,7 +188,6 @@ test("the account page replaces the authenticator and creates new recovery codes
  });
  await page.goto("/");
  await button(page,"Account section").click();
- await button(page,"Load second factor status").click();
  await expect(page.getByText("Unused recovery codes: 7",{exact:true})).toBeVisible();
  const confirmation=field(page,"Password to confirm"),code=field(page,"Code to confirm");
 
@@ -232,7 +231,6 @@ test("second factor events have audit labels in both languages",async({page})=>{
    action:"administrator."+action,occurredAt:"2026-01-01T00:00:00Z"}))}));
  await page.goto("/");
  await button(page,"Audit section").click();
- await button(page,"Load latest 50 events").click();
  for(const [,english] of labels)await expect(page.getByText(english,{exact:true})).toBeVisible();
  await button(page,"Italiano").click();
  for(const [,,italian] of labels)await expect(page.getByText(italian,{exact:true})).toBeVisible();

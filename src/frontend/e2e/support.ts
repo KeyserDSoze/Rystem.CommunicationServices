@@ -73,14 +73,14 @@ export async function setUpSending(page:Page,domain:string,displayName:string):P
   await button(page,"Register domain").click();
   await expect(page.getByText(domain,{exact:true})).toBeVisible();
 
-  // Before the record is published the portal says what is missing.
+  // Manual verification and DKIM keys are under "Advanced"; before publishing, the portal says what is missing.
+  await button(page,"Advanced: "+domain).click();
   await button(page,"Verify DNS").click();
   await expect(page.getByRole("alert").filter({hasText:"DNS record not found"})).toBeVisible();
   publish(await copied(page,"TXT record name"),await copied(page,"TXT record value"));
   await button(page,"Verify DNS").click();
   await expect(page.getByText("Verified · Enabled")).toBeVisible();
 
-  await button(page,"Load DKIM keys").click();
   await button(page,"Generate pending DKIM key").click();
   await expect(page.getByRole("button",{name:"Copy DKIM TXT value"})).toBeVisible();
   publish(await copied(page,"DKIM TXT name"),await copied(page,"DKIM TXT value"));
@@ -91,7 +91,6 @@ export async function setUpSending(page:Page,domain:string,displayName:string):P
   await expect(page.getByText(/ · Active$/)).toBeVisible();
 
   await button(page,"Senders section").click();
-  await button(page,"Load senders").click();
   await button(page,domain).click();
   await field(page,"Sender address").fill(sender);
   await field(page,"Display name (optional)").fill(displayName);
@@ -106,7 +105,7 @@ export async function setUpSending(page:Page,domain:string,displayName:string):P
   await button(page,"Issue key").click();
   const key=await copied(page,"API key secret");
   await button(page,"Hide credential permanently").click();
-  await button(page,"Load API keys").click();
+  await button(page,"Refresh API keys").click();
   await expect(page.getByText("End to end",{exact:true})).toBeVisible();
   return {domain,sender,senderId,key};
 }

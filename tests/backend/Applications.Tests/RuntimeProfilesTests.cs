@@ -21,6 +21,7 @@ public sealed class RuntimeProfilesTests
         }
         if(profile=="DnsRefresh") values["EmailDns:RefreshEnabled"]="true";
         if(profile=="Retention") values["EmailOutbox:RetentionEnabled"]="true";
+        if(profile=="DnsProvisioning") values["EmailDns:Provisioning:Enabled"]="true";
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
@@ -38,6 +39,46 @@ public sealed class RuntimeProfilesTests
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true,offline:true));
         config["EmailDsn:IntakeEnabled"]="true";
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
+
+    [Theory]
+    [InlineData("EmailApi")]
+    [InlineData("Dispatch")]
+    [InlineData("DnsRefresh")]
+    [InlineData("Retention")]
+    public void DnsProvisioningBelongsToTheAdministrationAndItsWorker(string profile)
+    {
+        var config=Config(profile);
+        config["EmailDns:Provisioning:Enabled"]="true";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
+
+    [Fact]
+    public void TheDnsProvisioningProfileServesNoAdministrationAndNeedsItsSwitch()
+    {
+        var config=Config("DnsProvisioning");
+        Assert.Equal(RuntimeProfile.DnsProvisioning,RuntimeProfiles.Read(config,true));
+        Assert.False(RuntimeProfiles.MapsAdministration(RuntimeProfile.DnsProvisioning));
+        config["EmailDns:Provisioning:Enabled"]="false";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+        foreach(var flag in new[]{"EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailDns:RefreshEnabled","EmailDkim:Enabled"})
+        {
+            var other=Config("DnsProvisioning");
+            other[flag]="true";
+            Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(other,true));
+        }
+    }
+
+    [Fact]
+    public void AdministrationMayEnableDnsProvisioning()
+    {
+        var config=Config("Administration");
+        config["EmailDns:Provisioning:Enabled"]="true";
+        Assert.Equal(RuntimeProfile.Administration,RuntimeProfiles.Read(config,true));
+        var health=Config("HealthOnly");
+        health["Administration:Enabled"]="false";
+        health["EmailDns:Provisioning:Enabled"]="true";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(health,true));
     }
 
     [Fact]

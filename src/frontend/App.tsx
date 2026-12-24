@@ -13,6 +13,8 @@ import { AdminField } from "./AdminField";
 import { MembershipPanel } from "./MembershipPanel";
 import { OrganizationPanel } from "./OrganizationPanel";
 import { DomainPanel } from "./DomainPanel";
+import { DnsConnectionPanel } from "./DnsConnectionPanel";
+import { DnsZoneGrantPanel } from "./DnsZoneGrantPanel";
 import { SenderPanel } from "./SenderPanel";
 import { GroupPanel } from "./GroupPanel";
 import { SuppressionPanel } from "./SuppressionPanel";
@@ -168,12 +170,14 @@ export default function App() {
             {open.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="membership"&&<MembershipPanel key={"membership-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}
             {activeSection==="domains"&&<DomainPanel key={"domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="dnsConnections"&&<DnsConnectionPanel key={"dns-connections-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="senders"&&<SenderPanel key={"senders-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="groups"&&<GroupPanel key={"groups-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}
             {activeSection==="account"&&<AccountPanel key={"account-"+open.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
           </PortalShell> : <EntryShell {...preferences}>

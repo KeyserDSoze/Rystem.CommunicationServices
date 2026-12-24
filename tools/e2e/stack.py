@@ -46,6 +46,7 @@ def new_secrets():
     values = {name: secrets.token_urlsafe(24) for name in names}
     values["DKIM_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     values["CREDENTIAL_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    values["DNS_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     return values
 
 
@@ -267,15 +268,16 @@ def up(project, state, host):
             target = state / "nginx" / name
             target.write_text(rename_edge((ROOT / "deploy/nginx" / name).read_text(), placeholder, host))
             target.chmod(0o644)
-        (state / "dns").mkdir(mode=0o755)
-        (state / "dns").chmod(0o755)
+        # The simulated provider, an unprivileged container user, writes here; the parent folder is private.
+        (state / "dns").mkdir(mode=0o777)
+        (state / "dns").chmod(0o777)
         dns_stub.save(state / "dns" / "records.json", {})
         step("Building the portal")
         build_portal(state / "portal")
         step("Building the application image (slow the first time)")
         compose(project, state, "build", "application", "verify", what="Application image build")
-        step("Starting PostgreSQL, DNS stub and mail capture")
-        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "mailpit")
+        step("Starting PostgreSQL, DNS stub, simulated Azure DNS and mail capture")
+        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit")
         step("Creating database roles, migrating and granting")
         compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
         compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")

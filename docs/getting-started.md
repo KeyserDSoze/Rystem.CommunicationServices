@@ -4,7 +4,7 @@ For an organization administrator, including the platform administrator for its 
 
 ## Try it on your machine
 
-One command starts the real backend, the portal behind its NGINX edge, the public API edge, PostgreSQL, a DNS stub and a mail capture. Nothing leaves the machine: the stack has no route out and every port listens on `127.0.0.1` only. It is for trying the product and for tests, **not for production**.
+One command starts the real backend, the portal behind its NGINX edge, the public API edge, PostgreSQL, a DNS stub, a simulated Azure DNS and a mail capture. Nothing leaves the machine: the stack has no route out and every port listens on `127.0.0.1` only. It is for trying the product and for tests, **not for production**.
 
 Needs Linux (or macOS) with Docker and Compose, Python 3, Node 22 and `openssl`. From the repository root:
 
@@ -20,6 +20,7 @@ It builds what it needs, keeps running and prints the addresses, a **temporary a
    ```sh
    python3 tools/e2e/stack.py dns '<TXT name>' '<TXT value>'
    ```
+   Instead of step 3 you can try [one-click apply](dns-providers.md) against the **simulated** Azure DNS: register the domain, assign the zone `/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/local/providers/Microsoft.Network/dnsZones/<your domain>` to your organization in *Platform DNS zones*, connect it in *DNS connections* with the platform identity, then preview and apply on the domain's setup screen. Nothing reaches Azure.
 4. Run the example request from the Overview after `export CURL_CA_BUNDLE=<certificate path printed at start>`. Read the captured message at `http://127.0.0.1:9445` (user `rystem`).
 5. Remove everything, data and secrets included:
    ```sh
@@ -30,7 +31,7 @@ It builds what it needs, keeps running and prints the addresses, a **temporary a
 
 Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.
 
-`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, and the guided DNS setup of a second organization) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
+`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, the guided DNS setup of a second organization and one-click apply for a third) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
 
 ## Before you begin (platform operator)
 

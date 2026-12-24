@@ -322,3 +322,37 @@ Red runs, followed by green:
 Not red first: the keyboard focus and Escape checks in `tests/shell.spec.ts`. The words *Your session is active* were removed; older tests now look for the account in the header.
 
 Limits of this evidence: CI not run (nothing pushed). Chromium only; no screen reader, no other browser or real device, no usability session with a user.
+
+## 2026-12-24 — Portal cleanup, admin edge limits and Azure DNS one-click apply (T020–T040)
+
+| Item | Value |
+|---|---|
+| Scope | Portal cards, automatic loading and narrow layout; admin NGINX limits; provider port, Azure DNS adapter, connections, zone assignments, preview, apply, worker, Terraform identity, simulated provider of the local stack. Schema 50–52. |
+| Revision | Uncommitted working tree on `main`, based on `d32bd13`. |
+| Environment | Linux development workspace; .NET 11; ephemeral PostgreSQL 17 on tmpfs; Node 22; Docker; Chromium; Terraform with mocked providers. |
+| Baseline | Domains 436, Applications 721 passed / 2 skipped; `npm test` 108; `test:dev` 8; end to end 4. |
+| Backend | `dotnet test Rystem.CommunicationServices.slnx -c Release`: Domains 436, Applications 883 passed, 2 skipped, 0 failed. |
+| Frontend | `npm run typecheck`, `npm run build`, `npm test` 145 passed, `npm run test:dev` 8 passed (synthetic responses). |
+| End to end | `tools/e2e/run-portal-e2e.sh`: 5 passed, the fifth previewing and applying through the real backend and its restricted worker login against the **simulated** provider. |
+| Tools and infrastructure | `tools/containers` 62 (10 skipped), `tools/azure` 26, `tools/e2e` 35; DNS stub, simulator and provisioning tests also on Python 3.12.3; admin edge, public edge and image smoke scripts passed; `terraform test` 106 passed, `validate` passed. Nothing applied. |
+| Visual check | Italian `dns-v3-*` screenshots at 1280 and 390 pixels from the local stack (not in the repository). |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure | Green |
+|---|---|---|
+| Normal portal use behind the edge | 51 of 60 requests refused; `rate-limits.spec.ts` 4 failed | edge smoke and spec passed |
+| Connection persistence (T025–T027) | 16 of 16 failed | 16 of 16 |
+| Connection HTTP and profiles (T028) | 21 failed | 65 of 65 |
+| Connection screen and routes (T029) | 6 of 6 Playwright, 5 route contract failures | passed |
+| Zone assignments (T030) | 8 of 8 backend, 2 of 2 Playwright failed | 39 of 39 with connections; 2 of 2 |
+| Plans and operations (T032–T034) | 20 of 20 failed | 20 of 20 |
+| Profile and HTTP plan/apply (T035–T036) | 4 of 52 failed, after a compile error for the missing profile | 52 of 52 |
+| Preview and apply screen (T037) | 6 of 7 failed | 7 of 7 |
+| Terraform identity (T031) | first run failed on the unknown database capability | 4 of 4 |
+| Simulator, name servers, ordinary build refusing it | stub assertions failed (1 failure, 4 errors); 2 of 2 gate tests saw no refusal; 3 Compose checks failed | passed |
+| Consent text and a long section name cut off | 2 Playwright assertions failed | passed |
+
+Red runs of the port, contract suite, bounded scope, Azure adapter and credential protector (T020–T024) were not recorded with counts; only their green results are evidence (88 tests). The first full backend run had 3 failures in older tests (literal schema version, auth grants, platform routes in the CSRF sweep), corrected in the tests. `e2e/dns-apply.spec.ts` was written against the finished behaviour.
+
+Limits of this evidence: CI not run (nothing pushed). **The Azure adapter has never reached Azure**: its stand-ins were written from the REST reference, so sign-in, permissions, etag behaviour and answer shapes are unverified (T042). The simulated provider shares that assumption. No public zone, mailbox, production upgrade or Entra database login; Terraform only against mocks. Chromium only.

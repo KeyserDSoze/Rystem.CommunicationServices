@@ -4,6 +4,8 @@ using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Dns;
+using Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
@@ -162,6 +164,34 @@ builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Create(sp.GetRe
 builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
 builder.Services.AddSingleton<IDomainMailCapabilities, NoDomainMailCapabilities>();
 builder.Services.AddSingleton<DnsRecordsService>();
+builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp.GetRequiredService<IConfiguration>()));
+// Null without a configured key: service principal secrets are then neither saved nor used.
+builder.Services.AddSingleton<IDnsCredentialProtector>(sp =>
+    DnsProvisioningConfiguration.CreateProtector(sp.GetRequiredService<IConfiguration>())!);
+builder.Services.TryAddSingleton(sp => DnsProvisioningConfiguration.AzureHttp(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<IDnsZoneProviderFactory>(sp =>
+{
+    var http = sp.GetRequiredService<AzureDnsHttp>();
+    return new AzureDnsZoneProviderFactory(http, sp.GetRequiredService<IConfiguration>()[DnsProvisioningConfiguration.ManagedIdentityClientId],
+        DnsProvisioningConfiguration.Credentials(http));
+});
+builder.Services.AddSingleton<PostgresDnsZoneGrantStore>();
+builder.Services.AddSingleton<IDnsZoneGrants>(sp => sp.GetRequiredService<PostgresDnsZoneGrantStore>());
+builder.Services.AddSingleton<IDnsZoneGrantStore>(sp => sp.GetRequiredService<PostgresDnsZoneGrantStore>());
+builder.Services.AddSingleton<DnsZoneGrantService>();
+builder.Services.AddSingleton<IDnsOperationStore, PostgresDnsOperationStore>();
+builder.Services.AddSingleton<DnsPlanService>();
+builder.Services.AddSingleton(sp => new PostgresDnsOperationQueue(DatabaseSources.Create(sp, DnsProvisioningHostedService.Connection)));
+builder.Services.AddSingleton<IDnsOperationQueue>(sp => sp.GetRequiredService<PostgresDnsOperationQueue>());
+builder.Services.AddSingleton(sp => new DnsOperationService(sp.GetRequiredService<IDnsOperationQueue>(),
+    sp.GetRequiredService<IDnsZoneProviderFactory>(), sp.GetRequiredService<DnsProvisioningSettings>(),
+    sp.GetRequiredService<DomainAdmissionPolicy>(), sp.GetService<IDnsCredentialProtector>()));
+builder.Services.AddHostedService<DnsProvisioningHostedService>();
+builder.Services.AddSingleton(sp => new DnsZoneOpener(sp.GetRequiredService<IDnsZoneProviderFactory>(),
+    sp.GetRequiredService<IDnsZoneGrants>(), sp.GetRequiredService<DnsProvisioningSettings>(),
+    sp.GetService<IDnsCredentialProtector>()));
+builder.Services.AddSingleton<IDnsConnectionStore, PostgresDnsConnectionStore>();
+builder.Services.AddSingleton<DnsConnectionService>();
 builder.Services.AddSingleton(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
@@ -253,6 +283,7 @@ var app = builder.Build();
 if(RuntimeProfiles.Read(app.Configuration,app.Environment.IsProduction(),
     offlineCommand || app.Configuration.GetValue<bool>("Administration:InitializeOnly"))!=runtimeProfile)
     throw new InvalidOperationException("Runtime profile changed during host construction.");
+_ = DnsProvisioningConfiguration.Simulator(app.Configuration);
 if (verifyRestoredDatabase)
 {
     try
@@ -354,6 +385,8 @@ if (enabled)
     // An unusable relay credential key or a lab setting in production stops the host here.
     _ = app.Services.GetService<ITransportCredentialProtector>();
     _ = app.Services.GetRequiredService<RelayDestinationRules>();
+    _ = app.Services.GetRequiredService<DnsProvisioningSettings>();
+    _ = app.Services.GetService<IDnsCredentialProtector>();
 
     // An unusable Portal:PublicApiBaseUrl stops the host here, not at the first request.
     if (RuntimeProfiles.MapsAdministration(runtimeProfile))

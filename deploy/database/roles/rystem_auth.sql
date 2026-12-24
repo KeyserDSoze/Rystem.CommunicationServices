@@ -29,5 +29,8 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_platform_relay_read(uuid, uuid, bigint),
     rystem.rystem_platform_relay_save(uuid, uuid, bigint, text, integer, smallint, text, bytea, text, smallint, bigint),
     rystem.rystem_platform_relay_secret(uuid, uuid, bigint),
-    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint)
+    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint),
+    rystem.rystem_platform_dns_grant_list(uuid, uuid, bigint),
+    rystem.rystem_platform_dns_grant_create(uuid, uuid, bigint, uuid, uuid, text, text),
+    rystem.rystem_platform_dns_grant_revoke(uuid, uuid, bigint, uuid)
 TO rystem_auth;

@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {AdminField} from "./AdminField";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Card,Subtitle} from "./ui";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,translate} from "./i18n";
 
@@ -19,6 +20,7 @@ export function SuppressionPanel({language,dark,busy,perform}:{
  const clearReview=()=>{setRelease(null);setReason(null);setConfirmHold(false);};
  const reload=async()=>{clearReview();setPage(null);setHold(null);setLoaded(false);
    const p=await api.listSuppressions();const h=await api.readHold();setPage(p);setHold(h);setLoaded(true);};
+ useAutoLoad(busy,perform,reload);
  const mutate=(action:()=>Promise<void>)=>void perform(async()=>{clearReview();setPage(null);setHold(null);setLoaded(false);await action();await reload();},true);
  return <YStack gap="$3">
    <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSuppressions")}</Action>

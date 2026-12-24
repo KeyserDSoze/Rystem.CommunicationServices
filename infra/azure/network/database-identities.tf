@@ -8,7 +8,7 @@ variable "database_capabilities" {
       "Postgres", "PostgresTenant", "PostgresApiKeyIngress", "PostgresApiKeyAuthentication",
       "PostgresApiKeySendAuthorization", "PostgresEmailOutbox", "PostgresOutboxStatus",
       "PostgresDnsWorker", "PostgresOutboxRetention", "PostgresOutboxWorker",
-      "PostgresDkimSigning", "PostgresFeedbackCorrelation", "PostgresRecipientBounce"
+      "PostgresDkimSigning", "PostgresFeedbackCorrelation", "PostgresRecipientBounce", "PostgresDnsProvisioning"
     ], capability)]) && (length(var.database_capabilities) == 0 || (
       contains(var.database_capabilities, "Postgres") && contains(var.database_capabilities, "PostgresTenant")
     ))

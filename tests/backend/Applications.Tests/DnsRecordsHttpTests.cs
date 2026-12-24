@@ -363,7 +363,7 @@ public sealed class DnsRecordsHttpTests : TransportFixture
         await new PostgresAdministratorStore(source).MigrateAsync();
         await ExecuteAsync("DELETE FROM rystem_schema_migrations WHERE version>=49");
         await new PostgresAdministratorStore(source).MigrateAsync();
-        Assert.Equal(49, PostgresAdministratorStore.SchemaVersion);
+        Assert.True(PostgresAdministratorStore.SchemaVersion >= 49);
         Assert.Equal(true, await ScalarAsync($"SELECT relrowsecurity FROM pg_class WHERE oid='{schema}.email_dns_domain_settings'::regclass"));
         Assert.Contains("domain.dns_settings_saved", (string)(await ScalarAsync(
             $"SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='{schema}.email_domain_audit'::regclass AND conname='email_domain_audit_action_check'"))!);

@@ -22,11 +22,9 @@ test("tenant settings and membership stay scoped and require confirmation",async
  await page.goto("/");
  await page.getByRole("button",{name:"Membership section",exact:true}).click();
  await expect(page.getByRole("button",{name:"Create organization",exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"Load current organization",exact:true}).click();
  await page.getByLabel("Organization name",{exact:true}).fill("Renamed");
  await page.getByRole("button",{name:"Rename organization",exact:true}).click();
  await expect(page.getByText("Current name: Renamed",{exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Load administrators",exact:true}).click();
  await expect(page.getByText("Protected administrator or last enabled member.",{exact:true})).toBeVisible();
  await page.getByLabel("Administrator username",{exact:true}).fill("second-admin");
  await page.getByLabel("Temporary password",{exact:true}).fill(password);

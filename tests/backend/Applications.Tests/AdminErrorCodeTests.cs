@@ -55,7 +55,8 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
         Assert.NotEqual(Guid.Empty, id);
 
         static bool ForPlatform(string path) => path.StartsWith(Organizations + "/", StringComparison.Ordinal) && path.EndsWith("/active", StringComparison.Ordinal)
-            || path == Organizations || path.StartsWith("/api/admin/email/delivery/", StringComparison.Ordinal);
+            || path == Organizations || path.StartsWith("/api/admin/email/delivery/", StringComparison.Ordinal)
+            || path.StartsWith("/api/admin/platform/", StringComparison.Ordinal);
         foreach (var route in routes.Where(x => x.Method == HttpMethod.Post))
         {
             var client = ForPlatform(route.Path) ? platform : tenant;

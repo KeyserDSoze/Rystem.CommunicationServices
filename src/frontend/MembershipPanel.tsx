@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Card,Muted,Subtitle} from "./ui";
 import {AdminField} from "./AdminField";
+import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,translate} from "./i18n";
 export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabled}:{
@@ -33,6 +34,7 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
  },[]);
  const loadOrg=async()=>{setOrg(null);const x=await api.readOrganization(session.tenantId);setOrg(x);setName(x.name);};
  const loadMembers=async()=>{setReview(null);setReset(null);setMembers(null);setVisible(50);setMembers(await api.listAdministrators(session.tenantId));};
+ useAutoLoad(busy,perform,async()=>{await loadMembers();await loadOrg();});
  const create=()=>{
    const initialPassword=password;clearPasswords();
    void perform(async()=>{setMembers(null);setCreated(null);setUncertain(true);
