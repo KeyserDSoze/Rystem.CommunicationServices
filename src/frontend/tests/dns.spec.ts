@@ -149,3 +149,37 @@ test("each value has its copy button beside it",async({page})=>{
   expect(copy.x).toBeGreaterThanOrEqual(value.x+value.width-1);
   expect(Math.abs(copy.y-value.y)).toBeLessThan(24);
 });
+
+const found=(type:string,recordName:string,state:string,observed:string[]=[])=>({name:recordName,type,state,observed,
+  since:"2026-12-24T10:00:00Z",checkedAt:"2026-12-24T16:00:00Z"});
+
+test("records changed outside the portal are pointed out with what to do",async({page})=>{
+  const api=mockApi({drift:{checkedAt:"2026-12-24T16:00:00Z",failure:null,records:[
+    found("TXT",name,"changed",["v=spf1 -all"]),found("TXT","_dmarc."+name,"missing"),found("TXT",txtName,"not_published",[txtValue])]}});
+  await api.attach(page);
+  await openSetup(page);
+  const warning=page.getByTestId("dns-drift");
+  await expect(warning).toContainText("Changed outside the portal");
+  await expect(warning).toContainText("The portal never changes them by itself");
+  await expect(warning).toContainText("v=spf1 -all");
+  await expect(warning).toContainText("no longer in your DNS zone");
+  await expect(warning).toContainText("public DNS does not answer");
+  await expect(warning).toContainText("_dmarc."+name);
+});
+
+test("a zone that could not be read is said, and nothing is shown when all is well",async({page})=>{
+  const api=mockApi({drift:{checkedAt:"2026-12-24T16:00:00Z",failure:"unauthorized",records:[]}});
+  await api.attach(page);
+  await openSetup(page);
+  await expect(page.getByTestId("dns-drift")).toContainText("could not read your zone");
+  api.state.drift={checkedAt:"2026-12-24T17:00:00Z",failure:null,records:[]};
+  await page.getByRole("button",{name:/Check again/}).first().click();
+  await expect(page.getByTestId("dns-drift")).toHaveCount(0);
+});
+
+test("the warning about outside changes is in Italian too",async({page})=>{
+  const api=mockApi({drift:{checkedAt:"2026-12-24T16:00:00Z",failure:null,records:[found("TXT",name,"changed",["v=spf1 -all"])]}});
+  await api.attach(page);
+  await openSetup(page,"it");
+  await expect(page.getByTestId("dns-drift")).toContainText("Modificati fuori dal portale");
+});

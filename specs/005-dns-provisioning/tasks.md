@@ -95,17 +95,17 @@ Phases 3–5 and MVP gate notes (2026-12-24, [evidence](../evidenze.md)): the Az
 
 ## Phase 6 — Remaining providers
 
-- [ ] T044 [P] [005-US-03] Cloudflare: fixtures, failing `CloudflareDnsZoneProviderTests.cs`, then `src/backend/Infrastructures/Dns/Cloudflare/CloudflareDnsZoneProvider.cs`.
-- [ ] T045 [P] [005-US-03] Route 53: fixtures, failing `Route53DnsZoneProviderTests.cs`, then `src/backend/Infrastructures/Dns/Route53/Route53DnsZoneProvider.cs`.
-- [ ] T046 [P] [005-US-03] Google Cloud DNS: fixtures, failing `GoogleCloudDnsZoneProviderTests.cs` (including ignored `token_uri`), then `src/backend/Infrastructures/Dns/GoogleCloudDns/GoogleCloudDnsZoneProvider.cs`.
-- [ ] T047 [005-US-02] Extend `docs/dns-providers.md`, `DnsConnectionPanel.tsx` and tests for the three providers.
+- [x] T044 [P] [005-US-03] Cloudflare: fixtures, failing `CloudflareDnsZoneProviderTests.cs`, then `src/backend/Infrastructures/Dns/Cloudflare/CloudflareDnsZoneProvider.cs`.
+- [x] T045 [P] [005-US-03] Route 53: fixtures, failing `Route53DnsZoneProviderTests.cs`, then `src/backend/Infrastructures/Dns/Route53/Route53DnsZoneProvider.cs`.
+- [x] T046 [P] [005-US-03] Google Cloud DNS: fixtures, failing `GoogleCloudDnsZoneProviderTests.cs` (including ignored `token_uri`), then `src/backend/Infrastructures/Dns/GoogleCloudDns/GoogleCloudDnsZoneProvider.cs`.
+- [x] T047 [005-US-02] Extend `docs/dns-providers.md`, `DnsConnectionPanel.tsx` and tests for the three providers.
 
 ## Phase 7 — Rollback and drift
 
-- [ ] T048 [005-US-04] Add failing rollback tests in `tests/backend/Domains.Tests/DnsPlannerTests.cs` and `DnsOperationTests.cs` (005-AC-12), then implement rollback plans, endpoint, nginx rule and UI.
-- [ ] T049 [005-US-04] Add failing drift transition, budget and no-repair tests in `tests/backend/Applications.Tests/DnsDriftTests.cs` (005-AC-13).
-- [ ] T050 [005-US-04] Add observations migration and functions, `src/backend/Business/Mail/Dns/DnsDriftService.cs`, scheduling in `DnsProvisioningHostedService.cs`; migration duties.
-- [ ] T051 [005-US-04] Publish drift and operation events through the 003 mail event outbox (depends on 003; otherwise audit and admin state only).
+- [x] T048 [005-US-04] Add failing rollback tests in `tests/backend/Domains.Tests/DnsPlannerTests.cs` and `DnsOperationTests.cs` (005-AC-12), then implement rollback plans, endpoint, nginx rule and UI.
+- [x] T049 [005-US-04] Add failing drift transition, budget and no-repair tests in `tests/backend/Applications.Tests/DnsDriftTests.cs` (005-AC-13).
+- [x] T050 [005-US-04] Add observations migration and functions, `src/backend/Business/Mail/Dns/DnsDriftService.cs`, scheduling in `DnsProvisioningHostedService.cs`; migration duties.
+- [ ] T051 [005-US-04] Publish drift and operation events through the 003 mail event outbox (depends on 003; otherwise audit and admin state only). *Audit and admin state are done; publication waits for the 003 outbox.*
 
 ## Phase 8 — Challenges, operator zones and inbound records
 

@@ -7,7 +7,8 @@ public enum DnsRecordState { Published, Missing, Different, Conflict, Unavailabl
 public enum DnsRecordReason
 {
     None, NotFound, ValueMismatch, MultipleRecords, CnameConflict, NameDoubled, QuotedValue, DnsUnavailable,
-    NotConfigured, SpfIncludeMissing, SpfInvalid, SpfRedirect, SpfTooManyLookups, SpfAllowsAll, DmarcInvalid
+    NotConfigured, SpfIncludeMissing, SpfInvalid, SpfRedirect, SpfTooManyLookups, SpfAllowsAll, DmarcInvalid,
+    ChangedOutside, KeyRevoked
 }
 
 /// <summary>What the trusted resolver answered for one record. Values are whole TXT strings.</summary>

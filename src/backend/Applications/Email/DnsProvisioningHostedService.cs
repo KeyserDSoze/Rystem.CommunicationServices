@@ -5,16 +5,18 @@ using Rystem.CommunicationServices.Infrastructures.Dns;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
-/// <summary>Applies submitted DNS operations on the restricted provisioning login.</summary>
+/// <summary>Applies submitted DNS operations and, when none waits, compares published records, on the restricted
+/// provisioning login.</summary>
 public sealed class DnsProvisioningHostedService(IConfiguration configuration, IHostEnvironment environment,
     DnsProvisioningSettings settings, IServiceProvider services, ILogger<DnsProvisioningHostedService> logger) : BackgroundService
 {
     public const string Connection = "PostgresDnsProvisioning";
     private DnsOperationService? operations;
+    private DnsDriftService? drift;
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!settings.AzureDns || !configuration.GetValue("Administration:Enabled", true)) return;
+        if (!settings.Any || !configuration.GetValue("Administration:Enabled", true)) return;
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString(Connection)) &&
             (environment.IsDevelopment() || environment.IsEnvironment("Testing")))
         {
@@ -26,6 +28,7 @@ public sealed class DnsProvisioningHostedService(IConfiguration configuration, I
         await queue.ValidateAsync(services.GetRequiredService<NpgsqlDataSource>(), services.GetRequiredService<TenantDatabase>(),
             cancellationToken);
         operations = services.GetRequiredService<DnsOperationService>();
+        drift = services.GetRequiredService<DnsDriftService>();
         await base.StartAsync(cancellationToken);
     }
 
@@ -38,7 +41,8 @@ public sealed class DnsProvisioningHostedService(IConfiguration configuration, I
             var delay = TimeSpan.FromSeconds(2);
             try
             {
-                if (await operations.RunOnceAsync(stoppingToken)) delay = TimeSpan.FromMilliseconds(200);
+                if (await operations.RunOnceAsync(stoppingToken) || await drift!.RunOnceAsync(stoppingToken))
+                    delay = TimeSpan.FromMilliseconds(200);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception)

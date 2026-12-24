@@ -104,6 +104,29 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
   </Card>;
 }
 
+const driftHelp:Record<api.DnsDriftState,TextKey>={missing:"dnsDriftMissing",changed:"dnsDriftChanged",not_published:"dnsDriftNotPublished"};
+
+// Records the portal published that are no longer as it left them. Nothing is repaired without a confirmation.
+function DriftWarning({drift,language}:{drift:api.DnsDrift;language:Language}){
+  const t=(key:TextKey)=>translate(language,key);
+  const c=useColors();
+  const when=(value:string)=>new Date(value).toLocaleString(language);
+  if(!drift.records.length&&!drift.failure)return null;
+  return <Card testID="dns-drift" gap="$2" borderLeftWidth={4} borderLeftColor={c.warn as never}>
+    {!!drift.records.length&&<>
+      <Paragraph accessibilityRole="header" fontWeight="700" color={c.warn as never}>! {t("dnsDriftTitle")}</Paragraph>
+      <Paragraph fontSize={14} lineHeight={21}>{t("dnsDriftIntro")}</Paragraph>
+      {drift.records.map(record=><YStack key={record.type+" "+record.name} gap="$1" paddingTop="$2" borderTopWidth={1} borderColor={c.border as never}>
+        <Paragraph fontSize={14} fontWeight="700" style={{wordBreak:"break-all"}}>{record.type} · {record.name}</Paragraph>
+        <Paragraph fontSize={14} lineHeight={21}>{t(driftHelp[record.state])}</Paragraph>
+        {record.state==="changed"&&record.observed.map((value,i)=><Paragraph key={i} fontSize={13} lineHeight={20} selectable color={c.muted as never} style={mono}>{value}</Paragraph>)}
+        <Muted>{t("dnsDriftSeen")} {when(record.checkedAt)}</Muted>
+      </YStack>)}
+    </>}
+    {drift.failure&&<Paragraph fontSize={14} lineHeight={21}>{t("dnsDriftUnreadable")}{drift.checkedAt?" ("+when(drift.checkedAt)+")":""}</Paragraph>}
+  </Card>;
+}
+
 // What needs work first, and what is required before what is only needed to be trusted.
 const rank=(record:api.DnsRecord)=>(record.check?.status==="published"?2:0)+(record.requirement==="required"?0:1);
 
@@ -116,6 +139,7 @@ export function DnsRecordsPanel({view,language,dark,busy,onSaveInclude,onDeliver
     <Subtitle>{t("dnsRecordsTitle")}</Subtitle>
     <Muted>{t("dnsRecordsIntro")}</Muted>
     <Muted>{t("dnsZoneHelp")} {view.zone}</Muted>
+    {view.drift&&<DriftWarning drift={view.drift} language={language}/>}
     {[...view.records].sort((a,b)=>rank(a)-rank(b)).map(record=><RecordCard key={record.id+":"+(view.spfInclude.value??"")} record={record} view={view}
       language={language} dark={dark} busy={busy} onSaveInclude={onSaveInclude} onDelivery={onDelivery}/>)}
   </YStack>;

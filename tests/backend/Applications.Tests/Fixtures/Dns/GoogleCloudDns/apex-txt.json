@@ -1,0 +1,12 @@
+{
+  "kind": "dns#resourceRecordSetsListResponse",
+  "rrsets": [
+    {
+      "kind": "dns#resourceRecordSet",
+      "name": "example.test.",
+      "type": "TXT",
+      "ttl": 300,
+      "rrdatas": ["\"site-verification=\" \"synthetic\"", "\"v=spf1 include:spf.other.test ~all\""]
+    }
+  ]
+}

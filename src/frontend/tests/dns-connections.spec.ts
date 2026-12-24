@@ -23,7 +23,8 @@ async function mock(page:Page,overrides:Partial<State>={}){
     const body=method==="POST"?request.postDataJSON():null;
     state.calls.push({method,path,body});
     if(method==="GET")return route.fulfill({json:{azureDns:{enabled:state.enabled,managedIdentity:state.managedIdentity,
-      servicePrincipal:state.servicePrincipal},simulated:state.simulated,consentVersion:"dns-consent-v1",connections:state.connections}});
+      servicePrincipal:state.servicePrincipal},
+      providers:{cloudflare:false,route53:false,googleCloudDns:false},simulated:state.simulated,consentVersion:"dns-consent-v1",connections:state.connections}});
     if(state.refusal)return route.fulfill({status:state.refusal.status,json:{code:state.refusal.code}});
     if(path.endsWith("/revoke")){state.connections=[connection({status:"revoked",revokedAt:"2026-12-24T11:00:00Z"})];return route.fulfill({status:204});}
     if(path.endsWith("/check"))state.connections=[connection({status:"check_failed",lastCheck:"unauthorized"})];

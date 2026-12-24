@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ListResourceRecordSetsResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/">
+   <ResourceRecordSets>
+      <ResourceRecordSet>
+         <Name>www.example.test.</Name>
+         <Type>CNAME</Type>
+         <SetIdentifier>primary</SetIdentifier>
+         <Weight>10</Weight>
+         <TTL>60</TTL>
+         <ResourceRecords>
+            <ResourceRecord><Value>Host.Other.TEST.</Value></ResourceRecord>
+         </ResourceRecords>
+      </ResourceRecordSet>
+   </ResourceRecordSets>
+   <IsTruncated>false</IsTruncated>
+   <MaxItems>1</MaxItems>
+</ListResourceRecordSetsResponse>

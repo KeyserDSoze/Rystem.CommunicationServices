@@ -14,7 +14,7 @@ public sealed class DnsOperationService(IDnsOperationQueue queue, IDnsZoneProvid
     /// <returns>False when there was nothing to do.</returns>
     public async Task<bool> RunOnceAsync(CancellationToken ct)
     {
-        if (!settings.AzureDns) return false;
+        if (!settings.Any) return false;
         if (await queue.ClaimAsync(ct) is not { } claim) return false;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Deadline);
@@ -27,7 +27,7 @@ public sealed class DnsOperationService(IDnsOperationQueue queue, IDnsZoneProvid
     {
         var changes = claim.Changes;
         DnsChangeOutcome Outcome(DnsPlannedChange change, DnsChangeState state) =>
-            new(change.Id, change.Name, change.Type, state, change.Add, change.Remove);
+            new(change.Id, change.Name, change.Type, state, change.Add, change.Remove, change.Owned);
         IReadOnlyList<DnsChangeOutcome> All(DnsChangeState state) => changes.Select(x => Outcome(x, state)).ToArray();
 
         var connection = claim.Connection.Connection;
@@ -35,7 +35,7 @@ public sealed class DnsOperationService(IDnsOperationQueue queue, IDnsZoneProvid
         if (connection.Status != DnsConnectionStatus.Active || !claim.DomainEnabled || !policy.IsAllowed(claim.DomainName) ||
             !claim.DomainVerified && changes.Any(x => x.Purpose != DnsPurpose.Ownership))
             return All(claim.Recovering ? DnsChangeState.Uncertain : DnsChangeState.Cancelled);
-        var opener = new DnsZoneOpener(factory, new Assigned(claim.ZoneAssigned), settings, protector);
+        var opener = new DnsZoneOpener(factory, new KnownZoneAssignment(claim.ZoneAssigned), settings, protector);
         var (_, zone) = await opener.OpenAsync(connection, claim.Connection.Secret, ct);
         if (zone is null) return All(claim.Recovering ? DnsChangeState.Uncertain : DnsChangeState.Cancelled);
         using var bounded = opener.Bound(zone, claim.DomainName, connection.Types);
@@ -96,10 +96,5 @@ public sealed class DnsOperationService(IDnsOperationQueue queue, IDnsZoneProvid
         if (Any(DnsChangeState.Uncertain)) return DnsOperationState.Uncertain;
         if (Any(DnsChangeState.Conflict)) return DnsOperationState.Conflict;
         return Any(DnsChangeState.Failed) ? DnsOperationState.Failed : DnsOperationState.Cancelled;
-    }
-
-    private sealed class Assigned(bool assigned) : IDnsZoneGrants
-    {
-        public Task<bool> IsAssignedAsync(Guid tenantId, string zoneResource, CancellationToken ct) => Task.FromResult(assigned);
     }
 }

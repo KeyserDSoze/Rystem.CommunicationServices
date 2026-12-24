@@ -356,3 +356,34 @@ Red runs, followed by green:
 Red runs of the port, contract suite, bounded scope, Azure adapter and credential protector (T020–T024) were not recorded with counts; only their green results are evidence (88 tests). The first full backend run had 3 failures in older tests (literal schema version, auth grants, platform routes in the CSRF sweep), corrected in the tests. `e2e/dns-apply.spec.ts` was written against the finished behaviour.
 
 Limits of this evidence: CI not run (nothing pushed). **The Azure adapter has never reached Azure**: its stand-ins were written from the REST reference, so sign-in, permissions, etag behaviour and answer shapes are unverified (T042). The simulated provider shares that assumption. No public zone, mailbox, production upgrade or Entra database login; Terraform only against mocks. Chromium only.
+
+## 2026-12-24 — DNS undo and drift, Cloudflare, Route 53 and Google Cloud DNS (T044–T050)
+
+| Item | Record |
+|---|---|
+| Scope | 005 phase 7 (rollback as a new plan, scheduled drift detection, portal) and then phase 6 (three adapters on a shared HTTP base, credentials, connection forms with least-privilege instructions, ADR 0263). Schema 53–55. |
+| Revision | Uncommitted working tree on `main`, based on `12dcfe4`. The tree also held another contributor's uncommitted deployment work (`infra/azure`, `tools/azure`, specs 006/007), not part of this record. |
+| Environment | Linux development workspace; .NET 11; ephemeral PostgreSQL 17 on tmpfs; Node 22; Docker; Chromium. |
+| Baseline | Domains 436, Applications 883 passed / 2 skipped; `npm test` 145; `test:dev` 8; end to end 5. |
+| Backend | `dotnet test Rystem.CommunicationServices.slnx`: Domains 443, Applications 1064 passed, 2 skipped, 0 failed. |
+| Frontend | `npm run typecheck`, `npm run build`, `npm test` 159 passed, `npm run test:dev` 8 passed (synthetic responses). |
+| End to end | `tools/e2e/run-portal-e2e.sh`: 5 passed (Azure simulator; undo, drift and the new providers are not in this run). |
+| Tools | `tools/containers` 62 (10 skipped), `tools/e2e` 35; `tools/containers` also 62 on Python 3.12.3 (`-slim`; the `alpine` image lacks `openssl`); image, edge and admin edge smoke scripts passed. Terraform unchanged by this work, not run. |
+| Visual check | Italian `dns-v4-*` screenshots at 1280 and 390 pixels from synthetic responses (not in the repository). |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure | Green |
+|---|---|---|
+| Rollback planner, operations and HTTP (T048) | 7 planner, 5 operation and 1 HTTP test failed on stubs | passed |
+| Undo screen and edge route (T048) | 3 Playwright tests failed; route contract `1 != 0` | 10 of 10; 3 of 3 |
+| Drift (T049–T050) | 8 of 8 failed; HTTP test `KeyNotFoundException 'drift'`; 3 Playwright failed | 8 of 8; passed |
+| Three provider adapters against the shared contract (T044–T046) | 110 of 184 failed against stubs; those passing were the Azure and in-memory contracts and the bad-input rejections | 232 of 232 |
+| Provider connections, API and worker apply (T047) | 12 of 23 failed; the 11 passing expected a refusal the Azure-only API already gave | 448 of 448 DNS tests |
+| Connection forms (T047) | 8 Playwright tests failed | `npm test` 159 |
+
+The first full backend run after both phases had 2 failures: the runtime role guard still expected 52 tables after schema 54 added two. Fixed (54); the focused runs of phase 7 had not covered it.
+
+One contract expectation is weaker for Cloudflare, by design (ADR 0263): its API has no conditional write, so a value added by somebody else between the read and the write is kept beside the platform's instead of reported as a conflict.
+
+Limits of this evidence: CI not run (nothing pushed). **No adapter has reached its real provider**: the stand-ins were written from the API references, so sign-in, the least-privilege permissions and policies shown in the portal, error codes and answer shapes are unverified (T042, T057–T059). Drift timing was not observed over real hours. T051: drift and operations are audited and shown; no events are published because 003 has no outbox yet. Chromium only.

@@ -3,9 +3,10 @@ import { TextKey } from "./i18n";
 
 const messages: Record<ErrorCode, TextKey> = {
   already_exists: "alreadyExists", conflict: "conflict", consent_required: "consentRequired", csrf_invalid: "csrfInvalid",
+  dns_account_credential: "dnsAccountCredential",
   dns_zone_not_assigned: "dnsZoneNotAssigned", dns_zone_unrelated: "dnsZoneUnrelated",
   dns_apply_blocked: "dnsApplyBlocked", dns_connection_unusable: "dnsConnectionUnusable",
-  dns_plan_expired: "dnsPlanExpired", dns_provider_unavailable: "dnsProviderUnavailable",
+  dns_plan_expired: "dnsPlanExpired", dns_not_reversible: "dnsNotReversible", dns_provider_unavailable: "dnsProviderUnavailable",
   direct_unavailable: "directUnavailable", relay_address_not_allowed: "relayAddressNotAllowed",
   relay_host_invalid: "relayHostInvalid", relay_password_required: "relayPasswordRequired",
   relay_port_not_allowed: "relayPortNotAllowed", relay_required: "relayRequired",

@@ -1,6 +1,6 @@
 # ADR 0262 — Tenant DNS records: consent, custody, ownership, conflicts and providers
 
-Status: accepted for specification 005. Implemented: shared lookup, desired records, planner, guided manual setup (phases 0b–2, schema 49) and, for Azure DNS only, connections, preview and apply (phases 3–5, schema 52). The Azure adapter is not verified against Azure. The product owner has not reviewed the provider defaults (OQ-005).
+Status: accepted for specification 005. Implemented: shared lookup, desired records, planner, guided manual setup (phases 0b–2, schema 49) and, for Azure DNS only, connections, preview and apply (phases 3–5, schema 52). The other providers, undo and drift (phases 6–7, schema 55) follow in [ADR 0263](0263-dns-provider-adapters.md). The Azure adapter is not verified against Azure. The product owner has not reviewed the provider defaults (OQ-005).
 
 ## Context
 

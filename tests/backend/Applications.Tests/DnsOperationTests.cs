@@ -11,85 +11,8 @@ using Xunit;
 namespace Rystem.CommunicationServices.Tests;
 
 /// <summary>Preview, approval, apply and recovery (005-AC-08–11) over PostgreSQL with restricted roles.</summary>
-public sealed class DnsOperationTests : DnsPersistenceFixture
+public sealed class DnsOperationTests : DnsApplyFixture
 {
-    private const string Zone = "example.test", Name = "mail.example.test", Include = "spf.relay.test";
-    private static readonly DnsRecordKey Ownership = new("_rystem-verification." + Name, DnsRecordType.Txt);
-    private static readonly DnsRecordKey Spf = new(Name, DnsRecordType.Txt);
-    private static readonly DnsRecordKey Dmarc = new("_dmarc." + Name, DnsRecordType.Txt);
-    private static readonly string Proof = new('x', 84);
-
-    private readonly string worker = "dnsw_" + Guid.NewGuid().ToString("N");
-    private readonly InMemoryDnsZoneProvider zone = new(Zone, ["ns1.provider.test.", "ns2.provider.test."]);
-    private readonly FakeZones zones = new();
-    private readonly FakeNameServers lookup = new();
-    private NpgsqlDataSource workerSource = null!;
-    private PostgresDnsOperationQueue queue = null!;
-    private DnsPlanService plans = null!;
-    private DnsOperationService operations = null!;
-    private DnsConnection connected = null!;
-
-    public override async Task InitializeAsync()
-    {
-        await base.InitializeAsync();
-        var password = Guid.NewGuid().ToString("N");
-        await ExecuteAsync($"CREATE ROLE {worker} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
-        await ExecuteAsync(Grants("rystem_dns_provisioning", worker));
-        workerSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connection)
-            { SearchPath = schema, Username = worker, Password = password }.ConnectionString);
-        await ExecuteAsync($"INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1)");
-        zones.Zone = zone;
-        var settings = new DnsProvisioningSettings(true, true);
-        var recordSettings = new DnsRecordsSettings(new(Include), false, false);
-        var policy = new DomainAdmissionPolicy(true);
-        var connections = new PostgresDnsConnectionStore(database);
-        var keys = new PostgresDkimKeyStore(database, policy);
-        var records = new DnsRecordsService(new PostgresDomainDnsStore(database), keys,
-            new PostgresTransportConfigurationStore(database), lookup, new NoDomainMailCapabilities(), policy, recordSettings,
-            TimeProvider.System);
-        var store = new PostgresDnsOperationStore(database);
-        var opener = new DnsZoneOpener(zones, new PostgresDnsZoneGrantStore(source, database), settings);
-        plans = new(records, connections, store, opener, lookup, keys, recordSettings, settings);
-        queue = new(workerSource);
-        operations = new(queue, zones, settings, policy);
-        connected = NewConnection(tenant, Zone, DnsCredentialKind.ManagedIdentity);
-        Assert.Equal(DomainStatus.Success, await connections.CreateAsync(Actor, new(connected, null), "dns-consent-v1", Ct));
-        await ExecuteAsync($"INSERT INTO email_dns_zone_grants(tenant_id,zone_resource,zone_name,created_by) VALUES ('{tenant}','{connected.ZoneResource}','{Zone}','{admin}')");
-    }
-
-    public override async Task DisposeAsync()
-    {
-        if (workerSource is not null) await workerSource.DisposeAsync();
-        await ExecuteAsync($"DROP OWNED BY {worker}; DROP ROLE {worker}");
-        await base.DisposeAsync();
-    }
-
-    private async Task<DnsPlan> PreviewAsync()
-    {
-        var result = await plans.PreviewAsync(Actor, domain, connected.Id, Ct);
-        Assert.Equal(DnsPlanOutcome.Success, result.Outcome);
-        return result.Plan!;
-    }
-
-    private async Task<DnsOperation> ApplyAsync(DnsPlan plan, params Guid[] approved)
-    {
-        var result = await plans.ApplyAsync(Actor, domain, plan.Id, approved, Ct);
-        Assert.Equal(DnsPlanOutcome.Success, result.Outcome);
-        return result.Operation!;
-    }
-
-    private async Task<DnsOperation> OperationAsync() => Assert.Single((await plans.ListAsync(Actor, domain, Ct)).Operations!);
-
-    private async Task<DnsOperation> RunAsync()
-    {
-        Assert.True(await operations.RunOnceAsync(Ct));
-        return await OperationAsync();
-    }
-
-    private async Task<long> OwnedAsync() => (long)(await ScalarAsync("SELECT count(*) FROM email_dns_owned_values"))!;
-
-    private static DnsPlannedChange At(DnsPlan plan, DnsRecordKey key) => Assert.Single(plan.Changes, x => x.Name == key.Name && x.Type == key.Type);
-
     [Fact]
     public async Task An_empty_zone_gets_exactly_the_listed_values_recorded_as_owned()
     {
@@ -296,42 +219,102 @@ public sealed class DnsOperationTests : DnsPersistenceFixture
         await Assert.ThrowsAsync<InvalidOperationException>(() => tooMuch.Queue.ValidateAsync(source, database, Ct));
     }
 
+    [Fact]
+    public async Task Undoing_an_apply_removes_what_it_added_and_nothing_else()
+    {
+        zone.Seed(Spf, 300, "unrelated-verification=abc");
+        var published = await PublishAsync();
+        var writes = zone.Writes.Count;
+
+        var plan = await UndoAsync(published.Id);
+        Assert.Equal(published.Id, plan.RollbackOf);
+        Assert.All(plan.Changes, x => Assert.Equal(DnsChangeKind.Remove, x.Kind));
+        Assert.Equal(writes, zone.Writes.Count);
+        var submitted = await ApplyAsync(plan);
+        Assert.Equal(published.Id, submitted.RollbackOf);
+        Assert.True(await operations.RunOnceAsync(Ct));
+
+        Assert.Equal((DnsOperationState.Applied, (Guid?)published.Id), ((await LatestAsync()).State, (await LatestAsync()).RollbackOf));
+        Assert.Equal(["unrelated-verification=abc"], zone.Values(Spf));
+        Assert.Null(zone.Values(Ownership));
+        Assert.Null(zone.Values(Dmarc));
+        Assert.Equal(0, await OwnedAsync());
+        Assert.Equal(1L, await ScalarAsync("SELECT count(*) FROM email_dns_audit WHERE action='plan.rollback_applied'"));
+    }
+
+    [Fact]
+    public async Task Undoing_a_replacement_restores_the_prior_value_without_owning_it()
+    {
+        zone.Seed(Spf, 300, "v=spf1 include:other.test -all");
+        var published = await PublishAsync();
+        var plan = await UndoAsync(published.Id);
+        var spf = At(plan, Spf);
+        Assert.Equal((DnsChangeKind.Replace, true), (spf.Kind, spf.RequiresApproval));
+        await ApplyAsync(plan, spf.Id);
+        Assert.True(await operations.RunOnceAsync(Ct));
+        Assert.Equal(["v=spf1 include:other.test -all"], zone.Values(Spf));
+        Assert.Equal(0L, await ScalarAsync("SELECT count(*) FROM email_dns_owned_values WHERE name='" + Spf.Name + "'"));
+    }
+
+    [Fact]
+    public async Task A_prior_value_that_was_the_platforms_is_owned_again()
+    {
+        await PublishAsync();
+        var first = zone.Values(Spf)![0];
+        await ExecuteAsync("UPDATE email_dns_operations SET created_at=created_at-interval '1 minute'");
+        // The platform's include changes later: its own record is merged with the new one.
+        var replacing = await Plans("second.test").PreviewAsync(Actor, domain, connected.Id, Ct);
+        var change = At(replacing.Plan!, Spf);
+        Assert.Equal((DnsChangeKind.Replace, true), (change.Kind, change.RequiresApproval));
+        await ApplyAsync(replacing.Plan!, change.Id);
+        Assert.True(await operations.RunOnceAsync(Ct));
+        var second = await LatestAsync();
+        Assert.Equal([first], Assert.Single(second.Results).Released!);
+
+        var plan = await UndoAsync(second.Id);
+        await ApplyAsync(plan, At(plan, Spf).Id);
+        Assert.True(await operations.RunOnceAsync(Ct));
+        Assert.Equal([first], zone.Values(Spf));
+        Assert.Equal(first, await ScalarAsync("SELECT value FROM email_dns_owned_values WHERE name='" + Spf.Name + "'"));
+    }
+
+    [Fact]
+    public async Task A_value_changed_outside_the_portal_is_reported_and_left_alone()
+    {
+        var published = await PublishAsync();
+        zone.Seed(Dmarc, 300, "v=DMARC1; p=reject");
+        var plan = await UndoAsync(published.Id);
+        var dmarc = At(plan, Dmarc);
+        Assert.Equal((DnsChangeKind.Blocked, DnsRecordReason.ChangedOutside), (dmarc.Kind, dmarc.Reason));
+        Assert.Equal(["v=DMARC1; p=reject"], dmarc.Current);
+        // Changed again between the preview and the confirmation.
+        await ApplyAsync(plan);
+        zone.Seed(Spf, 300, "v=spf1 -all");
+        Assert.True(await operations.RunOnceAsync(Ct));
+        Assert.Equal(DnsOperationState.PartiallyApplied, (await LatestAsync()).State);
+        Assert.Equal(["v=DMARC1; p=reject"], zone.Values(Dmarc));
+        Assert.Equal(["v=spf1 -all"], zone.Values(Spf));
+        Assert.Null(zone.Values(Ownership));
+    }
+
+    [Fact]
+    public async Task Only_a_finished_apply_of_the_own_organization_can_be_undone()
+    {
+        var pending = await ApplyAsync(await PreviewAsync());
+        Assert.Equal(DnsPlanOutcome.NotReversible, (await plans.PreviewRollbackAsync(Actor, domain, pending.Id, Ct)).Outcome);
+        Assert.True(await operations.RunOnceAsync(Ct));
+        Assert.Equal(DnsPlanOutcome.NotFound, (await plans.PreviewRollbackAsync(Foreign, domain, pending.Id, Ct)).Outcome);
+        Assert.Equal(DnsPlanOutcome.NotFound, (await plans.PreviewRollbackAsync(Foreign, foreignDomain, pending.Id, Ct)).Outcome);
+        Assert.Equal(DnsPlanOutcome.NotFound, (await plans.PreviewRollbackAsync(Actor, domain, Guid.NewGuid(), Ct)).Outcome);
+        await ExecuteAsync("UPDATE email_dns_operations SET created_at=created_at-interval '1 minute'");
+        await ApplyAsync(await UndoAsync(pending.Id));
+        Assert.True(await operations.RunOnceAsync(Ct));
+        Assert.Equal(DnsPlanOutcome.NotReversible, (await plans.PreviewRollbackAsync(Actor, domain, (await LatestAsync()).Id, Ct)).Outcome);
+    }
+
     private sealed class PostgresDnsOperationQueueHolder(NpgsqlDataSource source) : IAsyncDisposable
     {
         public PostgresDnsOperationQueue Queue { get; } = new(source);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed class FakeNameServers : IDnsLookup
-    {
-        public string? NameServer = "NS1.provider.test";
-        public Task<DnsLookupResult> LookupAsync(string name, DnsRecordType type, CancellationToken ct) => Task.FromResult(
-            type == DnsRecordType.Ns && name == DnsOperationTests.Zone && NameServer is not null
-                ? new DnsLookupResult(DnsLookupStatus.Ok, [new(NameServer, 3600)], name, false)
-                : new DnsLookupResult(DnsLookupStatus.Unavailable, [], name, false));
-    }
-
-    private sealed class FakeZones : IDnsZoneProviderFactory
-    {
-        public InMemoryDnsZoneProvider Zone = null!;
-        public Action? AfterWrite;
-        public DnsZoneReference? Parse(DnsProviderKind provider, string? resource) => null;
-        public IDnsZoneProvider Open(DnsZoneAccess access) => new Hooked(Zone, this);
-        public IDnsZoneProvider Bound(IDnsZoneProvider zone, IReadOnlyCollection<string> domains,
-            IReadOnlyCollection<DnsRecordType> writable) => new BoundedDnsZoneProvider(zone, domains, writable);
-
-        private sealed class Hooked(IDnsZoneProvider inner, FakeZones owner) : IDnsZoneProvider
-        {
-            public string ZoneName => inner.ZoneName;
-            public void Dispose() { }
-            public Task<DnsZoneInfo> CheckAccessAsync(CancellationToken ct) => inner.CheckAccessAsync(ct);
-            public Task<DnsReadResult> ReadAsync(IReadOnlyCollection<DnsRecordKey> keys, CancellationToken ct) => inner.ReadAsync(keys, ct);
-            public async Task<DnsApplyResult> ApplyAsync(IReadOnlyList<DnsSetChange> changes, CancellationToken ct)
-            {
-                var result = await inner.ApplyAsync(changes, ct);
-                owner.AfterWrite?.Invoke();
-                return result;
-            }
-        }
     }
 }

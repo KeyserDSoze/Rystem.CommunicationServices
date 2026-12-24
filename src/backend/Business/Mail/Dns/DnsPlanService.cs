@@ -7,7 +7,7 @@ namespace Rystem.CommunicationServices.Business.Mail.Dns;
 public enum DnsPlanOutcome
 {
     Success, Disabled, Forbidden, NotFound, Throttled, Invalid, ZoneUnrelated, ZoneNotAssigned, DomainUnavailable,
-    ConnectionUnusable, ProviderUnavailable, Blocked, Expired
+    ConnectionUnusable, ProviderUnavailable, Blocked, Expired, NotReversible
 }
 
 public sealed record DnsPlanResult(DnsPlanOutcome Outcome, DnsPlan? Plan = null);
@@ -20,7 +20,7 @@ public sealed class DnsPlanService(DnsRecordsService records, IDnsConnectionStor
 {
     public async Task<DnsPlanResult> PreviewAsync(MembershipActor actor, Guid domainId, Guid connectionId, CancellationToken ct)
     {
-        if (!settings.AzureDns) return new(DnsPlanOutcome.Disabled);
+        if (!settings.Any) return new(DnsPlanOutcome.Disabled);
         var composed = await records.ReadAsync(actor, domainId, ct);
         if (composed.View is not { } view) return new(Outcome(composed.Status));
         var domain = view.Domain;
@@ -30,7 +30,88 @@ public sealed class DnsPlanService(DnsRecordsService records, IDnsConnectionStor
         var connection = stored.Connection;
         if (connection.Status != DnsConnectionStatus.Active) return new(DnsPlanOutcome.ConnectionUnusable);
         if (!AtOrBelow(domain.Name, connection.ZoneName)) return new(DnsPlanOutcome.ZoneUnrelated);
-        (status, _) = await connections.BeginAsync(actor, 2, ct);
+        var owned = await OwnedAsync(actor, domainId, view, connection, ct);
+        if (owned is null) return new(DnsPlanOutcome.Forbidden);
+        var desired = view.Records.Select(x => x.Record).ToArray();
+        var targets = desired.Select(x => new DnsRecordKey(x.Name, x.Type))
+            .Concat(owned.Select(x => new DnsRecordKey(x.Name, x.Type))).ToArray();
+
+        return await SaveAsync(actor, view, stored, targets, null, read =>
+        {
+            var sets = Zone(read);
+            var writable = desired.Where(x => connection.Types.Contains(x.Type)).ToArray();
+            var changes = DnsPlanner.Plan(writable, sets, owned).Select(change =>
+            {
+                var record = writable.FirstOrDefault(x => x.Name == change.Name && x.Type == change.Type &&
+                    (change.Kind == DnsChangeKind.Remove ? false : Matches(x, change, sets)));
+                var values = Values(sets, change.Name, change.Type);
+                var current = record is null ? change.Remove
+                    : DnsRecordStatus.Evaluate(record, new(true, values)).Observed;
+                return new DnsPlannedChange(Guid.NewGuid(), record?.Purpose ?? DnsPlanner.PurposeOf(change.Name, change.Type), change.Name,
+                    change.Type, change.Kind, record?.Ttl ?? DesiredDnsRecord.DefaultTtl, change.Add, change.Remove, current,
+                    change.RequiresApproval, change.Reason, DnsFingerprint.Of(read, change.Name, change.Type));
+            }).ToList();
+            // Consent did not cover these types: they stay manual.
+            changes.AddRange(desired.Except(writable).Select(x => new DnsPlannedChange(Guid.NewGuid(), x.Purpose, x.Name, x.Type,
+                DnsChangeKind.Manual, x.Ttl, [], [], [], false, DnsRecordReason.None, DnsFingerprint.Of(read, x.Name, x.Type))));
+            return changes;
+        }, ct);
+    }
+
+    /// <summary>A preview that undoes what an operation did, applied like any other plan (005-FR-022).</summary>
+    public async Task<DnsPlanResult> PreviewRollbackAsync(MembershipActor actor, Guid domainId, Guid operationId, CancellationToken ct)
+    {
+        if (!settings.Any) return new(DnsPlanOutcome.Disabled);
+        var composed = await records.ReadAsync(actor, domainId, ct);
+        if (composed.View is not { } view) return new(Outcome(composed.Status));
+        var domain = view.Domain;
+        if (!domain.Enabled || !domain.PolicyAllowed) return new(DnsPlanOutcome.DomainUnavailable);
+        var (status, operation, planned) = await store.ReadOperationAsync(actor, domainId, operationId, ct);
+        if (operation is null || planned is null) return new(Outcome(status));
+        var applied = operation.Results.Where(x => x.State == DnsChangeState.Applied).ToArray();
+        // Undoing an undo is a normal preview, not another rollback.
+        if (operation.RollbackOf is not null || operation.CompletedAt is null || applied.Length == 0)
+            return new(DnsPlanOutcome.NotReversible);
+        var (found, stored) = await connections.ReadAsync(actor, operation.ConnectionId, ct);
+        if (stored is null) return new(Outcome(found));
+        if (stored.Connection.Status != DnsConnectionStatus.Active) stored = await SameZoneAsync(actor, stored.Connection, ct);
+        if (stored is null) return new(DnsPlanOutcome.ConnectionUnusable);
+        var connection = stored.Connection;
+        if (!AtOrBelow(domain.Name, connection.ZoneName)) return new(DnsPlanOutcome.ZoneUnrelated);
+
+        var originals = planned.ToDictionary(x => x.Id);
+        if (!(domain.Claimed && domain.Verified) && applied.Any(x => originals[x.ChangeId].Purpose != DnsPurpose.Ownership))
+            return new(DnsPlanOutcome.DomainUnavailable);
+        var owned = await store.ReadOwnedAsync(actor.TenantId, domainId, connection.ZoneResource, ct);
+        var entries = applied.Select(x => new DnsAppliedChange(x.Name, x.Type, originals[x.ChangeId].Purpose, x.Added, x.Removed,
+            x.Released ?? [])).ToArray();
+
+        return await SaveAsync(actor, view, stored, entries.Select(x => new DnsRecordKey(x.Name, x.Type)).ToArray(), operation.Id,
+            read =>
+            {
+                var sets = Zone(read);
+                return DnsPlanner.Rollback(entries, sets, owned).Select((change, i) =>
+                {
+                    var writable = connection.Types.Contains(change.Type) && AtOrBelow(change.Name, domain.Name);
+                    return new DnsPlannedChange(Guid.NewGuid(), entries[i].Purpose, change.Name, change.Type,
+                        writable ? change.Kind : DnsChangeKind.Manual, originals[applied[i].ChangeId].Ttl,
+                        writable ? change.Add : [], writable ? change.Remove : [],
+                        DnsPlanner.Competing(entries[i].Purpose, change.Type, Values(sets, change.Name, change.Type))
+                            .Take(DnsRecordStatus.MaximumObserved).ToArray(),
+                        writable && change.RequiresApproval, change.Reason, DnsFingerprint.Of(read, change.Name, change.Type),
+                        change.Owned);
+                }).ToList();
+            }, ct);
+    }
+
+    // Opens the zone, reads only what the plan concerns, and saves it with whatever forbids applying it.
+    private async Task<DnsPlanResult> SaveAsync(MembershipActor actor, DomainDnsView view, DnsStoredConnection stored,
+        IReadOnlyList<DnsRecordKey> targets, Guid? rollbackOf,
+        Func<IReadOnlyList<DnsRecordSet>, IReadOnlyList<DnsPlannedChange>> plan, CancellationToken ct)
+    {
+        var connection = stored.Connection;
+        var domain = view.Domain;
+        var (status, _) = await connections.BeginAsync(actor, 2, ct);
         if (status != DomainStatus.Success) return new(Outcome(status));
         var (access, zone) = await opener.OpenAsync(connection, stored.Secret, ct);
         if (zone is null) return new(access switch
@@ -42,50 +123,42 @@ public sealed class DnsPlanService(DnsRecordsService records, IDnsConnectionStor
         using var bounded = opener.Bound(zone, domain.Name, connection.Types);
         var info = await bounded.CheckAccessAsync(ct);
         if (info.Status != DnsProviderStatus.Success) return new(Failure(info.Status));
-        var desired = view.Records.Select(x => x.Record).ToArray();
-        var owned = await OwnedAsync(actor, domainId, view, connection, ct);
-        if (owned is null) return new(DnsPlanOutcome.Forbidden);
 
-        var names = desired.Select(x => x.Name).Concat(owned.Select(x => x.Name)).Distinct().ToArray();
+        var names = targets.Select(x => x.Name).Distinct().ToArray();
         var delegations = names.SelectMany(name => Cuts(name, connection.ZoneName)).Distinct()
             .Select(name => new DnsRecordKey(name, DnsRecordType.Ns)).ToArray();
-        var wanted = desired.Select(x => new DnsRecordKey(x.Name, x.Type))
-            .Concat(owned.Select(x => new DnsRecordKey(x.Name, x.Type)))
-            .Concat(names.Select(x => new DnsRecordKey(x, DnsRecordType.Cname)))
+        var wanted = targets.Concat(names.Select(x => new DnsRecordKey(x, DnsRecordType.Cname)))
             .Concat(delegations).Distinct().ToArray();
         var read = await bounded.ReadAsync(wanted, ct);
         if (read.Status != DnsProviderStatus.Success) return new(Failure(read.Status));
 
-        var sets = read.Sets.Where(x => x.Key.Type != DnsRecordType.Ns)
-            .Select(x => new DnsZoneRecordSet(x.Key.Name, x.Key.Type, x.Values, x.Unmanaged)).ToArray();
-        var writable = desired.Where(x => connection.Types.Contains(x.Type)).ToArray();
-        var planned = DnsPlanner.Plan(writable, sets, owned);
-        var changes = planned.Select(change =>
-        {
-            var record = writable.FirstOrDefault(x => x.Name == change.Name && x.Type == change.Type &&
-                (change.Kind == DnsChangeKind.Remove ? false : Matches(x, change, sets)));
-            var values = sets.Where(x => x.Name == change.Name && x.Type == change.Type).SelectMany(x => x.Values).ToArray();
-            var current = record is null ? change.Remove
-                : DnsRecordStatus.Evaluate(record, new(true, values)).Observed;
-            return new DnsPlannedChange(Guid.NewGuid(), record?.Purpose ?? PurposeOf(change.Name, change.Type), change.Name,
-                change.Type, change.Kind, record?.Ttl ?? DesiredDnsRecord.DefaultTtl, change.Add, change.Remove, current,
-                change.RequiresApproval, change.Reason, DnsFingerprint.Of(read.Sets, change.Name, change.Type));
-        }).ToList();
-        // Consent did not cover these types: they stay manual.
-        changes.AddRange(desired.Except(writable).Select(x => new DnsPlannedChange(Guid.NewGuid(), x.Purpose, x.Name, x.Type,
-            DnsChangeKind.Manual, x.Ttl, [], [], [], false, DnsRecordReason.None, DnsFingerprint.Of(read.Sets, x.Name, x.Type))));
-
+        var changes = plan(read.Sets);
         var blocked = read.Sets.Any(x => x.Key.Type == DnsRecordType.Ns) ? DnsPlanBlock.Delegated
             : await NameServersAsync(connection.ZoneName, info.NameServers, ct);
-        var (saved, plan) = await store.SavePlanAsync(actor, domainId, connectionId, changes, blocked, ct);
-        return plan is null ? new(Outcome(saved)) : new(DnsPlanOutcome.Success, plan);
+        var (saved, result) = await store.SavePlanAsync(actor, domain.Id, connection.Id, changes, blocked, rollbackOf, ct);
+        return result is null ? new(Outcome(saved)) : new(DnsPlanOutcome.Success, result);
     }
+
+    // A connection replaced since the operation still manages the same zone.
+    private async Task<DnsStoredConnection?> SameZoneAsync(MembershipActor actor, DnsConnection revoked, CancellationToken ct)
+    {
+        var (_, listed) = await connections.ListAsync(actor, ct);
+        var successor = listed?.FirstOrDefault(x => x.Status == DnsConnectionStatus.Active &&
+            x.ZoneResource.Equals(revoked.ZoneResource, StringComparison.OrdinalIgnoreCase));
+        return successor is null ? null : (await connections.ReadAsync(actor, successor.Id, ct)).Stored;
+    }
+
+    private static DnsZoneRecordSet[] Zone(IReadOnlyList<DnsRecordSet> read) => read.Where(x => x.Key.Type != DnsRecordType.Ns)
+        .Select(x => new DnsZoneRecordSet(x.Key.Name, x.Key.Type, x.Values, x.Unmanaged)).ToArray();
+
+    private static string[] Values(IReadOnlyList<DnsZoneRecordSet> sets, string name, DnsRecordType type) =>
+        sets.Where(x => x.Name == name && x.Type == type).SelectMany(x => x.Values).ToArray();
 
     /// <param name="approved">The changes to existing values the administrator accepted one by one.</param>
     public async Task<DnsSubmitResult> ApplyAsync(MembershipActor actor, Guid domainId, Guid planId,
         IReadOnlyList<Guid> approved, CancellationToken ct)
     {
-        if (!settings.AzureDns) return new(DnsPlanOutcome.Disabled);
+        if (!settings.Any) return new(DnsPlanOutcome.Disabled);
         var (status, plan, existing) = await store.ReadPlanAsync(actor, domainId, planId, ct);
         if (plan is null) return new(Outcome(status));
         if (existing is not null) return new(DnsPlanOutcome.Success, existing);
@@ -159,11 +232,6 @@ public sealed class DnsPlanService(DnsRecordsService records, IDnsConnectionStor
     // Several desired records can share a name and type only for different purposes (SPF and ownership never do).
     private static bool Matches(DesiredDnsRecord record, DnsPlanChange change, IReadOnlyList<DnsZoneRecordSet> sets) =>
         change.Add.Count == 0 || change.Add.Contains(record.Value) || record.Purpose == DnsPurpose.Spf;
-
-    private static DnsPurpose PurposeOf(string name, DnsRecordType type) =>
-        name.Contains("._domainkey.", StringComparison.Ordinal) ? DnsPurpose.Dkim
-        : name.StartsWith("_dmarc.", StringComparison.Ordinal) ? DnsPurpose.Dmarc
-        : name.StartsWith("_rystem-verification.", StringComparison.Ordinal) ? DnsPurpose.Ownership : DnsPurpose.Spf;
 
     private static bool AtOrBelow(string name, string parent) =>
         name == parent || name.EndsWith("." + parent, StringComparison.Ordinal);

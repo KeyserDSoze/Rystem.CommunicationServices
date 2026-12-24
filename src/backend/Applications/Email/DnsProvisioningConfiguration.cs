@@ -14,6 +14,9 @@ public static class DnsProvisioningConfiguration
     public const string ManagedIdentityClientId = "EmailDns:Provisioning:AzureDns:ManagedIdentityClientId";
     public const string WrappingKeyId = "EmailDns:Provisioning:WrappingKeyId";
     public const string WrappingKey = "EmailDns:Provisioning:WrappingKeyBase64";
+    public const string CloudflareEnabled = "EmailDns:Provisioning:Cloudflare:Enabled";
+    public const string Route53Enabled = "EmailDns:Provisioning:Route53:Enabled";
+    public const string GoogleCloudDnsEnabled = "EmailDns:Provisioning:GoogleCloudDns:Enabled";
     public const string SimulatorUrl = "EmailDns:Provisioning:AzureDns:SimulatorUrl";
 
     /// <summary>Provider integrations are off unless both switches are on (005-FR-011).</summary>
@@ -22,8 +25,11 @@ public static class DnsProvisioningConfiguration
         var identity = configuration[ManagedIdentityClientId];
         if (!string.IsNullOrEmpty(identity) && (!Guid.TryParseExact(identity, "D", out var id) || id == Guid.Empty))
             throw new InvalidOperationException($"{ManagedIdentityClientId} must be the client ID of a user-assigned identity.");
-        return new(configuration.GetValue<bool>(Enabled) && configuration.GetValue<bool>(AzureDnsEnabled),
-            !string.IsNullOrEmpty(identity), Simulator(configuration) is not null);
+        bool On(string provider) => configuration.GetValue<bool>(Enabled) && configuration.GetValue<bool>(provider);
+        return new(On(AzureDnsEnabled), !string.IsNullOrEmpty(identity), Simulator(configuration) is not null)
+        {
+            Cloudflare = On(CloudflareEnabled), Route53 = On(Route53Enabled), GoogleCloudDns = On(GoogleCloudDnsEnabled)
+        };
     }
 
     /// <returns>Null when Azure itself is reached, which is the only choice of an ordinary build.</returns>
@@ -44,7 +50,7 @@ public static class DnsProvisioningConfiguration
 #if RYSTEM_SIMULATED_PROVIDERS
         if (Simulator(configuration) is { } address) return new(new SimulatedAzureDns(address), true);
 #endif
-        return new(AzureDnsTransport.Shared);
+        return new(DnsProviderTransport.Shared);
     }
 
     /// <summary>The simulator accepts any identity, so none is asked from Azure.</summary>

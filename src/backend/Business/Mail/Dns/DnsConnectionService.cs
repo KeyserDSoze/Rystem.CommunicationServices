@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Mail.Dns;
 
 public sealed record DnsConnectionRequest(DnsProviderKind Provider, DnsCredentialKind Credential, string? ZoneResource,
     IReadOnlyList<DnsRecordType> Types, string? ConsentVersion, bool Accepted, Guid? DirectoryId, Guid? ApplicationId,
-    string? Secret)
+    DnsCredentialInput Input)
 {
     public override string ToString() => "DnsConnectionRequest [redacted]";
 }
@@ -14,7 +14,7 @@ public sealed record DnsConnectionRequest(DnsProviderKind Provider, DnsCredentia
 public enum DnsConnectionOutcome
 {
     Success, Disabled, Forbidden, NotFound, Throttled, Invalid, ConsentRequired, ZoneUnrelated, ZoneNotAssigned,
-    AlreadyExists, Conflict
+    AlreadyExists, Conflict, AccountWideCredential
 }
 
 public sealed record DnsConnectionResult(DnsConnectionOutcome Outcome, DnsConnection? Connection = null);
@@ -25,27 +25,31 @@ public sealed class DnsConnectionService(IDnsConnectionStore store, IDnsZoneProv
 {
     /// <summary>Changes whenever what the administrator agrees to changes.</summary>
     public const string ConsentVersion = "dns-consent-v1";
-    private const int MaximumSecretLength = 512;
     private static readonly DnsRecordType[] Writable = [DnsRecordType.Txt, DnsRecordType.Mx];
 
-    public bool ServicePrincipalAvailable => settings.AzureDns && opener.Protects;
+    public bool ServicePrincipalAvailable => Available(DnsProviderKind.AzureDns);
+
+    /// <summary>The provider is switched on and a credential for it can be kept.</summary>
+    public bool Available(DnsProviderKind provider) => settings.Enabled(provider) && opener.Protects;
 
     public Task<(DomainStatus Status, IReadOnlyList<DnsConnection>? Connections)> ListAsync(MembershipActor actor,
         CancellationToken ct) => store.ListAsync(actor, ct);
 
     public async Task<DnsConnectionResult> CreateAsync(MembershipActor actor, DnsConnectionRequest request, CancellationToken ct)
     {
-        if (!settings.AzureDns) return new(DnsConnectionOutcome.Disabled);
-        if (request.Provider != DnsProviderKind.AzureDns || factory.Parse(request.Provider, request.ZoneResource) is not { } zone ||
+        if (!settings.Enabled(request.Provider)) return new(DnsConnectionOutcome.Disabled);
+        if (!Accepts(request.Provider, request.Credential) || factory.Parse(request.Provider, request.ZoneResource) is not { } zone ||
             request.Types.Count == 0 || request.Types.Distinct().Count() != request.Types.Count || request.Types.Except(Writable).Any())
             return new(DnsConnectionOutcome.Invalid);
         var servicePrincipal = request.Credential == DnsCredentialKind.ServicePrincipal;
         if (servicePrincipal ? request.DirectoryId is null || request.DirectoryId == Guid.Empty || request.ApplicationId is null ||
-                request.ApplicationId == Guid.Empty || !Secret(request.Secret)
-            : request.Credential != DnsCredentialKind.ManagedIdentity || request.DirectoryId is not null ||
-                request.ApplicationId is not null || request.Secret is not null)
+                request.ApplicationId == Guid.Empty
+            : request.DirectoryId is not null || request.ApplicationId is not null)
             return new(DnsConnectionOutcome.Invalid);
-        if (servicePrincipal ? !opener.Protects : !settings.ManagedIdentity) return new(DnsConnectionOutcome.Disabled);
+        var sealedCredential = factory.Seal(request.Provider, request.Credential, request.Input);
+        if (sealedCredential.Check != DnsCredentialCheck.Ok) return new(Outcome(sealedCredential.Check));
+        if (request.Credential == DnsCredentialKind.ManagedIdentity ? !settings.ManagedIdentity : !opener.Protects)
+            return new(DnsConnectionOutcome.Disabled);
         if (!request.Accepted || request.ConsentVersion != ConsentVersion) return new(DnsConnectionOutcome.ConsentRequired);
 
         var (status, domains) = await store.BeginAsync(actor, 1, ct);
@@ -56,7 +60,7 @@ public sealed class DnsConnectionService(IDnsConnectionStore store, IDnsZoneProv
         var connection = new DnsConnection(actor.TenantId, Guid.NewGuid(), request.Provider, request.Credential, zone.Resource,
             zone.ZoneName, Writable.Where(request.Types.Contains).ToArray(), request.DirectoryId, request.ApplicationId,
             DnsConnectionStatus.CheckFailed, null, now, now, null);
-        var secret = servicePrincipal ? opener.Protect(connection, request.Secret!) : null;
+        var secret = sealedCredential.Secret is { } clear ? opener.Protect(connection, clear) : null;
         var (access, provider) = await opener.OpenAsync(connection, secret, ct);
         if (provider is null) return new(Outcome(access));
         using (provider)
@@ -76,22 +80,26 @@ public sealed class DnsConnectionService(IDnsConnectionStore store, IDnsZoneProv
     public Task<DnsConnectionResult> CheckAsync(MembershipActor actor, Guid id, CancellationToken ct) =>
         CheckAsync(actor, id, null, ct);
 
-    public Task<DnsConnectionResult> ReplaceSecretAsync(MembershipActor actor, Guid id, string? secret, CancellationToken ct) =>
-        !Secret(secret) ? Task.FromResult<DnsConnectionResult>(new(DnsConnectionOutcome.Invalid)) : CheckAsync(actor, id, secret, ct);
+    public Task<DnsConnectionResult> ReplaceSecretAsync(MembershipActor actor, Guid id, DnsCredentialInput input,
+        CancellationToken ct) => CheckAsync(actor, id, input, ct);
 
-    private async Task<DnsConnectionResult> CheckAsync(MembershipActor actor, Guid id, string? replacement, CancellationToken ct)
+    private async Task<DnsConnectionResult> CheckAsync(MembershipActor actor, Guid id, DnsCredentialInput? replacement,
+        CancellationToken ct)
     {
-        if (!settings.AzureDns) return new(DnsConnectionOutcome.Disabled);
+        if (!settings.Any) return new(DnsConnectionOutcome.Disabled);
         var (status, stored) = await store.ReadAsync(actor, id, ct);
         if (stored is null) return new(Outcome(status));
         var connection = stored.Connection;
+        if (!settings.Enabled(connection.Provider)) return new(DnsConnectionOutcome.Disabled);
         if (connection.Status == DnsConnectionStatus.Revoked) return new(DnsConnectionOutcome.Conflict);
         var secret = stored.Secret;
         if (replacement is not null)
         {
-            if (connection.Credential != DnsCredentialKind.ServicePrincipal) return new(DnsConnectionOutcome.Invalid);
+            if (connection.Credential == DnsCredentialKind.ManagedIdentity) return new(DnsConnectionOutcome.Invalid);
+            var sealedCredential = factory.Seal(connection.Provider, connection.Credential, replacement);
+            if (sealedCredential.Check != DnsCredentialCheck.Ok) return new(Outcome(sealedCredential.Check));
             if (!opener.Protects) return new(DnsConnectionOutcome.Disabled);
-            secret = opener.Protect(connection, replacement);
+            secret = opener.Protect(connection, sealedCredential.Secret!);
         }
         (status, _) = await store.BeginAsync(actor, 1, ct);
         if (status != DomainStatus.Success) return new(Outcome(status));
@@ -120,8 +128,17 @@ public sealed class DnsConnectionService(IDnsConnectionStore store, IDnsZoneProv
     private static DnsConnectionStatus Status(DnsProviderStatus check) =>
         check == DnsProviderStatus.Success ? DnsConnectionStatus.Active : DnsConnectionStatus.CheckFailed;
 
-    private static bool Secret(string? value) => value is { Length: > 0 and <= MaximumSecretLength } &&
-        value.All(c => c is >= ' ' and <= '~') && value.Trim() == value;
+    private static bool Accepts(DnsProviderKind provider, DnsCredentialKind credential) => provider switch
+    {
+        DnsProviderKind.AzureDns => credential is DnsCredentialKind.ManagedIdentity or DnsCredentialKind.ServicePrincipal,
+        DnsProviderKind.Cloudflare => credential == DnsCredentialKind.ApiToken,
+        DnsProviderKind.Route53 => credential == DnsCredentialKind.AccessKey,
+        DnsProviderKind.GoogleCloudDns => credential == DnsCredentialKind.ServiceAccount,
+        _ => false
+    };
+
+    private static DnsConnectionOutcome Outcome(DnsCredentialCheck check) => check == DnsCredentialCheck.AccountWide
+        ? DnsConnectionOutcome.AccountWideCredential : DnsConnectionOutcome.Invalid;
 
     private static DnsConnectionOutcome Outcome(DomainStatus status) => status switch
     {

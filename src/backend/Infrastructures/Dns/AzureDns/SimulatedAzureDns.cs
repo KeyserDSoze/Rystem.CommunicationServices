@@ -5,7 +5,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
 
 /// <summary>Sends the management requests to the local stack's stand-in instead of Azure. Compiled only into
 /// images built with RystemSimulatedProviders=true.</summary>
-public sealed class SimulatedAzureDns(Uri address) : DelegatingHandler(AzureDnsTransport.Shared)
+public sealed class SimulatedAzureDns(Uri address) : DelegatingHandler(DnsProviderTransport.Shared)
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {

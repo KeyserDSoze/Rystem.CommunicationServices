@@ -39,7 +39,7 @@ public static class RestoredDatabaseVerification
             await services.GetRequiredService<PostgresOutboxRetentionStore>().ValidateAsync(runtime,tenant,ct);
             roles++;
         }
-        if(services.GetRequiredService<Rystem.CommunicationServices.Business.Mail.Dns.DnsProvisioningSettings>().AzureDns)
+        if(services.GetRequiredService<Rystem.CommunicationServices.Business.Mail.Dns.DnsProvisioningSettings>().Any)
         {
             await services.GetRequiredService<Rystem.CommunicationServices.Infrastructures.Dns.PostgresDnsOperationQueue>()
                 .ValidateAsync(runtime,tenant,ct);

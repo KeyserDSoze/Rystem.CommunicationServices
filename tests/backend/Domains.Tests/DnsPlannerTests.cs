@@ -123,4 +123,85 @@ public sealed class DnsPlannerTests
         Expect(change, DnsChangeKind.Manual);
         Assert.Equal(DnsRecordReason.NotConfigured, change.Reason);
     }
+
+    private const string Old = "v=spf1 mx -all", Merged = "v=spf1 mx include:spf.relay.net -all";
+
+    private static DnsAppliedChange Applied(DesiredDnsRecord record, string[]? added = null, string[]? removed = null,
+        string[]? released = null) => new(record.Name, record.Type, record.Purpose, added ?? [], removed ?? [], released ?? []);
+
+    private static DnsOwnedValue Owned(DesiredDnsRecord record, string value) => new(record.Name, record.Type, value);
+
+    private static DnsPlanChange Undo(DnsAppliedChange applied, DnsZoneRecordSet[] zone, params DnsOwnedValue[] owned) =>
+        Assert.Single(DnsPlanner.Rollback([applied], zone, owned));
+
+    private static void Conflicts(DnsPlanChange change, DnsRecordReason reason = DnsRecordReason.ChangedOutside)
+    {
+        Expect(change, DnsChangeKind.Blocked);
+        Assert.Equal(reason, change.Reason);
+    }
+
+    [Fact]
+    public void Undoing_a_creation_removes_only_the_value_the_platform_wrote()
+    {
+        var change = Undo(Applied(Spf, added: [Spf.Value!]), [Txt("acme.org", "keep me", Spf.Value!)], Owned(Spf, Spf.Value!));
+        Expect(change, DnsChangeKind.Remove, remove: [Spf.Value!]);
+        Expect(Undo(Applied(Spf, added: [Spf.Value!]), [Txt("acme.org", "keep me")], Owned(Spf, Spf.Value!)), DnsChangeKind.Satisfied);
+    }
+
+    [Fact]
+    public void Undoing_a_replacement_restores_the_prior_value_while_ours_is_still_there()
+    {
+        var applied = Applied(Spf, added: [Merged], removed: [Old]);
+        var change = Undo(applied, [Txt("acme.org", "keep me", Merged)], Owned(Spf, Merged));
+        Expect(change, DnsChangeKind.Replace, true, [Old], [Merged]);
+        // It was not the platform's value before, so it does not become one.
+        Assert.Equal([], change.Owned!);
+        Assert.Equal([Old], Undo(applied with { Released = [Old] }, [Txt("acme.org", Merged)], Owned(Spf, Merged)).Owned!);
+        Expect(Undo(applied, [Txt("acme.org", "keep me", Old)], Owned(Spf, Merged)), DnsChangeKind.Satisfied);
+    }
+
+    [Theory]
+    [InlineData("v=spf1 mx include:spf.relay.net include:new.net -all")]
+    [InlineData("v=spf1 mx include:spf.relay.net -all", "v=spf1 a -all")]
+    public void A_record_changed_after_the_platform_wrote_it_is_never_touched(params string[] now)
+    {
+        Conflicts(Undo(Applied(Spf, added: [Merged], removed: [Old]), [Txt("acme.org", now)], Owned(Spf, Merged)));
+        if (now.Length == 1)
+            Conflicts(Undo(Applied(Spf, added: [Merged]), [Txt("acme.org", now)], Owned(Spf, Merged)));
+    }
+
+    [Fact]
+    public void A_value_the_platform_does_not_own_an_alias_or_a_routed_set_is_not_touched()
+    {
+        var applied = Applied(Spf, added: [Spf.Value!]);
+        Conflicts(Undo(applied, [Txt("acme.org", Spf.Value!)]));
+        Conflicts(Undo(applied, [new DnsZoneRecordSet("acme.org", DnsRecordType.Txt, [Spf.Value!], Unmanaged: true)], Owned(Spf, Spf.Value!)));
+        Conflicts(Undo(applied, [new DnsZoneRecordSet("acme.org", DnsRecordType.Cname, ["x.net"])], Owned(Spf, Spf.Value!)),
+            DnsRecordReason.CnameConflict);
+    }
+
+    [Fact]
+    public void Undoing_a_removal_puts_the_value_back_only_where_nothing_took_its_place()
+    {
+        var applied = Applied(Spf, removed: [Spf.Value!], released: [Spf.Value!]);
+        var change = Undo(applied, [Txt("acme.org", "keep me")]);
+        Expect(change, DnsChangeKind.AddValue, add: [Spf.Value!]);
+        Assert.Equal([Spf.Value!], change.Owned!);
+        Expect(Undo(applied, [Txt("acme.org", Spf.Value!)]), DnsChangeKind.Satisfied);
+        Conflicts(Undo(applied, [Txt("acme.org", "v=spf1 -all")]));
+        // A removed signing key was revoked: it is never published again.
+        Conflicts(Undo(Applied(Dkim, removed: [Dkim.Value!]), []), DnsRecordReason.KeyRevoked);
+    }
+
+    [Fact]
+    public void Mail_servers_are_restored_as_a_whole_with_approval()
+    {
+        var applied = Applied(Mx, added: ["10 mx.platform.net"], removed: ["10 mx.other.net", "20 mx2.other.net"]);
+        var zone = new DnsZoneRecordSet("acme.org", DnsRecordType.Mx, ["10 MX.platform.net"]);
+        Expect(Undo(applied, [zone], Owned(Mx, "10 mx.platform.net")), DnsChangeKind.Replace, true,
+            ["10 mx.other.net", "20 mx2.other.net"], ["10 MX.platform.net"]);
+        Conflicts(Undo(applied, [zone with { Values = [.. zone.Values, "30 extra.net"] }], Owned(Mx, "10 mx.platform.net")));
+        Expect(Undo(Applied(Mx, added: ["10 mx.platform.net"]), [zone], Owned(Mx, "10 mx.platform.net")),
+            DnsChangeKind.Remove, true, remove: ["10 MX.platform.net"]);
+    }
 }

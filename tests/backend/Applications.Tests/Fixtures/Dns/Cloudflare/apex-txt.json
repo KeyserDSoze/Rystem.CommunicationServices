@@ -1,0 +1,36 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": [
+    {
+      "id": "11111111111111111111111111111111",
+      "type": "TXT",
+      "name": "example.test",
+      "content": "\"site-verification=\" \"synthetic\"",
+      "ttl": 300,
+      "proxiable": false,
+      "proxied": false,
+      "comment": "added by the web team",
+      "tags": [],
+      "meta": {},
+      "settings": {},
+      "created_on": "2026-01-01T00:00:00Z",
+      "modified_on": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "22222222222222222222222222222222",
+      "type": "TXT",
+      "name": "example.test",
+      "content": "v=spf1 include:spf.other.test ~all",
+      "ttl": 300,
+      "proxiable": false,
+      "proxied": false,
+      "meta": {},
+      "settings": {},
+      "created_on": "2026-01-01T00:00:00Z",
+      "modified_on": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "result_info": { "page": 1, "per_page": 100, "count": 2, "total_count": 2, "total_pages": 1 }
+}

@@ -4,10 +4,26 @@ using Rystem.CommunicationServices.Domains.Mail.Dns;
 
 namespace Rystem.CommunicationServices.Business.Mail.Dns;
 
-/// <param name="AzureDns">Provisioning and the Azure DNS integration are both switched on.</param>
+/// <param name="AzureDns">Provisioning and the Azure DNS integration are both switched on. The same holds for the
+/// other providers' properties.</param>
 /// <param name="ManagedIdentity">The operator configured the platform's managed identity.</param>
 /// <param name="Simulated">The provider is the local stack's stand-in, not Azure.</param>
-public sealed record DnsProvisioningSettings(bool AzureDns, bool ManagedIdentity, bool Simulated = false);
+public sealed record DnsProvisioningSettings(bool AzureDns, bool ManagedIdentity, bool Simulated = false)
+{
+    public bool Cloudflare { get; init; }
+    public bool Route53 { get; init; }
+    public bool GoogleCloudDns { get; init; }
+    public bool Any => AzureDns || Cloudflare || Route53 || GoogleCloudDns;
+
+    public bool Enabled(DnsProviderKind provider) => provider switch
+    {
+        DnsProviderKind.AzureDns => AzureDns,
+        DnsProviderKind.Cloudflare => Cloudflare,
+        DnsProviderKind.Route53 => Route53,
+        DnsProviderKind.GoogleCloudDns => GoogleCloudDns,
+        _ => false
+    };
+}
 
 public enum DnsAccessStatus { Ok, Disabled, NotAssigned, SecretUnavailable }
 
@@ -20,7 +36,7 @@ public sealed class DnsZoneOpener(IDnsZoneProviderFactory factory, IDnsZoneGrant
     public async Task<(DnsAccessStatus Status, IDnsZoneProvider? Provider)> OpenAsync(DnsConnection connection,
         ProtectedCredential? secret, CancellationToken ct)
     {
-        if (!settings.AzureDns) return (DnsAccessStatus.Disabled, null);
+        if (!settings.Enabled(connection.Provider)) return (DnsAccessStatus.Disabled, null);
         string? clear = null;
         if (connection.Credential == DnsCredentialKind.ManagedIdentity)
         {
@@ -47,4 +63,10 @@ public sealed class DnsZoneOpener(IDnsZoneProviderFactory factory, IDnsZoneGrant
 
     private static DnsCredentialContext Context(DnsConnection connection) => new(connection.TenantId, connection.Id,
         connection.Provider, connection.ZoneResource, connection.DirectoryId ?? Guid.Empty, connection.ApplicationId ?? Guid.Empty);
+}
+
+/// <summary>An assignment a worker already learned from the database with what it claimed.</summary>
+internal sealed class KnownZoneAssignment(bool assigned) : IDnsZoneGrants
+{
+    public Task<bool> IsAssignedAsync(Guid tenantId, string zoneResource, CancellationToken ct) => Task.FromResult(assigned);
 }

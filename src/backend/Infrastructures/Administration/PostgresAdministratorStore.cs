@@ -9,7 +9,7 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
 {
     private const long MigrationLock = 73102011001;
     private const long BootstrapLock = 73102011002;
-    public const int SchemaVersion = 52;
+    public const int SchemaVersion = 55;
 
     public async Task MigrateAsync(CancellationToken ct = default)
     {
@@ -599,6 +599,42 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
             await migration.ExecuteNonQueryAsync(ct);
             await using var record = new NpgsqlCommand(
                 "INSERT INTO rystem_schema_migrations(version) VALUES (52)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 53)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration053.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (53)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 54)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration054.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (54)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 55)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration055.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (55)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);

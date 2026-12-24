@@ -169,23 +169,31 @@ builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp
 builder.Services.AddSingleton<IDnsCredentialProtector>(sp =>
     DnsProvisioningConfiguration.CreateProtector(sp.GetRequiredService<IConfiguration>())!);
 builder.Services.TryAddSingleton(sp => DnsProvisioningConfiguration.AzureHttp(sp.GetRequiredService<IConfiguration>()));
+builder.Services.TryAddSingleton(new DnsProviderHttp(DnsProviderTransport.Shared));
 builder.Services.AddSingleton<IDnsZoneProviderFactory>(sp =>
 {
     var http = sp.GetRequiredService<AzureDnsHttp>();
-    return new AzureDnsZoneProviderFactory(http, sp.GetRequiredService<IConfiguration>()[DnsProvisioningConfiguration.ManagedIdentityClientId],
+    var azure = new AzureDnsZoneProviderFactory(http,
+        sp.GetRequiredService<IConfiguration>()[DnsProvisioningConfiguration.ManagedIdentityClientId],
         DnsProvisioningConfiguration.Credentials(http));
+    return new DnsZoneProviderFactory(azure, sp.GetRequiredService<DnsProviderHttp>());
 });
 builder.Services.AddSingleton<PostgresDnsZoneGrantStore>();
 builder.Services.AddSingleton<IDnsZoneGrants>(sp => sp.GetRequiredService<PostgresDnsZoneGrantStore>());
 builder.Services.AddSingleton<IDnsZoneGrantStore>(sp => sp.GetRequiredService<PostgresDnsZoneGrantStore>());
 builder.Services.AddSingleton<DnsZoneGrantService>();
-builder.Services.AddSingleton<IDnsOperationStore, PostgresDnsOperationStore>();
+builder.Services.AddSingleton<PostgresDnsOperationStore>();
+builder.Services.AddSingleton<IDnsOperationStore>(sp => sp.GetRequiredService<PostgresDnsOperationStore>());
+builder.Services.AddSingleton<IDnsDriftStore>(sp => sp.GetRequiredService<PostgresDnsOperationStore>());
 builder.Services.AddSingleton<DnsPlanService>();
 builder.Services.AddSingleton(sp => new PostgresDnsOperationQueue(DatabaseSources.Create(sp, DnsProvisioningHostedService.Connection)));
 builder.Services.AddSingleton<IDnsOperationQueue>(sp => sp.GetRequiredService<PostgresDnsOperationQueue>());
 builder.Services.AddSingleton(sp => new DnsOperationService(sp.GetRequiredService<IDnsOperationQueue>(),
     sp.GetRequiredService<IDnsZoneProviderFactory>(), sp.GetRequiredService<DnsProvisioningSettings>(),
     sp.GetRequiredService<DomainAdmissionPolicy>(), sp.GetService<IDnsCredentialProtector>()));
+builder.Services.AddSingleton(sp => new DnsDriftService(sp.GetRequiredService<PostgresDnsOperationQueue>(),
+    sp.GetRequiredService<IDnsZoneProviderFactory>(), sp.GetRequiredService<IDnsLookup>(),
+    sp.GetRequiredService<DnsProvisioningSettings>(), sp.GetService<IDnsCredentialProtector>()));
 builder.Services.AddHostedService<DnsProvisioningHostedService>();
 builder.Services.AddSingleton(sp => new DnsZoneOpener(sp.GetRequiredService<IDnsZoneProviderFactory>(),
     sp.GetRequiredService<IDnsZoneGrants>(), sp.GetRequiredService<DnsProvisioningSettings>(),

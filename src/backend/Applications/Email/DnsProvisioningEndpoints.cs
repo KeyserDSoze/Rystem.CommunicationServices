@@ -22,6 +22,7 @@ public static class DnsProvisioningEndpoints
         group.MapPost("/{id:guid}/dns/plans/{planId:guid}/apply", Apply).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapGet("/{id:guid}/dns/operations", ListOperations);
         group.MapGet("/{id:guid}/dns/operations/{operationId:guid}", ReadOperation);
+        group.MapPost("/{id:guid}/dns/operations/{operationId:guid}/rollback", Rollback).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
 
         var connections = app.MapGroup("/api/admin/email/dns/connections").RequireAuthorization(AdminEndpoints.ReadyPolicy);
         connections.MapGet("", ListConnections);
@@ -83,14 +84,20 @@ public static class DnsProvisioningEndpoints
     public sealed record GrantRequest(Guid? OrganizationId, string? ZoneResourceId);
 
     private static async Task<IResult> Preview(Guid id, PlanRequest request, HttpContext http, DnsPlanService service,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        Planned(await service.PreviewAsync(Actor(http), id, request.ConnectionId, ct), http);
+
+    private static async Task<IResult> Rollback(Guid id, Guid operationId, HttpContext http, DnsPlanService service,
+        CancellationToken ct) => Planned(await service.PreviewRollbackAsync(Actor(http), id, operationId, ct), http);
+
+    private static IResult Planned(DnsPlanResult result, HttpContext http)
     {
-        var result = await service.PreviewAsync(Actor(http), id, request.ConnectionId, ct);
         if (result.Plan is not { } plan) return Refusal(result.Outcome, http);
         return Results.Json(new
         {
             id = plan.Id,
             connectionId = plan.ConnectionId,
+            rollbackOf = plan.RollbackOf,
             expiresAt = plan.ExpiresAt,
             blocked = Code(plan.Blocked),
             changes = plan.Changes.Select(x => new
@@ -148,6 +155,7 @@ public static class DnsProvisioningEndpoints
         DnsPlanOutcome.ProviderUnavailable => AdminError.Result(StatusCodes.Status503ServiceUnavailable, AdminError.DnsProviderUnavailable),
         DnsPlanOutcome.Blocked => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DnsApplyBlocked),
         DnsPlanOutcome.Expired => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DnsPlanExpired),
+        DnsPlanOutcome.NotReversible => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DnsNotReversible),
         _ => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest)
     };
 
@@ -156,6 +164,7 @@ public static class DnsProvisioningEndpoints
         id = operation.Id,
         planId = operation.PlanId,
         connectionId = operation.ConnectionId,
+        rollbackOf = operation.RollbackOf,
         state = Code(operation.State),
         createdAt = operation.CreatedAt,
         completedAt = operation.CompletedAt,
@@ -185,6 +194,12 @@ public static class DnsProvisioningEndpoints
                 managedIdentity = settings.AzureDns && settings.ManagedIdentity,
                 servicePrincipal = service.ServicePrincipalAvailable
             },
+            providers = new
+            {
+                cloudflare = service.Available(DnsProviderKind.Cloudflare),
+                route53 = service.Available(DnsProviderKind.Route53),
+                googleCloudDns = service.Available(DnsProviderKind.GoogleCloudDns)
+            },
             simulated = settings.Simulated,
             consentVersion = DnsConnectionService.ConsentVersion,
             connections = connections!.Select(Body)
@@ -202,13 +217,25 @@ public static class DnsProvisioningEndpoints
         {
             "managed_identity" => DnsCredentialKind.ManagedIdentity,
             "service_principal" => DnsCredentialKind.ServicePrincipal,
+            "api_token" => DnsCredentialKind.ApiToken,
+            "access_key" => DnsCredentialKind.AccessKey,
+            "service_account" => DnsCredentialKind.ServiceAccount,
             _ => null
         };
-        if (request.Provider != "azure_dns" || kind is null || types.Any(x => x is null))
+        DnsProviderKind? provider = request.Provider switch
+        {
+            "azure_dns" => DnsProviderKind.AzureDns,
+            "cloudflare" => DnsProviderKind.Cloudflare,
+            "route53" => DnsProviderKind.Route53,
+            "google_cloud_dns" => DnsProviderKind.GoogleCloudDns,
+            _ => null
+        };
+        if (provider is null || kind is null || types.Any(x => x is null))
             return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
-        var result = await service.CreateAsync(Actor(http), new(DnsProviderKind.AzureDns, kind.Value, request.ZoneResourceId,
+        var result = await service.CreateAsync(Actor(http), new(provider.Value, kind.Value, request.ZoneResourceId,
             types.Select(x => x!.Value).ToArray(), request.ConsentVersion, request.Accepted, request.DirectoryId,
-            request.ApplicationId, request.ClientSecret), ct);
+            request.ApplicationId, new(request.ClientSecret, request.ApiToken, request.AccessKeyId, request.SecretAccessKey,
+                request.ServiceAccountKey)), ct);
         return result.Outcome == DnsConnectionOutcome.Success
             ? Results.Json(Body(result.Connection!), statusCode: StatusCodes.Status201Created) : Refusal(result.Outcome, http);
     }
@@ -218,7 +245,8 @@ public static class DnsProvisioningEndpoints
 
     private static async Task<IResult> ReplaceCredential(Guid id, CredentialRequest request, HttpContext http,
         DnsConnectionService service, CancellationToken ct) =>
-        Answer(await service.ReplaceSecretAsync(Actor(http), id, request.ClientSecret, ct), http);
+        Answer(await service.ReplaceSecretAsync(Actor(http), id, new(request.ClientSecret, request.ApiToken, request.AccessKeyId,
+            request.SecretAccessKey, request.ServiceAccountKey), ct), http);
 
     private static async Task<IResult> RevokeConnection(Guid id, HttpContext http, DnsConnectionService service, CancellationToken ct)
     {
@@ -235,6 +263,8 @@ public static class DnsProvisioningEndpoints
         DnsConnectionOutcome.Forbidden => Results.Forbid(),
         DnsConnectionOutcome.NotFound => Results.NotFound(),
         DnsConnectionOutcome.Throttled => AdminError.TooManyRequests(http),
+        DnsConnectionOutcome.AccountWideCredential =>
+            AdminError.Result(StatusCodes.Status400BadRequest, AdminError.DnsAccountCredential),
         DnsConnectionOutcome.ConsentRequired => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.ConsentRequired),
         DnsConnectionOutcome.ZoneUnrelated => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.DnsZoneUnrelated),
         DnsConnectionOutcome.ZoneNotAssigned => AdminError.Result(StatusCodes.Status403Forbidden, AdminError.DnsZoneNotAssigned),
@@ -261,12 +291,14 @@ public static class DnsProvisioningEndpoints
     };
 
     public sealed record ConnectionRequest(string? Provider, string? Credential, string? ZoneResourceId, string[]? RecordTypes,
-        string? ConsentVersion, bool Accepted, Guid? DirectoryId, Guid? ApplicationId, string? ClientSecret)
+        string? ConsentVersion, bool Accepted, Guid? DirectoryId, Guid? ApplicationId, string? ClientSecret, string? ApiToken,
+        string? AccessKeyId, string? SecretAccessKey, string? ServiceAccountKey)
     {
         public override string ToString() => "ConnectionRequest [redacted]";
     }
 
-    public sealed record CredentialRequest(string? ClientSecret)
+    public sealed record CredentialRequest(string? ClientSecret, string? ApiToken, string? AccessKeyId, string? SecretAccessKey,
+        string? ServiceAccountKey)
     {
         public override string ToString() => "CredentialRequest [redacted]";
     }
@@ -276,29 +308,37 @@ public static class DnsProvisioningEndpoints
         Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
 
-    private static async Task<IResult> Read(Guid id, HttpContext http, DnsRecordsService service, CancellationToken ct) =>
-        Result(await service.ReadAsync(Actor(http), id, ct), http);
+    private static async Task<IResult> Read(Guid id, HttpContext http, DnsRecordsService service, IDnsDriftStore drift,
+        DnsProvisioningSettings settings, CancellationToken ct) =>
+        await ResultAsync(await service.ReadAsync(Actor(http), id, ct), http, drift, settings, ct);
 
-    private static async Task<IResult> Check(Guid id, HttpContext http, DnsRecordsService service, CancellationToken ct) =>
-        Result(await service.CheckAsync(Actor(http), id, ct), http);
+    private static async Task<IResult> Check(Guid id, HttpContext http, DnsRecordsService service, IDnsDriftStore drift,
+        DnsProvisioningSettings settings, CancellationToken ct) =>
+        await ResultAsync(await service.CheckAsync(Actor(http), id, ct), http, drift, settings, ct);
 
     private static async Task<IResult> SaveSettings(Guid id, SettingsRequest request, HttpContext http,
-        DnsRecordsService service, CancellationToken ct) =>
-        Result(await service.SaveSpfIncludeAsync(Actor(http), id, request.SpfInclude, ct), http,
+        DnsRecordsService service, IDnsDriftStore drift, DnsProvisioningSettings settings, CancellationToken ct) =>
+        await ResultAsync(await service.SaveSpfIncludeAsync(Actor(http), id, request.SpfInclude, ct), http, drift, settings, ct,
             AdminError.Conflict);
 
-    private static IResult Result(DnsRecordsResult result, HttpContext http, string conflict = AdminError.VersionConflict) =>
-        result.Status switch
+    // The records go with what the latest scheduled comparison found about those the platform published.
+    private static async Task<IResult> ResultAsync(DnsRecordsResult result, HttpContext http, IDnsDriftStore drift,
+        DnsProvisioningSettings settings, CancellationToken ct, string conflict = AdminError.VersionConflict)
+    {
+        switch (result.Status)
         {
-            DomainStatus.Success => Results.Ok(Body(result.View!)),
-            DomainStatus.Forbidden => Results.Forbid(),
-            DomainStatus.NotFound => Results.NotFound(),
-            DomainStatus.Throttled => AdminError.TooManyRequests(http),
-            DomainStatus.Conflict => AdminError.Result(StatusCodes.Status409Conflict, conflict),
-            _ => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest)
-        };
+            case DomainStatus.Success: break;
+            case DomainStatus.Forbidden: return Results.Forbid();
+            case DomainStatus.NotFound: return Results.NotFound();
+            case DomainStatus.Throttled: return AdminError.TooManyRequests(http);
+            case DomainStatus.Conflict: return AdminError.Result(StatusCodes.Status409Conflict, conflict);
+            default: return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
+        }
+        var report = settings.Any ? (await drift.ReadDriftAsync(Actor(http), result.View!.Domain.Id, ct)).Report : null;
+        return Results.Ok(Body(result.View!, report));
+    }
 
-    private static object Body(DomainDnsView view) => new
+    private static object Body(DomainDnsView view, DnsDriftReport? drift) => new
     {
         domainId = view.Domain.Id,
         domain = view.Domain.Name,
@@ -341,7 +381,21 @@ public static class DnsProvisioningEndpoints
                 suggestedValue = check.Suggested
             } : null
         }),
-        checkedAt = view.CheckedAt
+        checkedAt = view.CheckedAt,
+        drift = drift is null ? null : new
+        {
+            checkedAt = drift.CheckedAt,
+            failure = Code(drift.Failure),
+            records = drift.Findings.Select(x => new
+            {
+                name = x.Name,
+                type = x.Type.ToString().ToUpperInvariant(),
+                state = Code(x.State),
+                observed = x.Observed,
+                since = x.Since,
+                checkedAt = x.CheckedAt
+            })
+        }
     };
 
     // Codes are the enum names in snake case; the portal owns the wording.

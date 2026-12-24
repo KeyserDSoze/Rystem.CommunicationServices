@@ -1,6 +1,6 @@
 # Setting up the DNS of your domain
 
-For organization administrators. The portal shows which records to create; you create them where your domain's DNS is managed (your registrar or DNS provider). The platform changes your zone only if you connect it and confirm each change: with Azure DNS it can [add the records for you](dns-providers.md).
+For organization administrators. The portal shows which records to create; you create them where your domain's DNS is managed (your registrar or DNS provider). The platform changes your zone only if you connect it and confirm each change: with Azure DNS, Cloudflare, Amazon Route 53 or Google Cloud DNS it can [add the records for you](dns-providers.md).
 
 ## Before you start
 
@@ -54,7 +54,7 @@ With your own relay, enter the include your provider documents (for example `inc
 
 ## Let the platform add the records
 
-If the domain's zone is in Azure DNS and the platform operator switched the integration on, connect it under *DNS connections* and use *Preview changes in Azure DNS* on the setup screen. See [one-click apply](dns-providers.md).
+If the domain's zone is at one of those providers and the platform operator switched it on, connect it under *DNS connections* and use *Preview changes in …* on the setup screen. See [one-click apply](dns-providers.md).
 
 ## Limits
 

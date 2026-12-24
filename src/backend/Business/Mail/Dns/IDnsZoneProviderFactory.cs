@@ -12,8 +12,26 @@ public sealed record DnsZoneAccess(DnsProviderKind Provider, DnsCredentialKind C
     public override string ToString() => "DnsZoneAccess [redacted]";
 }
 
+/// <summary>What an administrator typed for a credential. Each provider takes its own fields and no other.</summary>
+public sealed record DnsCredentialInput(string? ClientSecret = null, string? ApiToken = null, string? AccessKeyId = null,
+    string? SecretAccessKey = null, string? ServiceAccountKey = null)
+{
+    public override string ToString() => "DnsCredentialInput [redacted]";
+}
+
+/// <summary>AccountWide is a credential that would give far more than one zone and can be told apart.</summary>
+public enum DnsCredentialCheck { Ok, Invalid, AccountWide }
+
+/// <param name="Secret">What to encrypt and keep, or null when the credential has nothing to keep.</param>
+public sealed record DnsSealedCredential(DnsCredentialCheck Check, string? Secret = null)
+{
+    public override string ToString() => "DnsSealedCredential [redacted]";
+}
+
 public interface IDnsZoneProviderFactory
 {
+    /// <summary>Validates what was typed and reduces it to what signing in needs.</summary>
+    DnsSealedCredential Seal(DnsProviderKind provider, DnsCredentialKind credential, DnsCredentialInput input);
     /// <returns>Null when the text is not the identifier of a zone of this provider.</returns>
     DnsZoneReference? Parse(DnsProviderKind provider, string? resource);
     /// <summary>The whole zone: callers bound it to the organization's domains before writing.</summary>

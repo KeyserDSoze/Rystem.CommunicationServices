@@ -15,7 +15,8 @@ GRANT SELECT, INSERT, UPDATE(status, last_check, checked_at, revoked_at, secret_
     ON rystem.email_dns_connections TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_dns_consents, rystem.email_dns_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, calls) ON rystem.email_dns_provider_budget TO rystem_tenant;
-GRANT SELECT ON rystem.email_dns_zone_grants, rystem.email_dns_owned_values TO rystem_tenant;
+GRANT SELECT ON rystem.email_dns_zone_grants, rystem.email_dns_owned_values,
+    rystem.email_dns_drift_checks, rystem.email_dns_observations TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_dns_plans TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(state, completed_at) ON rystem.email_dns_operations TO rystem_tenant;
 

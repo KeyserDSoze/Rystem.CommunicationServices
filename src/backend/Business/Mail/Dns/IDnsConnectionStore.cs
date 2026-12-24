@@ -4,7 +4,7 @@ using Rystem.CommunicationServices.Domains.Mail.Dns;
 
 namespace Rystem.CommunicationServices.Business.Mail.Dns;
 
-public enum DnsCredentialKind { ManagedIdentity = 1, ServicePrincipal = 2 }
+public enum DnsCredentialKind { ManagedIdentity = 1, ServicePrincipal = 2, ApiToken = 3, AccessKey = 4, ServiceAccount = 5 }
 public enum DnsConnectionStatus { Active, CheckFailed, Revoked }
 
 /// <summary>One organization's authorization of one zone. It never holds the secret.</summary>

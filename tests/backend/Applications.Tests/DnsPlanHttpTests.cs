@@ -55,9 +55,10 @@ public sealed class DnsPlanHttpTests : DnsProvisioningFixture
         }
     }
 
-    private async Task<WebApplicationFactory<Program>> ServingAsync(bool withWorker = true)
+    private async Task<WebApplicationFactory<Program>> ServingAsync(bool withWorker = true,
+        Dictionary<string, string?>? extra = null)
     {
-        var changes = new Dictionary<string, string?> { ["MailPlatform:SpfInclude"] = "spf.relay.test" };
+        var changes = new Dictionary<string, string?>(extra ?? []) { ["MailPlatform:SpfInclude"] = "spf.relay.test" };
         if (withWorker)
         {
             // The schema exists once a host has started.
@@ -85,6 +86,36 @@ public sealed class DnsPlanHttpTests : DnsProvisioningFixture
             await Task.Delay(100);
         }
         throw new TimeoutException("The operation did not finish.");
+    }
+
+    [Theory]
+    [InlineData("cloudflare")]
+    [InlineData("route53")]
+    [InlineData("google_cloud_dns")]
+    public async Task The_worker_applies_a_plan_through_each_provider(string provider)
+    {
+        await using var role = new WorkerRole(ScopedConnection, worker);
+        await using var host = await ServingAsync(extra: OtherProviders);
+        using var browser = await PlatformAsync(host);
+        await VerifiedAsync(browser);
+        var connection = (await CreateAsync(browser, ProviderConnection(provider))).GetProperty("id").GetGuid();
+        var domain = Domains + "/" + (await ReadAsync(browser, Domains + "?limit=100"))[0].GetProperty("id").GetGuid() + "/dns";
+        var (status, plan) = await PostJsonAsync(browser, domain + "/plans", new { connectionId = connection });
+        Assert.True(status == HttpStatusCode.Created, $"{status}: {plan}");
+        Assert.Equal(["create", "create", "create"],
+            plan.GetProperty("changes").EnumerateArray().Select(x => x.GetProperty("kind").GetString()));
+        (status, var operation) = await PostJsonAsync(browser, domain + "/plans/" + plan.GetProperty("id").GetGuid() + "/apply",
+            new { approvedChangeIds = Array.Empty<Guid>() });
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        operation = await FinishedAsync(browser, domain + "/operations/" + operation.GetProperty("id").GetGuid());
+        Assert.Equal("applied", operation.GetProperty("state").GetString());
+        IZoneHarness zone = provider switch { "cloudflare" => cloudflare, "route53" => route53, _ => google };
+        Assert.Equal(["v=spf1 include:spf.relay.test ~all"],
+            zone.Values(new("mail." + Zone, DnsRecordType.Txt))!.Where(x => x.StartsWith("v=spf1", StringComparison.Ordinal)));
+        Assert.NotNull(zone.Values(new("_dmarc.mail." + Zone, DnsRecordType.Txt)));
+        Assert.DoesNotContain(FakeRoute53.SecretKey, logs.Text);
+        Assert.DoesNotContain(FakeCloudflare.Token, logs.Text);
+        Assert.DoesNotContain(FakeGoogleCloudDns.Token, logs.Text);
     }
 
     [Fact]
@@ -119,8 +150,55 @@ public sealed class DnsPlanHttpTests : DnsProvisioningFixture
             operation.GetProperty("results").EnumerateArray().Select(x => x.GetProperty("state").GetString()));
         Assert.Equal(3, azure.Requests.Count(x => x.Method == "PUT"));
         Assert.Single((await ReadAsync(browser, domain + "/operations")).EnumerateArray());
+
+        (status, var undo) = await PostJsonAsync(browser, domain + "/operations/" + id + "/rollback", new { });
+        Assert.True(status == HttpStatusCode.Created, $"{status}: {undo}");
+        Assert.Equal(id, undo.GetProperty("rollbackOf").GetGuid());
+        Assert.Equal(["remove", "remove", "remove"], undo.GetProperty("changes").EnumerateArray().Select(x => x.GetProperty("kind").GetString()));
+        (status, var undoing) = await PostJsonAsync(browser, domain + "/plans/" + undo.GetProperty("id").GetGuid() + "/apply",
+            new { approvedChangeIds = Array.Empty<Guid>() });
+        Assert.Equal((HttpStatusCode.Accepted, id), (status, undoing.GetProperty("rollbackOf").GetGuid()));
+        var finished = await FinishedAsync(browser, domain + "/operations/" + undoing.GetProperty("id").GetGuid());
+        Assert.Equal("applied", finished.GetProperty("state").GetString());
+        Refused(await PostJsonAsync(browser, domain + "/operations/" + finished.GetProperty("id").GetGuid() + "/rollback", new { }),
+            HttpStatusCode.Conflict, "dns_not_reversible");
         Assert.DoesNotContain(Secret, logs.Text);
         Assert.DoesNotContain(FakeAzureDns.Token, logs.Text);
+    }
+
+    [Fact]
+    public async Task A_record_removed_outside_appears_with_the_records()
+    {
+        azure.Secret = Secret;
+        await using var role = new WorkerRole(ScopedConnection, worker);
+        await using var host = await ServingAsync();
+        using var browser = await PlatformAsync(host);
+        await VerifiedAsync(browser);
+        var connection = (await CreateAsync(browser, ServicePrincipal(Secret))).GetProperty("id").GetGuid();
+        var listed = (await ReadAsync(browser, Domains + "?limit=100"))[0];
+        var domain = Domains + "/" + listed.GetProperty("id").GetGuid() + "/dns";
+        var (_, plan) = await PostJsonAsync(browser, domain + "/plans", new { connectionId = connection });
+        var (_, operation) = await PostJsonAsync(browser, domain + "/plans/" + plan.GetProperty("id").GetGuid() + "/apply",
+            new { approvedChangeIds = Array.Empty<Guid>() });
+        await FinishedAsync(browser, domain + "/operations/" + operation.GetProperty("id").GetGuid());
+        var view = await ReadAsync(browser, domain);
+        Assert.Equal(0, view.GetProperty("drift").GetProperty("records").GetArrayLength());
+
+        var dmarc = "_dmarc." + listed.GetProperty("name").GetString();
+        azure.Seed(new(dmarc, DnsRecordType.Txt), 300);
+        var writes = azure.Requests.Count(x => x.Method is "PUT" or "DELETE");
+        JsonElement drift = default;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            await ExecuteAsync("UPDATE email_dns_drift_checks SET next_at=clock_timestamp()");
+            drift = (await ReadAsync(browser, domain)).GetProperty("drift");
+            if (drift.GetProperty("records").EnumerateArray().Any(x => x.GetProperty("name").GetString() == dmarc)) break;
+            await Task.Delay(100);
+        }
+        var finding = drift.GetProperty("records").EnumerateArray().Single(x => x.GetProperty("name").GetString() == dmarc);
+        Assert.Equal(("TXT", "missing"), (finding.GetProperty("type").GetString(), finding.GetProperty("state").GetString()));
+        Assert.Equal(JsonValueKind.Null, drift.GetProperty("failure").ValueKind);
+        Assert.Equal(writes, azure.Requests.Count(x => x.Method is "PUT" or "DELETE"));
     }
 
     [Fact]
@@ -144,6 +222,7 @@ public sealed class DnsPlanHttpTests : DnsProvisioningFixture
                 using var refused = await other.SendAsync(HttpMethod.Get, path);
                 Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
             }
+            Refused(await PostJsonAsync(other, domain + "/operations/" + Guid.NewGuid() + "/rollback", new { }), HttpStatusCode.NotFound, "not_found");
             Refused(await PostJsonAsync(platform, domain + "/plans", new { connectionId = Guid.NewGuid() }), HttpStatusCode.NotFound, "not_found");
             Refused(await PostJsonAsync(platform, apply, new { approvedChangeIds = new[] { Guid.NewGuid() } }), HttpStatusCode.BadRequest, "invalid_request");
             await ExecuteAsync("UPDATE email_dns_plans SET expires_at=clock_timestamp()-interval '1 second'");

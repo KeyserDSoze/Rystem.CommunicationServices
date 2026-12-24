@@ -85,25 +85,36 @@ Specification 005 ([ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md
 
 The answer holds `domainId`, `domain`, `zone` (the registrable domain), `claimed`, `verified`, `enabled`, `policyAllowed`, `transport` (the usable selection or null), `spfInclude` (`value`, `source` `platform` or `organization`, `editable`), `dkim` (`disabled`, `none`, `present`), `checkedAt` and `records`. Each record has `id`, `purpose` (`ownership`, `dkim`, `spf`, `dmarc`), `name`, `relativeName`, `type`, `value` (null when it cannot be computed yet), `ttl`, `requirement` (`required`, `recommended`), `key` (`id`, `status`, `publicationVerified`, or null) and `check`.
 
+`drift` is null until a scheduled comparison ran: `checkedAt`, `failure` (null or why the zone could not be read) and `records` that are not as published: `name`, `type`, `state` (`missing`, `changed`, `not_published`), `observed`, `since`, `checkedAt`.
+
 `check.status` is `published`, `missing`, `different`, `conflict`, `unavailable` or `not_configured`. `check.reason` is null or one of `not_found`, `value_mismatch`, `multiple_records`, `cname_conflict`, `name_doubled`, `quoted_value`, `dns_unavailable`, `not_configured`, `spf_include_missing`, `spf_invalid`, `spf_redirect`, `spf_too_many_lookups`, `spf_allows_all`, `dmarc_invalid`. `check.observed` holds only the values relevant to the record (at most 5 of 1,000 characters); `check.suggestedValue` is the single value to publish instead of an existing record.
 
 `MailPlatform__SpfInclude` on the administration host is the include for the platform relay, one host name such as `spf.example.net`; anything else stops startup.
 
 ### Provider connections and apply
 
-Off unless `EmailDns__Provisioning__Enabled` and `…__AzureDns__Enabled` are true ([one-click apply](dns-providers.md)). Everything needs a ready session; the POSTs require CSRF.
+Off unless `EmailDns__Provisioning__Enabled` and the provider's `…__Enabled` (`AzureDns`, `Cloudflare`, `Route53`, `GoogleCloudDns`) are true ([one-click apply](dns-providers.md), [ADR 0263](../adr/0263-dns-provider-adapters.md)). Everything needs a ready session; the POSTs require CSRF.
 
 | Route | Behaviour |
 |---|---|
-| `GET email/dns/connections` | `azureDns` (`enabled`, `managedIdentity`, `servicePrincipal`), `simulated`, `consentVersion`, `connections` of the organization. Never a secret |
-| `POST email/dns/connections` | `provider` `azure_dns`, `credential` `managed_identity` or `service_principal`, `zoneResourceId`, `recordTypes` (`TXT`, `MX`), `consentVersion`, `accepted`, and for a service principal `directoryId`, `applicationId`, `clientSecret`. The zone must contain a domain of the organization. `201` with the connection; `status` is `active` or `check_failed` |
+| `GET email/dns/connections` | `azureDns` (`enabled`, `managedIdentity`, `servicePrincipal`), `providers` (`cloudflare`, `route53`, `googleCloudDns`: can be connected), `simulated`, `consentVersion`, `connections` of the organization. Never a secret |
+| `POST email/dns/connections` | `provider`, `credential`, `zoneResourceId`, `recordTypes` (`TXT`, `MX`), `consentVersion`, `accepted` and the credential's fields (table below). The zone must contain a domain of the organization. `201` with the connection; `status` is `active` or `check_failed` |
 | `POST email/dns/connections/{id}/check` | Reads the zone and records the result |
-| `POST email/dns/connections/{id}/credential` `{"clientSecret":"…"}` | Replaces the secret and checks |
+| `POST email/dns/connections/{id}/credential` | The fields of the connection's credential. Replaces it and checks |
 | `POST email/dns/connections/{id}/revoke` | Erases the secret and cancels waiting operations. Deletes no record |
-| `POST email/domains/{id}/dns/plans` `{"connectionId":"…"}` | `201` with `id`, `expiresAt` (10 minutes), `blocked` (null, `name_servers_mismatch`, `name_servers_unverified`, `delegated`) and `changes`: `id`, `purpose`, `name`, `type`, `kind` (`create`, `add_value`, `satisfied`, `replace`, `remove`, `manual`, `blocked`), `ttl`, `add`, `remove`, `current`, `requiresApproval`, `reason`. Writes nothing |
+| `POST email/domains/{id}/dns/plans` `{"connectionId":"…"}` | `201` with `id`, `expiresAt` (10 minutes), `blocked` (null, `name_servers_mismatch`, `name_servers_unverified`, `delegated`) and `changes`: `id`, `purpose`, `name`, `type`, `kind` (`create`, `add_value`, `satisfied`, `replace`, `remove`, `manual`, `blocked`), `ttl`, `add`, `remove`, `current`, `requiresApproval`, `reason`; `rollbackOf` is null here. Writes nothing |
 | `POST email/domains/{id}/dns/plans/{planId}/apply` `{"approvedChangeIds":[…]}` | Submits the safe changes and the approved ones. `202` with the operation; `200` with the same operation when already submitted |
+| `POST email/domains/{id}/dns/operations/{operationId}/rollback` | A preview that undoes what the operation applied, answered like `plans` with `rollbackOf`; submit it with `apply`. Changes made since are `blocked` with reason `changed_outside`, a revoked DKIM key with `key_revoked`. `409 dns_not_reversible` for an undo, an unfinished operation or one that applied nothing |
 | `GET email/domains/{id}/dns/operations` | Operations of the domain, newest first |
-| `GET email/domains/{id}/dns/operations/{operationId}` | `state` (`pending`, `applying`, `applied`, `partially_applied`, `conflict`, `failed`, `uncertain`, `cancelled`) and `results`: `changeId`, `name`, `type`, `state`, `added`, `removed` |
+| `GET email/domains/{id}/dns/operations/{operationId}` | `state` (`pending`, `applying`, `applied`, `partially_applied`, `conflict`, `failed`, `uncertain`, `cancelled`) and `results`: `changeId`, `name`, `type`, `state`, `added`, `removed`; `rollbackOf` names the operation undone |
+
+| `provider` | `credential` | Fields | `zoneResourceId` |
+|---|---|---|---|
+| `azure_dns` | `managed_identity` | none | `/subscriptions/{id}/resourceGroups/{group}/providers/Microsoft.Network/dnsZones/{domain}` |
+| `azure_dns` | `service_principal` | `directoryId`, `applicationId`, `clientSecret` | as above |
+| `cloudflare` | `api_token` | `apiToken` (the Global API Key answers `400 dns_account_credential`) | `cloudflare/{zone ID}/{domain}` |
+| `route53` | `access_key` | `accessKeyId` (`AKIA…`), `secretAccessKey` | `route53/{hosted zone ID}/{domain}` |
+| `google_cloud_dns` | `service_account` | `serviceAccountKey` (the key file as a string) | `google/{project}/{managed zone}/{domain}` |
 
 Platform administrator only, for the platform's managed identity:
 
@@ -187,11 +198,13 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `direct_unavailable` | 400 | Direct delivery does not exist yet |
 | `transport_not_allowed` | 403 | The platform administrator does not allow this option |
 | `dns_record_missing` | 422 | The expected TXT record was not found |
+| `dns_account_credential` | 400 | The credential opens the whole provider account (Cloudflare Global API Key) |
 | `dns_zone_unrelated` | 400 | The zone contains none of the organization's domains, or not this one |
 | `dns_zone_not_assigned` | 403 | The platform administrator has not assigned this zone to the organization |
 | `dns_apply_blocked` | 409 | The preview cannot be applied (see its `blocked`) |
 | `dns_connection_unusable` | 409 | The connection is revoked, its access check fails or its secret cannot be read |
 | `dns_plan_expired` | 409 | The preview is older than ten minutes |
+| `dns_not_reversible` | 409 | The operation cannot be undone |
 | `dns_provider_unavailable` | 503 | The provider did not answer; nothing changed |
 | `throttled` | 429 | Too many attempts; see Retry-After |
 | `unexpected` | 500+ | Server error |

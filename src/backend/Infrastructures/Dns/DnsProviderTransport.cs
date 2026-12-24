@@ -1,7 +1,7 @@
-namespace Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
+namespace Rystem.CommunicationServices.Infrastructures.Dns;
 
-/// <summary>The one connection pool towards Azure: no redirects, no cookies, a bounded answer.</summary>
-public static class AzureDnsTransport
+/// <summary>The one connection pool towards DNS providers: no redirects, no cookies, a bounded answer.</summary>
+public static class DnsProviderTransport
 {
     public const int MaximumResponseBytes = 1024 * 1024;
 
@@ -14,6 +14,9 @@ public static class AzureDnsTransport
     };
 }
 
+/// <summary>How the providers other than Azure are reached; only tests register another handler.</summary>
+public sealed record DnsProviderHttp(HttpMessageHandler Handler);
+
 internal sealed class BoundedResponses : DelegatingHandler
 {
     private readonly HttpMessageInvoker inner;
@@ -25,7 +28,7 @@ internal sealed class BoundedResponses : DelegatingHandler
         try
         {
             if ((int)response.StatusCode is >= 300 and < 400) throw new HttpRequestException("Redirects are not followed.");
-            await response.Content.LoadIntoBufferAsync(AzureDnsTransport.MaximumResponseBytes, ct);
+            await response.Content.LoadIntoBufferAsync(DnsProviderTransport.MaximumResponseBytes, ct);
             return response;
         }
         catch

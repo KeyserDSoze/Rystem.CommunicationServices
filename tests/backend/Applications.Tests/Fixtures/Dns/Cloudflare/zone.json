@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "id": "023e105f4ecef8ad9ca31a8372d0c353",
+    "name": "example.test",
+    "status": "active",
+    "paused": false,
+    "type": "full",
+    "name_servers": ["bob.ns.cloudflare.com", "lola.ns.cloudflare.com"],
+    "original_name_servers": ["ns1.registrar.test", "ns2.registrar.test"],
+    "account": { "id": "00000000000000000000000000000000", "name": "Synthetic account" }
+  }
+}

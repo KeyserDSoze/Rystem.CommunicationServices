@@ -15,20 +15,21 @@ public enum DnsChangeState { Applied, Conflict, Failed, Uncertain, Cancelled }
 /// <param name="Fingerprint">Of the record set the change was computed from.</param>
 public sealed record DnsPlannedChange(Guid Id, DnsPurpose Purpose, string Name, DnsRecordType Type, DnsChangeKind Kind, int Ttl,
     IReadOnlyList<string> Add, IReadOnlyList<string> Remove, IReadOnlyList<string> Current, bool RequiresApproval,
-    DnsRecordReason Reason, string Fingerprint)
+    DnsRecordReason Reason, string Fingerprint, IReadOnlyList<string>? Owned = null)
 {
     public bool Writes => Kind is DnsChangeKind.Create or DnsChangeKind.AddValue or DnsChangeKind.Replace or DnsChangeKind.Remove;
 }
 
 public sealed record DnsPlan(Guid TenantId, Guid Id, Guid DomainId, Guid ConnectionId, IReadOnlyList<DnsPlannedChange> Changes,
-    DnsPlanBlock? Blocked, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+    DnsPlanBlock? Blocked, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, Guid? RollbackOf = null);
 
 /// <param name="Added">The values confirmed by reading the zone again, or asked for when not confirmed.</param>
 public sealed record DnsChangeOutcome(Guid ChangeId, string Name, DnsRecordType Type, DnsChangeState State,
-    IReadOnlyList<string> Added, IReadOnlyList<string> Removed);
+    IReadOnlyList<string> Added, IReadOnlyList<string> Removed, IReadOnlyList<string>? Owned = null,
+    IReadOnlyList<string>? Released = null);
 
 public sealed record DnsOperation(Guid Id, Guid PlanId, Guid DomainId, Guid ConnectionId, DnsOperationState State,
-    IReadOnlyList<DnsChangeOutcome> Results, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
+    IReadOnlyList<DnsChangeOutcome> Results, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt, Guid? RollbackOf = null);
 
 public enum DnsSubmitStatus { Accepted, Existing, Forbidden, NotFound, Expired }
 
@@ -36,9 +37,12 @@ public enum DnsSubmitStatus { Accepted, Existing, Forbidden, NotFound, Expired }
 public interface IDnsOperationStore
 {
     Task<IReadOnlyList<DnsOwnedValue>> ReadOwnedAsync(Guid tenantId, Guid domainId, string zoneResource, CancellationToken ct);
+    /// <summary>An operation with the changes of its plan that were submitted.</summary>
+    Task<(DomainStatus Status, DnsOperation? Operation, IReadOnlyList<DnsPlannedChange>? Changes)> ReadOperationAsync(
+        MembershipActor actor, Guid domainId, Guid operationId, CancellationToken ct);
     /// <summary>Saves a preview. It expires ten minutes later.</summary>
     Task<(DomainStatus Status, DnsPlan? Plan)> SavePlanAsync(MembershipActor actor, Guid domainId, Guid connectionId,
-        IReadOnlyList<DnsPlannedChange> changes, DnsPlanBlock? blocked, CancellationToken ct);
+        IReadOnlyList<DnsPlannedChange> changes, DnsPlanBlock? blocked, Guid? rollbackOf, CancellationToken ct);
     Task<(DomainStatus Status, DnsPlan? Plan, DnsOperation? Operation)> ReadPlanAsync(MembershipActor actor, Guid domainId,
         Guid planId, CancellationToken ct);
     /// <summary>One operation per plan: a second submission returns the first.</summary>

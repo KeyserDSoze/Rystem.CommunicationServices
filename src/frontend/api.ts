@@ -9,7 +9,7 @@ export interface Session {
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
 export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
-  "dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
+  "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
   "invalid_request","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
@@ -632,9 +632,13 @@ export type DnsReason=typeof dnsReasons[number];
 export interface DnsCheck {status:DnsStatus;reason:DnsReason|null;observed:string[];suggestedValue:string|null}
 export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT";value:string|null;ttl:number;
   requirement:"required"|"recommended";key:{id:string;status:"pending"|"active"|"retiring";publicationVerified:boolean}|null;check:DnsCheck|null}
+export type DnsDriftState="missing"|"changed"|"not_published";
+/** What the scheduled comparison found about records the portal published. */
+export interface DnsDrift {checkedAt:string|null;failure:DnsProviderCheck|null;
+  records:{name:string;type:string;state:DnsDriftState;observed:string[];checkedAt:string}[]}
 export interface DnsView {domainId:string;domain:string;zone:string;claimed:boolean;verified:boolean;enabled:boolean;policyAllowed:boolean;
   transport:TransportKind|null;spfInclude:{value:string|null;source:"platform"|"organization"|null;editable:boolean};
-  dkim:"disabled"|"none"|"present";records:DnsRecord[];checkedAt:string|null}
+  dkim:"disabled"|"none"|"present";records:DnsRecord[];checkedAt:string|null;drift:DnsDrift|null}
 const text=(x:unknown,maximum:number):x is string=>typeof x==="string"&&x.length>0&&x.length<=maximum;
 function dnsCheck(value:unknown):DnsCheck|null{
  if(value===null)return null;
@@ -659,6 +663,19 @@ function dnsRecord(value:unknown,domainName:string):DnsRecord{
  return {id:x.id,purpose:x.purpose,name:x.name,relativeName:x.relativeName,type:x.type,value:x.value,ttl:x.ttl,requirement:x.requirement,
    key:key?{id:key.id,status:key.status,publicationVerified:key.publicationVerified}:null,check:dnsCheck(x.check)};
 }
+const providerChecks=["success","unauthorized","zone_not_found","conflict","rate_limited","unavailable","uncertain"] as const;
+function dnsDrift(value:unknown,domainName:string):DnsDrift|null{
+ if(value===null)return null;
+ const x=value as Partial<DnsDrift>|undefined;
+ if(!x||!(x.checkedAt===null||validDate(x.checkedAt))||!(x.failure===null||oneOf(x.failure,providerChecks))||
+   !Array.isArray(x.records)||x.records.length>50)throw new ApiFailure(0);
+ return {checkedAt:x.checkedAt,failure:x.failure,records:x.records.map(r=>{
+   if(!r||!text(r.name,253)||!(r.name===domainName||r.name.endsWith("."+domainName))||!text(r.type,8)||
+     !oneOf(r.state,["missing","changed","not_published"] as const)||!Array.isArray(r.observed)||r.observed.length>5||
+     !r.observed.every(v=>typeof v==="string"&&v.length<=1000)||!validDate(r.checkedAt))throw new ApiFailure(0);
+   return {name:r.name,type:r.type,state:r.state,observed:[...r.observed],checkedAt:r.checkedAt};
+ })};
+}
 function dnsView(value:unknown,id:string):DnsView{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsView>,include=x.spfInclude;
@@ -672,7 +689,8 @@ function dnsView(value:unknown,id:string):DnsView{
  const domainName=x.domain,records=x.records.map(r=>dnsRecord(r,domainName));
  if(new Set(records.map(r=>r.id)).size!==records.length)throw new ApiFailure(0);
  return {domainId:id,domain:domainName,zone:x.zone,claimed:x.claimed,verified:x.verified,enabled:x.enabled,policyAllowed:x.policyAllowed,
-   transport:x.transport,spfInclude:{value:include.value,source:include.source,editable:include.editable},dkim:x.dkim,records,checkedAt:x.checkedAt};
+   transport:x.transport,spfInclude:{value:include.value,source:include.source,editable:include.editable},dkim:x.dkim,records,checkedAt:x.checkedAt,
+   drift:dnsDrift(x.drift,domainName)};
 }
 function dnsPath(id:string):string{
  if(!nonemptyId(id))throw new ApiFailure(400);
@@ -693,44 +711,55 @@ export async function saveSpfInclude(id:string,spfInclude:string|null):Promise<D
 }
 
 export const dnsConsentVersion="dns-consent-v1";
-export type DnsCredentialKind="managed_identity"|"service_principal";
+export type DnsProvider="azure_dns"|"cloudflare"|"route53"|"google_cloud_dns";
+export type DnsCredentialKind="managed_identity"|"service_principal"|"api_token"|"access_key"|"service_account";
 export type DnsConnectionState="active"|"check_failed"|"revoked";
 export type DnsProviderCheck="success"|"unauthorized"|"zone_not_found"|"conflict"|"rate_limited"|"unavailable"|"uncertain";
 export type DnsWritableType="TXT"|"MX";
-export interface DnsConnection {id:string;credential:DnsCredentialKind;zoneResourceId:string;zoneName:string;recordTypes:DnsWritableType[];
-  status:DnsConnectionState;lastCheck:DnsProviderCheck|null;checkedAt:string|null;createdAt:string;revokedAt:string|null}
-export interface DnsConnections {enabled:boolean;managedIdentity:boolean;servicePrincipal:boolean;simulated:boolean;consentVersion:string;
-  connections:DnsConnection[]}
-export interface NewDnsConnection {credential:DnsCredentialKind;zoneResourceId:string;recordTypes:DnsWritableType[];
-  directoryId?:string;applicationId?:string;clientSecret?:string}
+export interface DnsConnection {id:string;provider:DnsProvider;credential:DnsCredentialKind;zoneResourceId:string;zoneName:string;
+  recordTypes:DnsWritableType[];status:DnsConnectionState;lastCheck:DnsProviderCheck|null;checkedAt:string|null;createdAt:string;revokedAt:string|null}
+/** `providers` lists those a new connection can be made to; `enabled` says whether any integration is on. */
+export interface DnsConnections {enabled:boolean;providers:DnsProvider[];managedIdentity:boolean;servicePrincipal:boolean;simulated:boolean;
+  consentVersion:string;connections:DnsConnection[]}
+/** What an administrator types to sign in: sent once, never read back. */
+export interface DnsSecrets {clientSecret?:string;apiToken?:string;accessKeyId?:string;secretAccessKey?:string;serviceAccountKey?:string}
+export interface NewDnsConnection extends DnsSecrets {provider:DnsProvider;credential:DnsCredentialKind;zoneResourceId:string;
+  recordTypes:DnsWritableType[];directoryId?:string;applicationId?:string}
+const dnsCredentials:Record<DnsProvider,readonly DnsCredentialKind[]>={azure_dns:["managed_identity","service_principal"],
+  cloudflare:["api_token"],route53:["access_key"],google_cloud_dns:["service_account"]};
 function dnsConnection(value:unknown):DnsConnection{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
- const x=value as Partial<DnsConnection>&{provider?:unknown};
- if(!nonemptyId(x.id)||x.provider!=="azure_dns"||!oneOf(x.credential,["managed_identity","service_principal"] as const)||
+ const x=value as Partial<DnsConnection>;
+ if(!nonemptyId(x.id)||!oneOf(x.provider,Object.keys(dnsCredentials) as DnsProvider[])||!oneOf(x.credential,dnsCredentials[x.provider])||
    !text(x.zoneResourceId,500)||!text(x.zoneName,253)||!Array.isArray(x.recordTypes)||x.recordTypes.length<1||x.recordTypes.length>2||
    !x.recordTypes.every(type=>oneOf(type,["TXT","MX"] as const))||!oneOf(x.status,["active","check_failed","revoked"] as const)||
-   !(x.lastCheck===null||oneOf(x.lastCheck,["success","unauthorized","zone_not_found","conflict","rate_limited","unavailable","uncertain"] as const))||
+   !(x.lastCheck===null||oneOf(x.lastCheck,providerChecks))||
    !(x.checkedAt===null||validDate(x.checkedAt))||!validDate(x.createdAt)||!(x.revokedAt===null||validDate(x.revokedAt)))throw new ApiFailure(0);
- return {id:x.id,credential:x.credential,zoneResourceId:x.zoneResourceId,zoneName:x.zoneName,recordTypes:x.recordTypes,
+ return {id:x.id,provider:x.provider,credential:x.credential,zoneResourceId:x.zoneResourceId,zoneName:x.zoneName,recordTypes:x.recordTypes,
    status:x.status,lastCheck:x.lastCheck,checkedAt:x.checkedAt,createdAt:x.createdAt,revokedAt:x.revokedAt};
 }
 const dnsConnections="/api/admin/email/dns/connections";
 export async function listDnsConnections():Promise<DnsConnections>{
  const v=await request(dnsConnections,"GET");
  if(!v||typeof v!=="object")throw new ApiFailure(0);
- const x=v as {azureDns?:{enabled?:unknown;managedIdentity?:unknown;servicePrincipal?:unknown};simulated?:unknown;consentVersion?:unknown;connections?:unknown};
- const azure=x.azureDns;
+ const x=v as {azureDns?:{enabled?:unknown;managedIdentity?:unknown;servicePrincipal?:unknown};
+   providers?:{cloudflare?:unknown;route53?:unknown;googleCloudDns?:unknown};simulated?:unknown;consentVersion?:unknown;connections?:unknown};
+ const azure=x.azureDns,other=x.providers;
  if(!azure||typeof azure.enabled!=="boolean"||typeof azure.managedIdentity!=="boolean"||typeof azure.servicePrincipal!=="boolean"||
+   !other||typeof other.cloudflare!=="boolean"||typeof other.route53!=="boolean"||typeof other.googleCloudDns!=="boolean"||
    typeof x.simulated!=="boolean"||!text(x.consentVersion,64)||!Array.isArray(x.connections)||x.connections.length>100)throw new ApiFailure(0);
- return {enabled:azure.enabled,managedIdentity:azure.managedIdentity,servicePrincipal:azure.servicePrincipal,simulated:x.simulated,
+ const providers:DnsProvider[]=[...(azure.enabled?["azure_dns" as const]:[]),...(other.cloudflare?["cloudflare" as const]:[]),
+   ...(other.route53?["route53" as const]:[]),...(other.googleCloudDns?["google_cloud_dns" as const]:[])];
+ return {enabled:providers.length>0,providers,managedIdentity:azure.managedIdentity,servicePrincipal:azure.servicePrincipal,simulated:x.simulated,
    consentVersion:x.consentVersion,connections:x.connections.map(dnsConnection)};
 }
 /** Only after the administrator accepted the consent text shown for this version. */
 export async function createDnsConnection(input:NewDnsConnection):Promise<DnsConnection>{
  return dnsConnection(await request(dnsConnections,"POST",
-   {provider:"azure_dns",credential:input.credential,zoneResourceId:input.zoneResourceId,recordTypes:input.recordTypes,
+   {provider:input.provider,credential:input.credential,zoneResourceId:input.zoneResourceId,recordTypes:input.recordTypes,
      consentVersion:dnsConsentVersion,accepted:true,directoryId:input.directoryId,applicationId:input.applicationId,
-     clientSecret:input.clientSecret},await token()));
+     clientSecret:input.clientSecret,apiToken:input.apiToken,accessKeyId:input.accessKeyId,secretAccessKey:input.secretAccessKey,
+     serviceAccountKey:input.serviceAccountKey},await token()));
 }
 async function dnsConnectionAction(id:string,path:string,body:object):Promise<unknown>{
  if(!nonemptyId(id))throw new ApiFailure(400);
@@ -739,8 +768,8 @@ async function dnsConnectionAction(id:string,path:string,body:object):Promise<un
 export async function checkDnsConnection(id:string):Promise<DnsConnection>{
  return dnsConnection(await dnsConnectionAction(id,"/check",{}));
 }
-export async function replaceDnsSecret(id:string,clientSecret:string):Promise<DnsConnection>{
- return dnsConnection(await dnsConnectionAction(id,"/credential",{clientSecret}));
+export async function replaceDnsSecret(id:string,secrets:DnsSecrets):Promise<DnsConnection>{
+ return dnsConnection(await dnsConnectionAction(id,"/credential",secrets));
 }
 export async function revokeDnsConnection(id:string):Promise<void>{
  await dnsConnectionAction(id,"/revoke",{});
@@ -776,38 +805,54 @@ export type DnsPlanBlock="name_servers_mismatch"|"name_servers_unverified"|"dele
 export type DnsOperationState="pending"|"applying"|"applied"|"partially_applied"|"conflict"|"failed"|"uncertain"|"cancelled";
 export type DnsChangeState="applied"|"conflict"|"failed"|"uncertain"|"cancelled";
 export interface DnsChange {id:string;purpose:DnsPurpose;name:string;type:string;kind:DnsChangeKind;add:string[];remove:string[];current:string[];
-  requiresApproval:boolean}
+  requiresApproval:boolean;reason:string|null}
 export interface DnsPlan {id:string;expiresAt:string;blocked:DnsPlanBlock|null;changes:DnsChange[]}
 export interface DnsChangeResult {changeId:string;name:string;type:string;state:DnsChangeState;added:string[];removed:string[]}
-export interface DnsOperation {id:string;state:DnsOperationState;results:DnsChangeResult[]}
+/** rollbackOf names the operation this one undid. */
+export interface DnsOperation {id:string;state:DnsOperationState;results:DnsChangeResult[];createdAt:string;rollbackOf:string|null}
 const values=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(item=>typeof item==="string"&&item.length<=4096);
 function dnsChange(value:unknown):DnsChange{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsChange>;
  if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc"] as const)||!text(x.name,253)||!text(x.type,8)||
    !oneOf(x.kind,["create","add_value","satisfied","replace","remove","manual","blocked"] as const)||
-   !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean")throw new ApiFailure(0);
- return {id:x.id,purpose:x.purpose,name:x.name,type:x.type,kind:x.kind,add:x.add,remove:x.remove,current:x.current,requiresApproval:x.requiresApproval};
+   !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean"||
+   !(x.reason===null||text(x.reason,64)))throw new ApiFailure(0);
+ return {id:x.id,purpose:x.purpose,name:x.name,type:x.type,kind:x.kind,add:x.add,remove:x.remove,current:x.current,requiresApproval:x.requiresApproval,
+   reason:x.reason};
 }
 function dnsOperation(value:unknown):DnsOperation{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsOperation>;
  if(!nonemptyId(x.id)||!oneOf(x.state,["pending","applying","applied","partially_applied","conflict","failed","uncertain","cancelled"] as const)||
-   !Array.isArray(x.results)||x.results.length>100)throw new ApiFailure(0);
- return {id:x.id,state:x.state,results:x.results.map((entry:unknown):DnsChangeResult=>{
+   !Array.isArray(x.results)||x.results.length>100||!validDate(x.createdAt)||!(x.rollbackOf===null||nonemptyId(x.rollbackOf)))throw new ApiFailure(0);
+ return {id:x.id,state:x.state,createdAt:x.createdAt,rollbackOf:x.rollbackOf,results:x.results.map((entry:unknown):DnsChangeResult=>{
    const r=entry as Partial<DnsChangeResult>;
    if(!r||!nonemptyId(r.changeId)||!text(r.name,253)||!text(r.type,8)||!oneOf(r.state,["applied","conflict","failed","uncertain","cancelled"] as const)||
      !values(r.added)||!values(r.removed))throw new ApiFailure(0);
    return {changeId:r.changeId,name:r.name,type:r.type,state:r.state,added:r.added,removed:r.removed};
  })};
 }
-/** A preview; nothing is written until it is applied. */
-export async function previewDnsChanges(domainId:string,connectionId:string):Promise<DnsPlan>{
- if(!nonemptyId(connectionId))throw new ApiFailure(400);
- const v=await request(dnsPath(domainId)+"/plans","POST",{connectionId},await token()) as Partial<DnsPlan>|null;
+function dnsPlan(value:unknown):DnsPlan{
+ const v=value as Partial<DnsPlan>|null;
  if(!v||!nonemptyId(v.id)||!validDate(v.expiresAt)||!(v.blocked===null||oneOf(v.blocked,["name_servers_mismatch","name_servers_unverified","delegated"] as const))||
    !Array.isArray(v.changes)||v.changes.length>100)throw new ApiFailure(0);
  return {id:v.id,expiresAt:v.expiresAt,blocked:v.blocked,changes:v.changes.map(dnsChange)};
+}
+/** A preview; nothing is written until it is applied. */
+export async function previewDnsChanges(domainId:string,connectionId:string):Promise<DnsPlan>{
+ if(!nonemptyId(connectionId))throw new ApiFailure(400);
+ return dnsPlan(await request(dnsPath(domainId)+"/plans","POST",{connectionId},await token()));
+}
+/** A preview of undoing an operation; it is applied like any other preview. */
+export async function previewDnsRollback(domainId:string,operationId:string):Promise<DnsPlan>{
+ if(!nonemptyId(operationId))throw new ApiFailure(400);
+ return dnsPlan(await request(dnsPath(domainId)+"/operations/"+operationId+"/rollback","POST",{},await token()));
+}
+export async function listDnsOperations(domainId:string):Promise<DnsOperation[]>{
+ const v=await request(dnsPath(domainId)+"/operations","GET");
+ if(!Array.isArray(v)||v.length>20)throw new ApiFailure(0);
+ return v.map(dnsOperation);
 }
 export async function applyDnsPlan(domainId:string,planId:string,approvedChangeIds:string[]):Promise<DnsOperation>{
  if(!nonemptyId(planId)||!approvedChangeIds.every(nonemptyId))throw new ApiFailure(400);

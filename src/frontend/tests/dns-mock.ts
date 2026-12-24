@@ -35,7 +35,8 @@ export function mockApi(overrides:Partial<State>={}){
     return {domainId,domain:name,zone,claimed:state.verified,verified:state.verified,enabled:state.enabled,policyAllowed:true,
       transport:state.transport,spfInclude:{value:state.spfInclude,
         source:state.spfInclude===null?null:state.transport==="tenant_relay"?"organization":"platform",editable:state.transport==="tenant_relay"},
-      dkim:!state.dkim?"disabled":state.key?"present":"none",records,checkedAt:checked?new Date().toISOString():null};
+      dkim:!state.dkim?"disabled":state.key?"present":"none",records,checkedAt:checked?new Date().toISOString():null,
+      drift:state.drift??{checkedAt:null,failure:null,records:[]}};
   }
   const codes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","transport","queue","retention","public_api","test_message"];
   async function handle(route:Route){
@@ -72,6 +73,7 @@ export function mockApi(overrides:Partial<State>={}){
 export interface State {
   verified:boolean;enabled:boolean;transport:string|null;spfInclude:string|null;key:"pending"|"active"|null;keyVerified:boolean;
   dkim:boolean;checks:Record<string,Check>;throttled:boolean;senders:number;calls:string[];settings:(string|null)[];
+  drift?:{checkedAt:string|null;failure:string|null;records:object[]};
 }
 
 /** Chooses a section; on a narrow screen the sections are behind the menu. */

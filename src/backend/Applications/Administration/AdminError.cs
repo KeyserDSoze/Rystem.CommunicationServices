@@ -11,6 +11,8 @@ public static class AdminError
     public const string DirectUnavailable="direct_unavailable";
     public const string DnsApplyBlocked="dns_apply_blocked";
     public const string DnsConnectionUnusable="dns_connection_unusable";
+    public const string DnsNotReversible="dns_not_reversible";
+    public const string DnsAccountCredential="dns_account_credential";
     public const string DnsPlanExpired="dns_plan_expired";
     public const string DnsProviderUnavailable="dns_provider_unavailable";
     public const string DnsRecordMissing="dns_record_missing";

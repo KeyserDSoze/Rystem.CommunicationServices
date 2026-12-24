@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Rystem.CommunicationServices.Infrastructures.Dns;
 using Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
 using Rystem.CommunicationServices.Tests.Mail;
 using Xunit;
@@ -25,6 +26,56 @@ public abstract class DnsProvisioningFixture : TransportFixture
     protected static readonly string IdentityClientId = "8a7e5c3d-1111-4222-8333-944455556666";
     private protected readonly FakeAzureDns azure = new(Zone, ["ns1.provider.test", "ns2.provider.test"]);
     private protected readonly CapturedLogs logs = new();
+    private protected readonly FakeCloudflare cloudflare = new(Zone);
+    private protected readonly FakeRoute53 route53 = new(Zone);
+    private protected readonly FakeGoogleCloudDns google = new(Zone);
+
+    protected const string CloudflareResource = "cloudflare/" + FakeCloudflare.ZoneId + "/" + Zone;
+    protected const string Route53Resource = "route53/" + FakeRoute53.ZoneId + "/" + Zone;
+    protected const string GoogleResource = "google/" + FakeGoogleCloudDns.Project + "/" + FakeGoogleCloudDns.ManagedZone + "/" + Zone;
+
+    protected static Dictionary<string, string?> OtherProviders => new()
+    {
+        ["EmailDns:Provisioning:Cloudflare:Enabled"] = "true",
+        ["EmailDns:Provisioning:Route53:Enabled"] = "true",
+        ["EmailDns:Provisioning:GoogleCloudDns:Enabled"] = "true"
+    };
+
+    /// <summary>A connection request with the provider's own kind of credential.</summary>
+    private protected static Dictionary<string, object?> ProviderConnection(string provider)
+    {
+        var request = new Dictionary<string, object?>
+            { ["provider"] = provider, ["recordTypes"] = new[] { "TXT", "MX" }, ["consentVersion"] = Consent, ["accepted"] = true };
+        switch (provider)
+        {
+            case "cloudflare":
+                (request["credential"], request["zoneResourceId"], request["apiToken"]) = ("api_token", CloudflareResource, FakeCloudflare.Token);
+                break;
+            case "route53":
+                (request["credential"], request["zoneResourceId"]) = ("access_key", Route53Resource);
+                (request["accessKeyId"], request["secretAccessKey"]) = (FakeRoute53.KeyId, FakeRoute53.SecretKey);
+                break;
+            default:
+                (request["credential"], request["zoneResourceId"], request["serviceAccountKey"]) =
+                    ("service_account", GoogleResource, FakeGoogleCloudDns.KeyFile());
+                break;
+        }
+        return request;
+    }
+
+    /// <summary>Sends each request to the fake of its host.</summary>
+    private sealed class ProviderRouter(HttpMessageHandler cloudflare, HttpMessageHandler route53, HttpMessageHandler google)
+        : HttpMessageHandler
+    {
+        private readonly Dictionary<string, HttpMessageInvoker> hosts = new()
+        {
+            ["api.cloudflare.com"] = new(cloudflare, false), ["route53.amazonaws.com"] = new(route53, false),
+            ["dns.googleapis.com"] = new(google, false), ["oauth2.googleapis.com"] = new(google, false)
+        };
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            hosts.TryGetValue(request.RequestUri!.Host, out var fake) ? fake.SendAsync(request, ct)
+                : throw new HttpRequestException("Unexpected destination " + request.RequestUri.Host);
+    }
 
     protected static Dictionary<string, string?> Provisioning => new()
     {
@@ -42,7 +93,11 @@ public abstract class DnsProvisioningFixture : TransportFixture
         return Host(settings).WithWebHostBuilder(builder =>
         {
             builder.ConfigureLogging(logging => logging.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
-            builder.ConfigureServices(services => services.AddSingleton(new AzureDnsHttp(azure)));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(new AzureDnsHttp(azure));
+                services.AddSingleton(new DnsProviderHttp(new ProviderRouter(cloudflare, route53, google)));
+            });
         });
     }
 

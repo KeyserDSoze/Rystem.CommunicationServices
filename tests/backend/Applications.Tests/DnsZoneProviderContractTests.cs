@@ -30,6 +30,8 @@ public abstract class DnsZoneProviderContractTests
     protected const string Zone = "example.test";
     private static readonly string[] Servers = ["ns1.provider.test", "ns2.provider.test"];
     protected abstract IZoneHarness Create(string zone, IReadOnlyList<string> nameServers);
+    /// <summary>False where the provider cannot make adding a value conditional on the set being unchanged.</summary>
+    protected virtual bool DetectsConcurrentAdditions => true;
     private IZoneHarness Create() => Create(Zone, Servers);
 
     private static readonly DnsRecordKey Txt = new("_dmarc." + Zone, DnsRecordType.Txt);
@@ -136,7 +138,26 @@ public abstract class DnsZoneProviderContractTests
         if (exists) zone.Seed(Apex, 300, "one");
         var before = await Read(zone, Apex);
         zone.Fail(ZoneFault.ChangedBeforeWrite);
-        Assert.Equal(DnsProviderStatus.Conflict, await Apply(zone, Add(Apex, before, "three")));
+        var status = await Apply(zone, Add(Apex, before, "three"));
+        if (DetectsConcurrentAdditions)
+        {
+            Assert.Equal(DnsProviderStatus.Conflict, status);
+            Assert.DoesNotContain("three", zone.Values(Apex)!);
+            return;
+        }
+        // Without a condition to send, the other change must at least survive.
+        Assert.Equal(DnsProviderStatus.Success, status);
+        Assert.Equal(["somebody-else", "three"], zone.Values(Apex)!.Order());
+    }
+
+    [Fact]
+    public async Task A_value_changed_while_it_is_being_replaced_is_a_conflict()
+    {
+        using var zone = Create();
+        zone.Seed(Apex, 300, "one");
+        var before = await Read(zone, Apex);
+        zone.Fail(ZoneFault.ChangedBeforeWrite);
+        Assert.Equal(DnsProviderStatus.Conflict, await Apply(zone, new(Apex, 3600, ["three"], ["one"], before)));
         Assert.DoesNotContain("three", zone.Values(Apex)!);
     }
 

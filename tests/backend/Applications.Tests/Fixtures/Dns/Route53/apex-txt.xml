@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ListResourceRecordSetsResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/">
+   <ResourceRecordSets>
+      <ResourceRecordSet>
+         <Name>example.test.</Name>
+         <Type>TXT</Type>
+         <TTL>300</TTL>
+         <ResourceRecords>
+            <ResourceRecord><Value>"site-verification=" "synthetic"</Value></ResourceRecord>
+            <ResourceRecord><Value>"caff\303\250 \"quoted\""</Value></ResourceRecord>
+            <ResourceRecord><Value>"v=spf1 include:spf.other.test ~all"</Value></ResourceRecord>
+         </ResourceRecords>
+      </ResourceRecordSet>
+   </ResourceRecordSets>
+   <IsTruncated>true</IsTruncated>
+   <NextRecordName>www.example.test.</NextRecordName>
+   <NextRecordType>A</NextRecordType>
+   <MaxItems>1</MaxItems>
+</ListResourceRecordSetsResponse>

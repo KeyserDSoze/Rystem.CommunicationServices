@@ -618,3 +618,22 @@ With `provision.sh`, `prepare` now also needs `RYSTEM_DNS_PROVISIONING_PASSWORD`
 4. Copy the updated `admin-nginx.conf` and `admin-proxy.conf`, then start. To switch the integration on, set `ConnectionStrings__PostgresDnsProvisioning` and the settings in [one-click apply](dns-providers.md). With Entra authentication the capability name is `PostgresDnsProvisioning`.
 
 The claim function also removes previews never submitted after one day and finished operations after 90 days; it runs only while the worker does.
+
+### Schema 53–55: undo, drift and more DNS providers (ADR 0262 and 0263)
+
+Needed even when no provider is switched on. Backend, portal and `admin-nginx.conf` must be upgraded together.
+
+1. Back up, stop the application and run the initialization of section 1.
+2. Apply `deploy/database/roles/rystem_tenant.sql` again (read access to `email_dns_drift_checks` and `email_dns_observations`, which have row-level security).
+3. If the login `rystem_dns_provisioning` exists, apply `roles/rystem_dns_provisioning.sql` again: it gains
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_dns_drift_claim(),
+    rystem.rystem_dns_drift_complete(uuid,uuid,text,uuid,text,jsonb)
+TO rystem_dns_provisioning;
+```
+
+4. Copy the updated `admin-nginx.conf` (it admits the undo request), then start.
+5. Optionally switch on [Cloudflare, Route 53 or Google Cloud DNS](dns-providers.md): their `Enabled` settings, the DNS wrapping key and outbound HTTPS.
+
+Schema 53 adds `rollback_of` to plans; 54 the drift tables and functions; 55 widens the connection constraints to the new providers and their credential kinds. An older build refuses a newer schema: rolling back means restoring the backup.

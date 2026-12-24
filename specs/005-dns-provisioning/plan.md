@@ -14,7 +14,7 @@ Compute a desired record set per domain in `Domains`, expose it with manual veri
 ## Technical Context
 
 **Language/Version**: .NET 11; SDK selected by `global.json`
-**Primary Dependencies**: DnsClient and `Azure.Identity` (existing), `Azure.ResourceManager.Dns` (MVP); later `HttpClient` for Cloudflare, `AWSSDK.Route53`, `Google.Apis.Dns.v1` (**Proposed default (review)**: official SDKs where they exist; each accepts an injected HTTP handler for tests)
+**Primary Dependencies**: DnsClient and `Azure.Identity` (existing), `Azure.ResourceManager.Dns` (MVP); plain `HttpClient` for Cloudflare, Route 53 and Google Cloud DNS, no provider SDK ([ADR 0263](../../adr/0263-dns-provider-adapters.md); each accepts an injected HTTP handler for tests)
 **Storage**: PostgreSQL with row-level security
 **Testing**: xUnit (`tests/backend/Domains.Tests`, `tests/backend/Applications.Tests`), Playwright (`src/frontend/tests`), Python route contract (`tools/containers`)
 **Target Platform**: Linux containers; on-premises, Kubernetes and clouds

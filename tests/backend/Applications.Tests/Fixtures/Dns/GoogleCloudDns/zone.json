@@ -1,0 +1,15 @@
+{
+  "kind": "dns#managedZone",
+  "id": "1234567890123456789",
+  "name": "example-zone",
+  "dnsName": "example.test.",
+  "description": "Synthetic zone",
+  "visibility": "public",
+  "nameServers": [
+    "ns-cloud-a1.googledomains.com.",
+    "ns-cloud-a2.googledomains.com.",
+    "ns-cloud-a3.googledomains.com.",
+    "ns-cloud-a4.googledomains.com."
+  ],
+  "creationTime": "2026-01-01T00:00:00.000Z"
+}
