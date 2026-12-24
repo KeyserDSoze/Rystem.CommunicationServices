@@ -73,6 +73,22 @@ See [organization lifecycle](organization-lifecycle.md) for active status and se
 
 Email domain routes: see [domain registration and DNS verification](email-domains.md). All writes require CSRF and use the authenticated tenant.
 
+## DNS records
+
+Specification 005 ([ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md), [tenant guide](dns-records.md)). All routes answer for a current domain of the signed-in organization; the POSTs require CSRF.
+
+| Route | Behaviour |
+|---|---|
+| `GET email/domains/{id}/dns` | The records to publish. Asks no DNS question; `check` is null |
+| `POST email/domains/{id}/dns/verify` | The same with a `check` per record. Read-only: records no proof. Reserves two manual DNS attempts (`429` with `Retry-After: 60`); `409 version_conflict` if the domain changed meanwhile |
+| `POST email/domains/{id}/dns/settings` `{"spfInclude":"spf.provider.com"}` | The include of the organization's own relay for this domain; null or empty removes it. `409 conflict` unless the own relay is selected, `400` if not a host name. Audited as `domain.dns_settings_saved` |
+
+The answer holds `domainId`, `domain`, `zone` (the registrable domain), `claimed`, `verified`, `enabled`, `policyAllowed`, `transport` (the usable selection or null), `spfInclude` (`value`, `source` `platform` or `organization`, `editable`), `dkim` (`disabled`, `none`, `present`), `checkedAt` and `records`. Each record has `id`, `purpose` (`ownership`, `dkim`, `spf`, `dmarc`), `name`, `relativeName`, `type`, `value` (null when it cannot be computed yet), `ttl`, `requirement` (`required`, `recommended`), `key` (`id`, `status`, `publicationVerified`, or null) and `check`.
+
+`check.status` is `published`, `missing`, `different`, `conflict`, `unavailable` or `not_configured`. `check.reason` is null or one of `not_found`, `value_mismatch`, `multiple_records`, `cname_conflict`, `name_doubled`, `quoted_value`, `dns_unavailable`, `not_configured`, `spf_include_missing`, `spf_invalid`, `spf_redirect`, `spf_too_many_lookups`, `spf_allows_all`, `dmarc_invalid`. `check.observed` holds only the values relevant to the record (at most 5 of 1,000 characters); `check.suggestedValue` is the single value to publish instead of an existing record.
+
+`MailPlatform__SpfInclude` on the administration host is the include for the platform relay, one host name such as `spf.example.net`; anything else stops startup.
+
 ## Send readiness
 
 `GET email/readiness` ([ADR 0259](../adr/0259-send-readiness.md)) answers about the signed-in administrator's own organization, the platform's included. It needs a ready session (password replaced, second factor enrolled).

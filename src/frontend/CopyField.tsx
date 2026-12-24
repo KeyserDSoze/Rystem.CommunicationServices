@@ -11,11 +11,13 @@ export function CopyField({label,value,language,display=value,block=false}:{labe
    // No clipboard on this origin or in this browser: the value stays selectable.
    catch{setOutcome({value,copied:false});}
  };
+ const text=<Paragraph selectable flexShrink={1} {...(block?{width:"100%",style:{whiteSpace:"pre-wrap",wordBreak:"break-all",fontFamily:"monospace"}}:{})}>{display}</Paragraph>;
  return <XStack flexWrap="wrap" alignItems="center" gap="$2">
-   <Paragraph>{label}:</Paragraph>
-   <Paragraph selectable flexShrink={1} {...(block?{width:"100%",style:{whiteSpace:"pre-wrap",wordBreak:"break-all",fontFamily:"monospace"}}:{})}>{display}</Paragraph>
+   <Paragraph {...(block?{flexGrow:1}:{})}>{label}:</Paragraph>
+   {!block&&text}
    <Button size="$2" accessibilityLabel={translate(language,"copy")+" "+label} onPress={()=>void copy()}>
      {translate(language,current?.copied?"copied":"copy")}</Button>
+   {block&&text}
    {current&&!current.copied&&<Paragraph accessibilityRole="alert">{translate(language,"copyUnavailable")}</Paragraph>}
  </XStack>;
 }

@@ -2,6 +2,7 @@ using Rystem.CommunicationServices.Domains.Email;
 using System.Net;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Microsoft.AspNetCore.Authentication;
@@ -146,6 +147,21 @@ builder.Services.AddSingleton<IDomainDns>(sp =>
         config.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
         environment.IsDevelopment() || environment.IsEnvironment("Testing"));
 });
+// The record checks use the same resolver settings through their own port.
+builder.Services.AddSingleton<IDnsLookup>(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var environment = sp.GetRequiredService<IHostEnvironment>();
+    return Rystem.CommunicationServices.Applications.Email.DnsResolverConfiguration.Create(
+        config["EmailDns:ResolverAddress"],
+        config.GetValue("EmailDns:ResolverPort", 53),
+        config.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
+        environment.IsDevelopment() || environment.IsEnvironment("Testing"));
+});
+builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
+builder.Services.AddSingleton<IDomainMailCapabilities, NoDomainMailCapabilities>();
+builder.Services.AddSingleton<DnsRecordsService>();
 builder.Services.AddSingleton(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
@@ -341,7 +357,10 @@ if (enabled)
 
     // An unusable Portal:PublicApiBaseUrl stops the host here, not at the first request.
     if (RuntimeProfiles.MapsAdministration(runtimeProfile))
+    {
         app.Services.GetRequiredService<SendReadinessSettings>();
+        app.Services.GetRequiredService<DnsRecordsSettings>();
+    }
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();

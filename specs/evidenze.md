@@ -268,3 +268,34 @@ Behaviour changed from the baseline: a relay that cannot be reached no longer le
 Limits of this evidence: CI not run (nothing pushed). No real relay or mailbox provider, no Azure, no upgrade of a production database, Chromium only. One earlier full run had a single PostgreSQL connection-slot failure (`53300`) that did not recur (peak 46 connections in a later run). `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
 
 CI for `8f3a705` on tag `test-20261224-e2e-3`: `CI` 51604052386 (including `portal-e2e` against the real backend), `Frontend CI` 51604052444 and `Azure Terraform validation` 51604052357 passed. Two earlier runs failed on the new job only: argument parsing on Python 3.12.3 and the DKIM verifier image not being built in advance.
+
+## 2026-12-24 — Tenant DNS records and guided domain setup (manual mode)
+
+| Item | Value |
+|---|---|
+| Scope | Specification 005 phases 0, 0b, 1 and 2 (T001–T019), ADR 0262, schema 49, issue #284. No provider connection, plan or DNS write (phases 3–5). |
+| Revision | Uncommitted working tree on `main`, based on `e73d7b6`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22; Docker; ephemeral PostgreSQL 17 Alpine; Chromium. |
+| Baseline (T001) | Domains.Tests 360 passed; Applications.Tests 675 passed, 2 skipped; `npm test` 87 passed. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 436 passed; Applications.Tests 721 passed, 2 skipped; 0 failed. |
+| Frontend | `npm run typecheck`, `npm run build`, `npm test` 97 passed (synthetic responses), `npm run test:dev` 8 passed. |
+| End to end | `tools/e2e/run-portal-e2e.sh` — 4 passed. The new journey copies each record from the screen into the DNS stub, merges an existing SPF record into one, activates DKIM, adds a sender and reaches "Ready to send". |
+| Smokes and tooling | `tools/containers/run-smoke.sh`, `run-edge-smoke.sh`, `run-admin-edge-smoke.sh` exit 0 (run with `bash`); `python3 -m unittest discover` in `tools/containers` 62 OK, 10 skipped, in `tools/e2e` 29 OK. |
+| Visual check | Italian screenshots at 1280 and 390 pixels from the real-backend journey (not in the repository). |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure | Green |
+|---|---|---|
+| Shared lookup (T010, T012) | New lookup tests failed against a stub implementation | 53 passed with the resolver tests |
+| Desired records, SPF, status, planner (T004–T009) | 63 failed, 373 passed | Domains 436 passed |
+| Records, check and settings API (T011, T013) | 15 of 15 failed (`404`, schema 48) | 115 passed in the filtered run |
+| Admin NGINX allow list (T014) | 3 failures in `test_admin_route_contract.py` | passed |
+| Portal records and setup (T015–T018) | 10 of 10 failed: no "Set up domain" button | `npm test` 97 passed |
+| Narrow Italian screen | The page header overflowed 360 pixels by 3 | fixed in `App.tsx` |
+
+Not red first: `e2e/setup.spec.ts` and the DNS assertions of `run-admin-edge-smoke.sh` were added against the finished behaviour. The portal red run failed on the missing entry button, not on each assertion.
+
+Limits of this evidence: CI not run (nothing pushed). Synthetic DNS and relay; no public zone, real provider or mailbox, so 005-SC-001 and T041 are open. No Azure, no upgrade of a production database, Chromium only. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
+
+CI for `e73d7b6` (relay selection and retries) on tag `test-20261224-delivery`: `CI` 51624317379, `Frontend CI` 51624317411 and `Azure Terraform validation` 51624317288 passed.

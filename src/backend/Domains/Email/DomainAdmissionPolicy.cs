@@ -19,8 +19,21 @@ public sealed class DomainAdmissionPolicy(bool allowTestDomains = false)
             canonical.EndsWith(".example.com", StringComparison.Ordinal) ||
             canonical.EndsWith(".example.net", StringComparison.Ordinal) ||
             canonical.EndsWith(".example.org", StringComparison.Ordinal)) return false;
+        if (!Snapshot.Value.Roots.Contains(root)) return false;
+        return labels.Length > SuffixLength(labels);
+    }
+
+    /// <summary>The domain someone registered, where DNS services usually keep the zone: the public suffix and one label.</summary>
+    public string RegistrableDomain(string name)
+    {
+        var labels = name.Split('.');
+        var length = SuffixLength(labels) + 1;
+        return length >= labels.Length ? name : string.Join('.', labels[^length..]);
+    }
+
+    private static int SuffixLength(string[] labels)
+    {
         var rules = Snapshot.Value;
-        if (!rules.Roots.Contains(root)) return false;
         var suffixLength = 1;
         var exceptionLength = 0;
         for (var i = 0; i < labels.Length; i++)
@@ -31,8 +44,7 @@ public sealed class DomainAdmissionPolicy(bool allowTestDomains = false)
             if (rules.Exact.Contains(tail)) suffixLength = Math.Max(suffixLength, count);
             if (i > 0 && rules.Wildcards.Contains(tail)) suffixLength = Math.Max(suffixLength, count + 1);
         }
-        if (exceptionLength > 0) suffixLength = exceptionLength - 1;
-        return labels.Length > suffixLength;
+        return exceptionLength > 0 ? exceptionLength - 1 : suffixLength;
     }
 
     public void ValidateSnapshot() => _ = Snapshot.Value;

@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Applications.Email;
 
 public static class DnsResolverConfiguration
 {
-    public static IDomainDns Create(string? address, int port, bool requireAuthenticatedData, bool allowSystemResolver)
+    public static DnsDomainResolver Create(string? address, int port, bool requireAuthenticatedData, bool allowSystemResolver)
     {
         if (string.IsNullOrWhiteSpace(address))
         {

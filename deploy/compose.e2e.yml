@@ -105,6 +105,8 @@ services:
       EmailDelivery__AllowPrivatePlatformRelay: "true"
       EmailDns__ResolverAddress: ${RYSTEM_SUBNET:?}.13
       EmailDns__ResolverPort: "5353"
+      # What the DNS records screen asks organizations on the platform relay to include in SPF.
+      MailPlatform__SpfInclude: spf.mail.example.test
       EmailSmtp__Host: mailpit
       EmailSmtp__Port: "1025"
       EmailSmtp__Tls: StartTls

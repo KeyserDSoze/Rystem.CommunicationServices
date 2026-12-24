@@ -15,38 +15,40 @@
 
 ## Phase 0 — Baseline and decisions (MVP)
 
-- [ ] T001 Record the current test baseline in `specs/evidenze.md` (not a Red phase).
-- [ ] T002 Confirm or change the OQ-005 proposed defaults in `specs/questioni-aperte.md`.
-- [ ] T003 Write the DNS provisioning ADR in `adr/` (next free number): consent, custody, ownership, conflicts, providers.
+- [x] T001 Record the current test baseline in `specs/evidenze.md` (not a Red phase).
+- [x] T002 Confirm or change the OQ-005 proposed defaults in `specs/questioni-aperte.md`.
+- [x] T003 Write the DNS provisioning ADR in `adr/` (next free number): consent, custody, ownership, conflicts, providers.
 
 ## Phase 0b — Shared DNS lookup port (MVP, lands first)
 
 Depends on Phase 0 only. **It must land before 002 phase 7 (its T031–T036)**, which in turn precedes Phase 1 here; 002 (routing, readiness, preflight) and 004 (sender authentication) use this port and define none of their own. T010 and T012 keep their IDs because other features reference them.
 
-- [ ] T010 [P] [005-US-01] Add failing loopback-responder tests in `tests/backend/Applications.Tests/DnsLookupTests.cs`: A, AAAA, CNAME, MX, TXT, NS, PTR; CNAME following, loop and hop limit; NODATA, NXDOMAIN, SERVFAIL/timeout/truncation; authenticated flag.
-- [ ] T012 [005-US-01] Add `src/backend/Business/Mail/Dns/IDnsLookup.cs` and implement it in `src/backend/Infrastructures/Email/DnsDomainResolver.cs`, leaving `IDomainDns` behavior unchanged; register it in `src/backend/Applications/Program.cs`.
+- [x] T010 [P] [005-US-01] Add failing loopback-responder tests in `tests/backend/Applications.Tests/DnsLookupTests.cs`: A, AAAA, CNAME, MX, TXT, NS, PTR; CNAME following, loop and hop limit; NODATA, NXDOMAIN, SERVFAIL/timeout/truncation; authenticated flag.
+- [x] T012 [005-US-01] Add `src/backend/Business/Mail/Dns/IDnsLookup.cs` and implement it in `src/backend/Infrastructures/Email/DnsDomainResolver.cs`, leaving `IDomainDns` behavior unchanged; register it in `src/backend/Applications/Program.cs`.
 
 ## Phase 1 — Desired records and planner (MVP, pure domain)
 
 Consumes `SenderDnsRequirements` of 002 (its T031, T034); until it lands, compose the relay `sender` case only.
 
-- [ ] T004 [P] [005-US-01] Add failing tests composing ownership, DKIM and 002 sender requirements (SPF, return-path MX, DMARC) per transport mode and DKIM state in `tests/backend/Domains.Tests/DnsDesiredRecordsTests.cs` (005-AC-01, 03, 04, 21).
-- [ ] T005 [P] [005-US-03] Add failing SPF parse/merge tests in `tests/backend/Domains.Tests/SpfRecordTests.cs`.
-- [ ] T006 [P] [005-US-01] Add failing status and reason-code tests in `tests/backend/Domains.Tests/DnsRecordStatusTests.cs` (005-AC-02, 17).
-- [ ] T007 [005-US-03] Add failing conflict-matrix tests in `tests/backend/Domains.Tests/DnsPlannerTests.cs` (005-AC-08, 09).
-- [ ] T008 [005-US-01] Implement `src/backend/Domains/Mail/Dns/DnsRecord.cs`, `DomainMailCapabilities.cs`, `MailPlatformHosts.cs`, `DesiredDnsRecords.cs`, `DnsRecordStatus.cs`.
-- [ ] T009 [005-US-03] Implement `src/backend/Domains/Mail/Dns/SpfRecord.cs` and `DnsPlanner.cs`.
+- [x] T004 [P] [005-US-01] Add failing tests composing ownership, DKIM and 002 sender requirements (SPF, return-path MX, DMARC) per transport mode and DKIM state in `tests/backend/Domains.Tests/DnsDesiredRecordsTests.cs` (005-AC-01, 03, 04, 21).
+- [x] T005 [P] [005-US-03] Add failing SPF parse/merge tests in `tests/backend/Domains.Tests/SpfRecordTests.cs`.
+- [x] T006 [P] [005-US-01] Add failing status and reason-code tests in `tests/backend/Domains.Tests/DnsRecordStatusTests.cs` (005-AC-02, 17).
+- [x] T007 [005-US-03] Add failing conflict-matrix tests in `tests/backend/Domains.Tests/DnsPlannerTests.cs` (005-AC-08, 09).
+- [x] T008 [005-US-01] Implement `src/backend/Domains/Mail/Dns/DnsRecord.cs`, `DomainMailCapabilities.cs`, `MailPlatformHosts.cs`, `DesiredDnsRecords.cs`, `DnsRecordStatus.cs`.
+- [x] T009 [005-US-03] Implement `src/backend/Domains/Mail/Dns/SpfRecord.cs` and `DnsPlanner.cs`.
 
 ## Phase 2 — Guided domain setup and verification (MVP)
 
-- [ ] T011 [P] [005-US-01] Add failing tenant-scoped records/verify and budget tests in `tests/backend/Applications.Tests/DnsRecordsHttpTests.cs` (005-AC-02, 17, 18).
-- [ ] T013 [005-US-01] Add `src/backend/Business/Mail/Dns/IDomainMailCapabilities.cs` and `DnsRecordsService.cs`; add GET records and POST verify in `src/backend/Applications/Email/DnsProvisioningEndpoints.cs`, map them from `Administration/AdminEndpoints.cs`, bind `MailPlatform:*` in `Email/DnsProvisioningConfiguration.cs`, register in `Program.cs`.
-- [ ] T014 [005-US-01] Admit the routes in `deploy/nginx/admin-nginx.conf` and pass `tools/containers/test_admin_route_contract.py`.
-- [ ] T015 [005-US-01] Add failing Playwright tests in `src/frontend/tests/dns.spec.ts` for copy, per-record errors, re-check and throttling (005-AC-17, 18).
-- [ ] T016 [005-US-01] Implement `src/frontend/DnsRecordsPanel.tsx` and records calls in `api.ts`, `i18n.ts`.
-- [ ] T017 [005-US-01] Add failing `src/frontend/tests/domain-setup.spec.ts` for the steps, resume, ready-to-send summary, narrow screen and Italian (005-AC-16).
-- [ ] T018 [005-US-01] Implement `src/frontend/DomainSetupPanel.tsx`, integrating `DomainPanel.tsx`, `DkimPanel.tsx` and a link to `SenderPanel.tsx` through `App.tsx`.
-- [ ] T019 [005-US-01] Write the tenant guide `docs/dns-records.md` and record evidence.
+- [x] T011 [P] [005-US-01] Add failing tenant-scoped records/verify and budget tests in `tests/backend/Applications.Tests/DnsRecordsHttpTests.cs` (005-AC-02, 17, 18).
+- [x] T013 [005-US-01] Add `src/backend/Business/Mail/Dns/IDomainMailCapabilities.cs` and `DnsRecordsService.cs`; add GET records and POST verify in `src/backend/Applications/Email/DnsProvisioningEndpoints.cs`, map them from `Administration/AdminEndpoints.cs`, bind `MailPlatform:*` in `Email/DnsProvisioningConfiguration.cs`, register in `Program.cs`.
+- [x] T014 [005-US-01] Admit the routes in `deploy/nginx/admin-nginx.conf` and pass `tools/containers/test_admin_route_contract.py`.
+- [x] T015 [005-US-01] Add failing Playwright tests in `src/frontend/tests/dns.spec.ts` for copy, per-record errors, re-check and throttling (005-AC-17, 18).
+- [x] T016 [005-US-01] Implement `src/frontend/DnsRecordsPanel.tsx` and records calls in `api.ts`, `i18n.ts`.
+- [x] T017 [005-US-01] Add failing `src/frontend/tests/domain-setup.spec.ts` for the steps, resume, ready-to-send summary, narrow screen and Italian (005-AC-16).
+- [x] T018 [005-US-01] Implement `src/frontend/DomainSetupPanel.tsx`, integrating `DomainPanel.tsx`, `DkimPanel.tsx` and a link to `SenderPanel.tsx` through `App.tsx`.
+- [x] T019 [005-US-01] Write the tenant guide `docs/dns-records.md` and record evidence.
+
+Phases 0–2 notes (2026-12-24, [evidence](../evidenze.md)): sending records cover only a relay with the sender as envelope address (002 phase 7 is not implemented), so 005-AC-21 is open; `SenderDnsRequirements` was added here instead of by 002 T031/T034. T018 leaves `DkimPanel.tsx` unchanged: replacing a key in use stays in the domain list, with its confirmation. The "ready to send" summary uses the delivery selection, because 002 reports no SPF, DMARC or return-path readiness yet (005-FR-035).
 
 ## Phase 3 — Provider port, contract suite and Azure DNS (MVP)
 

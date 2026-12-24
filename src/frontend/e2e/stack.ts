@@ -12,6 +12,10 @@ export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
 export function publish(name:string,value:string){
   execFileSync("python3",[root+"/tools/e2e/dns_stub.py","add","--records",state+"/dns/records.json",name,value]);
 }
+/** Removes every record of a name from the stub, as replacing a record does. */
+export function unpublish(name:string){
+  execFileSync("python3",[root+"/tools/e2e/dns_stub.py","remove","--records",state+"/dns/records.json",name]);
+}
 /** Checks a captured message with an independent DKIM implementation against the published record. */
 export function verifyDkim(wire:string):{verified:boolean;record:string}{
   return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",

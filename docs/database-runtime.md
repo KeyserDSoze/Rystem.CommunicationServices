@@ -56,6 +56,7 @@ GRANT SELECT, INSERT ON rystem.organization_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until) ON rystem.email_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at) ON rystem.email_dns_domain_settings TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_dns_reserve_manual() TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION
@@ -582,3 +583,7 @@ Host-created auth, tenant and worker/public capability pools now use `DatabaseSo
 Set `DatabaseAuthentication__Mode=AzureManagedIdentity` only for a reviewed Azure PostgreSQL deployment. Supply `DatabaseAuthentication__ManagedIdentityClientIds__Postgres=<auth-client-id>` and corresponding entries for every enabled pool (`PostgresTenant`, worker/public capability names); all IDs must be distinct. Supply explicit password-free connection strings with Azure PostgreSQL canonical hostname, Database, Username (mapped SQL principal), Search Path, SSL Mode=VerifyFull, optional reviewed Root Certificate. No ambient PostgreSQL credential options or fallback to another role. Attach each required identity and create corresponding nonprivileged Entra-mapped SQL principals with the exact existing grants; do not attach owner/bootstrap identity to the serving host. Npgsql periodically refreshes the token via explicit ManagedIdentityCredential; active connections are not forced closed at token expiry. Validate real initial authentication, pool churn/renewal, denial of wrong principals and existing role guards before deployment. Azure foundation currently has only generic runtime/pull identities; per-capability identities and workload attachment remain pending. Password mode is unchanged. See ADR 0178.
 
 Terraform #210 now defines optional per-capability user-assigned identities matching the host configuration keys. Principal creation, grants and workload attachment are still explicit deployment gates; no SQL owner credentials or generic runtime identity fallback.
+
+### Schema 49: DNS domain settings (ADR 0262)
+
+Stop the application, run the upgrade with the owner connection and apply the tenant grants again (`deploy/database`). The migration adds `email_dns_domain_settings` (row-level security by tenant, no access for `PUBLIC`) and the audit action `domain.dns_settings_saved`. `rystem_tenant` needs `SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at)` on the table; no other role changes. No new configuration is required: `MailPlatform__SpfInclude` is optional.

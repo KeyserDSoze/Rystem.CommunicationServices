@@ -16,7 +16,7 @@ export const errorCodes = ["already_exists","conflict","csrf_invalid","direct_un
   "unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
 export class ApiFailure extends Error {
-  constructor(public readonly status: number, public readonly code?: ErrorCode) { super("Request refused"); }
+  constructor(public readonly status: number, public readonly code?: ErrorCode, public readonly retryAfter?: number) { super("Request refused"); }
 }
 async function errorCode(response: Response): Promise<ErrorCode | undefined> {
   try {
@@ -42,7 +42,10 @@ async function request(path: string, method: "GET" | "POST", body?: unknown, csr
       redirect: "error", signal: controller.signal,
       ...(method === "POST" ? { body: JSON.stringify(body) } : {})
     });
-    if (!response.ok) throw new ApiFailure(response.status, await errorCode(response));
+    if (!response.ok) {
+      const retry = Number(response.headers.get("Retry-After") ?? undefined);
+      throw new ApiFailure(response.status, await errorCode(response), Number.isSafeInteger(retry) && retry > 0 ? retry : undefined);
+    }
     if (response.status === 204) return null;
     return await response.json() as unknown;
   } catch (error) {
@@ -608,4 +611,73 @@ export async function savePlatformRelay(input:RelayInput,returnPathMode:"sender"
 }
 export async function testPlatformRelay():Promise<RelayTestResult>{
  return testResult(await request(delivery+"/platform-relay/test","POST",{},await token()));
+}
+
+// The answer of DnsProvisioningEndpoints.cs.
+export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc";
+export type DnsStatus="published"|"missing"|"different"|"conflict"|"unavailable"|"not_configured";
+const dnsReasons=["not_found","value_mismatch","multiple_records","cname_conflict","name_doubled","quoted_value","dns_unavailable",
+  "not_configured","spf_include_missing","spf_invalid","spf_redirect","spf_too_many_lookups","spf_allows_all","dmarc_invalid"] as const;
+export type DnsReason=typeof dnsReasons[number];
+export interface DnsCheck {status:DnsStatus;reason:DnsReason|null;observed:string[];suggestedValue:string|null}
+export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT";value:string|null;ttl:number;
+  requirement:"required"|"recommended";key:{id:string;status:"pending"|"active"|"retiring";publicationVerified:boolean}|null;check:DnsCheck|null}
+export interface DnsView {domainId:string;domain:string;zone:string;claimed:boolean;verified:boolean;enabled:boolean;policyAllowed:boolean;
+  transport:TransportKind|null;spfInclude:{value:string|null;source:"platform"|"organization"|null;editable:boolean};
+  dkim:"disabled"|"none"|"present";records:DnsRecord[];checkedAt:string|null}
+const text=(x:unknown,maximum:number):x is string=>typeof x==="string"&&x.length>0&&x.length<=maximum;
+function dnsCheck(value:unknown):DnsCheck|null{
+ if(value===null)return null;
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsCheck>;
+ if(!oneOf(x.status,["published","missing","different","conflict","unavailable","not_configured"] as const)||
+   !(x.reason===null||oneOf(x.reason,dnsReasons))||!Array.isArray(x.observed)||x.observed.length>5||
+   !x.observed.every(v=>typeof v==="string"&&v.length<=1000)||
+   !(x.suggestedValue===null||text(x.suggestedValue,4096)))throw new ApiFailure(0);
+ return {status:x.status,reason:x.reason,observed:[...x.observed],suggestedValue:x.suggestedValue};
+}
+function dnsRecord(value:unknown,domainName:string):DnsRecord{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsRecord>,key=x.key;
+ // Only names of this domain are ever shown as records to create.
+ if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc"] as const)||!text(x.name,253)||
+   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!=="TXT"||
+   !(x.value===null||text(x.value,4096))||typeof x.ttl!=="number"||!Number.isSafeInteger(x.ttl)||x.ttl<1||
+   !oneOf(x.requirement,["required","recommended"] as const)||
+   !(key===null||!!key&&nonemptyId(key.id)&&oneOf(key.status,["pending","active","retiring"] as const)&&typeof key.publicationVerified==="boolean"))
+   throw new ApiFailure(0);
+ return {id:x.id,purpose:x.purpose,name:x.name,relativeName:x.relativeName,type:x.type,value:x.value,ttl:x.ttl,requirement:x.requirement,
+   key:key?{id:key.id,status:key.status,publicationVerified:key.publicationVerified}:null,check:dnsCheck(x.check)};
+}
+function dnsView(value:unknown,id:string):DnsView{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<DnsView>,include=x.spfInclude;
+ if(x.domainId!==id||!text(x.domain,253)||!text(x.zone,253)||typeof x.claimed!=="boolean"||typeof x.verified!=="boolean"||
+   typeof x.enabled!=="boolean"||typeof x.policyAllowed!=="boolean"||
+   !(x.transport===null||oneOf(x.transport,["platform_relay","tenant_relay","direct"] as const))||
+   !include||!(include.value===null||text(include.value,253))||
+   !(include.source===null||oneOf(include.source,["platform","organization"] as const))||typeof include.editable!=="boolean"||
+   !oneOf(x.dkim,["disabled","none","present"] as const)||!Array.isArray(x.records)||x.records.length<1||x.records.length>16||
+   !(x.checkedAt===null||validDate(x.checkedAt)))throw new ApiFailure(0);
+ const domainName=x.domain,records=x.records.map(r=>dnsRecord(r,domainName));
+ if(new Set(records.map(r=>r.id)).size!==records.length)throw new ApiFailure(0);
+ return {domainId:id,domain:domainName,zone:x.zone,claimed:x.claimed,verified:x.verified,enabled:x.enabled,policyAllowed:x.policyAllowed,
+   transport:x.transport,spfInclude:{value:include.value,source:include.source,editable:include.editable},dkim:x.dkim,records,checkedAt:x.checkedAt};
+}
+function dnsPath(id:string):string{
+ if(!nonemptyId(id))throw new ApiFailure(400);
+ return domains+"/"+id+"/dns";
+}
+export async function readDnsRecords(id:string):Promise<DnsView>{
+ return dnsView(await request(dnsPath(id),"GET"),id);
+}
+/** Asks DNS; spends the organization's DNS budget and records no proof. */
+export async function checkDnsRecords(id:string):Promise<DnsView>{
+ const path=dnsPath(id);
+ return dnsView(await request(path+"/verify","POST",{},await token()),id);
+}
+export async function saveSpfInclude(id:string,spfInclude:string|null):Promise<DnsView>{
+ const path=dnsPath(id);
+ if(spfInclude!==null&&spfInclude.length>300)throw new ApiFailure(400);
+ return dnsView(await request(path+"/settings","POST",{spfInclude},await token()),id);
 }

@@ -4,6 +4,8 @@ Issue #176, ADR 0147. Expo SDK 56, React Native Web, Tamagui and i18next EN/IT. 
 
 Run from src/frontend with Node 22: npm install, npm run typecheck, npm run build, npm test (install Playwright Chromium first). The Playwright suite uses intercepted synthetic HTTP responses; it is not acceptance against the real backend. Do not serve the application on a public origin yet. Static export requires same-origin HTTPS and a dedicated trusted administrative ingress; the existing public email NGINX edge intentionally denies admin routes. No CORS or public API changes. Native app authentication, installable PWA/service worker, domain/sender/key management, real browser/backend acceptance, reviewed npm lockfile and deployment integration are pending. CI produces a candidate lockfile for review; do not treat unlocked transitive dependencies as release-ready.
 
+Specification 005: *Set up domain* opens the guided setup (`DomainSetupPanel.tsx`) with the record cards (`DnsRecordsPanel.tsx`); see the [tenant guide](dns-records.md). Steps are derived from server state and nothing is kept in the browser. Covered by `tests/dns.spec.ts` and `tests/domain-setup.spec.ts` with intercepted responses, and by `e2e/setup.spec.ts` against the real backend.
+
 #178: tenant domain management, list up to 100, explicit registration, TXT instructions, verification and enable/disable. Same-origin fresh CSRF; no irreversible release. Synthetic acceptance pending.
 
 #179: tenant sender list and creation, verified domain selection, enable/disable, cursor pagination. Backend remains authorization authority.

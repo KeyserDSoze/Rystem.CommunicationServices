@@ -223,6 +223,10 @@ Passwords (ADR 0257): an administrator can reset another of the same organizatio
 
 Second factor (ADR 0258): every administrator signs in with a TOTP or single-use recovery code. A session without one reaches only its own state, password change, enrolment and sign-out. Secrets are encrypted with the Data Protection key ring kept outside the database and bound to the account; recovery codes are stored as digests; secrets and codes are shown once and are never logged or audited. **Keep the key ring persistent and backed up**: without it every factor is unreadable and accounts need offline recovery. Multiple replicas must share the ring. TOTP does not protect against a phishing site that relays the code; restrict the administrative origin to the operator network.
 
+## Tenant DNS records (specification 005)
+
+Record names and values are computed on the server from the organization's own domain, keys and settings; a caller never chooses a name to query. Lookups go only to the operator's resolver, follow at most 8 aliases and are bounded to ten per check, which spends the organization's DNS budget. The answer returns only values of the record's own kind, bounded and shown as text; they are not stored or logged. A check records no proof and renews none. The platform does not write to any zone and holds no DNS provider credential (ADR 0262).
+
 ## Edge response headers (specification 012)
 
 The private administration edge (`deploy/nginx/admin-nginx.conf`) sends each of these exactly once on documents, assets, API answers and errors, and hides any copy sent by the backend:

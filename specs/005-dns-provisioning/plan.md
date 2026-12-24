@@ -187,7 +187,7 @@ Operator zones use the same shapes under `/api/admin/platform/dns/connections` w
 
 `POST /domains/{id}/dns/verify` is a read-only observation returning per-record `status`, `reason`, `expected`, `observed`, `checkedAt`. The portal calls the existing ownership and DKIM verify endpoints to record proofs. A re-check reserves two attempts of the existing manual DNS budget, as diagnostics does, and performs at most 10 lookups (**Proposed default (review)**). Observations are not persisted until drift detection (later). The observed value is new behavior compared with the existing diagnostics, which return no raw DNS strings.
 
-Reason codes: `not_found`, `value_mismatch`, `multiple_records`, `cname_conflict`, `name_doubled`, `quoted_value`, `dns_unavailable`, `not_configured`.
+Reason codes: `not_found`, `value_mismatch`, `multiple_records`, `cname_conflict`, `name_doubled`, `quoted_value`, `dns_unavailable`, `not_configured`; for SPF and DMARC also `spf_include_missing`, `spf_invalid`, `spf_redirect`, `spf_too_many_lookups`, `spf_allows_all`, `dmarc_invalid`. A value the platform cannot compute yet has status `not_configured`.
 
 ### MTA-STS policy
 

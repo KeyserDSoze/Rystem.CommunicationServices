@@ -159,6 +159,14 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations?lim
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/current/AUDIT")" = 404
+# DNS records are read with GET; checking them and saving their settings are POST only.
+records="$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/dns"
+test "$(request -o /dev/null -w '%{http_code}' "$records")" = 200
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$records")" = 404
+for action in verify settings; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$records/$action")" = 200
+  test "$(request -o /dev/null -w '%{http_code}' "$records/$action")" = 404
+done
 reset="$url/api/admin/organizations/current/administrators/00000000-0000-0000-0000-000000000001/reset"
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$reset")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$reset")" = 404

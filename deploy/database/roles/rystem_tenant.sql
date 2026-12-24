@@ -10,6 +10,7 @@ GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enab
     ON rystem.email_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(relay_host, spf_include, updated_at) ON rystem.email_dns_domain_settings TO rystem_tenant;
 
 GRANT SELECT(tenant_id, domain_id, id, public_key, created_at, publication_version, publication_verified_until,
         publication_domain_version, lifecycle_state),

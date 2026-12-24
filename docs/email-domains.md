@@ -24,6 +24,10 @@ The challenge is public DNS data. Each registration has its own token. Pending d
 
 Upgrade to schema 13 offline and update role grants per [database runtime](database-runtime.md). Domain audit events are stored in email_domain_audit. See ADR 0011.
 
+## DNS records and guided setup
+
+The portal lists every record a domain needs with its status and remedy, and leads from registration to ready to send: see the [tenant guide](dns-records.md), [admin API](admin-api.md#dns-records) and [ADR 0262](../adr/0262-tenant-dns-records-and-manual-setup.md). Its check reads through the same trusted resolver and the same budgets as verification, and records no proof.
+
 ## Lifecycle (#29)
 
 POST to /{id}/enabled with JSON `{"enabled":false}` to disable or `{"enabled":true}` to enable. Success returns 204. Disable clears proof freshness but retains an acquired claim. Enable requires a new successful verification before sending can be authorized. Disabled domains cannot be verified (409). Repeating an unchanged state returns 204 with no duplicate audit.

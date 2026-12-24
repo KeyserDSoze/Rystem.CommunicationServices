@@ -30,7 +30,7 @@ It builds what it needs, keeps running and prints the addresses, a **temporary a
 
 Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.
 
-`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
+`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, and the guided DNS setup of a second organization) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
 
 ## Before you begin (platform operator)
 
@@ -38,14 +38,15 @@ Secrets and certificates are generated for each run and kept in `~/.local/state/
 - Enable DKIM and supply its wrapping key: `EmailDkim__Enabled`, `EmailDkim__WrappingKeyId`, `EmailDkim__WrappingKeyBase64` ([DKIM keys](dkim-keys.md)).
 - Enable the public API, its restricted connections, the workers and the mail relay ([public API](public-email-api.md), [submission](email-submission.md)). Without them the steps up to the API key work, but nothing is sent.
 - To save relay passwords in the portal, set `EmailDelivery__CredentialKeyId` and `EmailDelivery__CredentialKey` (a 256-bit key in base64, different from the DKIM key) on the administration and dispatch hosts, and keep the key with your backups.
+- To show organizations on the platform relay the SPF record to publish, set `MailPlatform__SpfInclude` on the administration host to the host name whose SPF record lists your relay's senders, for example `spf.example.net`. You publish that record yourself.
 - Optionally set `Portal__PublicApiBaseUrl`, for example `https://mail.example.com`, so that the portal shows the real address in its example request.
 
 ## Steps
 
 1. **Sign in.** Replace the initial password, sign in again and set up the authenticator app. Store the recovery codes, then sign in with the next code. Nothing else is available until then. Leave the organization ID empty only for the platform administrator.
-2. **Domain.** In *Domains*, register a domain you own.
-3. **DNS ownership.** Publish the TXT record shown for the domain and choose *Verify DNS*. Keep the record: the proof lasts 24 hours and is renewed by the server.
-4. **DKIM.** For the verified domain, load the DKIM keys, generate one, publish its TXT record, verify the publication and activate the key. Keep this record too.
+2. **Domain.** In *Domains*, register a domain you own and choose *Set up domain*. The screen leads through the next steps and shows every DNS record with its status; see the [DNS guide](dns-records.md).
+3. **DNS ownership.** Publish the ownership TXT record and press *Check again*. Keep the record: the proof lasts 24 hours and is renewed by the server.
+4. **DKIM.** Create the DKIM key, publish its TXT record, press *Check again* and turn on signing. Keep this record too. Publish SPF and DMARC as the screen shows.
 5. **Sender.** In *Senders*, create an address at that domain.
 6. **API key.** In *API keys*, issue a key that may use the sender, directly or through a sender group. The secret is shown only once; store it where your application keeps its secrets.
 7. **Delivery method.** In *Delivery*, choose the platform relay or your own SMTP relay and save. Messages are refused until you do. The platform administrator can save the platform relay and decide what each organization may use in *Platform delivery*.

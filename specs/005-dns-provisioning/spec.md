@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/005-dns-provisioning`
 **Created**: 2026-12-24
-**Status**: Draft — no implementation
+**Status**: Phases 0–2 implemented (manual mode, [ADR 0262](../../adr/0262-tenant-dns-records-and-manual-setup.md)); provider integrations not started
 **Input**: User-approved scope (ADR 0250, ADR 0252 decision 6): DNS manual instructions and verification always available, plus integrations for Cloudflare, Azure DNS, AWS Route 53 and Google Cloud DNS. Product owner decision 2026-12-24: the MVP runs on Azure and Azure DNS is the first automated provider
 
 Items marked **Proposed default (review)** are chosen so work can proceed; the product owner may change them. They are collected in [Open decisions](#open-decisions-oq-005).
@@ -210,7 +210,7 @@ MVP: FR-001, 002, 004, 005, 007–021 except 006, 027–030, 031–038, and FR-0
 - Secret envelope pattern: `src/backend/Infrastructures/Email/DkimKeyProtector.cs` ([ADR 0022](../../adr/0022-dkim-key-protection.md)).
 - Portal today: `src/frontend/DomainPanel.tsx`, `DkimPanel.tsx`, `DomainDiagnosticsPanel.tsx` show separate actions, only the ownership and DKIM records, no copy controls and no guided flow.
 - Existing proofs expire and are renewed by the optional worker ([`docs/email-domains.md`](../../docs/email-domains.md)); DKIM requires `EmailDkim:Enabled`.
-- Gap: no DNS writes, provider credentials, desired record set, MX/CNAME/SRV checks, MTA-STS hosting or drift detection.
+- Gap after phase 2: no DNS writes, provider credentials, return-path records, MTA-STS hosting or drift detection. The two lines above on lookups and portal describe the state before phases 0b–2.
 
 ## Open decisions (OQ-005)
 

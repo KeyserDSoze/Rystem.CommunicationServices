@@ -31,6 +31,7 @@ public static class AdminEndpoints
         app.MapOrganizationAdministrationEndpoints();
         app.MapOrganizationLifecycleEndpoints();
         app.MapDomainEndpoints();
+        app.MapDnsProvisioningEndpoints();
         app.MapSenderEndpoints();
         app.MapApiKeyEndpoints();
         app.MapRecipientSuppressionEndpoints();
