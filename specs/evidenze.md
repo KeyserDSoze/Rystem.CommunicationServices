@@ -407,3 +407,5 @@ CI for `12dcfe4` on tag `test-20261224-azuredns`: `CI` 51662915298, `Frontend CI
 | Failure | CI run 51675561564 on `387bd7a`: `dns-apply.spec.ts` waited 3 minutes on a disabled "Register domain" button. The domain field was painted editable, then locked by the automatic load, so text entered in between was lost. |
 | Red phase | `domain-list.spec.ts` saw the field editable before it was locked. |
 | Green | The first load starts before paint (`useAutoLoad`). `npm test` 160, `npm run test:dev` 8, end to end 5, all passed. |
+
+CI for `58a8483` on tag `test-20261224-fieldlock`: `CI` 51677235805, `Frontend CI` 51677235808 and `Azure Terraform validation` 51677235831 passed.
