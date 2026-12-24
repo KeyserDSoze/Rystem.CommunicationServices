@@ -68,7 +68,7 @@ for(const scheme of ["light","dark"] as const){
    const click=(name:string)=>page.getByRole("button",{name,exact:true}).first().click();
    const shows=(value:string)=>expect(page.getByText(value,{exact:true}).first()).toBeVisible();
    await page.goto("/");
-   await shows("Your session is active.");
+   await shows("Organization administrator");
    await expect.poll(()=>page.evaluate(async()=>!!(await navigator.serviceWorker.getRegistration("/"))?.active)).toBe(true);
    const cdp=await page.context().newCDPSession(page);
    await cdp.send("Page.getAppManifest");
@@ -83,7 +83,7 @@ for(const scheme of ["light","dark"] as const){
    await click("Suppressions section");await click("Load suppressions and hold");await shows("No suppressions on this page.");
    await click("Audit section");await click("Load latest 50 events");await click("Show event details");
    await click("Account section");await shows("Your password");
-   await click("Switch theme");await click("Italiano");await shows("La sessione è attiva.");
+   await click("Switch theme");await click("Italiano");await shows("La tua password");
    expect(problems).toEqual([]);
  });
 
@@ -125,7 +125,7 @@ test("the browser enforces the policy",async({page})=>{
  const problems=await watch(page);
  await mock(page,false);
  await page.goto("/");
- await expect(page.getByText("Your session is active.")).toBeVisible();
+ await expect(page.getByText("Organization administrator",{exact:true})).toBeVisible();
  await page.evaluate(()=>{const script=document.createElement("script");script.textContent="window.injected=true";document.body.append(script);});
  expect(await page.evaluate(()=>(window as unknown as {injected?:boolean}).injected)).toBeUndefined();
  await expect.poll(()=>problems.some(x=>x.startsWith("script-src"))).toBe(true);

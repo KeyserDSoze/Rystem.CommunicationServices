@@ -69,7 +69,7 @@ test("sign-in asks for the second factor only after the password",async({page})=
  await field(page,"Username").fill("tenant");await field(page,"Organization ID (optional)").fill(tenantId);
  await field(page,"Password").fill(password);await button(page,"Sign in").click();
  await code.fill(" 123456 ");await code.press("Enter");
- await expect(page.getByText("Your session is active.")).toBeVisible();
+ await expect(button(page,"Account section")).toBeVisible();
  const step={username:"tenant",password,tenantId};
  expect(writes).toEqual([step,{...step,code:"000000"},step,step,{...step,code:"123456"}]);
  expect(await stored(page)).not.toContain("synthetic-replacement");
@@ -88,7 +88,7 @@ test("a first sign-in can only set up the second factor",async({page})=>{
  });
  await page.goto("/");
  await expect(page.getByText("Set up your second factor",{exact:true})).toBeVisible();
- await expect(page.getByText("Your session is active.")).toHaveCount(0);
+ await expect(page.getByRole("navigation")).toHaveCount(0);
  await expect(button(page,"Membership section")).toHaveCount(0);
  await expect(button(page,"Account section")).toHaveCount(0);
  await expect(button(page,"Sign out")).toBeVisible();

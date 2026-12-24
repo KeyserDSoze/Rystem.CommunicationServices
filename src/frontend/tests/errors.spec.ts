@@ -1,4 +1,5 @@
 import {test,expect,Page} from "@playwright/test";
+import {section} from "./dns-mock";
 const tenantId="22222222-2222-4222-8222-222222222222";
 const identity={id:"11111111-1111-4111-8111-111111111111",tenantId,username:"synthetic",mustChangePassword:false,isPlatformAdministrator:false};
 const id=(n:number)=>"33333333-3333-4333-8333-"+String(n).padStart(12,"0");
@@ -56,7 +57,7 @@ async function portal(page:Page,answer:()=>Answer,domains=1,signedIn=true){
  await page.goto("/");
 }
 async function openDomains(page:Page){
- await page.getByRole("button",{name:"Domains section",exact:true}).click();
+ await section(page,"Domains section");
  await page.getByRole("button",{name:"Load domains",exact:true}).click();
 }
 const refusal=(code:string,status:number):Answer=>({status,body:JSON.stringify({code,detail:"private-backend-detail"})});

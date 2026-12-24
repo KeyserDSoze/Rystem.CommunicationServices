@@ -1,6 +1,7 @@
 import React,{useState} from "react";
-import {TextInput} from "react-native";
-import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
+import {AdminField} from "./AdminField";
+import {Paragraph,YStack,XStack} from "tamagui";
+import {Action,Actions,Card,Muted,Subtitle} from "./ui";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -20,44 +21,39 @@ export function SenderPanel({language,dark,busy,perform}:{
  const reload=async()=>{const [s,d]=await Promise.all([api.listSenders(),api.listDomains()]);
    setEditing("");setItems(s);setDomains(d);setSelected(old=>d.some(x=>x.id===old&&x.enabled&&x.verified)?old:"");setLoaded(true);};
  const action=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
- const input=(label:string,value:string,onChange:(value:string)=>void,maxLength:number)=>
-   <TextInput accessibilityLabel={label} value={value} onChangeText={onChange}
-     autoCapitalize="none" autoCorrect={false} maxLength={maxLength}
-     style={{minHeight:46,padding:12,borderWidth:1,borderRadius:8,borderColor:dark?"#64748b":"#94a3b8",color:dark?"#f8fafc":"#172033"}}/>;
  return <YStack gap="$3">
-   <H2 size="$6">{t("senders")}</H2>
-   <Button disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSenders")}</Button>
+   <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSenders")}</Action>
    {loaded&&<>
-     <Paragraph>{t("selectDomain")}</Paragraph>
-     {domains.filter(x=>x.enabled&&x.verified).map(x=><Button key={x.id} disabled={busy}
-       variant={selected===x.id?undefined:"outlined"} onPress={()=>setSelected(x.id)}>{x.name}{selected===x.id?" ✓":""}</Button>)}
-     <Paragraph>{t("senderAddress")}</Paragraph>
-     {input(t("senderAddress"),address,setAddress,254)}
-     <Paragraph>{t("displayName")}</Paragraph>
-     <Paragraph>{t("displayNameHelp")}</Paragraph>
-     {input(t("displayName"),name,setName,200)}
-     <Button disabled={busy||!selected||!address.trim()} onPress={()=>action(async()=>{await api.createSender(selected,address.trim(),name);setAddress("");setName("");})}>{t("createSender")}</Button>
+     <Card>
+       <Subtitle>{t("addSender")}</Subtitle>
+       <Paragraph fontSize={14} fontWeight="600">{t("selectDomain")}</Paragraph>
+       <Actions>{domains.filter(x=>x.enabled&&x.verified).map(x=><Action key={x.id} disabled={busy}
+         pressed={selected===x.id} onPress={()=>setSelected(x.id)}>{x.name}{selected===x.id?" ✓":""}</Action>)}</Actions>
+       <AdminField label={t("senderAddress")} value={address} onChange={setAddress} dark={dark} busy={busy} maxLength={254}/>
+       <AdminField label={t("displayName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={200}/>
+       <Muted>{t("displayNameHelp")}</Muted>
+       <Action kind="primary" disabled={busy||!selected||!address.trim()} onPress={()=>action(async()=>{await api.createSender(selected,address.trim(),name);setAddress("");setName("");})}>{t("createSender")}</Action>
+     </Card>
      {items.length===0&&<Paragraph>{t("noSenders")}</Paragraph>}
-     {items.map(x=><YStack key={x.id} gap="$2">
+     {items.map(x=><Card key={x.id}>
        <XStack flexWrap="wrap" alignItems="center" justifyContent="space-between" gap="$2">
-         <YStack><Paragraph>{x.address}</Paragraph><Paragraph>{x.displayName??t("noDisplayName")}</Paragraph><Paragraph>{t(x.enabled?"enabled":"disabled")}</Paragraph></YStack>
+         <YStack flexShrink={1}><Paragraph fontWeight="700" style={{wordBreak:"break-all"}}>{x.address}</Paragraph><Paragraph fontSize={14}>{x.displayName??t("noDisplayName")}</Paragraph><Muted>{t(x.enabled?"enabled":"disabled")}</Muted></YStack>
          <XStack flexWrap="wrap" gap="$2">
-           <Button disabled={busy} onPress={()=>{setEditing(x.id);setDraft(x.displayName??"");}}>{t("editDisplayName")}</Button>
-           <Button disabled={busy} onPress={()=>action(()=>api.enableSender(x.id,!x.enabled))}>{t(x.enabled?"disable":"enable")}</Button>
+           <Action disabled={busy} onPress={()=>{setEditing(x.id);setDraft(x.displayName??"");}}>{t("editDisplayName")}</Action>
+           <Action disabled={busy} onPress={()=>action(()=>api.enableSender(x.id,!x.enabled))}>{t(x.enabled?"disable":"enable")}</Action>
          </XStack>
        </XStack>
        <CopyField language={language} label={t("senderId")} value={x.id}/>
        {editing===x.id&&<YStack gap="$2">
-         <Paragraph>{t("newDisplayName")}</Paragraph>
-         {input(t("newDisplayName"),draft,setDraft,200)}
+         <AdminField label={t("newDisplayName")} value={draft} onChange={setDraft} dark={dark} busy={busy} maxLength={200}/>
          <XStack flexWrap="wrap" gap="$2">
-           <Button disabled={busy||!draft.trim()} onPress={()=>action(()=>api.renameSender(x.id,draft,x.profileVersion))}>{t("saveDisplayName")}</Button>
-           {x.displayName!==null&&<Button disabled={busy} onPress={()=>action(()=>api.renameSender(x.id,null,x.profileVersion))}>{t("removeDisplayName")}</Button>}
-           <Button disabled={busy} variant="outlined" onPress={()=>setEditing("")}>{t("cancel")}</Button>
+           <Action kind="primary" disabled={busy||!draft.trim()} onPress={()=>action(()=>api.renameSender(x.id,draft,x.profileVersion))}>{t("saveDisplayName")}</Action>
+           {x.displayName!==null&&<Action disabled={busy} onPress={()=>action(()=>api.renameSender(x.id,null,x.profileVersion))}>{t("removeDisplayName")}</Action>}
+           <Action kind="quiet" disabled={busy} onPress={()=>setEditing("")}>{t("cancel")}</Action>
          </XStack>
        </YStack>}
-     </YStack>)}
-     {items.length===50&&<Button disabled={busy} onPress={()=>void perform(async()=>{const next=await api.listSenders(items[49].id);setEditing("");setItems(next);},true)}>{t("nextPage")}</Button>}
+     </Card>)}
+     {items.length===50&&<Action disabled={busy} onPress={()=>void perform(async()=>{const next=await api.listSenders(items[49].id);setEditing("");setItems(next);},true)}>{t("nextPage")}</Action>}
    </>}
  </YStack>;
 }

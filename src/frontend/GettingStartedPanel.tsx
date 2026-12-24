@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {Button,Paragraph,XStack,YStack} from "tamagui";
+import {Paragraph,YStack} from "tamagui";
+import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {errorKey} from "./errors";
@@ -66,8 +67,8 @@ function exampleRequest(readiness:api.Readiness):string{
 }
 
 /** The overview's steps and send readiness. Everything comes from the server; nothing is kept in the browser. */
-export function GettingStartedPanel({language,dark,busy,onSelect,onSignedOut}:{
- language:Language;dark:boolean;busy:boolean;onSelect:(section:Section)=>void;onSignedOut:()=>void;
+export function GettingStartedPanel({language,busy,onSelect,onSignedOut}:{
+ language:Language;busy:boolean;onSelect:(section:Section)=>void;onSignedOut:()=>void;
 }){
  const t=(key:TextKey)=>translate(language,key);
  const [readiness,setReadiness]=useState<api.Readiness|null>(null);
@@ -91,48 +92,51 @@ export function GettingStartedPanel({language,dark,busy,onSelect,onSignedOut}:{
  useEffect(()=>{void load();return ()=>{latest.current++;};},[load]);
 
  const link=(section?:Section):Link|null=>section&&links[section]?{section,label:links[section]!}:null;
- const action=(target:Link|null)=>target&&<Button size="$3" alignSelf="flex-start" disabled={busy} onPress={()=>onSelect(target.section)}>{t(target.label)}</Button>;
- const explain=(check:api.ReadinessCheck)=>{
+ const c=useColors();
+ const action=(target:Link|null,primary=false)=>target&&<Action kind={primary?"primary":"secondary"} disabled={busy} onPress={()=>onSelect(target.section)}>{t(target.label)}</Action>;
+ const explain=(check:api.ReadinessCheck,primary=false)=>{
    const found=advice(check);
    return found&&<>
      <Paragraph>{t(found.text)}</Paragraph>
      {check.until&&<Paragraph>{t("proofEnds")}: {new Date(check.until).toLocaleString(language)}</Paragraph>}
-     {action(link(found.section))}
+     {action(link(found.section),primary)}
    </>;
  };
- const state=readiness&&{ready:{title:"sendingReady",help:"readyHelp",color:dark?"#86efac":"#166534"},
-   attention:{title:"sendingAttention",help:"attentionHelp",color:dark?"#fcd34d":"#92400e"},
-   blocked:{title:"sendingBlocked",help:"blockedHelp",color:dark?"#fca5a5":"#991b1b"}}[readiness.state] as {title:TextKey;help:TextKey;color:string};
+ const state=readiness&&{ready:{title:"sendingReady",help:"readyHelp",color:c.good},
+   attention:{title:"sendingAttention",help:"attentionHelp",color:c.warn},
+   blocked:{title:"sendingBlocked",help:"blockedHelp",color:c.bad}}[readiness.state] as {title:TextKey;help:TextKey;color:string};
  const view=readiness&&guide(readiness);
  const usable=readiness&&readiness.checks.some(x=>x.code==="api_key"&&x.state==="ok")&&readiness.exampleSenderId;
 
  return <YStack gap="$3">
-   <Paragraph fontWeight="600">{t("startTitle")}</Paragraph>
+   <Subtitle>{t("startTitle")}</Subtitle>
    {loading&&<Paragraph>{t("checking")}</Paragraph>}
    {failure&&<Paragraph accessibilityRole="alert">{t(failure)}</Paragraph>}
-   {state&&<YStack gap="$1" testID="sending-state">
-     <Paragraph fontWeight="700" color={state.color}>{t(state.title)}</Paragraph>
-     <Paragraph>{t(state.help)}</Paragraph>
-   </YStack>}
-   {view&&view.all.map((step,index)=>{
+   {state&&<Card gap="$1" testID="sending-state" borderLeftWidth={4} borderLeftColor={state.color as never}>
+     <Paragraph fontSize={17} fontWeight="700" color={state.color as never}>{t(state.title)}</Paragraph>
+     <Paragraph fontSize={14} lineHeight={21}>{t(state.help)}</Paragraph>
+   </Card>}
+   {view&&<Card gap={0} padding="$2">{view.all.map((step,index)=>{
      const current=step===view.current;
-     return <YStack key={step.id} testID={"step-"+step.id} gap="$2" borderLeftWidth={3} paddingLeft="$3" borderColor={current?"$color":"$borderColor"}>
-       <Paragraph fontWeight={current?"700":"400"}>{index+1}. {t(step.name)} — {t(step.done?"stepDone":current?"stepCurrent":"stepBlocked")}</Paragraph>
-       {current&&step.check&&explain(step.check)}
-       {!step.done&&!current&&<Paragraph size="$2">{t("stepWaiting")}</Paragraph>}
+     return <YStack key={step.id} testID={"step-"+step.id} gap="$2" paddingHorizontal="$2" paddingVertical={7} borderRadius={8}
+       aria-current={current?"step":undefined} backgroundColor={(current?c.tint:"transparent") as never}>
+       <Paragraph fontSize={14} lineHeight={20} fontWeight={current?"700":"400"}>{index+1}. {t(step.name)} — <Paragraph fontSize={13} fontWeight="600"
+         color={(step.done?c.good:current?c.accent:c.muted) as never}>{t(step.done?"stepDone":current?"stepCurrent":"stepBlocked")}</Paragraph></Paragraph>
+       {current&&step.check&&explain(step.check,true)}
+       {!step.done&&!current&&<Muted>{t("stepWaiting")}</Muted>}
      </YStack>;
-   })}
+   })}</Card>}
    {view&&view.problems.length>0&&<YStack gap="$3">
-     <Paragraph fontWeight="600">{t("needsAction")}</Paragraph>
-     {view.problems.map(check=><YStack key={check.code} testID={"check-"+check.code} gap="$2">
-       <Paragraph fontWeight="600">{t(names[check.code])}</Paragraph>
+     <Subtitle>{t("needsAction")}</Subtitle>
+     {view.problems.map(check=><Card key={check.code} testID={"check-"+check.code} gap="$2">
+       <Paragraph fontWeight="700">{t(names[check.code])}</Paragraph>
        {explain(check)}
-     </YStack>)}
+     </Card>)}
    </YStack>}
-   {usable&&readiness&&<YStack gap="$2" testID="example-request">
-     <Paragraph size="$2">{t("exampleHelp")}</Paragraph>
+   {usable&&readiness&&<Card gap="$2" testID="example-request">
+     <Muted>{t("exampleHelp")}</Muted>
      <CopyField block language={language} label={t("exampleRequest")} value={exampleRequest(readiness)}/>
-   </YStack>}
-   {!loading&&<XStack><Button size="$3" disabled={busy} onPress={()=>void load()}>{t("checkAgain")}</Button></XStack>}
+   </Card>}
+   {!loading&&<Action disabled={busy} onPress={()=>void load()}>{t("checkAgain")}</Action>}
  </YStack>;
 }

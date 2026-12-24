@@ -1,5 +1,6 @@
 import React,{useState} from "react";
-import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
+import {Paragraph,YStack,XStack} from "tamagui";
+import {Action,Card,Muted} from "./ui";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 const actions:Record<string,TextKey>={
@@ -20,20 +21,19 @@ export function AuditPanel({session,language,busy,perform}:{
  const t=(key:TextKey)=>translate(language,key);
  const load=(count:50|100)=>void perform(async()=>{setExpanded(null);setItems(null);setLimit(count);setItems(await api.listAudit(session.tenantId,count));},true);
  return <YStack gap="$3">
-   <H2 size="$6">{t("auditFeed")}</H2>
-   <Paragraph>{t("auditFeedHelp")}</Paragraph>
-   <XStack flexWrap="wrap" gap="$2"><Button disabled={busy} onPress={()=>load(50)}>{t("auditLatest50")}</Button>
-   <Button disabled={busy} onPress={()=>load(100)}>{t("auditLatest100")}</Button></XStack>
+   <Muted>{t("auditFeedHelp")}</Muted>
+   <XStack flexWrap="wrap" gap="$2"><Action disabled={busy} onPress={()=>load(50)}>{t("auditLatest50")}</Action>
+   <Action disabled={busy} onPress={()=>load(100)}>{t("auditLatest100")}</Action></XStack>
    {items&&<Paragraph>{t("auditShowing")}: {items.length} / {limit}</Paragraph>}
    {items?.length===0&&<Paragraph>{t("noAudit")}</Paragraph>}
-   {items?.map(x=><YStack key={x.id} gap="$2" borderWidth={1} borderColor="$borderColor" padding="$3" borderRadius="$4">
+   {items?.map(x=><Card key={x.id} gap="$1">
      <Paragraph fontWeight="600">{Object.prototype.hasOwnProperty.call(actions,x.action)?t(actions[x.action]):x.action}</Paragraph>
      <Paragraph>{new Date(x.occurredAt).toLocaleString(language)}</Paragraph>
-     <Button disabled={busy} onPress={()=>setExpanded(old=>old===x.id?null:x.id)}>{t(expanded===x.id?"hideAuditDetails":"showAuditDetails")}</Button>
+     <Action kind="quiet" disabled={busy} onPress={()=>setExpanded(old=>old===x.id?null:x.id)}>{t(expanded===x.id?"hideAuditDetails":"showAuditDetails")}</Action>
      {expanded===x.id&&<><Paragraph>{t("auditEventId")}: {x.id}</Paragraph><Paragraph>{t("auditActorTenant")}: {x.actorTenantId}</Paragraph>
        <Paragraph>{t("auditActor")}: {x.actorAdministratorId}</Paragraph>
        {x.targetAdministratorId&&<Paragraph>{t("auditTarget")}: {x.targetAdministratorId}</Paragraph>}
        <Paragraph>{x.action}</Paragraph><Paragraph>{x.occurredAt}</Paragraph></>}
-   </YStack>)}
+   </Card>)}
  </YStack>;
 }

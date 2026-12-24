@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
-import {Button,H2,Paragraph,YStack} from "tamagui";
+import {Paragraph,YStack} from "tamagui";
+import {Action,Actions,Card,Muted,Subtitle} from "./ui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
@@ -40,25 +41,29 @@ export function AccountPanel({language,dark,busy,perform,onChanged,onFactorConfi
  };
  if(codes)return <RecoveryCodes language={language} codes={codes} onSaved={()=>setCodes(null)}/>;
  return <YStack gap="$3">
-   <H2 size="$6">{t("accountTitle")}</H2>
-   <Paragraph>{t("accountHelp")}</Paragraph>
+   <Card>
+   <Subtitle>{t("accountTitle")}</Subtitle>
+   <Muted>{t("accountHelp")}</Muted>
    <AdminField label={t("oldPassword")} value={oldPassword} onChange={setOldPassword} dark={dark} busy={busy} maxLength={128} secret/>
    <AdminField label={t("newPassword")} value={newPassword} onChange={setNewPassword} dark={dark} busy={busy} maxLength={128} secret/>
    <AdminField label={t("confirmPassword")} value={confirmation} onChange={setConfirmation} dark={dark} busy={busy} maxLength={128} secret/>
-   <Button disabled={busy||!oldPassword||!api.validReplacementPassword(newPassword)||newPassword===oldPassword||newPassword!==confirmation} onPress={change}>{t("change")}</Button>
-   <H2 size="$6">{t("secondFactorTitle")}</H2>
-   <Paragraph>{t("factorHelp")}</Paragraph>
-   <Button disabled={busy} onPress={()=>void perform(async()=>setRemaining((await api.secondFactorStatus()).recoveryCodesRemaining),true)}>{t("loadFactor")}</Button>
+   <Action kind="primary" disabled={busy||!oldPassword||!api.validReplacementPassword(newPassword)||newPassword===oldPassword||newPassword!==confirmation} onPress={change}>{t("change")}</Action>
+   </Card>
+   <Card>
+   <Subtitle>{t("secondFactorTitle")}</Subtitle>
+   <Muted>{t("factorHelp")}</Muted>
+   <Action disabled={busy} onPress={()=>void perform(async()=>setRemaining((await api.secondFactorStatus()).recoveryCodesRemaining),true)}>{t("loadFactor")}</Action>
    {remaining!==null&&<Paragraph>{t("codesRemaining")}: {remaining}</Paragraph>}
-   {!action&&<><Button disabled={busy} onPress={()=>open("replace")}>{t("replaceFactor")}</Button>
-     <Button disabled={busy} onPress={()=>open("codes")}>{t("newRecoveryCodes")}</Button></>}
+   {!action&&<Actions><Action disabled={busy} onPress={()=>open("replace")}>{t("replaceFactor")}</Action>
+     <Action disabled={busy} onPress={()=>open("codes")}>{t("newRecoveryCodes")}</Action></Actions>}
    {action&&<YStack gap="$3">
      <Paragraph accessibilityRole="alert">{t(action==="replace"?"replaceWarning":"newCodesWarning")}</Paragraph>
      {key?<SecondFactorSetup language={language} dark={dark} busy={busy} perform={perform} initial={key} onConfirmed={onFactorConfirmed}/>:<>
        <AdminField label={t("passwordToConfirm")} value={password} onChange={setPassword} dark={dark} busy={busy} maxLength={128} secret/>
        <AdminField label={t("codeToConfirm")} value={code} onChange={setCode} dark={dark} busy={busy} maxLength={40}/>
-       <Button disabled={busy||!password||!code.trim()} onPress={submit}>{t(action==="replace"?"continueAction":"createCodes")}</Button></>}
-     <Button disabled={busy} onPress={close}>{t("cancel")}</Button>
+       <Action kind="primary" disabled={busy||!password||!code.trim()} onPress={submit}>{t(action==="replace"?"continueAction":"createCodes")}</Action></>}
+     <Action kind="quiet" disabled={busy} onPress={close}>{t("cancel")}</Action>
    </YStack>}
+   </Card>
  </YStack>;
 }

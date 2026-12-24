@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
-import {Button,Paragraph,XStack,YStack} from "tamagui";
+import {Paragraph,XStack,YStack} from "tamagui";
+import {Action} from "./ui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
@@ -37,10 +38,9 @@ export function RelayFields({form,language,dark,busy}:{form:ReturnType<typeof us
    <AdminField label={t("relayHost")} value={form.host} onChange={form.setHost} dark={dark} busy={busy} maxLength={253}/>
    <AdminField label={t("relayPort")} value={form.port} onChange={form.setPort} dark={dark} busy={busy} maxLength={5}/>
    <Paragraph fontWeight="600">{t("relaySecurity")}</Paragraph>
-   <XStack flexWrap="wrap" gap="$2">{(["starttls","implicit"] as const).map(mode=><Button key={mode} size="$3" disabled={busy}
-     accessibilityState={{selected:form.tls===mode}} variant={form.tls===mode?undefined:"outlined"} onPress={()=>form.setTls(mode)}>{t(mode==="starttls"?"tlsStartTls":"tlsImplicit")}</Button>)}</XStack>
+   <XStack flexWrap="wrap" gap="$2">{(["starttls","implicit"] as const).map(mode=><Action key={mode} disabled={busy} pressed={form.tls===mode} onPress={()=>form.setTls(mode)}>{t(mode==="starttls"?"tlsStartTls":"tlsImplicit")}</Action>)}</XStack>
    <AdminField label={t("relayUsername")} value={form.username} onChange={form.setUsername} dark={dark} busy={busy} maxLength={256}/>
    <AdminField label={t("relayPassword")} value={form.password} onChange={form.setPassword} dark={dark} busy={busy} maxLength={1024} secret/>
-   {form.saved?.passwordSet&&<Paragraph size="$2">{t("passwordSaved")}</Paragraph>}
+   {form.saved?.passwordSet&&<Paragraph fontSize={13}>{t("passwordSaved")}</Paragraph>}
  </YStack>;
 }

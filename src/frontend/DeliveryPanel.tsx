@@ -1,5 +1,6 @@
 import React,{useState} from "react";
-import {Button,H2,Paragraph,XStack,YStack} from "tamagui";
+import {Paragraph,XStack,YStack} from "tamagui";
+import {Action,Card} from "./ui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
@@ -33,23 +34,23 @@ export function DeliveryPanel({language,dark,busy,perform}:{
  const status=view&&(view.status==="selected"&&view.selected?t("deliveryInUse")+": "+t(transportTexts[view.selected]):
    t(view.status==="not_allowed"?"deliveryNotAllowed":view.status==="unavailable"?"deliveryUnavailable":"deliveryNotConfigured"));
  return <YStack gap="$3">
-   <H2 size="$6">{t("delivery")}</H2>
-   <Button disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadDelivery")}</Button>
+   <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadDelivery")}</Action>
    {view&&<>
-     <Paragraph fontWeight="600" testID="delivery-status">{status}</Paragraph>
+     <Card>
+     <Paragraph fontWeight="700" testID="delivery-status">{status}</Paragraph>
      {view.allowed.length===0&&<Paragraph>{t("noTransportAllowed")}</Paragraph>}
-     <XStack flexWrap="wrap" gap="$2">{view.allowed.map(kind=><Button key={kind} size="$3" disabled={busy}
-       accessibilityState={{selected:choice===kind}} variant={choice===kind?undefined:"outlined"} onPress={()=>{setChoice(kind);setSaved(false);}}>{t(transportTexts[kind])}</Button>)}</XStack>
+     <XStack flexWrap="wrap" gap="$2">{view.allowed.map(kind=><Action key={kind} disabled={busy} pressed={choice===kind} onPress={()=>{setChoice(kind);setSaved(false);}}>{t(transportTexts[kind])}</Action>)}</XStack>
      {choice==="platform_relay"&&<Paragraph>{t("transportPlatformHelp")}</Paragraph>}
      {choice==="tenant_relay"&&<><Paragraph>{t("transportTenantHelp")}</Paragraph><RelayFields form={form} language={language} dark={dark} busy={busy}/></>}
      <AdminField label={t("retryWindow")} value={hours} onChange={setHours} dark={dark} busy={busy} maxLength={3}/>
-     <Button disabled={busy||!choice||!window||(choice==="tenant_relay"&&!form.valid)} onPress={save}>{t("saveDelivery")}</Button>
+     <Action kind="primary" disabled={busy||!choice||!window||(choice==="tenant_relay"&&!form.valid)} onPress={save}>{t("saveDelivery")}</Action>
      {saved&&<Paragraph>{t("deliverySaved")}</Paragraph>}
-     {view.relay&&<YStack gap="$2">
+     </Card>
+     {view.relay&&<Card>
        <Paragraph size="$2">{t("testSavedOnly")}</Paragraph>
-       <Button disabled={busy} onPress={()=>void perform(async()=>{setResult(null);setResult(await api.testTransport());},true)}>{t("testConnection")}</Button>
+       <Action disabled={busy} onPress={()=>void perform(async()=>{setResult(null);setResult(await api.testTransport());},true)}>{t("testConnection")}</Action>
        {result&&<Paragraph>{t(testText(result))}</Paragraph>}
-     </YStack>}
+     </Card>}
    </>}
  </YStack>;
 }

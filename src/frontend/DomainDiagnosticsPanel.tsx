@@ -1,5 +1,6 @@
 import React,{useState} from "react";
-import {Button,Paragraph,YStack} from "tamagui";
+import {Paragraph,YStack} from "tamagui";
+import {Action} from "./ui";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 const labels:Record<api.PublicationDiagnostics["spf"]["status"],TextKey>={present:"publicationPresent",missing:"publicationMissing",multiple:"publicationMultiple",unavailable:"publicationUnavailable",malformed:"publicationMalformed"};
@@ -10,7 +11,7 @@ export function DomainDiagnosticsPanel({domain,language,busy,perform}:{
  const [observed,setObserved]=useState<number|null>(null);
  const t=(key:TextKey)=>translate(language,key);
  return <YStack gap="$2">
-   <Button disabled={busy||!domain.enabled||!domain.claimed||!domain.verified} onPress={()=>void perform(async()=>{setResult(null);setObserved(null);setResult(await api.diagnoseDomain(domain.id));setObserved(Date.now());},true)}>{t("diagnoseDomain")}</Button>
+   <Action disabled={busy||!domain.enabled||!domain.claimed||!domain.verified} onPress={()=>void perform(async()=>{setResult(null);setObserved(null);setResult(await api.diagnoseDomain(domain.id));setObserved(Date.now());},true)}>{t("diagnoseDomain")}</Action>
    {result&&<YStack gap="$1"><Paragraph fontWeight="600">{t("publicationOnly")}</Paragraph>
      <Paragraph>SPF: {t(labels[result.spf.status])}</Paragraph>
      <Paragraph>DMARC: {t(labels[result.dmarc.status])}</Paragraph>
@@ -19,7 +20,7 @@ export function DomainDiagnosticsPanel({domain,language,busy,perform}:{
        <Paragraph>adkim: {result.dmarc.dkimAlignment??"—"} · aspf: {result.dmarc.spfAlignment??"—"} · t: {result.dmarc.testMode??"—"}</Paragraph>
      </>}
      {observed!==null&&<Paragraph>{t("checkedAt")}: {new Date(observed).toLocaleString(language)}</Paragraph>}
-     <Button disabled={busy} onPress={()=>{setResult(null);setObserved(null);}}>{t("dismiss")}</Button>
+     <Action kind="quiet" disabled={busy} onPress={()=>{setResult(null);setObserved(null);}}>{t("dismiss")}</Action>
    </YStack>}
  </YStack>;
 }

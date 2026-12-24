@@ -59,7 +59,9 @@ test("a new organization follows the guided setup of its domain to ready to send
   await expect(card(member,"spf")).toContainText("Wrong value");
   await expect(card(member,"spf")).toContainText("Do not add a second SPF record");
   await expect(card(member,"dmarc")).toContainText("Not found");
-  await expect(step(member,"records")).toContainText("Done");
+  // The required records are there; SPF and DMARC are still open, and the step says so.
+  await expect(step(member,"records")).toContainText("To complete: SPF, DMARC");
+  await expect(member.getByTestId("dns-summary")).toContainText("Still missing: SPF, DMARC");
   const merged=await copiedFrom(member,"spf","Value");
   expect(merged).toBe("v=spf1 include:_spf.google.com include:"+include+" ~all");
   unpublish(domain);
@@ -80,6 +82,8 @@ test("a new organization follows the guided setup of its domain to ready to send
   await button(member,"Set up domain").click();
   for(const purpose of ["ownership","dkim","spf","dmarc"])await expect(card(member,purpose)).toContainText("Published");
   await expect(member.getByTestId("setup-ready")).toContainText("Ready to send");
+  await expect(step(member,"records")).toContainText("Done");
+  await expect(member.getByTestId("dns-summary")).toContainText("All DNS records are published");
   expect(seen.problems).toEqual([]);
   expect(seen.refused).toEqual(["401 GET /api/admin/auth/me","401 POST /api/admin/auth/login"]);
   await own.close();

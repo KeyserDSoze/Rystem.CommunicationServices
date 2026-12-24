@@ -1,9 +1,10 @@
 import React,{useEffect,useState} from "react";
-import {Button,H3,Paragraph,XStack,YStack} from "tamagui";
+import {H2,Paragraph,YStack} from "tamagui";
 import * as api from "./api";
-import {DnsRecordsPanel,tones} from "./DnsRecordsPanel";
+import {DnsRecordsPanel,recordNames} from "./DnsRecordsPanel";
 import {Language,TextKey,translate} from "./i18n";
 import type {Section} from "./PortalNavigation";
+import {Action,Actions,Card,Muted,useColors,useWide} from "./ui";
 
 type StepId="ownership"|"key"|"records"|"activate"|"sender"|"ready";
 const titles:Record<StepId,TextKey>={ownership:"setupStepOwnership",key:"setupStepKey",records:"setupStepRecords",
@@ -35,6 +36,8 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const [refreshOff,setRefreshOff]=useState(false);
   const [problem,setProblem]=useState<api.ApiFailure|null>(null);
   const t=(key:TextKey)=>translate(language,key);
+  const c=useColors();
+  const wide=useWide();
   const run=(work:()=>Promise<void>)=>void perform(work,true);
 
   const reload=async(previous:api.DnsView|null)=>setView(keepChecks(await api.readDnsRecords(domain.id),previous));
@@ -78,12 +81,12 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   });
   const saveInclude=(include:string|null)=>run(async()=>setView(keepChecks(await api.saveSpfInclude(domain.id,include),view)));
 
-  const header=<XStack flexWrap="wrap" alignItems="center" gap="$2">
-    <Button size="$3" disabled={busy} onPress={onBack}>{t("setupBack")}</Button>
-    <H3 size="$6" flexShrink={1} style={{wordBreak:"break-all"}}>{domain.name}</H3>
-  </XStack>;
+  const header=<YStack gap="$2">
+    <YStack marginLeft={-8}><Action kind="quiet" label={t("setupBack")} disabled={busy} onPress={onBack}>{"← "+t("setupBack")}</Action></YStack>
+    <H2 fontSize={22} lineHeight={30} fontWeight="700" style={{wordBreak:"break-all"}}>{domain.name}</H2>
+  </YStack>;
   if(!view)return <YStack gap="$3">{header}<Paragraph>{t("checking")}</Paragraph>
-    {!busy&&<Button onPress={()=>run(load)}>{t("retry")}</Button>}</YStack>;
+    {!busy&&<Action onPress={()=>run(load)}>{t("retry")}</Action>}</YStack>;
 
   const keys=view.records.filter(x=>x.key);
   const active=keys.find(x=>x.key?.status==="active");
@@ -99,51 +102,86 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const order=Object.keys(titles) as StepId[];
   done.ready=order.slice(0,-1).every(id=>done[id])&&view.transport!==null;
   const current=order.find(id=>!done[id]);
-  const missing=view.records.filter(x=>x.requirement==="recommended"&&!x.key&&x.check&&x.check.status!=="published")
-    .map(x=>x.purpose.toUpperCase());
 
-  const action=(id:StepId)=>{
-    if(id==="ownership")return <Paragraph>{t("setupHelpOwnership")}</Paragraph>;
-    if(id==="key")return view.dkim==="disabled"?<Paragraph>{t("setupDkimOff")}</Paragraph>:
-      <><Paragraph>{t("setupHelpKey")}</Paragraph><Button disabled={busy} onPress={createKey}>{t("setupCreateKey")}</Button></>;
-    if(id==="records")return <Paragraph>{t("setupHelpRecords")}</Paragraph>;
-    if(id==="activate"){
-      // Replacing a key in use needs the confirmation of the DKIM key list.
-      if(active)return <Paragraph>{t("setupHelpActivateWait")}</Paragraph>;
-      return pendingPublished?<><Paragraph>{t("setupHelpActivate")}</Paragraph>
-        <Button disabled={busy} onPress={()=>activate(pendingPublished.key!.id)}>{t("setupActivate")}</Button></>:
-        <Paragraph>{t("setupHelpActivateWait")}</Paragraph>;
-    }
-    if(id==="sender")return <><Paragraph>{t("setupHelpSender")}</Paragraph>
-      <Button disabled={busy} onPress={()=>onSelect("senders")}>{t("openSenders")}</Button></>;
-    return <><Paragraph>{t("setupHelpDelivery")}</Paragraph>
-      <Button disabled={busy} onPress={()=>onSelect("delivery")}>{t("openDelivery")}</Button></>;
+  // What the last check found wrong, and what it could not tell.
+  const wrong=(x:api.DnsRecord)=>!!x.check&&x.check.status!=="published"&&x.check.status!=="unavailable";
+  const unknown=(x:api.DnsRecord)=>!x.check||x.check.status==="unavailable";
+  const named=(records:api.DnsRecord[])=>[...new Set(records.map(x=>recordNames[x.purpose]||t("itemOwnershipRecord")))];
+  const published=view.records.filter(x=>x.purpose!=="ownership");
+  const toComplete=named(published.filter(wrong)),toCheck=named(published.filter(unknown));
+  const trust=toComplete.filter(x=>x==="SPF"||x==="DMARC");
+  const missing=[
+    ...(done.ownership?named(view.records.filter(x=>x.purpose==="ownership"&&wrong(x))):[t("itemOwnership")]),
+    ...(done.key?[]:[t("itemKey")]),
+    ...toComplete,
+    ...(done.key&&!done.activate?[t("itemSigning")]:[]),
+    ...(done.sender?[]:[t("itemSender")]),
+    ...(view.transport===null?[t("itemDelivery")]:[])
+  ];
+  const headline=missing.length?t("summaryMissing")+" "+missing.join(", "):t(view.records.some(unknown)?"summaryUnchecked":"summaryPublished");
+
+  // The one thing to do next: the first step that blocks, otherwise the records still missing.
+  const next=():{text:string;button?:React.ReactNode;check?:boolean}|null=>{
+    const act=(label:TextKey,onPress:()=>void)=><Action kind="primary" disabled={busy} onPress={onPress}>{t(label)}</Action>;
+    if(!view.enabled)return null;
+    if(current==="ownership")return {text:t("setupHelpOwnership"),check:true};
+    if(current==="key")return view.dkim==="disabled"?{text:t("setupDkimOff")}:{text:t("setupHelpKey"),button:act("setupCreateKey",createKey)};
+    if(current==="records")return {text:t("setupHelpRecords"),check:true};
+    // Replacing a key in use needs the confirmation of the DKIM key list.
+    if(current==="activate")return !active&&pendingPublished?{text:t("setupHelpActivate"),button:act("setupActivate",()=>activate(pendingPublished.key!.id))}:
+      {text:t("setupHelpActivateWait"),check:true};
+    if(current==="sender")return {text:t("setupHelpSender"),button:act("openSenders",()=>onSelect("senders"))};
+    if(current==="ready")return {text:t("setupHelpDelivery"),button:act("openDelivery",()=>onSelect("delivery"))};
+    // The proof is recorded, but its record is gone from DNS: it is needed again at the next renewal.
+    if(view.records.some(x=>x.purpose==="ownership"&&wrong(x)))return {text:t("setupHelpOwnership"),check:true};
+    if(!toComplete.length)return null;
+    const list=toComplete.length>1?toComplete.slice(0,-1).join(", ")+" "+t("and")+" "+toComplete[toComplete.length-1]:toComplete[0];
+    return {text:t(toComplete.length>1?"nextPublishMany":"nextPublishOne").replace("{list}",list),check:true};
+  };
+  const step=next();
+  const trouble=problem&&(problem.status===429?t("dnsRetryIn")+" "+(problem.retryAfter??60)+" "+t("dnsSeconds"):
+    t(problem.status===409?"versionConflict":"dnsCheckFailed"));
+  const incomplete=(id:StepId)=>id==="records"&&done.records&&(toComplete.length>0||toCheck.length>0);
+  const status=(id:StepId):{text:string;color:string}=>{
+    if(incomplete(id))return toComplete.length?{text:"! "+t("stepToComplete")+" "+toComplete.join(", "),color:c.warn}:
+      {text:"? "+t("stepToCheck")+" "+toCheck.join(", "),color:c.warn};
+    if(done[id])return {text:"✓ "+t("stepDone"),color:c.good};
+    return id===current&&view.enabled?{text:"● "+t("stepCurrent"),color:c.accent}:{text:"○ "+t("stepBlocked"),color:c.muted};
   };
 
   return <YStack gap="$3">
     {header}
-    <Paragraph>{t("setupIntro")}</Paragraph>
     {!view.enabled&&<Paragraph accessibilityRole="alert">{t("setupDomainDisabled")}</Paragraph>}
-    <YStack gap="$2">{order.map((id,index)=>{
-      const state=done[id]?"done":id===current&&view.enabled?"current":"blocked";
-      return <YStack key={id} testID={"setup-step-"+id} borderWidth={state==="current"?2:1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
-        <XStack flexWrap="wrap" justifyContent="space-between" gap="$2">
-          <Paragraph fontWeight="600" flexShrink={1}>{index+1}. {t(titles[id])}</Paragraph>
-          <Paragraph size="$2" {...(state==="done"?{color:tones(dark).good}:{})}>
-            {state==="done"?"✓ "+t("stepDone"):state==="current"?"● "+t("stepCurrent"):"○ "+t("stepBlocked")}</Paragraph>
-        </XStack>
-        {state==="blocked"&&id===order[order.indexOf(current!)+1]&&<Paragraph size="$2">{t("stepWaiting")}</Paragraph>}
-        {state==="current"&&action(id)}
-        {id==="records"&&missing.length>0&&<Paragraph size="$2" color={tones(dark).warn}>{t("setupMissingRecommended")} {missing.join(", ")}</Paragraph>}
-      </YStack>;
-    })}</YStack>
-    {done.ready&&<YStack testID="setup-ready" borderWidth={2} borderColor={tones(dark).good} borderRadius="$4" padding="$3" gap="$2">
-      <Paragraph fontWeight="700" color={tones(dark).good}>✓ {t("setupStepReady")}</Paragraph>
-      <Paragraph>{t("setupReadyHelp")}</Paragraph>
-      {missing.length>0&&<Paragraph>{t("setupReadyRecommended")}</Paragraph>}
-      {refreshOff&&<Paragraph>{t("setupRefreshOff")}</Paragraph>}
-    </YStack>}
-    <DnsRecordsPanel view={view} language={language} dark={dark} busy={busy} problem={problem}
-      onCheck={()=>run(check)} onSaveInclude={saveInclude} onDelivery={()=>onSelect("delivery")}/>
+    <Card testID="dns-summary" borderColor={c.accent as never} borderWidth={2}>
+      <Paragraph fontSize={17} lineHeight={24} fontWeight="700">{headline}</Paragraph>
+      {done.ready&&<YStack testID="setup-ready" gap="$1">
+        <Paragraph fontWeight="700" color={c.good as never}>✓ {t("setupStepReady")}</Paragraph>
+        <Muted>{t("setupReadyHelp")}</Muted>
+        {refreshOff&&<Paragraph fontSize={14} color={c.warn as never}>{t("setupRefreshOff")}</Paragraph>}
+      </YStack>}
+      {step&&<Paragraph fontSize={15} lineHeight={22}><Paragraph fontSize={15} fontWeight="700">{t("summaryNext")}</Paragraph> {step.text}</Paragraph>}
+      {trust.length>0&&<Muted>{t("summaryTrust")}</Muted>}
+      <Actions>
+        {step?.button}
+        <Action kind={step?.check?"primary":"secondary"} disabled={busy} onPress={()=>run(check)}>{t("checkAgain")}</Action>
+        {view.checkedAt&&<Muted testID="dns-checked-at">{t("dnsLastChecked")} {new Date(view.checkedAt).toLocaleString(language)}</Muted>}
+      </Actions>
+      {trouble&&<Paragraph testID="dns-check-problem" accessibilityRole="alert" color={c.warn as never}>{trouble}</Paragraph>}
+    </Card>
+    <Muted>{t("setupIntro")}</Muted>
+    <Card gap={0} padding="$2">
+      {order.map((id,index)=>{
+        const state=status(id),here=id===current&&view.enabled;
+        return <YStack key={id} testID={"setup-step-"+id} aria-current={here?"step":undefined} paddingHorizontal="$2" paddingVertical={7}
+          borderRadius={8} backgroundColor={(here?c.tint:"transparent") as never}>
+          <YStack {...(wide?{flexDirection:"row",justifyContent:"space-between",alignItems:"center",gap:"$3"}:{})}>
+            <Paragraph fontSize={14} lineHeight={20} fontWeight={here?"700":"400"} flexShrink={1}>{index+1}. {t(titles[id])}</Paragraph>
+            <Paragraph fontSize={13} lineHeight={20} fontWeight="600" color={state.color as never}>{state.text}</Paragraph>
+          </YStack>
+          {!done[id]&&id===order[order.indexOf(current!)+1]&&<Muted>{t("stepWaiting")}</Muted>}
+        </YStack>;
+      })}
+    </Card>
+    <DnsRecordsPanel view={view} language={language} dark={dark} busy={busy} onSaveInclude={saveInclude} onDelivery={()=>onSelect("delivery")}/>
   </YStack>;
 }

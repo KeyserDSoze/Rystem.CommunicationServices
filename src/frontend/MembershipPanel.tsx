@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
-import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
+import {Paragraph,YStack,XStack} from "tamagui";
+import {Action,Card,Muted,Subtitle} from "./ui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {Language,translate} from "./i18n";
@@ -50,43 +51,45 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
  };
  const active=members?.filter(x=>x.enabled).length??0;
  return <YStack gap="$3">
-   <H2 size="$6">{t("organizationSettings")}</H2>
-   <Button disabled={busy} onPress={()=>{clearPasswords();void perform(loadOrg,true);}}>{t("loadOrganization")}</Button>
-   {org&&<><Paragraph selectable>{org.id}</Paragraph><Paragraph>{t("currentOrganizationName")}: {org.name}</Paragraph>
-     <AdminField label={t("organizationName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={120}/>
-     <Button disabled={busy||!api.validOrganizationName(name)||name.trim()===org.name}
-       onPress={()=>void perform(async()=>{setOrg(null);await api.renameOrganization(name);await loadOrg();},true)}>{t("renameOrganization")}</Button></>}
-   <H2 size="$6">{t("administrators")}</H2>
-   <Button disabled={busy} onPress={()=>{clearPasswords();void perform(loadMembers,true);}}>{t("loadAdministrators")}</Button>
-   {uncertain&&<><Paragraph accessibilityRole="alert">{t("uncertainAdministrator")}</Paragraph>{members&&<Button disabled={busy} onPress={()=>setUncertain(false)}>{t("reviewedAdministrators")}</Button>}</>}
-   {created&&<><Paragraph>{t("administratorCreated")}: {created}</Paragraph><Paragraph>{t("deliverOrganization")}</Paragraph><Button disabled={busy} onPress={()=>setCreated(null)}>{t("dismiss")}</Button></>}
+   <Action disabled={busy} onPress={()=>{clearPasswords();void perform(loadMembers,true);}}>{t("loadAdministrators")}</Action>
+   {uncertain&&<><Paragraph accessibilityRole="alert">{t("uncertainAdministrator")}</Paragraph>{members&&<Action disabled={busy} onPress={()=>setUncertain(false)}>{t("reviewedAdministrators")}</Action>}</>}
+   {created&&<><Paragraph>{t("administratorCreated")}: {created}</Paragraph><Paragraph>{t("deliverOrganization")}</Paragraph><Action disabled={busy} onPress={()=>setCreated(null)}>{t("dismiss")}</Action></>}
+   <Card>
+   <Subtitle>{t("addAdministrator")}</Subtitle>
    <AdminField label={t("administratorUsername")} value={username} onChange={setUsername} dark={dark} busy={busy} maxLength={64}/>
    <AdminField label={t("temporaryPassword")} value={password} onChange={setPassword} dark={dark} busy={busy} maxLength={128} secret/>
    <AdminField label={t("confirmTemporaryPassword")} value={confirmation} onChange={setConfirmation} dark={dark} busy={busy} maxLength={128} secret/>
-   <Paragraph>{t("temporaryPasswordHelp")}</Paragraph>
-   <Button disabled={busy||uncertain||!!review||!api.validUsername(username)||!api.validTemporaryPassword(password)||password!==confirmation} onPress={create}>{t("createAdministrator")}</Button>
+   <Muted>{t("temporaryPasswordHelp")}</Muted>
+   <Action kind="primary" disabled={busy||uncertain||!!review||!api.validUsername(username)||!api.validTemporaryPassword(password)||password!==confirmation} onPress={create}>{t("createAdministrator")}</Action>
+   </Card>
    {members&&members.length===0&&<Paragraph>{t("noAdministrators")}</Paragraph>}
    {resetDone&&<Paragraph accessibilityRole="alert">{t("passwordResetDone")}: {resetDone}</Paragraph>}
-   {members?.slice(0,visible).map(x=><YStack key={x.id} borderWidth={1} borderColor="$borderColor" padding="$3" borderRadius="$4" gap="$2">
+   {members?.slice(0,visible).map(x=><Card key={x.id}>
      <Paragraph fontWeight="600">{x.username}{x.id===session.id?" ("+t("you")+")":""}</Paragraph>
      <Paragraph>{t(x.enabled?"enabled":"disabled")} · {t(x.mustChangePassword?"passwordPending":"passwordReady")}</Paragraph>
      {x.isPlatformAdministrator||x.enabled&&active<=1?<Paragraph>{t("protectedAdministrator")}</Paragraph>:
        review?.id===x.id?<><Paragraph>{t(x.enabled?"disableAdminWarning":"enableAdminWarning")}</Paragraph>
          {x.id===session.id&&x.enabled&&<Paragraph>{t("selfDisableWarning")}</Paragraph>}
-         <XStack flexWrap="wrap" gap="$2"><Button disabled={busy} onPress={()=>void perform(async()=>{
+         <XStack flexWrap="wrap" gap="$2"><Action kind="danger" disabled={busy} onPress={()=>void perform(async()=>{
            setReview(null);setMembers(null);await api.setAdministratorEnabled(x.id,!x.enabled);
            if(x.id===session.id&&x.enabled){onSelfDisabled();return;}
            await loadMembers();
-         },true)}>{t(x.enabled?"confirmDisableAdmin":"confirmEnableAdmin")}</Button><Button disabled={busy} onPress={()=>setReview(null)}>{t("cancel")}</Button></XStack></>:
-         <Button disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setReview(x);}}>{t(x.enabled?"disableAdministrator":"enableAdministrator")}</Button>}
+         },true)}>{t(x.enabled?"confirmDisableAdmin":"confirmEnableAdmin")}</Action><Action kind="quiet" disabled={busy} onPress={()=>setReview(null)}>{t("cancel")}</Action></XStack></>:
+         <Action kind="danger" disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setReview(x);}}>{t(x.enabled?"disableAdministrator":"enableAdministrator")}</Action>}
      {x.id!==session.id&&!x.isPlatformAdministrator&&(reset?.id===x.id?<>
        <Paragraph>{t("resetWarning")}</Paragraph>
        <AdminField label={t("newTemporaryPassword")} value={temporary} onChange={setTemporary} dark={dark} busy={busy} maxLength={128} secret/>
        <AdminField label={t("confirmNewTemporaryPassword")} value={repeated} onChange={setRepeated} dark={dark} busy={busy} maxLength={128} secret/>
        {needsCode&&<AdminField label={t("actorCode")} value={actorCode} onChange={setActorCode} dark={dark} busy={busy} maxLength={40}/>}
-       <XStack flexWrap="wrap" gap="$2"><Button disabled={busy||!api.validTemporaryPassword(temporary)||temporary!==repeated||needsCode&&!actorCode.trim()} onPress={()=>confirmReset(x)}>{t("confirmPasswordReset")}</Button><Button disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Button></XStack></>:
-       <Button disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setResetDone(null);setReset(x);}}>{t("resetPassword")}</Button>)}
-   </YStack>)}
-   {members&&members.length>visible&&<Button disabled={busy||!!review||!!reset} onPress={()=>setVisible(v=>v+50)}>{t("nextPage")}</Button>}
+       <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy||!api.validTemporaryPassword(temporary)||temporary!==repeated||needsCode&&!actorCode.trim()} onPress={()=>confirmReset(x)}>{t("confirmPasswordReset")}</Action><Action kind="quiet" disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Action></XStack></>:
+       <Action disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setResetDone(null);setReset(x);}}>{t("resetPassword")}</Action>)}
+   </Card>)}
+   {members&&members.length>visible&&<Action disabled={busy||!!review||!!reset} onPress={()=>setVisible(v=>v+50)}>{t("nextPage")}</Action>}
+   <Subtitle>{t("organizationSettings")}</Subtitle>
+   <Action disabled={busy} onPress={()=>{clearPasswords();void perform(loadOrg,true);}}>{t("loadOrganization")}</Action>
+   {org&&<><Paragraph selectable>{org.id}</Paragraph><Paragraph>{t("currentOrganizationName")}: {org.name}</Paragraph>
+     <AdminField label={t("organizationName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={120}/>
+     <Action kind="primary" disabled={busy||!api.validOrganizationName(name)||name.trim()===org.name}
+       onPress={()=>void perform(async()=>{setOrg(null);await api.renameOrganization(name);await loadOrg();},true)}>{t("renameOrganization")}</Action></>}
  </YStack>;
 }

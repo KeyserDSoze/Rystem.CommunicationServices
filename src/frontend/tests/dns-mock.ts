@@ -1,5 +1,5 @@
 // A scripted administration API for the domain setup screens. Shapes follow DnsProvisioningEndpoints.cs.
-import type {Page,Route} from "@playwright/test";
+import {expect,type Page,type Route} from "@playwright/test";
 
 export const domainId="33333333-3333-4333-8333-333333333333",tenantId="22222222-2222-4222-8222-222222222222",keyId="44444444-4444-4444-8444-444444444444";
 export const name="mail.acme.org",zone="acme.org",include="spf.relay.net";
@@ -74,11 +74,24 @@ export interface State {
   dkim:boolean;checks:Record<string,Check>;throttled:boolean;senders:number;calls:string[];settings:(string|null)[];
 }
 
+/** Chooses a section; on a narrow screen the sections are behind the menu. */
+export async function section(page:Page,name:string){
+  const menu=page.getByRole("button",{name:"Menu",exact:true});
+  if(page.viewportSize()!.width<900)await menu.click();
+  await page.getByRole("button",{name,exact:true}).click();
+}
 export async function openSetup(page:Page,language:"en"|"it"="en"){
   await page.goto("/");
-  if(language==="it")await page.getByRole("button",{name:"Italiano",exact:true}).click();
   const it=language==="it";
-  await page.getByRole("button",{name:it?"Sezione domini":"Domains section",exact:true}).click();
+  if(it){
+    // The signed-in header replaces the loading one; on a narrow screen the language is in the menu.
+    await expect(page.getByRole("banner")).toBeVisible();
+    const menu=page.getByRole("button",{name:"Menu",exact:true}),narrow=page.viewportSize()!.width<900;
+    if(narrow)await menu.click();
+    await page.getByRole("button",{name:"Italiano",exact:true}).click();
+    if(narrow)await menu.click();
+  }
+  await section(page,it?"Sezione domini":"Domains section");
   await page.getByRole("button",{name:it?"Carica domini":"Load domains",exact:true}).click();
   await page.getByRole("button",{name:it?"Configura il dominio":"Set up domain",exact:true}).click();
 }

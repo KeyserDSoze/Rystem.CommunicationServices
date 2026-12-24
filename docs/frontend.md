@@ -42,6 +42,12 @@ Sender display names: optional at creation, edited or removed per sender against
 
 012 Phase 8: the platform administrator has every tenant section for its own organization, besides *Organizations*. The overview reads [send readiness](admin-api.md#send-readiness) and shows the [first-run steps](getting-started.md) as done, current or blocked, the items that need action with a link to their section, and, once a key can use a sender, a copyable example request with a key placeholder. It reads again on return to the overview or on *Check again* and stores nothing. The example is quoted for a POSIX shell. Synthetic coverage in `tests/onboarding.spec.ts`; no run against a real backend.
 
+## Portal layout
+
+Signed in, the portal has a header (product, account and role, sign-out; language, theme and session refresh), a grouped navigation and one page titled after its section. From 900 pixels the navigation is a sidebar; below that it is behind *Menu*, which closes on a choice or with Escape. Navigation buttons show the section name and keep the accessible name *… section*. Each level of action has one look (`ui.tsx`): primary, secondary, quiet and destructive. Fonts and assets are the system's and the page's own.
+
+The domain setup starts with a summary: what is still missing and the one next action, which is the only setup button besides *Check again*. The DNS step says *To complete* while SPF or DMARC is not published, although sending is not blocked. Records with problems come first; a published record is collapsed. *Copied* returns to *Copy* after two seconds. Covered by `tests/shell.spec.ts`, `tests/dns.spec.ts` and `tests/domain-setup.spec.ts`.
+
 ## Development with live reload (012 Phase 2)
 
 The portal calls `/api` on its own origin, so development needs one address for both. Start a local backend on `http://127.0.0.1:8081` ([administrator API](admin-api.md)), then in `src/frontend`:

@@ -1,6 +1,7 @@
 import React,{useState} from "react";
-import {TextInput} from "react-native";
-import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
+import {AdminField} from "./AdminField";
+import {Paragraph,YStack,XStack} from "tamagui";
+import {Action,Card,Subtitle} from "./ui";
 import * as api from "./api";
 import {Language,translate} from "./i18n";
 
@@ -20,35 +21,34 @@ export function SuppressionPanel({language,dark,busy,perform}:{
    const p=await api.listSuppressions();const h=await api.readHold();setPage(p);setHold(h);setLoaded(true);};
  const mutate=(action:()=>Promise<void>)=>void perform(async()=>{clearReview();setPage(null);setHold(null);setLoaded(false);await action();await reload();},true);
  return <YStack gap="$3">
-   <H2 size="$6">{t("suppressions")}</H2>
-   <Button disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSuppressions")}</Button>
+   <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSuppressions")}</Action>
    {loaded&&<>
      <Paragraph>{t("holdStatus")}: {t(hold?"held":"notHeld")}</Paragraph>
-     {hold&&<YStack gap="$2" borderWidth={1} borderColor="$borderColor" padding="$3" borderRadius="$4">
+     {hold&&<Card>
        <Paragraph>{t("holdRemaining")}: {hold.remaining}</Paragraph>
        <Paragraph>{t(hold.evidenceComplete?"completeEvidence":"incompleteEvidence")}</Paragraph>
        {confirmHold?<><Paragraph>{t("reconcileWarning")}</Paragraph>
-         <Button disabled={busy} onPress={()=>mutate(()=>api.reconcileHold(hold.revision))}>{t("confirmReconcile")}</Button>
-         <Button disabled={busy} onPress={clearReview}>{t("cancel")}</Button>
-       </>:<Button disabled={busy||!!release} onPress={()=>setConfirmHold(true)}>{t("reconcileHold")}</Button>}
-     </YStack>}
-     <Paragraph>{t("suppressAddress")}</Paragraph>
-     <TextInput accessibilityLabel={t("suppressAddress")} value={address} onChangeText={setAddress} editable={!busy} maxLength={254}
-       autoCapitalize="none" autoCorrect={false} keyboardType="email-address"
-       style={{minHeight:46,padding:12,borderWidth:1,borderRadius:8,borderColor:dark?"#64748b":"#94a3b8",color:dark?"#f8fafc":"#172033"}}/>
-     <Button disabled={busy||!address.trim()||!!release||confirmHold} onPress={()=>mutate(async()=>{await api.addSuppression(address.trim());setAddress("");})}>{t("addSuppression")}</Button>
+         <Action kind="primary" disabled={busy} onPress={()=>mutate(()=>api.reconcileHold(hold.revision))}>{t("confirmReconcile")}</Action>
+         <Action kind="quiet" disabled={busy} onPress={clearReview}>{t("cancel")}</Action>
+       </>:<Action disabled={busy||!!release} onPress={()=>setConfirmHold(true)}>{t("reconcileHold")}</Action>}
+     </Card>}
+     <Card>
+       <Subtitle>{t("addSuppressionTitle")}</Subtitle>
+       <AdminField label={t("suppressAddress")} value={address} onChange={setAddress} dark={dark} busy={busy} maxLength={254} keyboardType="email-address"/>
+       <Action kind="primary" disabled={busy||!address.trim()||!!release||confirmHold} onPress={()=>mutate(async()=>{await api.addSuppression(address.trim());setAddress("");})}>{t("addSuppression")}</Action>
+     </Card>
      {page?.entries.length===0&&<Paragraph>{t("noSuppressions")}</Paragraph>}
-     {page?.entries.map(x=><YStack key={x.revision} gap="$2" borderWidth={1} borderColor="$borderColor" padding="$3" borderRadius="$4">
+     {page?.entries.map(x=><Card key={x.revision}>
        <Paragraph>{x.address}</Paragraph>
        <Paragraph>{t(x.source==="manual"?"manualSuppression":"hardBounceSuppression")} · {new Date(x.createdAt).toLocaleDateString(language)}</Paragraph>
        {x.source==="manual"&&x.canRelease?(release?.revision===x.revision?<><Paragraph>{t("releaseWarning")}</Paragraph>
-         <Button disabled={busy} variant={reason==="confirmed_error"?undefined:"outlined"} onPress={()=>setReason("confirmed_error")}>{t("confirmedError")}{reason==="confirmed_error"?" ✓":""}</Button>
-         <Button disabled={busy} variant={reason==="confirmed_reconsent"?undefined:"outlined"} onPress={()=>setReason("confirmed_reconsent")}>{t("confirmedReconsent")}{reason==="confirmed_reconsent"?" ✓":""}</Button>
-         <XStack flexWrap="wrap" gap="$2"><Button disabled={busy||!reason} onPress={()=>{if(reason)mutate(()=>api.releaseSuppression(x,reason));}}>{t("confirmRelease")}</Button>
-         <Button disabled={busy} onPress={clearReview}>{t("cancel")}</Button></XStack>
-       </>:<Button disabled={busy||!!release||confirmHold} onPress={()=>{clearReview();setRelease(x);}}>{t("releaseSuppression")}</Button>):<Paragraph>{t("protectedSuppression")}</Paragraph>}
-     </YStack>)}
-     {page?.nextAfter&&<Button disabled={busy||!!release||confirmHold} onPress={()=>void perform(async()=>{clearReview();setPage(await api.listSuppressions(page.nextAfter));},true)}>{t("nextPage")}</Button>}
+         <Action disabled={busy} pressed={reason==="confirmed_error"} onPress={()=>setReason("confirmed_error")}>{t("confirmedError")}{reason==="confirmed_error"?" ✓":""}</Action>
+         <Action disabled={busy} pressed={reason==="confirmed_reconsent"} onPress={()=>setReason("confirmed_reconsent")}>{t("confirmedReconsent")}{reason==="confirmed_reconsent"?" ✓":""}</Action>
+         <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy||!reason} onPress={()=>{if(reason)mutate(()=>api.releaseSuppression(x,reason));}}>{t("confirmRelease")}</Action>
+         <Action kind="quiet" disabled={busy} onPress={clearReview}>{t("cancel")}</Action></XStack>
+       </>:<Action disabled={busy||!!release||confirmHold} onPress={()=>{clearReview();setRelease(x);}}>{t("releaseSuppression")}</Action>):<Paragraph>{t("protectedSuppression")}</Paragraph>}
+     </Card>)}
+     {page?.nextAfter&&<Action disabled={busy||!!release||confirmHold} onPress={()=>void perform(async()=>{clearReview();setPage(await api.listSuppressions(page.nextAfter));},true)}>{t("nextPage")}</Action>}
    </>}
  </YStack>;
 }

@@ -1,18 +1,40 @@
 import React from "react";
-import {Button,Paragraph,XStack,YStack} from "tamagui";
+import {Button,Paragraph,YStack} from "tamagui";
 import {Language,TextKey,translate} from "./i18n";
+import {useColors} from "./ui";
 export type Section="overview"|"organizations"|"membership"|"domains"|"senders"|"groups"|"keys"|"delivery"|"deliveryPlatform"|"suppressions"|"audit"|"account";
-const tenantSections:Section[]=["overview","membership","domains","senders","groups","keys","delivery","suppressions","audit","account"];
-// The platform administrator manages its own organization like any other, and the list of organizations besides.
-const platformSections:Section[]=["overview","organizations","deliveryPlatform",...tenantSections.slice(1)];
-const labels:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",senders:"navSenders",groups:"navGroups",keys:"navKeys",delivery:"navDelivery",deliveryPlatform:"navDeliveryPlatform",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
-export const sectionsFor=(platform:boolean)=>platform?platformSections:tenantSections;
+type Group={title:TextKey|null;items:Section[];platformOnly?:boolean};
+const groups:Group[]=[
+  {title:null,items:["overview"]},
+  {title:"navGroupEmail",items:["domains","senders","groups","keys","delivery","suppressions"]},
+  {title:"navGroupOrganization",items:["membership","audit","account"]},
+  // The platform administrator manages its own organization like any other, and the list of organizations besides.
+  {title:"navGroupPlatform",items:["organizations","deliveryPlatform"],platformOnly:true}];
+const names:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",senders:"navSenders",groups:"navGroups",keys:"navKeys",delivery:"navDelivery",deliveryPlatform:"navDeliveryPlatform",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
+/** The visible name of a section: its navigation label and the title of its page. */
+export const titles:Record<Section,TextKey>={overview:"pageOverview",organizations:"pageOrganizations",membership:"pageMembership",domains:"pageDomains",senders:"pageSenders",groups:"pageGroups",keys:"pageKeys",delivery:"pageDelivery",deliveryPlatform:"pageDeliveryPlatform",suppressions:"pageSuppressions",audit:"pageAudit",account:"pageAccount"};
+const visibleGroups=(platform:boolean)=>groups.filter(group=>platform||!group.platformOnly);
+export const sectionsFor=(platform:boolean):Section[]=>visibleGroups(platform).flatMap(group=>group.items);
+
 export function PortalNavigation({platform,section,onSelect,language,busy}:{
- platform:boolean;section:Section;onSelect:(section:Section)=>void;language:Language;busy:boolean;
+  platform:boolean;section:Section;onSelect:(section:Section)=>void;language:Language;busy:boolean;
 }){
- const t=(key:TextKey)=>translate(language,key);
- return <YStack gap="$2"><Paragraph fontWeight="600">{t("navTitle")}</Paragraph>
-   <XStack flexWrap="wrap" gap="$2">{sectionsFor(platform).map(item=><Button key={item} size="$3" disabled={busy}
-     accessibilityState={{selected:item===section}} variant={item===section?undefined:"outlined"} onPress={()=>onSelect(item)}>{t(labels[item])}</Button>)}</XStack>
- </YStack>;
+  const t=(key:TextKey)=>translate(language,key);
+  const c=useColors();
+  return <YStack tag="nav" role="navigation" aria-label={t("navTitle")} gap="$3">
+    {visibleGroups(platform).map(group=><YStack key={group.items[0]} gap={2}>
+      {group.title&&<Paragraph fontSize={12} fontWeight="700" color={c.muted as never} paddingHorizontal={10} paddingBottom={2}>{t(group.title)}</Paragraph>}
+      {group.items.map(item=>{
+        const here=item===section;
+        return <Button key={item} unstyled disabled={busy} aria-label={t(names[item])} aria-current={here?"page":undefined}
+          onPress={()=>onSelect(item)} flexDirection="row" alignItems="center" minHeight={36} paddingHorizontal={10} paddingVertical={6}
+          borderRadius={8} borderWidth={0} cursor="pointer" backgroundColor={(here?c.tint:"transparent") as never}
+          hoverStyle={{backgroundColor:(here?c.tint:c.subtle) as never}}
+          focusVisibleStyle={{outlineColor:c.accent as never,outlineStyle:"solid",outlineWidth:3}}>
+          <Button.Text ellipse={false} fontSize={14} lineHeight={20} fontWeight={here?"700":"400"}
+            color={(here?c.accent:c.text) as never}>{t(titles[item])}</Button.Text>
+        </Button>;
+      })}
+    </YStack>)}
+  </YStack>;
 }

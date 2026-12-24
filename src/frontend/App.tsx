@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ScrollView, TextInput, useColorScheme } from "react-native";
-import { Button, H2, Paragraph, TamaguiProvider, Theme, XStack, YStack, createTamagui } from "tamagui";
+import { ScrollView, useColorScheme } from "react-native";
+import { Paragraph, TamaguiProvider, Theme, YStack, createTamagui } from "tamagui";
 import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
-import { PortalNavigation, Section, sectionsFor } from "./PortalNavigation";
+import { Section, sectionsFor } from "./PortalNavigation";
+import { EntryShell, PortalShell } from "./AppShell";
+import { Action, Actions, DarkContext, Muted, Subtitle, palette } from "./ui";
 import { AuditPanel } from "./AuditPanel";
 import { AccountPanel } from "./AccountPanel";
 import { RecoveryCodes, SecondFactorSetup } from "./MfaPanels";
@@ -24,18 +26,6 @@ import { GettingStartedPanel } from "./GettingStartedPanel";
 
 const config = createTamagui(defaultConfig);
 
-type FieldProps = { label: string; value: string; onChange: (value: string) => void; secret?: boolean; dark: boolean };
-function Field({ label, value, onChange, secret, dark }: FieldProps) {
-  return <YStack gap="$2">
-    <Paragraph fontWeight="600">{label}</Paragraph>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange}
-      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} autoComplete="off"
-      maxLength={secret ? 128 : 254}
-      style={{ minHeight: 46, padding: 12, borderWidth: 1, borderRadius: 8,
-        borderColor: dark ? "#64748b" : "#94a3b8", color: dark ? "#f8fafc" : "#172033",
-        backgroundColor: dark ? "#162031" : "#ffffff" }} />
-  </YStack>;
-}
 export default function App() {
   const systemTheme = useColorScheme();
   const [theme, setTheme] = useState<"light" | "dark">(systemTheme === "dark" ? "dark" : "light");
@@ -153,81 +143,83 @@ export default function App() {
     });
   };
 
+  const colors = palette(dark);
+  const preferences = { language, onLanguage: () => setLanguage(language === "en" ? "it" : "en"), onTheme: () => setTheme(dark ? "light" : "dark") };
+  const open = !logoutPending && !recovery && loaded && session && !session.mustChangePassword && !session.mfaEnrollmentRequired ? session : null;
+  const noticeText = notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>;
+  const scroll = useRef<ScrollView>(null);
+  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [activeSection]);
+
   return <TamaguiProvider config={config} defaultTheme={theme}>
     <Theme name={theme}>
-      <YStack flex={1} backgroundColor="$background">
+      <DarkContext.Provider value={dark}>
+      <YStack flex={1} backgroundColor={colors.page as never}>
         {/* Outside the scroll area, so it stays in view above whichever action was refused. */}
-        {error && <YStack paddingHorizontal={20} paddingTop="$3">
-          <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>
+        {error && <YStack paddingHorizontal={20} paddingVertical="$2" backgroundColor={colors.surface as never} borderBottomWidth={2} borderColor={colors.bad as never}>
+          <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" fontWeight="600" color={colors.bad as never}>{t(error)}</Paragraph>
         </YStack>}
-        <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }}>
-          <YStack width="100%" maxWidth={session && !session.mustChangePassword && !session.mfaEnrollmentRequired ? 1024 : 640} alignSelf="center" gap="$5" paddingVertical="$5">
-            <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="$2">
-              <YStack gap="$1" flexShrink={1} maxWidth="100%">
-                <H2 size="$7">{t("title")}</H2>
-                <Paragraph>{t("subtitle")}</Paragraph>
-              </YStack>
-              <XStack gap="$2">
-                <Button size="$3" onPress={() => setLanguage(language === "en" ? "it" : "en")}>{t("language")}</Button>
-                <Button size="$3" onPress={() => setTheme(dark ? "light" : "dark")}>{t("theme")}</Button>
-              </XStack>
-            </XStack>
-            <YStack borderWidth={1} borderColor="$borderColor" borderRadius="$5" padding="$5" gap="$4">
-              {notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>}
-              {logoutPending ? <>
-                <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>
-                <Button disabled={busy} onPress={signOut}>{t("retryLogout")}</Button>
-              </> : recovery ? <RecoveryCodes language={language} codes={recovery} onSaved={()=>{setRecovery(null);setNotice("mfaEnabled");}}/>
-              : !loaded ? <>
-                <Paragraph>{t("checking")}</Paragraph>
-                {!busy && <Button onPress={() => void refresh()}>{t("retry")}</Button>}
-              </> : !session ? pending ? <>
-                <H2 size="$6">{t("secondFactorTitle")}</H2>
-                <Paragraph>{t("mfaCodeHelp")}</Paragraph>
-                <AdminField label={t("mfaCodeLabel")} value={code} onChange={setCode} dark={dark} busy={busy} maxLength={40} onSubmit={verifyCode}/>
-                <Button disabled={busy || !code.trim()} onPress={verifyCode}>{t("verifyCode")}</Button>
-                <Button disabled={busy} onPress={cancelCode}>{t("cancel")}</Button>
-              </> : <>
-                <H2 size="$6">{t("signIn")}</H2>
-                <Field label={t("username")} value={username} onChange={setUsername} dark={dark} />
-                <Field label={t("tenant")} value={tenant} onChange={setTenant} dark={dark} />
-                <Paragraph size="$2">{t("tenantHelp")}</Paragraph>
-                <Field label={t("password")} value={password} onChange={setPassword} secret dark={dark} />
-                <Button disabled={busy || !username.trim() || !password} onPress={signIn}>{t("signIn")}</Button>
-              </> : session.mustChangePassword ? <>
-                <H2 size="$6">{t("changeTitle")}</H2>
-                <Paragraph>{t("changeHelp")}</Paragraph>
-                <Field label={t("oldPassword")} value={oldPassword} onChange={setOldPassword} secret dark={dark} />
-                <Field label={t("newPassword")} value={newPassword} onChange={setNewPassword} secret dark={dark} />
-                <Field label={t("confirmPassword")} value={confirmation} onChange={setConfirmation} secret dark={dark} />
-                <Button disabled={busy || !oldPassword || !newPassword || !confirmation} onPress={replacePassword}>{t("change")}</Button>
-                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
-              </> : session.mfaEnrollmentRequired ? <>
-                <H2 size="$6">{t("enrolTitle")}</H2>
-                <Paragraph>{t("enrolHelp")}</Paragraph>
-                <SecondFactorSetup key={session.id} language={language} dark={dark} busy={busy} perform={perform} onConfirmed={factorConfirmed}/>
-                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
-              </> : <>
-                <H2 size="$6">{t("dashboard")}</H2>
-                <Paragraph>{t("signedIn")} {session.username}</Paragraph>
-                <Paragraph fontWeight="600">{t(session.isPlatformAdministrator ? "platform" : "member")}</Paragraph>
-                <Paragraph>{t("ready")}</Paragraph>
-                <Button disabled={busy} onPress={()=>void refresh()}>{t("refreshSession")}</Button>
-                <PortalNavigation platform={session.isPlatformAdministrator} section={activeSection} onSelect={navigate} language={language} busy={busy}/>
-                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><CopyField language={language} label={t("currentTenantId")} value={session.tenantId}/>
-                  <GettingStartedPanel key={"start-"+session.id} language={language} dark={dark} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/></YStack>}
-                {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {session.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+session.id} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}
-                {activeSection==="account"&&<AccountPanel key={"account-"+session.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
-                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
-              </>}
-            </YStack>
-          </YStack>
+        <ScrollView ref={scroll} contentContainerStyle={{ flexGrow: 1 }}>
+          {open ? <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator }} section={activeSection}
+              onSelect={navigate} busy={busy} onRefresh={() => void refresh()} onSignOut={signOut}>
+            {noticeText}
+            {activeSection==="overview"&&<YStack gap="$3">
+              <GettingStartedPanel key={"start-"+open.id} language={language} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>
+              <CopyField language={language} label={t("currentTenantId")} value={open.tenantId}/></YStack>}
+            {open.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="membership"&&<MembershipPanel key={"membership-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}
+            {activeSection==="domains"&&<DomainPanel key={"domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="senders"&&<SenderPanel key={"senders-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="groups"&&<GroupPanel key={"groups-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}
+            {activeSection==="account"&&<AccountPanel key={"account-"+open.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
+          </PortalShell> : <EntryShell {...preferences}>
+            {noticeText}
+            {logoutPending ? <>
+              <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>
+              <Action kind="primary" disabled={busy} onPress={signOut}>{t("retryLogout")}</Action>
+            </> : recovery ? <RecoveryCodes language={language} codes={recovery} onSaved={()=>{setRecovery(null);setNotice("mfaEnabled");}}/>
+            : !loaded ? <>
+              <Paragraph>{t("checking")}</Paragraph>
+              {!busy && <Action onPress={() => void refresh()}>{t("retry")}</Action>}
+            </> : !session ? pending ? <>
+              <Subtitle>{t("secondFactorTitle")}</Subtitle>
+              <Muted>{t("mfaCodeHelp")}</Muted>
+              <AdminField label={t("mfaCodeLabel")} value={code} onChange={setCode} dark={dark} busy={busy} maxLength={40} onSubmit={verifyCode}/>
+              <Actions>
+                <Action kind="primary" disabled={busy || !code.trim()} onPress={verifyCode}>{t("verifyCode")}</Action>
+                <Action disabled={busy} onPress={cancelCode}>{t("cancel")}</Action>
+              </Actions>
+            </> : <>
+              <Subtitle>{t("signIn")}</Subtitle>
+              <AdminField label={t("username")} value={username} onChange={setUsername} dark={dark} busy={false} maxLength={254}/>
+              <AdminField label={t("tenant")} value={tenant} onChange={setTenant} dark={dark} busy={false} maxLength={254}/>
+              <Muted>{t("tenantHelp")}</Muted>
+              <AdminField label={t("password")} value={password} onChange={setPassword} secret dark={dark} busy={false} maxLength={128}/>
+              <Action kind="primary" disabled={busy || !username.trim() || !password} onPress={signIn}>{t("signIn")}</Action>
+            </> : session.mustChangePassword ? <>
+              <Subtitle>{t("changeTitle")}</Subtitle>
+              <Muted>{t("changeHelp")}</Muted>
+              <AdminField label={t("oldPassword")} value={oldPassword} onChange={setOldPassword} secret dark={dark} busy={false} maxLength={128}/>
+              <AdminField label={t("newPassword")} value={newPassword} onChange={setNewPassword} secret dark={dark} busy={false} maxLength={128}/>
+              <AdminField label={t("confirmPassword")} value={confirmation} onChange={setConfirmation} secret dark={dark} busy={false} maxLength={128}/>
+              <Actions>
+                <Action kind="primary" disabled={busy || !oldPassword || !newPassword || !confirmation} onPress={replacePassword}>{t("change")}</Action>
+                <Action disabled={busy} onPress={signOut}>{t("signOut")}</Action>
+              </Actions>
+            </> : <>
+              <Subtitle>{t("enrolTitle")}</Subtitle>
+              <Muted>{t("enrolHelp")}</Muted>
+              <SecondFactorSetup key={session.id} language={language} dark={dark} busy={busy} perform={perform} onConfirmed={factorConfirmed}/>
+              <Action disabled={busy} onPress={signOut}>{t("signOut")}</Action>
+            </>}
+          </EntryShell>}
         </ScrollView>
       </YStack>
+      </DarkContext.Provider>
     </Theme>
   </TamaguiProvider>;
 }

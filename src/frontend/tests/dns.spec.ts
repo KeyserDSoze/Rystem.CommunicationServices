@@ -4,6 +4,8 @@ import {dkimName,dkimValue,dmarcValue,include,mockApi,name,openSetup,problem,pub
 test.use({permissions:["clipboard-read","clipboard-write"]});
 
 const card=(page:Page,purpose:string)=>page.getByTestId("dns-record-"+purpose);
+// A record that is already correct is collapsed until asked for.
+const expand=(page:Page,purpose:string)=>card(page,purpose).getByRole("button",{name:/^Show record/}).click();
 async function copied(page:Page,purpose:string,label:string){
   await card(page,purpose).getByRole("button",{name:"Copy "+label,exact:true}).click();
   return page.evaluate(()=>navigator.clipboard.readText());
@@ -17,7 +19,8 @@ test("each record shows what to create with copy buttons, its status and what to
   await openSetup(page);
 
   await expect(card(page,"ownership")).toContainText("Published");
-  await expect(card(page,"ownership")).toContainText("Required");
+  await expect(card(page,"ownership")).toContainText("Required to send");
+  await expand(page,"ownership");
   expect(await copied(page,"ownership","Name (host)")).toBe("_rystem-verification.mail");
   expect(await copied(page,"ownership","Full name")).toBe(txtName);
   expect(await copied(page,"ownership","Type")).toBe("TXT");
@@ -31,13 +34,14 @@ test("each record shows what to create with copy buttons, its status and what to
   expect(await copied(page,"dkim","Value")).toBe(dkimValue);
 
   // An existing SPF record is extended, never doubled.
-  await expect(card(page,"spf")).toContainText("Recommended");
+  await expect(card(page,"spf")).toContainText("Needed to be trusted");
   await expect(card(page,"spf")).toContainText("Do not add a second SPF record");
   await expect(card(page,"spf")).toContainText(existing);
   expect(await copied(page,"spf","Value")).toBe(merged);
   await expect(card(page,"spf").getByText(spfValue,{exact:true})).toHaveCount(0);
 
   // A published policy is kept, and ours is not offered instead of it.
+  await expand(page,"dmarc");
   await expect(card(page,"dmarc")).toContainText("We keep it as it is");
   expect(await copied(page,"dmarc","Value")).toBe("v=DMARC1; p=reject");
   await expect(card(page,"dmarc").getByText(dmarcValue,{exact:true})).toHaveCount(0);
@@ -107,4 +111,41 @@ test("the screen asks for a delivery method before SPF and reports an unknown pl
   await page.getByRole("button",{name:"Set up domain",exact:true}).click();
   await expect(card(page,"spf")).toContainText("Ask the platform operator");
   await expect(page.getByText(name,{exact:false}).first()).toBeVisible();
+});
+
+const order=(page:Page)=>page.locator('[data-testid^="dns-record-"]').evaluateAll(cards=>cards.map(x=>x.getAttribute("data-testid")!.slice("dns-record-".length)));
+
+test("records with problems come first and correct ones are collapsed",async({page})=>{
+  const api=mockApi({checks:{ownership:published(txtValue),dkim:published(dkimValue),dmarc:published(dmarcValue)}});
+  await api.attach(page);
+  await openSetup(page);
+  await expect(card(page,"spf")).toContainText("Not found");
+  expect(await order(page)).toEqual(["spf","ownership","dkim","dmarc"]);
+  // A record to fix is open; a correct one shows its status only.
+  await expect(card(page,"spf").getByRole("button",{name:"Copy Value",exact:true})).toBeVisible();
+  await expect(card(page,"spf").getByRole("button",{name:/record/})).toHaveCount(0);
+  await expect(card(page,"ownership")).toContainText("Published");
+  await expect(card(page,"ownership").getByRole("button",{name:"Copy Value",exact:true})).toHaveCount(0);
+  const toggle=card(page,"ownership").getByRole("button",{name:/^Show record/});
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await toggle.click();
+  await expect(card(page,"ownership").getByRole("button",{name:"Copy Value",exact:true})).toBeVisible();
+  const hide=card(page,"ownership").getByRole("button",{name:/^Hide record/});
+  await expect(hide).toHaveAttribute("aria-expanded","true");
+  await hide.click();
+  await expect(card(page,"ownership").getByRole("button",{name:"Copy Value",exact:true})).toHaveCount(0);
+});
+
+test("each value has its copy button beside it",async({page})=>{
+  const api=mockApi();
+  await api.attach(page);
+  await openSetup(page);
+  const record=card(page,"ownership");
+  // Measure once the first check is on screen.
+  await expect(record).toContainText("Not found");
+  const value=(await record.getByText(txtValue,{exact:true}).boundingBox())!;
+  const copy=(await record.getByRole("button",{name:"Copy Value",exact:true}).boundingBox())!;
+  expect(copy.x-(value.x+value.width)).toBeLessThan(24);
+  expect(copy.x).toBeGreaterThanOrEqual(value.x+value.width-1);
+  expect(Math.abs(copy.y-value.y)).toBeLessThan(24);
 });

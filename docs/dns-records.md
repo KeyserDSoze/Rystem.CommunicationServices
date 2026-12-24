@@ -9,11 +9,11 @@ For organization administrators. The portal shows which records to create; you c
 
 ## Steps
 
-In *Domains*, register the domain and choose *Set up domain*. Progress is read from the server, so you can leave and come back.
+In *Domains*, register the domain and choose *Set up domain*. Progress is read from the server, so you can leave and come back. The top of the page says what is still missing and what to do next.
 
 1. **Prove you own the domain.** Create the ownership record shown below the steps and press *Check again*. Keep the record: the proof is renewed by the server.
 2. **Create the email signature key (DKIM).** The portal creates the key and adds its record to the list.
-3. **Publish the DNS records.** Create the DKIM record, then SPF and DMARC.
+3. **Publish the DNS records.** Create the DKIM record, then SPF and DMARC. While SPF or DMARC is missing the step says *To complete*, but the following steps stay open.
 4. **Turn on the email signature.** Available once the DKIM record is found.
 5. **Add a sender address** of this domain, in *Senders*.
 6. **Ready to send.** Ownership and DKIM are published, a sender exists and a delivery method is selected. To replace a key already in use, use *DKIM keys* in the domain list.
@@ -26,10 +26,10 @@ In *Domains*, register the domain and choose *Set up domain*. Progress is read f
 |---|---|---|
 | Ownership (TXT) | `_rystem-verification.<domain>` | Required |
 | DKIM (TXT) | `s<key id>._domainkey.<domain>` | Required. After a replacement, keep the old one while messages signed with it may still arrive |
-| SPF (TXT) | the domain itself | Recommended |
-| DMARC (TXT) | `_dmarc.<domain>` | Recommended |
+| SPF (TXT) | the domain itself | Needed to be trusted by receivers; sending is not blocked without it |
+| DMARC (TXT) | `_dmarc.<domain>` | Needed to be trusted by receivers; sending is not blocked without it |
 
-Each record has copy buttons for its name, full name, type, value and TTL. Most DNS services add your domain by themselves: type only the **Name (host)**. `@` means the domain itself. Paste values whole, without quotation marks.
+Records that need work are listed first; a published record is collapsed (*Show record*). Each record has a copy button beside its type, name, value, full name and TTL. Most DNS services add your domain by themselves: type only the **Name (host)**. `@` means the domain itself. Paste values whole, without quotation marks.
 
 ## Statuses
 

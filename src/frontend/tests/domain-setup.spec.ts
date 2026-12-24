@@ -1,5 +1,5 @@
 import {expect,test,type Page} from "@playwright/test";
-import {dkimValue,mockApi,openSetup,published,spfValue,dmarcValue,txtValue,include} from "./dns-mock";
+import {dkimValue,mockApi,openSetup,published,section,spfValue,dmarcValue,txtValue,include} from "./dns-mock";
 
 const step=(page:Page,id:string)=>page.getByTestId("setup-step-"+id);
 const all={ownership:published(txtValue),dkim:published(dkimValue),spf:published(spfValue),dmarc:published(dmarcValue)};
@@ -26,6 +26,7 @@ test("the steps follow the server state from ownership to ready to send",async({
   api.state.checks=all;
   await page.getByRole("button",{name:"Check again",exact:true}).click();
   await expect(step(page,"records")).toContainText("Done");
+  await expect(step(page,"records")).not.toContainText("To complete");
   await expect(step(page,"activate")).toContainText("Current step");
 
   await page.getByRole("button",{name:"Turn on DKIM signing",exact:true}).click();
@@ -35,7 +36,7 @@ test("the steps follow the server state from ownership to ready to send",async({
   api.state.senders=1;
   await page.getByRole("button",{name:"Open Senders",exact:true}).click();
   await expect(page.getByRole("button",{name:"Load senders",exact:true})).toBeVisible();
-  await page.getByRole("button",{name:"Domains section",exact:true}).click();
+  await section(page,"Domains section");
   await page.getByRole("button",{name:"Load domains",exact:true}).click();
   // Coming back resumes from what the server says.
   await page.getByRole("button",{name:"Set up domain",exact:true}).click();
@@ -43,13 +44,53 @@ test("the steps follow the server state from ownership to ready to send",async({
   await expect(page.getByTestId("setup-ready")).toContainText("Ready to send");
 });
 
-test("a missing recommended record is a warning, not a blocker",async({page})=>{
+test("missing recommended records are not reported as done, and do not block sending",async({page})=>{
   const api=mockApi({key:"active",keyVerified:true,senders:1,checks:{ownership:published(txtValue),dkim:published(dkimValue)}});
   await api.attach(page);
   await openSetup(page);
-  await expect(step(page,"records")).toContainText("Done");
-  await expect(step(page,"records")).toContainText("Recommended records still missing: SPF, DMARC");
+  await expect(step(page,"records")).toContainText("To complete: SPF, DMARC");
+  await expect(step(page,"records")).not.toContainText("Done");
+  await expect(step(page,"ready")).toContainText("Done");
   await expect(page.getByTestId("setup-ready")).toContainText("Ready to send");
+
+  const summary=page.getByTestId("dns-summary");
+  await expect(summary).toContainText("Still missing: SPF, DMARC");
+  await expect(summary).toContainText("Next: publish the SPF and DMARC records below");
+  await expect(summary).toContainText("may mark it as spam or refuse it");
+});
+
+test("the summary names what is missing and offers the one next action",async({page})=>{
+  const api=mockApi({keyVerified:true,checks:{ownership:published(txtValue),dkim:published(dkimValue)}});
+  await api.attach(page);
+  await openSetup(page);
+  const summary=page.getByTestId("dns-summary");
+  await expect(summary).toContainText("Still missing: SPF, DMARC, DKIM signing, sender address");
+  await expect(summary).toContainText("Turn on signing");
+  // One action, at the top; the steps only report.
+  await expect(summary.getByRole("button",{name:"Turn on DKIM signing",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Turn on DKIM signing",exact:true})).toHaveCount(1);
+  await expect(step(page,"activate")).toContainText("Current step");
+  await summary.getByRole("button",{name:"Turn on DKIM signing",exact:true}).click();
+  await expect(summary.getByRole("button",{name:"Open Senders",exact:true})).toBeVisible();
+  await expect(summary).toContainText("Still missing: SPF, DMARC, sender address");
+});
+
+test("with everything published the summary says so",async({page})=>{
+  const api=mockApi({key:"active",keyVerified:true,senders:1,checks:all});
+  await api.attach(page);
+  await openSetup(page);
+  await expect(step(page,"records")).toContainText("Done");
+  await expect(page.getByTestId("dns-summary")).toContainText("All DNS records are published");
+  await expect(page.getByTestId("dns-summary")).not.toContainText("Still missing");
+});
+
+test("an ownership record that disappeared after verification is still the next thing to fix",async({page})=>{
+  const api=mockApi({key:"active",keyVerified:true,senders:1,checks:{dkim:published(dkimValue),spf:published(spfValue),dmarc:published(dmarcValue)}});
+  await api.attach(page);
+  await openSetup(page);
+  const summary=page.getByTestId("dns-summary");
+  await expect(summary).toContainText("Still missing: ownership record");
+  await expect(summary).toContainText("Next: Add the ownership record below");
 });
 
 test("without a delivery method the domain is not ready and Delivery is one click away",async({page})=>{

@@ -40,7 +40,8 @@ export async function signIn(page:Page,account:Account,username:string,organizat
   await submitPassword(page,username,account.password,organization);
   await field(page,"Authenticator or recovery code").fill(await nextCode(page,account));
   await button(page,"Verify code").click();
-  await expect(page.getByText("Your session is active.")).toBeVisible();
+  await expect(button(page,"Sign out")).toBeVisible();
+  await expect(button(page,"Account section")).toBeVisible();
 }
 /** Temporary password, new password, authenticator, recovery codes, sign-in with a code. */
 export async function firstAccess(page:Page,username:string,temporary:string,organization=""):Promise<Account>{

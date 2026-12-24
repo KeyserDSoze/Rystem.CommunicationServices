@@ -1,6 +1,8 @@
 import React,{useEffect,useState} from "react";
-import {TextInput,AppState} from "react-native";
-import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
+import {AppState} from "react-native";
+import {AdminField} from "./AdminField";
+import {Paragraph,YStack,XStack} from "tamagui";
+import {Action,Actions,Card,Muted} from "./ui";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -46,41 +48,42 @@ export function KeyPanel({language,dark,busy,perform}:{
    return [...old,{grant:{action:"email.send",target,targetId},label}];
  });
  const selected=(target:api.KeyGrant["target"],id:string)=>choices.some(x=>x.grant.target===target&&x.grant.targetId===id);
- const fieldStyle={minHeight:46,padding:12,borderWidth:1,borderRadius:8,borderColor:dark?"#64748b":"#94a3b8",color:dark?"#f8fafc":"#172033"};
- const lifetime=<><Paragraph>{t("keyLifetime")}</Paragraph><TextInput accessibilityLabel={t("keyLifetime")} value={days} onChangeText={setDays} editable={!busy} maxLength={3} keyboardType="number-pad" style={fieldStyle}/></>;
- if(disclosed)return <YStack gap="$3"><H2 size="$6">{t("apiKeys")}</H2>
+ const lifetime=<AdminField label={t("keyLifetime")} value={days} onChange={setDays} dark={dark} busy={busy} maxLength={3} keyboardType="number-pad"/>;
+ if(disclosed)return <Card>
    <Paragraph accessibilityRole="alert">{t("secretWarning")}</Paragraph>
    <Paragraph fontWeight="600">{disclosed.key.name}</Paragraph>
    <CopyField language={language} label={t("keySecret")} value={disclosed.secret}/>
-   <Button onPress={clearSecret}>{t("dismissSecret")}</Button>
- </YStack>;
+   <Action kind="primary" onPress={clearSecret}>{t("dismissSecret")}</Action>
+ </Card>;
  return <YStack gap="$3">
-   <H2 size="$6">{t("apiKeys")}</H2>
    {uncertain&&<Paragraph accessibilityRole="alert">{t("uncertainKey")}</Paragraph>}
-   <Button disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadKeys")}</Button>
-   <Button disabled={busy||issuing||!!confirm||uncertain} onPress={()=>void perform(async()=>{
+   <Actions>
+   <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadKeys")}</Action>
+   <Action kind="primary" disabled={busy||issuing||!!confirm||uncertain} onPress={()=>void perform(async()=>{
      const [s,g]=await Promise.all([api.listSenders(),api.listGroups()]);setSenders(s);setGroups(g);setChoices([]);setIssuing(true);
-   },true)}>{t("newKey")}</Button>
-   {uncertain&&loaded&&<Button disabled={busy} onPress={()=>setUncertain(false)}>{t("reviewedKeys")}</Button>}
-   {issuing&&<YStack gap="$2">
-     <Paragraph>{t("keyName")}</Paragraph><TextInput accessibilityLabel={t("keyName")} value={name} onChangeText={setName} editable={!busy} maxLength={80} autoCapitalize="none" autoCorrect={false} style={fieldStyle}/>
+   },true)}>{t("newKey")}</Action>
+   {uncertain&&loaded&&<Action disabled={busy} onPress={()=>setUncertain(false)}>{t("reviewedKeys")}</Action>}
+   </Actions>
+   {issuing&&<Card>
+     <AdminField label={t("keyName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={80}/>
      {lifetime}
      <Paragraph>{t("grantHelp")}</Paragraph>
-     <Paragraph>{t("senders")}</Paragraph>
-     {senders.filter(s=>s.enabled).map(s=><Button key={s.id} disabled={busy} variant={selected("sender",s.id)?undefined:"outlined"} onPress={()=>toggle("sender",s.id,s.address)}>{s.address}{selected("sender",s.id)?" ✓":""}</Button>)}
-     {senders.length===50&&<Button disabled={busy} onPress={()=>void perform(async()=>setSenders(await api.listSenders(senders[49].id)),true)}>{t("nextSenders")}</Button>}
-     <Paragraph>{t("groups")}</Paragraph>
-     {groups.filter(g=>g.enabled).map(g=><Button key={g.id} disabled={busy} variant={selected("group",g.id)?undefined:"outlined"} onPress={()=>toggle("group",g.id,g.name)}>{g.name}{selected("group",g.id)?" ✓":""}</Button>)}
-     {groups.length===50&&<Button disabled={busy} onPress={()=>void perform(async()=>setGroups(await api.listGroups(groups[49].id)),true)}>{t("nextGroups")}</Button>}
+     <Paragraph fontSize={14} fontWeight="600">{t("senders")}</Paragraph>
+     <Actions>{senders.filter(s=>s.enabled).map(s=><Action key={s.id} disabled={busy} pressed={selected("sender",s.id)} onPress={()=>toggle("sender",s.id,s.address)}>{s.address}{selected("sender",s.id)?" ✓":""}</Action>)}</Actions>
+     {senders.length===50&&<Action disabled={busy} onPress={()=>void perform(async()=>setSenders(await api.listSenders(senders[49].id)),true)}>{t("nextSenders")}</Action>}
+     <Paragraph fontSize={14} fontWeight="600">{t("groups")}</Paragraph>
+     {!groups.some(g=>g.enabled)&&<Muted>{t("noGroups")}</Muted>}
+     <Actions>{groups.filter(g=>g.enabled).map(g=><Action key={g.id} disabled={busy} pressed={selected("group",g.id)} onPress={()=>toggle("group",g.id,g.name)}>{g.name}{selected("group",g.id)?" ✓":""}</Action>)}</Actions>
+     {groups.length===50&&<Action disabled={busy} onPress={()=>void perform(async()=>setGroups(await api.listGroups(groups[49].id)),true)}>{t("nextGroups")}</Action>}
      <Paragraph>{t("selectedGrants")}: {choices.length}</Paragraph>
-     {choices.map(c=><Button key={c.grant.target+c.grant.targetId} disabled={busy} onPress={()=>toggle(c.grant.target,c.grant.targetId,c.label)}>{t("removeGrant")}: {t(c.grant.target==="sender"?"senderGrant":"groupGrant")} · {c.label}</Button>)}
-     <Button disabled={busy||!api.validAdminName(name)||!api.validLifetime(days)||choices.length===0}
-       onPress={()=>disclose(()=>api.issueKey(name,Number(days),choices.map(c=>c.grant)))}>{t("issueKey")}</Button>
-     <Button disabled={busy} onPress={clearForm}>{t("cancel")}</Button>
-   </YStack>}
+     {choices.map(c=><Action kind="quiet" key={c.grant.target+c.grant.targetId} disabled={busy} onPress={()=>toggle(c.grant.target,c.grant.targetId,c.label)}>{t("removeGrant")}: {t(c.grant.target==="sender"?"senderGrant":"groupGrant")} · {c.label}</Action>)}
+     <Actions><Action kind="primary" disabled={busy||!api.validAdminName(name)||!api.validLifetime(days)||choices.length===0}
+       onPress={()=>disclose(()=>api.issueKey(name,Number(days),choices.map(c=>c.grant)))}>{t("issueKey")}</Action>
+     <Action kind="quiet" disabled={busy} onPress={clearForm}>{t("cancel")}</Action></Actions>
+   </Card>}
    {loaded&&items.length===0&&<Paragraph>{t("noKeys")}</Paragraph>}
-   {items.map(x=><YStack key={x.id} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
-     <Paragraph fontWeight="600">{x.name}</Paragraph>
+   {items.map(x=><Card key={x.id}>
+     <Paragraph fontSize={17} fontWeight="700">{x.name}</Paragraph>
      <CopyField language={language} label={t("keyId")} value={x.id}/>
      <Paragraph>{t(x.revokedAt?"revoked":Date.parse(x.expiresAt)<=Date.now()?"expired":"activeKey")}</Paragraph>
      <Paragraph>{t("expires")}: {new Date(x.expiresAt).toLocaleString(language)}</Paragraph>
@@ -89,14 +92,14 @@ export function KeyPanel({language,dark,busy,perform}:{
      {!x.revokedAt&&(confirm?.id===x.id?<><Paragraph>{t(confirm.action==="rotate"?"rotateWarning":"revokeWarning")}</Paragraph>
        {confirm.action==="rotate"&&lifetime}
        <XStack flexWrap="wrap" gap="$2">
-       {confirm.action==="rotate"?<Button disabled={busy||!api.validLifetime(days)} onPress={()=>disclose(()=>api.rotateKey(x,Number(days)))}>{t("confirmRotate")}</Button>:
-       <Button disabled={busy} onPress={()=>void perform(async()=>{setConfirm(null);await api.revokeKey(x.id);await reload();},true)}>{t("confirmRevoke")}</Button>}
-       <Button disabled={busy} onPress={clearForm}>{t("cancel")}</Button>
+       {confirm.action==="rotate"?<Action kind="primary" disabled={busy||!api.validLifetime(days)} onPress={()=>disclose(()=>api.rotateKey(x,Number(days)))}>{t("confirmRotate")}</Action>:
+       <Action kind="danger" disabled={busy} onPress={()=>void perform(async()=>{setConfirm(null);await api.revokeKey(x.id);await reload();},true)}>{t("confirmRevoke")}</Action>}
+       <Action kind="quiet" disabled={busy} onPress={clearForm}>{t("cancel")}</Action>
        </XStack></>:<XStack flexWrap="wrap" gap="$2">
-       <Button disabled={busy||issuing||!!confirm} onPress={()=>setConfirm({id:x.id,action:"revoke"})}>{t("revoke")}</Button>
-       {Date.parse(x.expiresAt)>Date.now()&&<Button disabled={busy||issuing||!!confirm||uncertain} onPress={()=>{setDays("30");setConfirm({id:x.id,action:"rotate"});}}>{t("rotateKey")}</Button>}
+       <Action kind="danger" disabled={busy||issuing||!!confirm} onPress={()=>setConfirm({id:x.id,action:"revoke"})}>{t("revoke")}</Action>
+       {Date.parse(x.expiresAt)>Date.now()&&<Action disabled={busy||issuing||!!confirm||uncertain} onPress={()=>{setDays("30");setConfirm({id:x.id,action:"rotate"});}}>{t("rotateKey")}</Action>}
        </XStack>)}
-   </YStack>)}
-   {items.length===50&&<Button disabled={busy||issuing||!!confirm} onPress={()=>void perform(async()=>{setConfirm(null);setItems(await api.listKeys(items[49].id));},true)}>{t("nextPage")}</Button>}
+   </Card>)}
+   {items.length===50&&<Action disabled={busy||issuing||!!confirm} onPress={()=>void perform(async()=>{setConfirm(null);setItems(await api.listKeys(items[49].id));},true)}>{t("nextPage")}</Action>}
  </YStack>;
 }

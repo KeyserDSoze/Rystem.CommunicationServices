@@ -40,9 +40,9 @@ test("first access changes password and returns to login, without token storage"
   await page.getByLabel("Username", { exact: true }).fill("synthetic");
   await page.getByLabel("Password", { exact: true }).fill("synthetic-replacement");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText("Your session is active.")).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText("Platform administrator");
   await page.getByRole("button", { name: "Italiano" }).click();
-  await expect(page.getByText("La sessione è attiva.")).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText("Amministratore di piattaforma");
   await page.getByRole("button", { name: "Esci", exact: true }).click();
   await expect(page.getByRole("button", { name: "Accedi", exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("synthetic");

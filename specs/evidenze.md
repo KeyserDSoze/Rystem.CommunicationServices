@@ -299,3 +299,26 @@ Not red first: `e2e/setup.spec.ts` and the DNS assertions of `run-admin-edge-smo
 Limits of this evidence: CI not run (nothing pushed). Synthetic DNS and relay; no public zone, real provider or mailbox, so 005-SC-001 and T041 are open. No Azure, no upgrade of a production database, Chromium only. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
 
 CI for `e73d7b6` (relay selection and retries) on tag `test-20261224-delivery`: `CI` 51624317379, `Frontend CI` 51624317411 and `Azure Terraform validation` 51624317288 passed.
+
+## 2026-12-24 — Portal shell and DNS setup usability
+
+| Item | Value |
+|---|---|
+| Scope | Frontend only: app shell (header, grouped sidebar or narrow menu, page titles), button hierarchy, DNS summary, honest DNS step state, record ordering and collapsing, copy feedback, same look in every section. No backend, route or edge configuration change. |
+| Revision | Uncommitted working tree on `main`, based on `5c1bdba`. |
+| Environment | Linux development workspace; Node 22; Docker; Chromium. |
+| Baseline | `npm test` 97 passed (synthetic responses). |
+| Frontend | `npm run typecheck`, `npm run build`, `npm test` 108 passed (synthetic responses, edge headers from `admin-nginx.conf`), `npm run test:dev` 8 passed. |
+| End to end | `tools/e2e/run-portal-e2e.sh` — 4 passed; the guided journey now expects *To complete: SPF, DMARC* before publishing them. |
+| Visual check | Italian screenshots from the real backend at 1280 and 390 pixels, one dark theme (not in the repository). |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure | Green |
+|---|---|---|
+| Shell, narrow menu, button widths, copy feedback, step state, summary, ordering, collapsing, copy beside value | 12 failed, 7 passed in `shell`, `dns` and `domain-setup` specs | `npm test` 107 passed |
+| Ownership record removed after verification | No next action in the summary | `npm test` 108 passed |
+
+Not red first: the keyboard focus and Escape checks in `tests/shell.spec.ts`. The words *Your session is active* were removed; older tests now look for the account in the header.
+
+Limits of this evidence: CI not run (nothing pushed). Chromium only; no screen reader, no other browser or real device, no usability session with a user.

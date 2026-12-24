@@ -1,10 +1,12 @@
 import React,{useState} from "react";
-import {Button,H3,Paragraph,XStack,YStack} from "tamagui";
+import {Paragraph,XStack,YStack} from "tamagui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
+import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 
+export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC"};
 const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle"};
 const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy"};
 const statuses:Record<api.DnsStatus,{label:TextKey;mark:string;tone?:"good"|"warn"|"bad"}>={
@@ -15,7 +17,6 @@ const remedies:Record<Exclude<api.DnsReason,"not_configured"|"multiple_records">
   not_found:"dnsNotFound",value_mismatch:"dnsValueMismatch",cname_conflict:"dnsCname",name_doubled:"dnsDoubled",quoted_value:"dnsQuoted",
   dns_unavailable:"dnsNoAnswer",spf_include_missing:"dnsSpfIncludeMissing",spf_redirect:"dnsSpfRedirect",spf_invalid:"dnsSpfInvalid",
   spf_too_many_lookups:"dnsSpfLookups",spf_allows_all:"dnsSpfAll",dmarc_invalid:"dnsDmarcInvalid"};
-export const tones=(dark:boolean)=>({good:dark?"#86efac":"#166534",warn:dark?"#fcd34d":"#92400e",bad:dark?"#fca5a5":"#991b1b"});
 const mono={whiteSpace:"pre-wrap",wordBreak:"break-all",fontFamily:"monospace"} as const;
 
 function remedy(record:api.DnsRecord,view:api.DnsView):TextKey|null{
@@ -46,60 +47,68 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
   onSaveInclude:(include:string|null)=>void;onDelivery:()=>void;
 }){
   const [include,setInclude]=useState(view.spfInclude.value??"");
+  const [expanded,setExpanded]=useState(false);
   const t=(key:TextKey)=>translate(language,key);
+  const c=useColors();
   const status=record.check?statuses[record.check.status]:null;
   const explanation=remedy(record,view);
   const {value,addTerm}=shownValue(record);
   const spf=record.purpose==="spf",done=record.check?.status==="published";
-  return <YStack testID={"dns-record-"+record.purpose} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
+  // A correct record needs no work: only its status is shown until asked for.
+  const open=!done||expanded;
+  const tone=status?.tone?c[status.tone]:c.text;
+  return <Card testID={"dns-record-"+record.purpose} gap="$2" borderLeftWidth={4} borderLeftColor={(status?.tone?tone:c.strong) as never}>
     <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
       <Paragraph fontWeight="700" flexShrink={1}>{t(titles[record.purpose])}</Paragraph>
-      <Paragraph size="$2" borderWidth={1} borderColor="$borderColor" borderRadius="$3" paddingHorizontal="$2">
+      <Paragraph fontSize={12} lineHeight={18} color={c.muted as never} borderWidth={1} borderColor={c.border as never} borderRadius={20} paddingHorizontal={8}>
         {t(record.requirement==="required"?"dnsRequired":"dnsRecommended")}</Paragraph>
     </XStack>
-    <Paragraph size="$2">{t(reasons[record.purpose])}</Paragraph>
-    {record.key&&<Paragraph size="$2">{t(record.key.status==="active"?"dnsKeyActive":record.key.status==="pending"?"dnsKeyPending":"dnsKeyRetiring")}</Paragraph>}
-    <Paragraph fontWeight="700" {...(status?.tone?{color:tones(dark)[status.tone]}:{})}>
-      {status?status.mark+" "+t(status.label):"○ "+t("dnsNotCheckedYet")}</Paragraph>
-    {explanation&&<Paragraph>{t(explanation)}</Paragraph>}
-    {record.check?.reason==="not_configured"&&view.transport===null&&<Button onPress={onDelivery} disabled={busy}>{t("openDelivery")}</Button>}
-    {spf&&!done&&<Paragraph fontWeight="600">{t("dnsSpfOne")}</Paragraph>}
-    {spf&&!record.check&&<Paragraph size="$2">{t("dnsSpfCheckFirst")}</Paragraph>}
-    {!done&&!!record.check?.observed.length&&<YStack gap="$1">
-      <Paragraph size="$2" fontWeight="600">{t("dnsFound")}</Paragraph>
-      {record.check.observed.map((observed,i)=><Paragraph key={i} size="$2" selectable style={mono}>{observed}</Paragraph>)}
-    </YStack>}
-    <CopyField language={language} label={t("dnsName")} value={record.relativeName} block/>
-    <CopyField language={language} label={t("dnsFullName")} value={record.name} block/>
-    {value!==null&&<CopyField language={language} label={t("dnsValue")} value={value} block/>}
-    {addTerm&&view.spfInclude.value&&<CopyField language={language} label={t("dnsSpfAdd")} value={"include:"+view.spfInclude.value} block/>}
-    <XStack flexWrap="wrap" gap="$5">
-      <CopyField language={language} label={t("dnsType")} value={record.type}/>
-      <CopyField language={language} label={t("dnsTtl")} value={String(record.ttl)}/>
+    <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
+      <Paragraph fontSize={14} fontWeight="700" color={tone as never}>{status?status.mark+" "+t(status.label):"○ "+t("dnsNotCheckedYet")}</Paragraph>
+      {done&&<Action kind="quiet" expanded={open} label={t(open?"hideRecord":"showRecord")+": "+t(titles[record.purpose])}
+        onPress={()=>setExpanded(!expanded)}>{t(open?"hideRecord":"showRecord")}</Action>}
     </XStack>
-    {spf&&view.spfInclude.editable&&<YStack gap="$2">
-      <Paragraph size="$2">{t("dnsIncludeHelp")}</Paragraph>
-      <AdminField label={t("dnsIncludeLabel")} value={include} onChange={setInclude} dark={dark} busy={busy} maxLength={270}/>
-      <Button disabled={busy} onPress={()=>onSaveInclude(include.trim()||null)}>{t("dnsIncludeSave")}</Button>
+    {open&&<YStack gap="$2">
+      {explanation&&<Paragraph fontSize={14} lineHeight={21}>{t(explanation)}</Paragraph>}
+      <Muted>{t(reasons[record.purpose])}</Muted>
+      {record.key&&<Muted>{t(record.key.status==="active"?"dnsKeyActive":record.key.status==="pending"?"dnsKeyPending":"dnsKeyRetiring")}</Muted>}
+      {record.check?.reason==="not_configured"&&view.transport===null&&<Action onPress={onDelivery} disabled={busy}>{t("openDelivery")}</Action>}
+      {spf&&!done&&<Paragraph fontSize={14} lineHeight={21} fontWeight="600">{t("dnsSpfOne")}</Paragraph>}
+      {spf&&!record.check&&<Muted>{t("dnsSpfCheckFirst")}</Muted>}
+      {!done&&!!record.check?.observed.length&&<YStack gap="$1">
+        <Paragraph fontSize={13} fontWeight="600">{t("dnsFound")}</Paragraph>
+        {record.check.observed.map((observed,i)=><Paragraph key={i} fontSize={13} lineHeight={20} selectable color={c.muted as never} style={mono}>{observed}</Paragraph>)}
+      </YStack>}
+      <YStack gap="$2" paddingTop="$2" borderTopWidth={1} borderColor={c.border as never}>
+        <CopyField language={language} label={t("dnsType")} value={record.type} block/>
+        <CopyField language={language} label={t("dnsName")} value={record.relativeName} block/>
+        {value!==null&&<CopyField language={language} label={t("dnsValue")} value={value} block/>}
+        {addTerm&&view.spfInclude.value&&<CopyField language={language} label={t("dnsSpfAdd")} value={"include:"+view.spfInclude.value} block/>}
+        <CopyField language={language} label={t("dnsFullName")} value={record.name} block/>
+        <CopyField language={language} label={t("dnsTtl")} value={String(record.ttl)} block/>
+      </YStack>
+      {spf&&view.spfInclude.editable&&<YStack gap="$2">
+        <Muted>{t("dnsIncludeHelp")}</Muted>
+        <AdminField label={t("dnsIncludeLabel")} value={include} onChange={setInclude} dark={dark} busy={busy} maxLength={270}/>
+        <Action disabled={busy} onPress={()=>onSaveInclude(include.trim()||null)}>{t("dnsIncludeSave")}</Action>
+      </YStack>}
     </YStack>}
-  </YStack>;
+  </Card>;
 }
 
-export function DnsRecordsPanel({view,language,dark,busy,problem,onCheck,onSaveInclude,onDelivery}:{
-  view:api.DnsView;language:Language;dark:boolean;busy:boolean;problem:api.ApiFailure|null;
-  onCheck:()=>void;onSaveInclude:(include:string|null)=>void;onDelivery:()=>void;
+// What needs work first, and what is required before what is only needed to be trusted.
+const rank=(record:api.DnsRecord)=>(record.check?.status==="published"?2:0)+(record.requirement==="required"?0:1);
+
+export function DnsRecordsPanel({view,language,dark,busy,onSaveInclude,onDelivery}:{
+  view:api.DnsView;language:Language;dark:boolean;busy:boolean;
+  onSaveInclude:(include:string|null)=>void;onDelivery:()=>void;
 }){
   const t=(key:TextKey)=>translate(language,key);
-  const trouble=problem&&(problem.status===429?t("dnsRetryIn")+" "+(problem.retryAfter??60)+" "+t("dnsSeconds"):
-    t(problem.status===409?"versionConflict":"dnsCheckFailed"));
   return <YStack gap="$3">
-    <H3 size="$5">{t("dnsRecordsTitle")}</H3>
-    <Paragraph>{t("dnsRecordsIntro")}</Paragraph>
-    <Paragraph size="$2">{t("dnsZoneHelp")} {view.zone}</Paragraph>
-    <Button disabled={busy} onPress={onCheck}>{t("checkAgain")}</Button>
-    {view.checkedAt&&<Paragraph size="$2" testID="dns-checked-at">{t("dnsLastChecked")} {new Date(view.checkedAt).toLocaleString(language)}</Paragraph>}
-    {trouble&&<Paragraph testID="dns-check-problem" accessibilityRole="alert" color={tones(dark).warn}>{trouble}</Paragraph>}
-    {view.records.map(record=><RecordCard key={record.id+":"+(view.spfInclude.value??"")} record={record} view={view} language={language} dark={dark}
-      busy={busy} onSaveInclude={onSaveInclude} onDelivery={onDelivery}/>)}
+    <Subtitle>{t("dnsRecordsTitle")}</Subtitle>
+    <Muted>{t("dnsRecordsIntro")}</Muted>
+    <Muted>{t("dnsZoneHelp")} {view.zone}</Muted>
+    {[...view.records].sort((a,b)=>rank(a)-rank(b)).map(record=><RecordCard key={record.id+":"+(view.spfInclude.value??"")} record={record} view={view}
+      language={language} dark={dark} busy={busy} onSaveInclude={onSaveInclude} onDelivery={onDelivery}/>)}
   </YStack>;
 }
