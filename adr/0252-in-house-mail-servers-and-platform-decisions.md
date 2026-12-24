@@ -43,9 +43,19 @@ Specifications must reuse these names and owners instead of defining parallel on
 | `IRecipientDirectory` | 008 | 004, 009 | Resolve a recipient address to mailboxes, aliases or rejection. |
 | Mailbox store | 008 | 004, 009 | Append, list, flag, move and expunge with IMAP-compatible identifiers. |
 
-## Delivery order
+## MVP and delivery order
 
-001 attachments, 002 direct delivery, 003 events and webhooks, 005 DNS, 006 TLS/ACME, 004 inbound SMTP, 008 mailboxes, 009 IMAP, submission and authentication, 010 .NET client SDK, 007 deployment targets. Container packaging grows with each feature; 007 covers the platform targets.
+Amended 2026-12-24 by the product owner. This replaces "Docker/on-premises and Kubernetes first" in ADR 0250.
+
+The first release (MVP) is: the administrative portal for domains, DNS, senders, templates and configuration; the REST send API; relay and direct-MX delivery, both, selected per tenant; bounce reception only for inbound mail; installation on Azure. It must be secure and authenticate as legitimate mail (SPF, DKIM, DMARC, aligned return path, TLS). Attachments, mailboxes, IMAP, submission, webhooks, the client SDK, Kubernetes, AWS and Google Cloud follow. Docker Compose remains the development and test environment.
+
+Order, by spec phases marked MVP: 001 send contract (HTML, Cc, Bcc, Reply-To, display name, OpenAPI), 012 portal security and onboarding, 005 DNS with Azure DNS, 002 transports and delivery with 003 event polling, 011 templates, 004 bounce listener, 006 certificates, 007 Azure.
+
+Azure limits outbound TCP 25 to some subscription types. Where it is blocked, the delivery role runs on a host outside Azure, or the tenant uses a relay. The portal must check this before enabling direct delivery.
+
+## Later contracts
+
+Added while specifying: `IDnsLookup` and `IDnsZoneResolver` (005), `IFeedbackReportHandler` and `IDeliveryTransport` (002, used by 004), `IMailEventReader` (003). `plan.md` of the owning spec is the reference for signatures.
 
 ## Consequences
 

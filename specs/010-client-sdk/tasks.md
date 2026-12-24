@@ -1,0 +1,63 @@
+# Tasks: .NET client SDK
+
+[Specification](spec.md) · [Plan](plan.md)
+
+**Later: every phase here is after the MVP.** Start after the feature 001 MVP release gate (001 T046). Tests come first; each phase ends green, with evidence in `specs/evidenze.md`, and can be committed on its own.
+
+## Phase 1 — Skeleton
+
+- [ ] T001 Record the solution test baseline in `specs/evidenze.md` (not a Red phase).
+- [ ] T002 Create `tests/sdk/Client.Tests/Client.Tests.csproj` with a failing public API snapshot test and a test that the library references no server project (010-FR-013).
+- [ ] T003 Create `src/sdk/Rystem.CommunicationServices.Client/Rystem.CommunicationServices.Client.csproj` (`net10.0`) and add both projects to `Rystem.CommunicationServices.slnx`; check `deploy/Dockerfile` publishing is unaffected.
+
+## Phase 2 — Send and status [US1]
+
+### Tests first
+
+- [ ] T004 [US1] Add `tests/sdk/Client.Tests/RequestTests.cs`: route, headers, JSON for all MVP fields including the template form and the inline/template exclusivity (010-FR-014), HTTPS only, no redirects, redaction (010-FR-001, 010-FR-002).
+- [ ] T005 [US1] Add `ResponseTests.cs`: receipts, states, failures, every error status and code including the template codes and `variable`, unknown values, empty and non-JSON bodies, size bound (010-FR-006).
+- [ ] T006 [US1] Add `HostContractTests.cs` against the real host with PostgreSQL, including a comparison of wire types with `email-v1.json` (001-FR-024).
+
+### Implementation
+
+- [ ] T007 [US1] Add `RystemClientOptions.cs`, `Messages.cs`, `Json.cs` and `Errors.cs`.
+- [ ] T008 [US1] Add `RystemEmailClient.cs` and `ServiceCollectionExtensions.cs` (010-FR-011).
+
+## Phase 3 — Safe retries [US2]
+
+- [ ] T009 [US2] Add failing `tests/sdk/Client.Tests/RetryTests.cs` with a fake clock: retryable and final statuses, `Retry-After`, attempts, deadline, cancellation, identical key and body, `MayHaveBeenAccepted` (010-FR-003–007).
+- [ ] T010 [US2] Add failing fault-injection tests in `HostContractTests.cs`: response lost after commit yields one message.
+- [ ] T011 [US2] Add `IdempotencyKey.cs` and `RetryPolicy.cs` and use them in `RystemEmailClient.cs`.
+
+## Phase 4 — Package and first release [US5]
+
+- [ ] T012 [US5] Add failing `tools/sdk/check-package.sh`: pack, inspect contents, install from a local feed, compile and run the README sample (010-SC-006).
+- [ ] T013 [US5] Add package metadata, SourceLink, symbols, XML documentation and `src/sdk/Rystem.CommunicationServices.Client/README.md`; write `docs/dotnet-sdk.md` including `uncertain`, key reuse horizon and key rotation.
+- [ ] T014 [US5] Run the package check in `.github/workflows/ci.yml` (tag-only triggers unchanged); record evidence.
+
+## Phase 5 — Uploads and attachments [US3]
+
+Requires the feature 001 staged upload and attachment send (001 phases 8–13).
+
+- [ ] T015 [US3] Add failing `tests/sdk/Client.Tests/UploadTests.cs`: headers, file name encoding, digest, streaming, single-use stream refused, changed file detected, derived keys, concurrency, cancellation (010-FR-008, 010-FR-009).
+- [ ] T016 [US3] Add failing `AttachmentHostTests.cs`: send with files, restart mid-operation gives one message, scanner and limit errors with position, one re-upload on `upload_unavailable`, memory bound (010-SC-004).
+- [ ] T017 [US3] Add `Uploads.cs` and `Attachments.cs` and integrate them in `RystemEmailClient.cs`.
+- [ ] T018 [US3] Update the README, `docs/dotnet-sdk.md` and the public API snapshot; record evidence.
+
+## Phase 6 — Webhook verification [US4]
+
+Format, envelope and test vector: feature 003 [webhook request format](../003-events-webhooks/spec.md#webhook-request-format). If it changes before feature 003 ships, update these tests first.
+
+- [ ] T019 [US4] Add failing `tests/sdk/Client.Tests/WebhookTests.cs` using the feature 003 vector plus tamper, staleness, repeated headers, `id` mismatch, rotation and unknown type (010-FR-010).
+- [ ] T020 [US4] Add `Webhooks.cs`; update the public API snapshot.
+- [ ] T021 [US4] Document raw-body capture in ASP.NET Core and event ID deduplication in `docs/dotnet-sdk.md`; record evidence.
+
+## Deferred
+
+The mailbox API client gets its own stories and tasks after feature 008 publishes its API.
+
+## External acceptance (needs real infrastructure; do not close from local labs)
+
+- [ ] T030 Send through a deployed service behind its real edge with the packaged SDK, including throttling and, after phase 5, a maximum-size attachment set.
+- [ ] T031 Receive and verify real webhooks from a deployed service (after phase 6).
+- [ ] T032 With product owner authorization, reserve the package ID, decide license and signing, and publish to NuGet; record the published version.

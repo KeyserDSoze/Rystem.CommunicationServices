@@ -1,23 +1,38 @@
 # Open product and operational decisions
 
-These questions do not prevent documenting the target. Resolve them before implementing or enabling the affected capability. Do not infer the answers from existing limits or local acceptance labs. The HTML-only content contract is resolved by ADR 0251; OQ-001–004 and OQ-014 now block attachment work and enablement, not the HTML slice.
+Where a spec says "Proposed default (review)", development uses that value until the product owner changes it. The questions below are the ones a default cannot settle, or where a wrong default is costly.
 
-| ID | Topic | Decision/evidence required | Owner proposed | Blocks |
-|---|---|---|---|---|
-| OQ-001 | Staged upload lifecycle | Staged upload is selected. Define upload authorization/binding to tenant and sender, upload token/reference shape, expiry, retry/resume, cleanup and filename/media-type handling. | Product / API / Security | 001 attachments |
-| OQ-002 | Attachment limits | Limits are tenant- and message-specific. Define configurable count, per-file and total size ceilings, platform minimum/maximum bounds and behavior when a tenant changes limits with staged uploads in flight. | Product / Operations | 001 attachments |
-| OQ-003 | Durable content storage | Decide DB versus object storage for MIME parts; define encryption, atomic references, orphan cleanup, backup and restore. Existing artifact store is not automatic email storage. | Architecture / Operations | 001 attachments |
-| OQ-004 | Mail content lifecycle | Confirm payload retention, deletion, legal hold and backup lifecycle for attachments and inbound messages. | Product / Privacy / Operations | 001, 004 |
-| OQ-005 | DNS provider integrations | Name supported providers and define tenant consent, scoped credentials, record ownership, conflict handling and rollback. | Product / Security | 005, 006 |
-| OQ-006 | Mailbox model | Define mailbox versus alias/shared mailbox/catch-all, folders, search, quotas, deletion and retention. | Product | 004 |
-| OQ-007 | Mailbox identity | Define OIDC issuer/claims/scopes, OAuth2 IMAP flow, local credential policy, recovery, revocation and identity linking. | Product / IAM / Security | 004 |
-| OQ-008 | Inbound abuse controls | Define recipient validation, spam/greylisting, malware, quarantine, maximum message size and behavior under scanner/storage outage. | Security / Operations | 004 |
-| OQ-009 | Direct-MX operation | Decide shared/dedicated IPs, PTR/rDNS, EHLO, egress, IP warm-up, reputation, tenant isolation and abuse response. | Mail Operations / Network / Security | 002 |
-| OQ-010 | Webhook contract | Define signature algorithm/key rotation, timestamps/replay window, retries/backoff, ordering, deduplication, destination validation and payload fields. | Product / Security | 003 |
-| OQ-011 | ACME operation | Define ACME account/key custody, DNS-01 adapters, hostname inventory, renewal thresholds, activation, rollback and outage behavior. | Platform / Security / Operations | 006 |
-| OQ-012 | Service objectives | Define throughput, tenant scale, latency/availability SLOs, regional/data-residency needs, RTO/RPO and support/on-call roles. | Product / Operations | 002–007 |
-| OQ-013 | Deployment phase gates | Define the acceptance evidence required to progress from Docker/on-prem and Kubernetes to each cloud provider. | Product / Platform / Operations | 007 |
-| OQ-014 | Tenant malware-scanning policy | Tenant-configurable scanning is selected. Define allowed tenant policy values, scanner/provider, quarantine behavior and what happens on timeout or scanner outage; platform-wide minimum safeguards remain required. | Product / Security / Operations | 001; public attachment enablement |
+## Open: needed for the MVP
+
+| ID | Question | Default in the meantime | Spec |
+|---|---|---|---|
+| OQ-015 | Azure subscription type (Enterprise Agreement or MCA-E, or other) and, if port 25 is blocked, where the external delivery host runs and who operates it. | Support both; preflight blocks direct delivery when port 25 is unreachable. | 002, 007 |
+| OQ-016 | Platform domain for EHLO names, bounce hosts, SPF include and unsubscribe links; Azure region, host names and relay provider. | None; required to install. | 002, 007 |
+| OQ-017 | Are tenants' DNS zones in the operator's Azure directory or in customers' directories? | Manual instructions; managed identity or a zone-scoped service principal. | 005 |
+| OQ-018 | Will the MVP send bulk or marketing mail? | Unsubscribe headers only when the sender requests them. | 002 |
+| OQ-019 | Is 30 API requests per minute per source address, status polls included, enough? | Make limits configurable. | 001, 012 |
+| OQ-020 | Is 32 KiB enough for each of the HTML and text bodies? | 32 KiB. | 001, 011 |
+| OQ-021 | Portal reachable through VPN, or public with an address allow list? | VPN. | 007 |
+| OQ-022 | Certificates: Key Vault certificates (which certificate authority) or a design using free managed certificates? | Key Vault certificates. | 006, 007 |
+| OQ-023 | Monthly Azure budget, expected volume and availability target. | No sizing commitment. | 007 |
+| OQ-024 | Who handles reverse DNS, the abuse mailbox and blocklist removal, and who may enable direct delivery for a tenant? | Platform administrator. | 002 |
+| OQ-029 | Is mandatory MFA acceptable, including enrolment of existing administrators at their next sign-in? | Mandatory. | 012 |
+| OQ-030 | On upgrade, retention starts deleting old message content (30 days) and records (90 days). Is that acceptable, and is a ceiling on finished messages needed? | Retention on by default. | 012 |
+
+## Open: needed after the MVP
+
+| ID | Question | Spec |
+|---|---|---|
+| OQ-004 | Retention, deletion, legal hold and backup lifecycle for attachments and inbound mail. | 001, 004, 008 |
+| OQ-012 | Service objectives, data residency, RTO/RPO and on-call. | 007 |
+| OQ-025 | Mail clients mostly allow OAuth only for built-in providers: are app passwords acceptable as the normal route? | 009 |
+| OQ-026 | May extracted message text be stored for search without field-level encryption? | 008 |
+| OQ-027 | Is a built-in spam score enough, or may an external engine be used? Which blocklists, and who reviews quarantine? | 004 |
+| OQ-028 | Publish the client SDK to NuGet, and under which license? | 010 |
+
+## Settled by a spec default or a decision
+
+OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storage with PostgreSQL metadata), OQ-005 (Cloudflare, Azure DNS, Route 53, Google Cloud DNS), OQ-006 (full mailbox model), OQ-007 (OIDC and app passwords, 009), OQ-008 (004), OQ-009 (002), OQ-010 (003), OQ-011 (006), OQ-013 (007), OQ-014 (ClamAV; refuse as retryable when unavailable).
 
 ## Resolved decisions
 
@@ -32,7 +47,9 @@ These questions do not prevent documenting the target. Resolve them before imple
 | Inbound | In scope, with IMAP and mailbox API access. |
 | Mailbox authentication | Both OIDC/OAuth2 and service-managed credentials. |
 | Tenant DNS | Manual instructions/verification and automated provider integrations. |
-| Deployment | Docker/on-premises and Kubernetes first, then Azure, AWS and Google Cloud. |
+| Deployment | Azure first; Docker Compose for development and test; Kubernetes, AWS and Google Cloud later. |
 | Attachment transfer | Staged upload, followed by references in the email submission. |
-| Attachment limits | Configured per tenant and per email; exact values and platform bounds remain open. |
-| Malware scanning | Configurable per tenant; exact policy, provider and unavailable behavior remain open. |
+| Attachment limits | Platform ceiling 50 MB and 20 files per message; tenants may set lower. |
+| Malware scanning | ClamAV; tenant policy `off` or `required`; unavailable scanner refuses as retryable. |
+| Mail servers | Written in-house in .NET (ADR 0252). |
+| MVP | Portal, send API with several senders and templates, relay and direct-MX, on Azure. |

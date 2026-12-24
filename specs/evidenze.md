@@ -38,3 +38,14 @@ No product or deployment capability is declared production-ready by this baselin
 | Red-phase evidence | The new domain test first failed to compile because the HTML overload/property did not exist. The initial endpoint/MIME test run stopped at nullable compiler errors before executing those assertions; `specs/001-outbound-content/tasks.md` leaves those strict Red-phase tasks open. |
 | Migration fix | An initial full run found schema 38 was not repeatable during a simulated upgrade repair (`html_body` already existed). The migration was made idempotent; the focused upgrade test and final full suite then passed. |
 | Remaining gates | Attachment policy/provider decisions OQ-001–004 and OQ-014, attachment storage/scan tests and operational acceptance are unresolved. Green local tests do not establish production readiness. |
+
+## HTML relay dispatch fix verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Defect | The HTML increment (`2ecc2bb`) composed HTML messages, but the relay adapter accepted only `text/plain`, so they ended as `uncertain` without reaching the relay. The earlier local results did not cover dispatch. |
+| Revision | `c3c3442` on `main`; CI triggered by tag `test-20261224-html-dispatch`. |
+| Red phase | `MailKitEmailTransportTests.Composed_content_variants_reach_the_relay` failed for HTML-only and combined content and passed for plain text before the fix. |
+| Local result | Domains.Tests: 116 passed; Applications.Tests: 429 passed, 2 skipped, 0 failed. SMTP TLS laboratory: 6 cases, including `smtp-html` and `smtp-alternative`, with independent DKIM verification of the received bytes. |
+| CI result | `CI` workflow (run 51540846293, includes TLS, Postfix and Mailpit laboratories) and `Frontend CI` passed. `Azure Terraform validation` failed for defects that predate this change. |
+| Not tested | Delivery to a real relay or mailbox provider. |

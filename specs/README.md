@@ -4,24 +4,26 @@ This index follows the spec-driven structure used by the Poste reference reposit
 
 Specs describe expected behavior. `evidenze.md` records observed verification; a spec or a green unit test alone does not establish production readiness.
 
-## Current feature specifications
+## Feature specifications
 
-| Specification | Scope | Status |
-|---|---|---|
-| [001 · Outbound HTML and attachments](001-outbound-content/spec.md) | Extend the existing send contract and durable outbox to support HTML and attachments without weakening idempotency, privacy or retention. | HTML slice implemented and locally verified; attachment design decisions open; not production-ready |
+The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-servers-and-platform-decisions.md): administrative portal, send API with templates, relay and direct-MX delivery, bounce reception, on Azure. Each spec marks its MVP phases.
 
-## Target capability breakdown
+| Specification | Scope | In the MVP | Status |
+|---|---|---|---|
+| [001 · Outbound content](001-outbound-content/spec.md) | HTML, Cc, Bcc, Reply-To, display name, OpenAPI; later attachments. | Yes, except attachments | HTML implemented; rest specified |
+| [002 · Tenant delivery](002-tenant-delivery/spec.md) | Relay or direct-MX per tenant, return path, unsubscribe, message list, test send, bounces. | Yes | Specified |
+| [003 · Events and webhooks](003-events-webhooks/spec.md) | Event outbox and status polling; later signed webhooks. | Events and polling | Specified |
+| [004 · Inbound SMTP](004-inbound-smtp/spec.md) | Bounce listener; later the full mail server. | Bounce listener only | Specified |
+| [005 · DNS provisioning](005-dns-provisioning/spec.md) | Guided setup, verification, one-click apply. | Manual and Azure DNS | Specified |
+| [006 · TLS and ACME](006-tls-acme/spec.md) | Certificates for web and mail hosts. | Key Vault and operator files | Specified |
+| [007 · Deployment](007-deployment/spec.md) | Azure, development stack, later Kubernetes and clouds. | Azure | Specified |
+| [008 · Mailboxes](008-mailboxes/spec.md) | Mailboxes, aliases, shared, catch-all, folders, quota, search, retention. | No | Specified |
+| [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | No | Specified |
+| [010 · .NET client SDK](010-client-sdk/spec.md) | Typed client with safe retries. | No | Specified |
+| [011 · Email templates](011-email-templates/spec.md) | Versioned templates and variables in the send API. | Yes | Specified |
+| [012 · Portal security and onboarding](012-portal-security-onboarding/spec.md) | MFA, hardening, first-run guide and real end-to-end tests. | Yes | Specified |
 
-The complete product target is recorded in [functional-analysis.md](../docs/functional-analysis.md). The following feature specs are to be detailed before their implementation slices:
-
-| Planned feature | Target capability | Current baseline |
-|---|---|---|
-| 002 · Tenant-selected delivery | Authenticated relay or direct-MX adapter selected per tenant. | Configured authenticated TLS relay; Postfix is an acceptance lab. |
-| 003 · Delivery webhooks | Signed, retried and deduplicable delivery/bounce notifications alongside polling. | Polling and trusted private DSN feedback; no customer webhook delivery. |
-| 004 · Inbound mailboxes | Inbound SMTP routing, mailbox lifecycle/storage, IMAP and API, OIDC/OAuth2 and service-managed credentials. | No general inbound MTA or mailbox/IMAP; DSN intake is a private feedback channel. |
-| 005 · Tenant DNS provisioning | Manual instructions/verification and explicitly authorized provider integrations. | DNS ownership proof and diagnostics; no tenant DNS writes. |
-| 006 · TLS/ACME lifecycle | Operator-provided and automated certificates for edge and MTA, including renewal and activation. | TLS configuration and staging helpers; no complete automated lifecycle. |
-| 007 · Deployment expansion | Docker/on-premises and Kubernetes first, then Azure, AWS and Google Cloud. | Docker packaging and Azure foundation; other targets require phased implementation and evidence. |
+"Specified" means not implemented. The baseline of existing capabilities is in [functional-analysis.md](../docs/functional-analysis.md).
 
 ## Source and governance matrices
 
