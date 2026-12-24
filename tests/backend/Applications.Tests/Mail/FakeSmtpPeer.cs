@@ -1,0 +1,206 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Rystem.CommunicationServices.Infrastructures.Email;
+
+namespace Rystem.CommunicationServices.Tests.Mail;
+
+/// <summary>Where the peer closes the connection instead of answering.</summary>
+public enum PeerDrop { None, Greeting, Ehlo, StartTls, Auth, Mail, Rcpt, Data, DuringData, FinalReply, AfterFinalReply }
+
+/// <summary>A scripted SMTP relay on loopback with a certificate from an authority of its own, trusted only
+/// by the transport it is handed to. Replies can be replaced per command and the connection cut at any phase.</summary>
+public sealed class FakeSmtpPeer : IAsyncDisposable
+{
+    private static readonly Lazy<(X509Certificate2 Root, X509Certificate2 Leaf)> Authority = new(CreateAuthority);
+    private readonly TcpListener listener;
+    private readonly CancellationTokenSource stopping = new();
+    private readonly Task accepting;
+    private readonly List<string> commands = [];
+    private readonly List<byte[]> messages = [];
+
+    public FakeSmtpPeer(bool implicitTls = false)
+    {
+        ImplicitTls = implicitTls;
+        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        accepting = AcceptAsync();
+    }
+
+    public int Port { get; }
+    public bool ImplicitTls { get; }
+    public bool OfferStartTls { get; set; } = true;
+    public bool OfferDsn { get; set; }
+    public bool OfferPipelining { get; set; }
+    public PeerDrop Drop { get; set; }
+    /// <summary>Replies by verb (GREETING, EHLO, AUTH, MAIL, RCPT, DATA, END) or "RCPT:address".</summary>
+    public Dictionary<string, string> Replies { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public int Connections { get; private set; }
+
+    public SmtpAdditionalTrust Trust => new(Authority.Value.Root);
+    public IReadOnlyList<string> Commands { get { lock (commands) return commands.ToArray(); } }
+    public IReadOnlyList<byte[]> Messages { get { lock (messages) return messages.ToArray(); } }
+
+    private async Task AcceptAsync()
+    {
+        var sessions = new List<Task>();
+        try
+        {
+            while (true)
+            {
+                var peer = await listener.AcceptTcpClientAsync(stopping.Token);
+                Connections++;
+                sessions.Add(ServeAsync(peer));
+            }
+        }
+        catch (Exception) when (stopping.IsCancellationRequested) { }
+        await Task.WhenAll(sessions);
+    }
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        try
+        {
+            using var _ = client;
+            Stream stream = client.GetStream();
+            if (ImplicitTls) stream = await SecureAsync(stream);
+            if (Drop == PeerDrop.Greeting) return;
+            var greeting = Replies.GetValueOrDefault("GREETING", "220 localhost ESMTP");
+            await WriteAsync(stream, greeting);
+            var secured = ImplicitTls;
+            var accepted = 0;
+            while (await ReadLineAsync(stream) is { } line)
+            {
+                lock (commands) commands.Add(line);
+                var verb = line.Split(' ', 2)[0].ToUpperInvariant();
+                switch (verb)
+                {
+                    case "EHLO":
+                    case "HELO":
+                        if (Drop == PeerDrop.Ehlo) return;
+                        var extensions = new List<string> { "localhost" };
+                        if (!secured && OfferStartTls) extensions.Add("STARTTLS");
+                        if (secured) extensions.Add("AUTH PLAIN");
+                        if (secured && OfferDsn) extensions.Add("DSN");
+                        if (OfferPipelining) extensions.Add("PIPELINING");
+                        extensions.Add("ENHANCEDSTATUSCODES");
+                        await WriteAsync(stream, Replies.GetValueOrDefault("EHLO", string.Join("\r\n",
+                            extensions.Select((x, i) => (i == extensions.Count - 1 ? "250 " : "250-") + x))));
+                        break;
+                    case "STARTTLS":
+                        if (Drop == PeerDrop.StartTls) return;
+                        await WriteAsync(stream, "220 2.0.0 Ready");
+                        stream = await SecureAsync(stream);
+                        secured = true;
+                        break;
+                    case "AUTH":
+                        if (Drop == PeerDrop.Auth) return;
+                        await WriteAsync(stream, Replies.GetValueOrDefault("AUTH", "235 2.7.0 Accepted"));
+                        break;
+                    case "MAIL":
+                        if (Drop == PeerDrop.Mail) return;
+                        accepted = 0;
+                        await WriteAsync(stream, Replies.GetValueOrDefault("MAIL", "250 2.1.0 Ok"));
+                        break;
+                    case "RCPT":
+                        if (Drop == PeerDrop.Rcpt) return;
+                        var address = line[(line.IndexOf('<') + 1)..line.IndexOf('>')];
+                        var reply = Replies.GetValueOrDefault("RCPT:" + address,
+                            Replies.GetValueOrDefault("RCPT", "250 2.1.5 Ok"));
+                        if (reply.StartsWith('2')) accepted++;
+                        await WriteAsync(stream, reply);
+                        break;
+                    case "DATA":
+                        if (Drop == PeerDrop.Data) return;
+                        var ready = Replies.GetValueOrDefault("DATA", accepted > 0 ? "354 Go ahead" : "554 5.5.1 No valid recipients");
+                        await WriteAsync(stream, ready);
+                        if (!ready.StartsWith('3')) break;
+                        if (Drop == PeerDrop.DuringData) { await ReadLineAsync(stream); return; }
+                        var data = new MemoryStream();
+                        while (await ReadLineAsync(stream) is { } body && body != ".")
+                            data.Write(Encoding.ASCII.GetBytes((body.StartsWith("..", StringComparison.Ordinal) ? body[1..] : body) + "\r\n"));
+                        lock (messages) messages.Add(data.ToArray());
+                        if (Drop == PeerDrop.FinalReply) return;
+                        await WriteAsync(stream, Replies.GetValueOrDefault("END", "250 2.0.0 Ok: queued"));
+                        if (Drop == PeerDrop.AfterFinalReply) return;
+                        break;
+                    case "QUIT":
+                        await WriteAsync(stream, "221 2.0.0 Bye");
+                        return;
+                    case "RSET":
+                    case "NOOP":
+                        await WriteAsync(stream, "250 2.0.0 Ok");
+                        break;
+                    default:
+                        await WriteAsync(stream, "502 5.5.2 Unknown");
+                        break;
+                }
+            }
+        }
+        // A client that refuses the certificate or gives up closes the connection.
+        catch (Exception ex) when (ex is IOException or AuthenticationException or SocketException or OperationCanceledException) { }
+    }
+
+    private async Task<SslStream> SecureAsync(Stream stream)
+    {
+        var tls = new SslStream(stream, false);
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = Authority.Value.Leaf,
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+        }, stopping.Token);
+        return tls;
+    }
+
+    // Byte by byte: nothing sent before a TLS upgrade may be kept in a buffer.
+    private async Task<string?> ReadLineAsync(Stream stream)
+    {
+        var line = new List<byte>(128);
+        var one = new byte[1];
+        while (await stream.ReadAsync(one, stopping.Token) == 1)
+        {
+            if (one[0] == '\n') return Encoding.ASCII.GetString(line.ToArray()).TrimEnd('\r');
+            line.Add(one[0]);
+        }
+        return null;
+    }
+
+    private async Task WriteAsync(Stream stream, string reply)
+    {
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(reply + "\r\n"), stopping.Token);
+        await stream.FlushAsync(stopping.Token);
+    }
+
+    private static (X509Certificate2, X509Certificate2) CreateAuthority()
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Rystem synthetic SMTP authority", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        var root = rootRequest.CreateSelfSigned(now.AddHours(-1), now.AddDays(1));
+        var leafKey = RSA.Create(2048);
+        var leafRequest = new CertificateRequest("CN=localhost", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("localhost");
+        names.AddIpAddress(IPAddress.Loopback);
+        leafRequest.CertificateExtensions.Add(names.Build());
+        leafRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+        using var signed = leafRequest.Create(root, now.AddHours(-1), now.AddHours(23), RandomNumberGenerator.GetBytes(12));
+        var leaf = X509CertificateLoader.LoadPkcs12(signed.CopyWithPrivateKey(leafKey).Export(X509ContentType.Pkcs12), null);
+        return (X509CertificateLoader.LoadCertificate(root.RawData), leaf);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        stopping.Cancel();
+        listener.Stop();
+        await accepting;
+        stopping.Dispose();
+    }
+}

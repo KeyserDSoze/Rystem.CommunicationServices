@@ -99,6 +99,10 @@ services:
       EmailDkim__Enabled: "true"
       EmailDkim__WrappingKeyId: local-stack
       EmailDkim__WrappingKeyBase64: ${DKIM_KEY:?}
+      # Encrypts the relay passwords saved in the portal; the capture server has a private address.
+      EmailDelivery__CredentialKeyId: local-stack
+      EmailDelivery__CredentialKey: ${CREDENTIAL_KEY:?}
+      EmailDelivery__AllowPrivatePlatformRelay: "true"
       EmailDns__ResolverAddress: ${RYSTEM_SUBNET:?}.13
       EmailDns__ResolverPort: "5353"
       EmailSmtp__Host: mailpit

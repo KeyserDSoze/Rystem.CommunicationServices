@@ -15,6 +15,8 @@ import { SenderPanel } from "./SenderPanel";
 import { GroupPanel } from "./GroupPanel";
 import { SuppressionPanel } from "./SuppressionPanel";
 import { KeyPanel } from "./KeyPanel";
+import { DeliveryPanel } from "./DeliveryPanel";
+import { DeliveryPlatformPanel } from "./DeliveryPlatformPanel";
 import { Language, TextKey, translate } from "./i18n";
 import { errorKey } from "./errors";
 import { CopyField } from "./CopyField";
@@ -216,6 +218,8 @@ export default function App() {
                   <GettingStartedPanel key={"start-"+session.id} language={language} dark={dark} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/></YStack>}
                 {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+                {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+                {session.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+session.id} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}
                 {activeSection==="account"&&<AccountPanel key={"account-"+session.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>

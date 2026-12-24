@@ -37,6 +37,7 @@ Secrets and certificates are generated for each run and kept in `~/.local/state/
 - Initialize the database and grant the runtime roles ([database runtime](database-runtime.md)).
 - Enable DKIM and supply its wrapping key: `EmailDkim__Enabled`, `EmailDkim__WrappingKeyId`, `EmailDkim__WrappingKeyBase64` ([DKIM keys](dkim-keys.md)).
 - Enable the public API, its restricted connections, the workers and the mail relay ([public API](public-email-api.md), [submission](email-submission.md)). Without them the steps up to the API key work, but nothing is sent.
+- To save relay passwords in the portal, set `EmailDelivery__CredentialKeyId` and `EmailDelivery__CredentialKey` (a 256-bit key in base64, different from the DKIM key) on the administration and dispatch hosts, and keep the key with your backups.
 - Optionally set `Portal__PublicApiBaseUrl`, for example `https://mail.example.com`, so that the portal shows the real address in its example request.
 
 ## Steps
@@ -47,7 +48,8 @@ Secrets and certificates are generated for each run and kept in `~/.local/state/
 4. **DKIM.** For the verified domain, load the DKIM keys, generate one, publish its TXT record, verify the publication and activate the key. Keep this record too.
 5. **Sender.** In *Senders*, create an address at that domain.
 6. **API key.** In *API keys*, issue a key that may use the sender, directly or through a sender group. The secret is shown only once; store it where your application keeps its secrets.
-7. **Test message.** The Overview offers an example `curl` request with your sender. Replace `YOUR_API_KEY` and the recipient. `202` means the message is queued. The step is done once the mail relay has accepted a message.
+7. **Delivery method.** In *Delivery*, choose the platform relay or your own SMTP relay and save. Messages are refused until you do. The platform administrator can save the platform relay and decide what each organization may use in *Platform delivery*.
+8. **Test message.** The Overview offers an example `curl` request with your sender. Replace `YOUR_API_KEY` and the recipient. `202` means the message is queued. The step is done once the mail relay has accepted a message.
 
 The platform administrator does all of this for the platform's own organization without creating another one. *Organizations* is only for giving other organizations their own administrators; nobody can see another organization's domains, senders or keys.
 

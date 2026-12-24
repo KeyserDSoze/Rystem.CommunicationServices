@@ -20,4 +20,4 @@ An administrator could not tell whether the organization can send. The answer de
 
 ## Consequences
 
-The offline upgrade needs one new grant to the tenant role, and startup refuses a tenant role without it. Transport and sender DNS checks join when specification 002 delivers its readiness.
+The offline upgrade needs one new grant to the tenant role, and startup refuses a tenant role without it. Specification 002 added the `transport` check ([ADR 0261](0261-relay-delivery-units.md)); its sender DNS checks join with its phase 7.

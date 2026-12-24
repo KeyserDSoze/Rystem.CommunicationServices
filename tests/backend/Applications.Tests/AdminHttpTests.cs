@@ -12,10 +12,13 @@ using Xunit;
 using System.Security.Cryptography;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 
 namespace Rystem.CommunicationServices.Tests;
 
@@ -226,9 +229,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             CREATE ROLE {worker} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             CREATE ROLE {signer} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {worker},{signer};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+            GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
             GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                 rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
             """,db))
@@ -319,6 +320,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic public API'),('{foreignTenant}','Synthetic foreign tenant');
+                INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1),('{foreignTenant}',1);
                 INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                     VALUES ('{tenant}','{admin}','publiclab','unused',false,0),
                            ('{foreignTenant}','{foreignAdmin}','foreignlab','unused',false,0);
@@ -569,9 +571,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             foreach(var role in roles)
                 await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
             await Execute($"""
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                     rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
@@ -612,6 +612,10 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal(DomainStatus.Success,await suppressions.AddAsync(actor,"blocked@example.org",CancellationToken.None));
             using var listener=new TcpListener(IPAddress.Loopback,0);
             listener.Start();
+            // With the trusted lab certificate the lab relay captures the wire; otherwise a scripted relay
+            // whose authority only this host trusts.
+            var certificatePath=Environment.GetEnvironmentVariable("SMTP_TLS_PFX");
+            await using var fake=certificatePath is null?new Mail.FakeSmtpPeer():null;
             string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
             var publicSettings=new Dictionary<string,string?>
             {
@@ -628,7 +632,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             {
                 ["EmailOutbox:DispatchEnabled"]="true",["EmailDkim:Enabled"]="true",
                 ["EmailDkim:WrappingKeyId"]="synthetic",["EmailDkim:WrappingKeyBase64"]=Convert.ToBase64String(wrapping),
-                ["EmailSmtp:Host"]="127.0.0.1",["EmailSmtp:Port"]=((IPEndPoint)listener.LocalEndpoint).Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["EmailSmtp:Host"]="127.0.0.1",["EmailSmtp:Port"]=(fake?.Port??((IPEndPoint)listener.LocalEndpoint).Port).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["EmailSmtp:Tls"]="StartTls",
                 ["ConnectionStrings:PostgresOutboxWorker"]=ConnectionFor(worker),
                 ["ConnectionStrings:PostgresDkimSigning"]=ConnectionFor(signer)
@@ -668,6 +672,12 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     Assert.Equal(HttpStatusCode.BadRequest,await Status("invalid",invalid));
                 foreach(var invalid in new[]{full[..^1]+",\"cc\":[]}",full[..^1]+",\"Cc\":[]}",full[..^1]+",\"attachments\":[]}"})
                     Assert.Equal(HttpStatusCode.BadRequest,(await SubmitAddressed(client,secret,"invalid",invalid)).Status);
+
+                // An organization that has chosen no transport is refused (002-AC-02).
+                var (refused,problem)=await SubmitAddressed(client,secret,"unconfigured",full);
+                Assert.Equal(HttpStatusCode.Conflict,refused);
+                Assert.Equal("transport_not_configured",problem.GetProperty("code").GetString());
+                await Execute($"INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1)");
 
                 foreach(var (cc,bcc) in new (string[]?,string[]?)[]{(["BLOCKED@example.org"],null),(null,["blocked@example.org"])})
                 {
@@ -721,17 +731,21 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 Assert.True(await reader.ReadAsync(timeout.Token));
                 return (reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1));
             }
-            // With the trusted lab certificate the relay captures the wire; otherwise a connection
-            // alone shows that the persisted roles passed composition, signing and transport checks.
-            var certificatePath=Environment.GetEnvironmentVariable("SMTP_TLS_PFX");
-            await using(var host=Host(dispatchSettings))
+            await using(var host=fake is null?Host(dispatchSettings):Host(dispatchSettings).WithWebHostBuilder(builder=>
+                builder.ConfigureServices(services=>services.AddSingleton(fake.Trust))))
             {
                 using var client=Client(host);
-                if(certificatePath is null)
+                void VerifyWire(byte[] received)
                 {
-                    using(var peer=await listener.AcceptTcpClientAsync(timeout.Token)) { }
+                    var wire=System.Text.Encoding.ASCII.GetString(received);
+                    using(var delivered=MimeKit.MimeMessage.Load(new MemoryStream(received)))
+                        Assert.Equal(acceptedName,Assert.Single(delivered.From.Mailboxes).Name);
+                    Assert.Contains("\r\nCc: copy@example.org\r\n",wire,StringComparison.Ordinal);
+                    Assert.Contains("\r\nReply-To: replies@example.net\r\n",wire,StringComparison.Ordinal);
+                    foreach(var value in new[]{"\r\nBcc:","hidden@","secret@"})
+                        Assert.DoesNotContain(value,wire,StringComparison.OrdinalIgnoreCase);
                 }
-                else
+                if(certificatePath is not null)
                 {
                     var directory=Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR")
                         ?? throw new InvalidOperationException("SMTP acceptance fixture directory is required.");
@@ -743,13 +757,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                             "Synthetic body","<p>Synthetic body</p>","good",copy,hidden,replies)!,acceptedName),policy)!;
                     var received=await SmtpTlsAcceptanceTests.ReceiveAsync(listener,certificate,SmtpRelayTls.StartTls,expected,
                         false,true,Guid.Empty,timeout.Token);
-                    var wire=System.Text.Encoding.ASCII.GetString(received);
-                    using(var delivered=MimeKit.MimeMessage.Load(new MemoryStream(received)))
-                        Assert.Equal(acceptedName,Assert.Single(delivered.From.Mailboxes).Name);
-                    Assert.Contains("\r\nCc: copy@example.org\r\n",wire,StringComparison.Ordinal);
-                    Assert.Contains("\r\nReply-To: replies@example.net\r\n",wire,StringComparison.Ordinal);
-                    foreach(var value in new[]{"\r\nBcc:","hidden@","secret@"})
-                        Assert.DoesNotContain(value,wire,StringComparison.OrdinalIgnoreCase);
+                    VerifyWire(received);
                     Directory.CreateDirectory(directory);
                     await File.WriteAllBytesAsync(Path.Combine(directory,"smtp-hosted-roles.eml"),received,timeout.Token);
                     await File.WriteAllTextAsync(Path.Combine(directory,"smtp-hosted-roles.owner"),identity.TxtName,timeout.Token);
@@ -763,7 +771,12 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     if(states.All(x=>x is "sent" or "failed" or "uncertain")) break;
                     await Task.Delay(250,timeout.Token);
                 }
-                Assert.Equal(certificatePath is null?("uncertain","handoff_unknown"):("sent",(string?)null),await State(good));
+                Assert.Equal(("sent",(string?)null),await State(good));
+                if(fake is not null)
+                {
+                    VerifyWire(Assert.Single(fake.Messages));
+                    Assert.Equal(5,fake.Commands.Count(x=>x.StartsWith("RCPT TO:",StringComparison.Ordinal)));
+                }
                 Assert.Equal(("failed","recipient_suppressed"),await State(ccBlocked));
                 Assert.Equal(("failed","recipient_suppressed"),await State(bccBlocked));
             }
@@ -777,6 +790,8 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 SELECT payload_purged_at IS NOT NULL AND recipients IS NULL AND reply_to IS NULL AND subject IS NULL
                     AND text_body IS NULL AND html_body IS NULL AND from_display_name IS NULL FROM email_outbox WHERE id='{good}'
                 """));
+            // The submissions above share one minute of the client budget.
+            await Execute("DELETE FROM email_api_key_ingress_budget");
             await using(var host=Host(publicSettings))
             {
                 using var client=Client(host);
@@ -862,9 +877,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             foreach(var role in roles)
                 await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
             await Execute($"""
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
@@ -901,10 +914,11 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 Assert.Equal(HttpStatusCode.Accepted,(await SubmitAddressed(client,secret,"upgraded",Json(null,["copy@example.org"]))).Status);
             }
             await using var runtime=NpgsqlDataSource.Create(ScopedConnection);
-            await using var workerStore=new PostgresOutboxWorkerStore(ConnectionFor(worker));
+            await using var workerStore=new PostgresDeliveryStore(ConnectionFor(worker));
             await workerStore.ValidateAsync(runtime,factory.Services.GetRequiredService<TenantDatabase>());
             var claimed=new List<OutboxLease>();
-            while(await workerStore.ClaimAsync(CancellationToken.None) is { } lease) claimed.Add(lease);
+            while(await workerStore.ClaimAsync([TransportKind.PlatformRelay],CancellationToken.None) is { } lease)
+                claimed.Add(lease.Message);
             Assert.Equal(3,claimed.Count);
             foreach(var lease in claimed)
             {
@@ -930,7 +944,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
     }
 
     [Fact]
-    public async Task Upgrade_from_schema_39_adds_sender_names_and_only_the_claim_needs_a_new_grant()
+    public async Task Upgrade_from_schema_39_adds_sender_names_and_only_the_delivery_worker_needs_new_grants()
     {
         await using var db=new NpgsqlConnection(ScopedConnection);
         await db.OpenAsync();
@@ -1002,14 +1016,15 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal(true,await Scalar($"""
                 SELECT has_function_privilege('{enqueue}','{enqueueSignature}','EXECUTE')
                     AND has_function_privilege('{retention}','rystem_api_key_outbox_retention()','EXECUTE')
-                    AND NOT has_function_privilege('{worker}','rystem_api_key_outbox_worker_claim()','EXECUTE')
+                    AND to_regprocedure('{schema}.rystem_api_key_outbox_worker_claim()') IS NULL
+                    AND NOT has_function_privilege('{worker}','{schema}.rystem_delivery_claim(integer[])','EXECUTE')
                 """));
             string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;
             var tenantDatabase=factory.Services.GetRequiredService<TenantDatabase>();
             await using var runtime=NpgsqlDataSource.Create(ScopedConnection);
-            await using(var stale=new PostgresOutboxWorkerStore(ConnectionFor(worker)))
+            await using(var stale=new PostgresDeliveryStore(ConnectionFor(worker)))
                 await Assert.ThrowsAsync<InvalidOperationException>(()=>stale.ValidateAsync(runtime,tenantDatabase));
-            await Execute($"GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim() TO {worker}");
+            await Execute($"GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker}");
 
             var names=new PostgresSenderStore(scoped,policy);
             Assert.Equal(DomainStatus.Success,(await names.SetDisplayNameAsync(actor,sender,0,"Upgraded Sender",CancellationToken.None)).Status);
@@ -1019,11 +1034,11 @@ public sealed class AdminHttpTests : PostgresHostFixture
             var fence=new ApiKeySendFence(tenant,issued.Key!.Id,sender,domain,"sender@mail.test","mail.test",0,0,0,null,null);
             var after=await new EmailOutboxService(outbox,policy).EnqueueAsync(fence,lease,CancellationToken.None);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,after.Status);
-            await using var workerStore=new PostgresOutboxWorkerStore(ConnectionFor(worker));
+            await using var workerStore=new PostgresDeliveryStore(ConnectionFor(worker));
             await workerStore.ValidateAsync(runtime,tenantDatabase);
             var claimed=new Dictionary<Guid,string?>();
-            while(await workerStore.ClaimAsync(CancellationToken.None) is { } next)
-                claimed.Add(next.Reference.MessageId,next.FromDisplayName);
+            while(await workerStore.ClaimAsync([TransportKind.PlatformRelay],CancellationToken.None) is { } next)
+                claimed.Add(next.Reference.MessageId,next.Message.FromDisplayName);
             Assert.Equal(2,claimed.Count);
             Assert.Null(claimed[queued]);
             Assert.Equal("Upgraded Sender",claimed[after.MessageId!.Value]);
@@ -1073,9 +1088,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             foreach(var role in roles)
                 await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
             await Execute($"""
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                     rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
@@ -1085,6 +1098,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic dispatch lab');
+                INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1);
                 INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                     VALUES ('{tenant}','{admin}','labadmin','unused',false,0);
                 INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
@@ -1394,9 +1408,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             await Execute($"""
                 GRANT EXECUTE ON FUNCTION rystem_api_key_feedback_resolve(uuid) TO {resolver};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_bounce_record(uuid,uuid,text,integer) TO {bounce};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                    rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                    rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
+                GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 """);
@@ -1414,6 +1426,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 var signing=Guid.NewGuid();
                 await Execute($"""
                     INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic DSN {domainName}');
+                    INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1);
                     INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                         VALUES ('{tenant}','{admin}','labadmin','unused',false,0);
                     INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
@@ -1432,13 +1445,20 @@ public sealed class AdminHttpTests : PostgresHostFixture
             }
             var primary=await Seed("mail.test");
             var foreign=await Seed("other.test");
-            await using var workerStore=new PostgresOutboxWorkerStore(ConnectionFor(worker));
+            await using var workerStore=new PostgresDeliveryStore(ConnectionFor(worker));
             await using var enqueueStore=new PostgresEmailOutboxStore(ConnectionFor(enqueue));
             await using var statusStore=new PostgresOutboxStatusStore(ConnectionFor(status));
             await workerStore.ValidateAsync(runtime,scoped);
             await enqueueStore.ValidateAsync(runtime,scoped);
             await statusStore.ValidateAsync(runtime,scoped);
-            var lifecycle=new OutboxWorkerLifecycle(workerStore,policy);
+            Task<DeliveryLease?> Claim()=>workerStore.ClaimAsync([TransportKind.PlatformRelay],CancellationToken.None);
+            async Task<Guid?> Begin(DeliveryLease claimed)
+            {
+                // No route means that the message ended before anything could be sent.
+                if(await workerStore.RouteAsync(claimed.Reference,CancellationToken.None) is not { } route) return null;
+                return (await workerStore.BeginAsync(claimed.Reference,primary.Revision,route.Revision,CancellationToken.None))
+                    ?.FeedbackToken;
+            }
             var outbox=new EmailOutboxService(enqueueStore,policy);
             var statuses=new OutboxStatusService(statusStore);
             var address=labDirectory is null?"Person@example.net":"first@lab.test";
@@ -1449,10 +1469,10 @@ public sealed class AdminHttpTests : PostgresHostFixture
             var original=await Queue(primary.Fence,"original",native && !mixed?[address]:[address,second]);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,original.Status);
             var id=original.MessageId!.Value;
-            var lease=await lifecycle.ClaimAsync(CancellationToken.None);
+            var lease=await Claim();
             Assert.NotNull(lease);
             Assert.Equal(id,lease.Reference.MessageId);
-            var token=await lifecycle.BeginHandoffAsync(lease,primary.Revision,CancellationToken.None);
+            var token=await Begin(lease);
             Assert.NotNull(token);
             byte[]? realWire=null;
             RelayOutcomeEvidence? nativeEvidence=null;
@@ -1466,7 +1486,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 var captured=Guid.ParseExact(fields[2],"N");
                 Assert.NotEqual(Guid.Empty,captured);
                 await using var bridge=new NpgsqlCommand(
-                    "UPDATE email_outbox SET feedback_token=@captured WHERE id=@id AND tenant_id=@tenant AND feedback_token=@original",db);
+                    "UPDATE email_outbox_deliveries SET return_path_token=@captured WHERE message_id=@id AND tenant_id=@tenant AND return_path_token=@original",db);
                 bridge.Parameters.AddWithValue("captured",captured);
                 bridge.Parameters.AddWithValue("id",id);
                 bridge.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
@@ -1523,19 +1543,24 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 // Lab-only key and signed MIME; current-key signer acceptance is separate (#93).
                 var relay=Environment.GetEnvironmentVariable("POSTFIX_LAB_HOST");
                 Assert.Equal("172.30.234.10",relay);
-                var unsigned=new MimeKitEmailComposer(policy).Compose(lease,DateTimeOffset.UtcNow);
+                var unsigned=new MimeKitEmailComposer(policy).Compose(lease.Message,DateTimeOffset.UtcNow);
                 Assert.NotNull(unsigned);
                 using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
                 var identity=new DkimKeyIdentity(primary.Fence.TenantId,primary.Fence.DomainId,
                     primary.Revision.KeyId,primary.Fence.DomainName);
                 var signature=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),protector.Generate(identity),identity,primary.Fence.Address);
-                var message=unsigned.WithSignedMime(signature).WithFeedbackToken(token.Value);
+                var message=unsigned.WithSignedMime(signature);
                 var transport=new MailKitEmailTransport(new(relay!,25,SmtpRelayTls.StartTls,dsnReturnPath:"feedback@lab.test"));
                 using var sendDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(50));
-                Assert.Equal(EmailTransportOutcome.Accepted,await transport.SendAsync(message,sendDeadline.Token));
+                var sent=await transport.DeliverAsync(new(message,null,message.Envelope.Recipients),
+                    _=>Task.FromResult<HandoffGrant?>(new(token.Value,message.Envelope.Recipients)),sendDeadline.Token);
+                Assert.True(sent.HandedOff);
+                Assert.All(sent.Recipients,x=>Assert.Equal(RecipientState.Accepted,x.State));
             }
             // Native branch requires positive actual SMTP acceptance; old scenarios remain synthetic.
-            Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,CancellationToken.None));
+            Assert.True(await workerStore.CompleteAsync(lease.Reference,
+                lease.Ordinals.Select(x=>new RecipientResult(x,RecipientState.Accepted)).ToArray(),null,TimeSpan.Zero,
+                CancellationToken.None));
             if(native)
             {
                 if(mixed)
@@ -1545,7 +1570,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     nativeEvidence=capture.Evidence;
                 }
                 else realWire=await CaptureNativePostfixDsnAsync(labDirectory!,token.Value);
-                await using var verify=new NpgsqlCommand("SELECT feedback_token FROM email_outbox WHERE id=@id AND tenant_id=@tenant",db);
+                await using var verify=new NpgsqlCommand("SELECT return_path_token FROM email_outbox_deliveries WHERE message_id=@id AND tenant_id=@tenant",db);
                 verify.Parameters.AddWithValue("id",id);
                 verify.Parameters.AddWithValue("tenant",primary.Fence.TenantId);
                 Assert.Equal(token.Value,(Guid)(await verify.ExecuteScalarAsync())!);
@@ -1593,10 +1618,10 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal((0,1),await Counts());
             Assert.Equal(recorded,await RecordedAt());
             Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed,(await Queue(primary.Fence,"blocked",address.ToUpperInvariant())).Status);
-            var blocked=await lifecycle.ClaimAsync(CancellationToken.None);
+            var blocked=await Claim();
             Assert.NotNull(blocked);
             Assert.Equal(previouslyQueued.MessageId,blocked.Reference.MessageId);
-            Assert.Null(await lifecycle.BeginHandoffAsync(blocked,primary.Revision,CancellationToken.None));
+            Assert.Null(await Begin(blocked));
             var blockedStatus=await statuses.ReadAsync(primary.Identity,blocked.Reference.MessageId,CancellationToken.None);
             Assert.NotNull(blockedStatus);
             Assert.Equal(OutboxMessageState.Failed,blockedStatus.State);
@@ -2108,6 +2133,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT ON organization_audit TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint) TO {role};
                 CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
@@ -2216,6 +2242,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint, boolean), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean), rystem_find_device(uuid, uuid, bytea[]), rystem_remember_device(bytea, uuid, uuid, bigint, bytea), rystem_reset_password(uuid, uuid, bigint, uuid, text) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_mfa_read(uuid, uuid), rystem_mfa_start(uuid, uuid, bigint, bytea), rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]), rystem_mfa_use_step(uuid, uuid, bytea, bigint), rystem_mfa_use_recovery(uuid, uuid, bytea), rystem_mfa_failed(uuid, uuid), rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_platform_transport_policy_read(uuid,uuid,bigint,uuid), rystem_platform_transport_policy_save(uuid,uuid,bigint,uuid,boolean,boolean,boolean,bigint), rystem_platform_relay_read(uuid,uuid,bigint), rystem_platform_relay_save(uuid,uuid,bigint,text,integer,smallint,text,bytea,text,smallint,bigint), rystem_platform_relay_secret(uuid,uuid,bigint), rystem_platform_relay_test_reserve(uuid,uuid,bigint) TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
@@ -2226,6 +2253,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint) TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
                 GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {scoped};

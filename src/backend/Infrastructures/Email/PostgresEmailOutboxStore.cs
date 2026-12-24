@@ -97,6 +97,7 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
             4 => new(OutboxEnqueueStatus.Throttled),
             5 => new(OutboxEnqueueStatus.CapacityExceeded),
             6 => new(OutboxEnqueueStatus.RecipientSuppressed),
+            7 => new(OutboxEnqueueStatus.TransportNotConfigured),
             _ => new(OutboxEnqueueStatus.Denied)
         };
     }

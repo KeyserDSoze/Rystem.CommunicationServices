@@ -3,6 +3,7 @@ using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 
 namespace Rystem.CommunicationServices.Applications.Administration;
 
@@ -40,7 +41,7 @@ public static class RestoredDatabaseVerification
         }
         if(configuration.GetValue<bool>("EmailOutbox:DispatchEnabled"))
         {
-            await services.GetRequiredService<PostgresOutboxWorkerStore>().ValidateAsync(runtime,tenant,ct);
+            await services.GetRequiredService<PostgresDeliveryStore>().ValidateAsync(runtime,tenant,ct);
             await services.GetRequiredService<PostgresDkimSigningStore>().ValidateAsync(runtime,tenant,ct);
             roles+=2;
         }

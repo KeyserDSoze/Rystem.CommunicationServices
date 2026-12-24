@@ -2,10 +2,13 @@ using System.Security.Cryptography;
 using Npgsql;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -122,7 +125,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
         for (var attempt = 0; attempt < 5; attempt++)
         {
             await lab.DispatchAsync();
-            await lab.ExecuteAsync("UPDATE email_outbox SET next_attempt_at=clock_timestamp() WHERE state='pending'");
+            await lab.ExecuteAsync("UPDATE email_outbox_deliveries SET next_attempt_at=clock_timestamp() WHERE state='pending'");
         }
         Assert.Equal("failed", (await lab.StateAsync(message)).Item1);
         Assert.Equal(0, lab.Sent);
@@ -150,7 +153,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
         Assert.Equal(("pending", null), await lab.StateAsync(message));
 
         await lab.RefreshDkimAsync();
-        await lab.ExecuteAsync("UPDATE email_outbox SET next_attempt_at=clock_timestamp()");
+        await lab.ExecuteAsync("UPDATE email_outbox_deliveries SET next_attempt_at=clock_timestamp() WHERE state='pending'");
         Assert.Equal(DispatchCycleResult.AcceptedRecorded, await lab.DispatchAsync());
     }
 
@@ -215,7 +218,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
 
     private enum Answer { Published, Missing, Unavailable }
 
-    private sealed class Lab : IAsyncDisposable, IDomainDns, IEmailTransport, IOutboxDkimSigner
+    private sealed class Lab : IAsyncDisposable, IDomainDns, IDeliveryTransport, IOutboxDkimSigner
     {
         private readonly List<string> roles = [];
         private readonly List<IAsyncDisposable> stores = [];
@@ -227,7 +230,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
         private TenantDatabase database = null!;
         private DkimKeyProtector protector = null!;
         private EmailOutboxService outbox = null!;
-        private OutboxDispatchService dispatch = null!;
+        private DeliveryService dispatch = null!;
         private CurrentDkimSigner signer = null!;
         private DomainRefreshService domainRefresh = null!;
         private DkimRefreshService dkimRefresh = null!;
@@ -270,6 +273,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
                 INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
                     VALUES ('{TenantId}','{DomainId}','mail.test','{domainProof}',true,clock_timestamp()+interval '1 hour');
                 INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{TenantId}','{senderId}','{DomainId}','sender@mail.test');
+                INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{TenantId}',1);
                 """);
             await using (var insert = source.CreateCommand("""
                 INSERT INTO email_dkim_keys(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope,lifecycle_state,
@@ -290,13 +294,13 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
 
             var sendRole = await RoleAsync("rystem_api_key_send_snapshot(uuid,uuid,uuid), rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint)");
             var enqueueRole = await RoleAsync("rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])");
-            var workerRole = await RoleAsync("rystem_api_key_outbox_worker_claim(), rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint), rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer)");
+            var workerRole = await RoleAsync(Mail.DeliveryLab.WorkerFunctions);
             var signingRole = await RoleAsync("rystem_dkim_signing_snapshot(uuid,uuid), rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint)");
             var dnsRole = await RoleAsync("rystem_dns_claim(), rystem_dns_complete(uuid,uuid,uuid,bigint,integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer)");
 
             authorization = Track(new PostgresApiKeySendAuthorizationStore(sendRole));
             var enqueue = Track(new PostgresEmailOutboxStore(enqueueRole));
-            var worker = Track(new PostgresOutboxWorkerStore(workerRole));
+            var worker = Track(new PostgresDeliveryStore(workerRole));
             var signing = Track(new PostgresDkimSigningStore(signingRole));
             Dns = Track(new PostgresDnsRefreshStore(dnsRole));
             await authorization.ValidateAsync(source, database, Ct);
@@ -306,8 +310,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
             await Dns.ValidateAsync(source, database, Ct);
 
             outbox = new EmailOutboxService(enqueue, policy);
-            dispatch = new OutboxDispatchService(new OutboxWorkerLifecycle(worker, policy), new MimeKitEmailComposer(policy),
-                this, this, policy, TimeProvider.System);
+            dispatch = new DeliveryService(worker, new MimeKitEmailComposer(policy), this, this, policy, TimeProvider.System);
             signer = new CurrentDkimSigner(signing, new DkimMimeSigner(protector), policy);
             domainRefresh = new DomainRefreshService(Dns, this, policy);
             dkimRefresh = new DkimRefreshService(Dns, this, policy);
@@ -450,10 +453,12 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
                 _ => [name.StartsWith("_rystem-verification.", StringComparison.Ordinal) ? domainProof : dkimProof]
             });
 
-        public Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail, CancellationToken ct)
+        public async Task<DeliveryResult> DeliverAsync(DeliveryRequest request,
+            Func<CancellationToken, Task<HandoffGrant?>> beginHandoff, CancellationToken ct)
         {
+            if (await beginHandoff(ct) is not { } grant) return new(false, [], "not_started");
             Sent++;
-            return Task.FromResult(EmailTransportOutcome.Accepted);
+            return new(true, grant.Recipients.Select(x => new RecipientOutcome(x, RecipientState.Accepted, 250)).ToArray());
         }
 
         public async ValueTask DisposeAsync()

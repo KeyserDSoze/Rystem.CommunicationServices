@@ -3,6 +3,19 @@ using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Business.Email;
 
+// The message of a claimed delivery, with its lease.
+public sealed record OutboxLeaseReference(Guid TenantId, Guid MessageId, [property:JsonIgnore] Guid LeaseId)
+{
+    public override string ToString() => "OutboxLeaseReference [redacted]";
+}
+
+public sealed record OutboxLease(OutboxLeaseReference Reference, DateTimeOffset LeaseUntil, int AttemptCount,
+    [property:JsonIgnore] ApiKeySendFence Fence, [property:JsonIgnore] EmailSubmission Submission,
+    [property:JsonIgnore] string? FromDisplayName = null)
+{
+    public override string ToString() => "OutboxLease [redacted]";
+}
+
 // Derived only from the persisted lease. This is data, not permission to transmit.
 public sealed class OutboundEnvelope
 {
@@ -42,7 +55,7 @@ public sealed class OutboundEnvelope
     public static OutboundEnvelope? TryCreate(OutboxLease lease,DomainAdmissionPolicy policy)
     {
         if (lease is null || lease.Reference.MessageId==Guid.Empty || lease.Reference.LeaseId==Guid.Empty ||
-            lease.Reference.TenantId!=lease.Fence.TenantId || lease.AttemptCount is <1 or >5 ||
+            lease.Reference.TenantId!=lease.Fence.TenantId || lease.AttemptCount<1 ||
             lease.Submission.SenderId!=lease.Fence.SenderId ||
             !string.Equals(lease.Submission.From,lease.Fence.Address,StringComparison.Ordinal) ||
             !string.Equals(lease.FromDisplayName,SenderDisplayName.Normalize(lease.FromDisplayName),StringComparison.Ordinal) ||
@@ -58,28 +71,16 @@ public sealed class OutboundEmail
     public const int MaximumMimeBytes=128*1024;
     private readonly byte[] mime;
 
-    public OutboundEmail(OutboundEnvelope envelope,byte[] mime) : this(envelope,mime,null) { }
-
-    private OutboundEmail(OutboundEnvelope envelope,byte[] mime,Guid? feedbackToken)
+    public OutboundEmail(OutboundEnvelope envelope,byte[] mime)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(mime);
         if(mime.Length is 0 or >MaximumMimeBytes) throw new ArgumentException("Invalid outbound MIME size.",nameof(mime));
         Envelope=envelope;
         this.mime=(byte[])mime.Clone();
-        FeedbackToken=feedbackToken;
     }
 
     [JsonIgnore] public OutboundEnvelope Envelope { get; }
-    [JsonIgnore] public Guid? FeedbackToken {get;}
-    // Set only from the successful durable begin response; never from caller input.
-    public OutboundEmail WithFeedbackToken(Guid token)
-    {
-        if(token==Guid.Empty || token==Envelope.MessageId || FeedbackToken is not null)
-            throw new ArgumentException("Invalid feedback correlation.");
-        return new(Envelope,mime,token);
-    }
-
     public byte[] CopyMime() => (byte[])mime.Clone();
     public OutboundEmail WithSignedMime(byte[] signedMime) => new(Envelope,signedMime);
     public override string ToString() => "OutboundEmail [redacted]";
@@ -88,15 +89,4 @@ public sealed class OutboundEmail
 public interface IEmailMimeComposer
 {
     OutboundEmail? Compose(OutboxLease lease,DateTimeOffset serverDate);
-}
-
-public enum EmailTransportOutcome { Uncertain=0, Accepted=1 }
-
-// The caller must sign and perform the durable begin-handoff transition before invoking this port.
-// Implementations must verify the exact envelope/header agreement, use a configured trusted relay,
-// preserve signed content, enforce TLS/timeouts and never log payload or raw SMTP diagnostics.
-// Once invoked, exceptions, cancellation or partial/ambiguous acceptance are uncertain, not retryable.
-public interface IEmailTransport
-{
-    Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail,CancellationToken ct);
 }

@@ -111,6 +111,14 @@ class Compose(unittest.TestCase):
         self.assertNotIn("Administration__InitialPassword", settings)
         self.assertNotIn("Administration__AllowDevelopmentDefaults", settings)
 
+    def test_relay_passwords_have_their_own_encryption_key(self):
+        settings = self.services["application"]["environment"]
+        self.assertTrue(settings["EmailDelivery__CredentialKeyId"])
+        self.assertEqual(self.secrets["CREDENTIAL_KEY"], settings["EmailDelivery__CredentialKey"])
+        self.assertNotEqual(settings["EmailDkim__WrappingKeyBase64"], settings["EmailDelivery__CredentialKey"])
+        # The capture server is on the stack's private network.
+        self.assertEqual("true", settings["EmailDelivery__AllowPrivatePlatformRelay"])
+
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "mailpit", "verify"):
             values = json.dumps(self.services[name].get("environment", {}))

@@ -32,6 +32,11 @@ GRANT SELECT ON rystem.email_api_key_grants, rystem.email_api_key_audit TO ryste
 GRANT EXECUTE ON FUNCTION
     rystem.rystem_dns_reserve_manual(),
     rystem.rystem_readiness(uuid, uuid, bigint),
+    rystem.rystem_transport_read(uuid, uuid, bigint),
+    rystem.rystem_transport_save(uuid, uuid, bigint, smallint, text, integer, smallint, text, bytea, text, smallint, integer, bigint),
+    rystem.rystem_transport_secret(uuid, uuid, bigint),
+    rystem.rystem_transport_selection(uuid),
+    rystem.rystem_transport_test_reserve(uuid, uuid, bigint),
     rystem.rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
     rystem.rystem_api_key_revoke(uuid,uuid,bigint,uuid),
     rystem.rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer),

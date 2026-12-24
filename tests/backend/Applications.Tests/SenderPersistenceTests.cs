@@ -4,9 +4,12 @@ using NpgsqlTypes;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -27,6 +30,16 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
     private PostgresSenderStore store = null!;
     private MembershipActor Actor => new(tenant, admin, 0);
     private CancellationToken Ct => CancellationToken.None;
+    private static readonly TransportKind[] Kinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
+
+    // As the schema owner, for tests that drive the delivery functions directly.
+    private async Task<(Guid Delivery, Guid Lease)> ClaimRawAsync()
+    {
+        await using var claim = source.CreateCommand("SELECT delivery_id,lease_id FROM rystem_delivery_claim(ARRAY[1,2])");
+        await using var reader = await claim.ExecuteReaderAsync(Ct);
+        Assert.True(await reader.ReadAsync(Ct));
+        return (reader.GetGuid(0), reader.GetGuid(1));
+    }
 
     public async Task InitializeAsync()
     {
@@ -39,6 +52,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await new PostgresAdministratorStore(source).MigrateAsync();
         await Execute($"""
             INSERT INTO tenants(id,name) VALUES ('{tenant}','Tenant'),('{foreignTenant}','Other');
+            INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1);
             INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                 VALUES ('{tenant}','{admin}','admin','unused',false,0),('{foreignTenant}','{otherAdmin}','other','unused',false,0);
             INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
@@ -64,6 +78,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
             GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint) TO {role};
             """);
         scoped.Username = role;
         scoped.Password = password;
@@ -190,9 +205,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             CREATE ROLE {retentionRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {outboxRole},{workerRole},{retentionRole};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {outboxRole};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {workerRole};
+            GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {workerRole};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {retentionRole};
             """);
         try
@@ -200,7 +213,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             string ConnectionFor(string name) => new NpgsqlConnectionStringBuilder(connection)
                 { SearchPath = schema, Username = name, Password = password }.ConnectionString;
             await using var outbox = new PostgresEmailOutboxStore(ConnectionFor(outboxRole));
-            await using var worker = new PostgresOutboxWorkerStore(ConnectionFor(workerRole));
+            await using var worker = new PostgresDeliveryStore(ConnectionFor(workerRole));
             await using var retention = new PostgresOutboxRetentionStore(ConnectionFor(retentionRole));
             await outbox.ValidateAsync(source, database, Ct);
             await worker.ValidateAsync(source, database, Ct);
@@ -229,24 +242,27 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             Assert.Equal("Renamed", await Stored(second.Id));
             Assert.Equal(DBNull.Value, await Stored(third.Id));
 
-            var lifecycle = new OutboxWorkerLifecycle(worker, policy);
-            var leases = new Dictionary<Guid, OutboxLease>();
-            while (await worker.ClaimAsync(Ct) is { } lease) leases.Add(lease.Reference.MessageId, lease);
-            Assert.Equal("Accepted Name", leases[first.Id!.Value].FromDisplayName);
-            Assert.Equal("Renamed", leases[second.Id!.Value].FromDisplayName);
-            Assert.Null(leases[third.Id!.Value].FromDisplayName);
+            var leases = new Dictionary<Guid, DeliveryLease>();
+            while (await worker.ClaimAsync(Kinds, Ct) is { } lease) leases.Add(lease.Reference.MessageId, lease);
+            Assert.Equal("Accepted Name", leases[first.Id!.Value].Message.FromDisplayName);
+            Assert.Equal("Renamed", leases[second.Id!.Value].Message.FromDisplayName);
+            Assert.Null(leases[third.Id!.Value].Message.FromDisplayName);
             Assert.DoesNotContain("Accepted Name", JsonSerializer.Serialize(leases[first.Id.Value]), StringComparison.Ordinal);
-            var envelope = OutboundEnvelope.TryCreate(leases[first.Id.Value], policy)!;
+            var envelope = OutboundEnvelope.TryCreate(leases[first.Id.Value].Message, policy)!;
             Assert.Equal("Accepted Name", envelope.FromDisplayName);
             // Renaming is not an authorization change, so the queued message may still start handoff.
-            Assert.NotNull(await lifecycle.BeginHandoffAsync(leases[first.Id.Value], SigningRevision, Ct));
-            Assert.True(await lifecycle.CompleteAsync(leases[first.Id.Value], OutboxCompletion.Accepted, Ct));
+            var accepted = leases[first.Id.Value].Reference;
+            var route = (await worker.RouteAsync(accepted, Ct))!;
+            Assert.NotNull(await worker.BeginAsync(accepted, SigningRevision, route.Revision, Ct));
+            Assert.True(await worker.CompleteAsync(accepted, [new(1, RecipientState.Accepted)], null, TimeSpan.Zero, Ct));
 
             // A stored name the domain rule would not produce is never handed to transport.
-            await Execute($"UPDATE email_outbox SET from_display_name='  padded ',state='pending',lease_id=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()-interval '1 second' WHERE id='{second.Id}'");
-            Assert.Null(await worker.ClaimAsync(Ct));
+            await Execute($"UPDATE email_outbox SET from_display_name='  padded ' WHERE id='{second.Id}'");
+            await Execute($"UPDATE email_outbox_deliveries SET state='pending',lease_id=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()-interval '1 second' WHERE message_id='{second.Id}'");
+            Assert.Null(await worker.ClaimAsync(Kinds, Ct));
             await using (var state = source.CreateCommand($"SELECT state FROM email_outbox WHERE id='{second.Id}'"))
                 Assert.Equal("failed", await state.ExecuteScalarAsync(Ct));
+
 
             await Execute($"UPDATE email_outbox SET completed_at=clock_timestamp()-interval '31 days' WHERE id='{first.Id}'");
             Assert.Equal(1, (await retention.RunBatchAsync(Ct)).Purged);
@@ -886,57 +902,63 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await Execute($"""
             CREATE ROLE {roleName} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {roleName};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
-                rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-                rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {roleName};
+            GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {roleName};
             """);
         try
         {
             var connectionString=new NpgsqlConnectionStringBuilder(connection) {SearchPath=schema,Username=roleName,Password=password}.ConnectionString;
-            await using var first=new PostgresOutboxWorkerStore(connectionString);
-            await using var second=new PostgresOutboxWorkerStore(connectionString);
-            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ClaimAsync(Ct));
+            await using var first=new PostgresDeliveryStore(connectionString);
+            await using var second=new PostgresDeliveryStore(connectionString);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first.ClaimAsync(Kinds,Ct));
             await first.ValidateAsync(source,database,Ct);
             await second.ValidateAsync(source,database,Ct);
-            await using (var removed=source.CreateCommand("SELECT to_regprocedure('rystem_api_key_outbox_worker_begin(uuid,uuid,uuid)') IS NULL"))
+            await using (var removed=source.CreateCommand("SELECT to_regprocedure('rystem_api_key_outbox_worker_claim()') IS NULL"))
                 Assert.Equal(true,await removed.ExecuteScalarAsync(Ct));
-            var lifecycle=new OutboxWorkerLifecycle(first,policy);
-            var claims=await Task.WhenAll(first.ClaimAsync(Ct),second.ClaimAsync(Ct));
+            Task<bool> Complete(DeliveryLease claimed,RecipientState state) =>
+                first.CompleteAsync(claimed.Reference,[new(1,state)],null,TimeSpan.FromMinutes(1),Ct);
+            async Task<Guid?> Begin(DeliveryLease claimed,DkimHandoffRevision revision) =>
+                (await first.BeginAsync(claimed.Reference,revision,0,Ct))?.FeedbackToken;
+            async Task Recover(Guid message,string column)
+            {
+                await Execute($"UPDATE email_outbox_deliveries SET {column}=clock_timestamp()-interval '1 second' WHERE message_id='{message}'");
+                Assert.Null(await second.ClaimAsync(Kinds,Ct));
+            }
+            var claims=await Task.WhenAll(first.ClaimAsync(Kinds,Ct),second.ClaimAsync(Kinds,Ct));
             var lease=Assert.Single(claims,x=>x is not null)!;
             Assert.Equal(id,lease.Reference.MessageId);
-            Assert.Equal(1,lease.AttemptCount);
-            Assert.Null(lease.Submission.TextBody);
-            Assert.Equal("<p>HTML worker content</p>",lease.Submission.HtmlBody);
+            Assert.Equal(1,lease.Attempts);
+            Assert.Null(lease.Message.Submission.TextBody);
+            Assert.Equal("<p>HTML worker content</p>",lease.Message.Submission.HtmlBody);
             Assert.DoesNotContain("b@example.net",JsonSerializer.Serialize(lease),StringComparison.Ordinal);
-            Assert.False(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,Ct));
-            Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Retry,Ct));
-            Assert.False(await lifecycle.CompleteAsync(lease,OutboxCompletion.Retry,Ct));
-            Assert.Null(await second.ClaimAsync(Ct));
-            await Execute($"UPDATE email_outbox SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id='{id}'");
-            var retry=(await second.ClaimAsync(Ct))!;
-            Assert.Equal(2,retry.AttemptCount);
+            Assert.False(await Complete(lease,RecipientState.Accepted));
+            Assert.True(await Complete(lease,RecipientState.Deferred));
+            Assert.False(await Complete(lease,RecipientState.Deferred));
+            Assert.Null(await second.ClaimAsync(Kinds,Ct));
+            await Execute($"UPDATE email_outbox_deliveries SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE message_id='{id}'");
+            var retry=(await second.ClaimAsync(Kinds,Ct))!;
+            Assert.Equal(2,retry.Attempts);
             Assert.NotEqual(lease.Reference.LeaseId,retry.Reference.LeaseId);
-            Assert.Null(await lifecycle.BeginHandoffAsync(lease,SigningRevision,Ct));
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {TenantId=foreignTenant},Ct));
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {KeyId=Guid.NewGuid()},Ct));
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            Assert.Null(await Begin(lease,SigningRevision));
+            Assert.Null(await Begin(retry,SigningRevision with {TenantId=foreignTenant}));
+            Assert.Null(await Begin(retry,SigningRevision with {KeyId=Guid.NewGuid()}));
+            Assert.Null(await Begin(retry,SigningRevision with {PublicationVersion=1}));
             Assert.Equal("leased",await State(id));
             // Simulate publication refresh after signing; the same signed revision must not begin.
             await Execute($"UPDATE email_dkim_keys SET publication_version=1 WHERE id='{signingKey}'");
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
+            Assert.Null(await Begin(retry,SigningRevision));
             Assert.Equal("leased",await State(id));
-            var feedbackToken=await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct);
+            var feedbackToken=await Begin(retry,SigningRevision with {PublicationVersion=1});
             Assert.NotNull(feedbackToken);
             Assert.NotEqual(id,feedbackToken.Value);
             Assert.NotEqual(retry.Reference.LeaseId,feedbackToken.Value);
             await using (var early=source.CreateCommand($"SELECT count(*)::int FROM rystem_api_key_feedback_resolve('{feedbackToken}')"))
                 Assert.Equal(0,(int)(await early.ExecuteScalarAsync(Ct))!);
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision with {PublicationVersion=1},Ct));
+            Assert.Null(await Begin(retry,SigningRevision with {PublicationVersion=1}));
             // Advance rather than roll back the revision in the rest of the test.
             await Execute($"UPDATE email_dkim_keys SET publication_version=2 WHERE id='{signingKey}'");
-            Assert.Null(await lifecycle.BeginHandoffAsync(retry,SigningRevision,Ct));
-            Assert.False(await lifecycle.CompleteAsync(retry,OutboxCompletion.Retry,Ct));
-            Assert.True(await lifecycle.CompleteAsync(retry,OutboxCompletion.Accepted,Ct));
+            Assert.Null(await Begin(retry,SigningRevision));
+            Assert.False(await first.ReleaseAsync(retry.Reference,TimeSpan.Zero,Ct));
+            Assert.True(await Complete(retry,RecipientState.Accepted));
             Assert.Equal("sent",await State(id));
             var resolverRole="feedback_"+Guid.NewGuid().ToString("N");
             await Execute($"""
@@ -963,7 +985,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 Assert.Null(await resolver.ResolveAsync(feedbackToken.Value,Ct));
                 await using (var retention=source.CreateCommand("SELECT * FROM rystem_api_key_outbox_retention()"))
                     await retention.ExecuteNonQueryAsync(Ct);
-                await using (var scrubbed=source.CreateCommand($"SELECT feedback_token IS NULL AND payload_purged_at IS NOT NULL FROM email_outbox WHERE id='{id}'"))
+                await using (var scrubbed=source.CreateCommand($"SELECT d.return_path_token IS NULL AND e.payload_purged_at IS NOT NULL FROM email_outbox e JOIN email_outbox_deliveries d ON d.message_id=e.id WHERE e.id='{id}'"))
                     Assert.Equal(true,await scrubbed.ExecuteScalarAsync(Ct));
                 Assert.Null(await resolver.ResolveAsync(feedbackToken.Value,Ct));
                 await Execute($"GRANT SELECT ON email_outbox TO {resolverRole}");
@@ -972,26 +994,27 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             finally { await Execute($"DROP OWNED BY {resolverRole}; DROP ROLE {resolverRole}"); }
 
             var ambiguous=await Enqueue("ambiguous");
-            var active=(await first.ClaimAsync(Ct))!;
+            var active=(await first.ClaimAsync(Kinds,Ct))!;
             Assert.Equal(ambiguous,active.Reference.MessageId);
-            Assert.NotNull(await lifecycle.BeginHandoffAsync(active,SigningRevision with {PublicationVersion=2},Ct));
-            await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{ambiguous}'");
-            Assert.Null(await second.ClaimAsync(Ct));
+            Assert.NotNull(await Begin(active,SigningRevision with {PublicationVersion=2}));
+            await Recover(ambiguous,"lease_until");
             Assert.Equal("uncertain",await State(ambiguous));
-            Assert.False(await lifecycle.CompleteAsync(active,OutboxCompletion.Accepted,Ct));
+            Assert.False(await Complete(active,RecipientState.Accepted));
 
-            var exhausted=await Enqueue("exhausted");
-            await Execute($"UPDATE email_outbox SET attempt_count=4 WHERE id='{exhausted}'");
-            var final=(await first.ClaimAsync(Ct))!;
-            Assert.Equal(5,final.AttemptCount);
-            await Execute($"UPDATE email_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE id='{exhausted}'");
-            Assert.Null(await second.ClaimAsync(Ct));
-            Assert.Equal("failed",await State(exhausted));
+            // There is no attempt limit; the retry window ends the message.
+            var expired=await Enqueue("expired");
+            await Execute($"UPDATE email_outbox_deliveries SET attempts=40 WHERE message_id='{expired}'");
+            var final=(await first.ClaimAsync(Kinds,Ct))!;
+            Assert.Equal(41,final.Attempts);
+            Assert.True(await Complete(final,RecipientState.Deferred));
+            Assert.Equal("pending",await State(expired));
+            await Recover(expired,"expires_at");
+            Assert.Equal("failed",await State(expired));
 
             var revoked=await Enqueue("revoked");
-            var revokedLease=(await first.ClaimAsync(Ct))!;
+            var revokedLease=(await first.ClaimAsync(Kinds,Ct))!;
             await keys.RevokeAsync(Actor,key.Id,Ct);
-            Assert.Null(await lifecycle.BeginHandoffAsync(revokedLease,SigningRevision with {PublicationVersion=2},Ct));
+            Assert.Null(await Begin(revokedLease,SigningRevision with {PublicationVersion=2}));
             Assert.Equal("failed",await State(revoked));
             await using (var db=new NpgsqlConnection(connectionString))
             {
@@ -1053,16 +1076,15 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Assert.Equal((2,original.Id),await Enqueue("original","Person@example.net"));
         await using (var count=source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
             Assert.Equal(1,(int)(await count.ExecuteScalarAsync(Ct))!);
-        Guid leaseId;
-        await using (var claim=source.CreateCommand("SELECT lease_id FROM rystem_api_key_outbox_worker_claim()"))
-            leaseId=(Guid)(await claim.ExecuteScalarAsync(Ct))!;
-        await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease,@key,0::bigint,0::bigint)"))
+        var (delivery,leaseId)=await ClaimRawAsync();
+        await using (var begin=source.CreateCommand("SELECT * FROM rystem_delivery_begin(@tenant,@message,@delivery,@lease,@key,0::bigint,0::bigint,0::bigint)"))
         {
             begin.Parameters.AddWithValue("tenant",tenant);
             begin.Parameters.AddWithValue("message",original.Id!.Value);
+            begin.Parameters.AddWithValue("delivery",delivery);
             begin.Parameters.AddWithValue("lease",leaseId);
             begin.Parameters.AddWithValue("key",signingKey);
-            Assert.Equal(DBNull.Value,await begin.ExecuteScalarAsync(Ct));
+            Assert.Null(await begin.ExecuteScalarAsync(Ct));
         }
         await using (var state=source.CreateCommand($"SELECT failure_code FROM email_outbox WHERE id='{original.Id}'"))
             Assert.Equal("recipient_suppressed",await state.ExecuteScalarAsync(Ct));
@@ -1122,28 +1144,28 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             Assert.Null(await service.ReadAsync(identity with {TenantId=foreignTenant},messageId,Ct));
             Assert.Null(await service.ReadAsync(identity with {KeyId=sibling.Id},messageId,Ct));
 
-            Guid leaseId;
-            await using (var claim=source.CreateCommand("SELECT lease_id FROM rystem_api_key_outbox_worker_claim()"))
-                leaseId=(Guid)(await claim.ExecuteScalarAsync(Ct))!;
+            var (delivery,leaseId)=await ClaimRawAsync();
             var leased=(await service.ReadAsync(identity,messageId,Ct))!;
             Assert.Equal(OutboxMessageState.Leased,leased.State);
             Assert.Equal(1,leased.AttemptCount);
             var serialized=JsonSerializer.Serialize(leased);
             foreach (var secret in new[] {"private@example.net","Private subject","Private body","private-idempotency",leaseId.ToString()})
                 Assert.DoesNotContain(secret,serialized,StringComparison.OrdinalIgnoreCase);
-            await using (var begin=source.CreateCommand("SELECT rystem_api_key_outbox_worker_begin(@tenant,@message,@lease,@key,0::bigint,0::bigint)"))
+            await using (var begin=source.CreateCommand("SELECT * FROM rystem_delivery_begin(@tenant,@message,@delivery,@lease,@key,0::bigint,0::bigint,0::bigint)"))
             {
                 begin.Parameters.AddWithValue("tenant",tenant);
                 begin.Parameters.AddWithValue("message",messageId);
+                begin.Parameters.AddWithValue("delivery",delivery);
                 begin.Parameters.AddWithValue("lease",leaseId);
-            begin.Parameters.AddWithValue("key",signingKey);
+                begin.Parameters.AddWithValue("key",signingKey);
                 Assert.IsType<Guid>(await begin.ExecuteScalarAsync(Ct));
             }
             Assert.Equal(OutboxMessageState.HandingOff,(await service.ReadAsync(identity,messageId,Ct))!.State);
-            await using (var complete=source.CreateCommand("SELECT rystem_api_key_outbox_worker_complete(@tenant,@message,@lease,3)"))
+            await using (var complete=source.CreateCommand("SELECT rystem_delivery_complete(@tenant,@message,@delivery,@lease,ARRAY[1],ARRAY[1],ARRAY[250],ARRAY['2.0.0'],NULL,0)"))
             {
                 complete.Parameters.AddWithValue("tenant",tenant);
                 complete.Parameters.AddWithValue("message",messageId);
+                complete.Parameters.AddWithValue("delivery",delivery);
                 complete.Parameters.AddWithValue("lease",leaseId);
                 Assert.Equal(true,await complete.ExecuteScalarAsync(Ct));
             }
@@ -1167,7 +1189,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await using var denied=new NpgsqlCommand("SELECT text_body FROM email_outbox",db);
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
                     (await Assert.ThrowsAsync<PostgresException>(()=>denied.ExecuteScalarAsync(Ct))).SqlState);
-                await using var claim=new NpgsqlCommand("SELECT * FROM rystem_api_key_outbox_worker_claim()",db);
+                await using var claim=new NpgsqlCommand("SELECT * FROM rystem_delivery_claim(ARRAY[1,2])",db);
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
                     (await Assert.ThrowsAsync<PostgresException>(()=>claim.ExecuteScalarAsync(Ct))).SqlState);
             }
@@ -1225,6 +1247,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
             // Simulate completed SMTP acceptance, never treat an actual pending message as bounced.
             await Execute($"UPDATE email_outbox SET state='sent',attempt_count=1,completed_at=clock_timestamp() WHERE id='{id}'");
+            await Execute($"UPDATE email_outbox_recipients SET state='accepted' WHERE message_id='{id}'");
             Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(foreignTenant,id,"Person@example.net",RecipientBounceKind.Hard,Ct));
             Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"person@example.net",RecipientBounceKind.Hard,Ct));
             Assert.Equal(BounceRecordStatus.Denied,await feedback.RecordAsync(tenant,id,"absent@example.net",RecipientBounceKind.Hard,Ct));
@@ -1405,6 +1428,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
                 rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text) TO {role};
             UPDATE email_outbox SET state='sent',attempt_count=1,completed_at=clock_timestamp() WHERE id='{message}';
+            UPDATE email_outbox_recipients SET state='accepted' WHERE message_id='{message}';
             INSERT INTO email_recipient_suppressions(tenant_id,address,actor_id,release_allowed)
                 VALUES ('{tenant}','legacy@example.net','{admin}',false);
             """);
@@ -1475,6 +1499,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
                 rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid) TO {role};
             UPDATE email_outbox SET state='sent',attempt_count=1,completed_at=clock_timestamp()-interval '31 days' WHERE id='{message}';
+            UPDATE email_outbox_recipients SET state='accepted' WHERE message_id='{message}';
             INSERT INTO email_recipient_suppressions(tenant_id,address,actor_id)
                 SELECT '{tenant}','cap'||i||'@example.net','{admin}' FROM generate_series(1,10000) i;
             """);

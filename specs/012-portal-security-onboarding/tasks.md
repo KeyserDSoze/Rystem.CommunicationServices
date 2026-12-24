@@ -28,7 +28,7 @@
 - [x] T008 [P] [012-US-08] Add `tools/e2e/test_dns_stub.py`, then `tools/e2e/dns_stub.py`.
 - [x] T009 [012-US-08] Add `deploy/compose.e2e.yml` and `tools/e2e/run-portal-e2e.sh` with per-run certificates and secrets and loopback ports only.
 - [x] T010 [012-US-08] Add `src/frontend/playwright.e2e.config.ts` and `e2e/portal.spec.ts`: sign-in and password replacement as platform administrator, create organization, sign in to it, domain, verification through the stub, DKIM activation, sender, API key (012-AC-29 without MFA).
-- [ ] T011 [012-US-08] Add the job to `.github/workflows/ci.yml`; record an observed run. Job added (`portal-e2e`); no CI run observed yet.
+- [x] T011 [012-US-08] Add the job to `.github/workflows/ci.yml`; record an observed run. Job `portal-e2e`; observed green in CI run 51604052386 on `8f3a705`.
 
 ## Phase 3 — Sending does not stop [012-US-04]
 
@@ -106,7 +106,7 @@ Needs 007 T006–T007.
 
 - [x] T061 [012-US-08] Add `src/frontend/e2e/send.spec.ts`: submit with the key issued in the browser, poll status, read the capture, verify DKIM against the stub record; observe it fail without mail services (012-AC-30).
 - [x] T062 [012-US-08] Add provisioning, public API, dispatch, retention, DNS refresh and Mailpit with STARTTLS to `deploy/compose.e2e.yml` and `run-portal-e2e.sh`.
-- [ ] T063 [012-US-08] Run the full test in CI from a clean environment and record it (012-SC-006). Passes locally from a new stack; no CI run observed yet.
+- [x] T063 [012-US-08] Run the full test in CI from a clean environment and record it (012-SC-006). Green in CI run 51604052386 on `8f3a705`.
 
 ## Cross-cutting verification
 

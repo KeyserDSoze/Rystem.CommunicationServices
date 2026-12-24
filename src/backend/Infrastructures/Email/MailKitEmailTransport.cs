@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using MailKit;
@@ -5,78 +6,238 @@ using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Infrastructures.Mail;
+using AuthenticationException = MailKit.Security.AuthenticationException;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-/// <summary>Internal relay adapter. Caller must already hold the durable dispatch fence and trusted signature.</summary>
-public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTransport
+/// <summary>
+/// One SMTP session to one relay. Everything up to the fence can be tried again; after it, only a failure once the
+/// message data started and without a parsed final reply is uncertain (002-FR-012, 002-FR-013).
+/// </summary>
+public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketConnector? connector = null,
+    SmtpAdditionalTrust? trust = null) : IDeliveryTransport
 {
     public static readonly TimeSpan HandoffTimeout=TimeSpan.FromSeconds(45);
 
-    public async Task<EmailTransportOutcome> SendAsync(OutboundEmail signedEmail,CancellationToken ct)
+    public async Task<DeliveryResult> DeliverAsync(DeliveryRequest request,
+        Func<CancellationToken,Task<HandoffGrant?>> beginHandoff,CancellationToken ct)
     {
-        byte[]? bytes=null;
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(beginHandoff);
+        var bytes=request.Email.CopyMime();
         try
         {
-            ct.ThrowIfCancellationRequested();
-            ArgumentNullException.ThrowIfNull(signedEmail);
-            var feedback=signedEmail.FeedbackToken;
-            var dsn=options.DsnReturnPath is not null;
-            if(dsn && (feedback is null || feedback==Guid.Empty || feedback==signedEmail.Envelope.MessageId))
-                return EmailTransportOutcome.Uncertain;
-            bytes=signedEmail.CopyMime();
-            if (!IsSevenBitWire(bytes)) return EmailTransportOutcome.Uncertain;
-            using var input=new MemoryStream(bytes,writable:false);
-            using var message=MimeMessage.Load(input);
-            if (!MatchesEnvelope(message,signedEmail.Envelope)) return EmailTransportOutcome.Uncertain;
             var format=FormatOptions.Default.Clone();
             format.NewLineFormat=NewLineFormat.Dos;
             format.EnsureNewLine=true;
-            // Do not hand a representation to SMTP that already changed during parsing.
-            using (var roundtrip=new MemoryStream())
-            {
-                message.WriteTo(format,roundtrip);
-                if (!roundtrip.ToArray().AsSpan().SequenceEqual(bytes)) return EmailTransportOutcome.Uncertain;
-            }
+            using var message=Load(bytes,format,request);
+            if(message is null) return Unsent(request,RecipientState.Failed,"invalid_message");
+            // A saved relay is never replaced by the deployment relay.
+            var deployment=request.Relay is null?options:null;
+            if(request.Relay is null && deployment is null) return Unsent(request,RecipientState.Deferred,"not_configured");
+            var dsn=deployment?.DsnReturnPath is not null;
+
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(HandoffTimeout);
-            using var client=new CorrelatedSmtpClient(dsn?feedback:null)
+            using var boundary=new DataBoundary();
+            using var client=new SessionClient(boundary)
             {
                 Timeout=(int)HandoffTimeout.TotalMilliseconds,
                 SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
                 CheckCertificateRevocation=true,
                 DeliveryStatusNotificationType=dsn?DeliveryStatusNotificationType.HeadersOnly:DeliveryStatusNotificationType.Unspecified
             };
-            var tls=options.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect;
-            await client.ConnectAsync(options.Host,options.Port,tls,deadline.Token);
-            if (!client.IsSecure) return EmailTransportOutcome.Uncertain;
-            if (options.Username is not null)
-                await client.AuthenticateAsync(options.Username,options.Password!,deadline.Token);
-            // Check the final capability set after TLS and optional authentication.
-            if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn)) return EmailTransportOutcome.Uncertain;
-            // Default MailKit recipient rejection throws; do not override it to allow partial acceptance.
-            await client.SendAsync(format,message,new MailboxAddress(string.Empty,options.DsnReturnPath??signedEmail.Envelope.From),
-                signedEmail.Envelope.Recipients.Select(address=>new MailboxAddress(string.Empty,address)),deadline.Token);
-            // Positive DATA acceptance is final for this adapter; QUIT failure cannot undo it.
-            try { await client.DisconnectAsync(true,deadline.Token); }
-            catch (Exception) { }
-            return EmailTransportOutcome.Accepted;
+            SmtpAdditionalTrust.Apply(client,trust);
+            Socket? socket=null;
+            try
+            {
+                var authenticating=false;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if(request.Relay is { } relay)
+                    {
+                        if(connector is null) return Unsent(request,RecipientState.Deferred,"not_configured");
+                        // Every resolved address is checked, and the connection goes to the checked one.
+                        socket=await connector.ConnectAsync(relay.Host,relay.Port,relay.AllowPrivate,deadline.Token);
+                        await client.ConnectAsync(socket,relay.Host,relay.Port,
+                            relay.Tls==RelayTlsMode.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
+                            deadline.Token);
+                    }
+                    else
+                    {
+                        await client.ConnectAsync(deployment!.Host,deployment.Port,
+                            deployment.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
+                            deadline.Token);
+                    }
+                    if(!client.IsSecure) return Unsent(request,RecipientState.Deferred,"tls_failed");
+                    authenticating=true;
+                    if(request.Relay is { } saved) await client.AuthenticateAsync(saved.Username,saved.Password,deadline.Token);
+                    else if(deployment!.Username is not null)
+                        await client.AuthenticateAsync(deployment.Username,deployment.Password!,deadline.Token);
+                    // Check the final capability set after TLS and optional authentication.
+                    if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn))
+                        return Unsent(request,RecipientState.Deferred,"dsn_unsupported");
+                }
+                // Nothing has been offered yet, so even a permanent reply here is worth another attempt.
+                catch(Exception ex)
+                {
+                    var reply=ex as SmtpCommandException;
+                    return Unsent(request,RecipientState.Deferred,SetupReason(ex,authenticating),
+                        reply is null?null:(int)reply.StatusCode,SmtpReplyClassifier.EnhancedStatus(reply?.Message));
+                }
+
+                // The durable fence; its failure belongs to the caller.
+                var grant=await beginHandoff(ct);
+                var result=grant is null?new DeliveryResult(false,[],"not_started")
+                    :await TransmitAsync(client,boundary,format,message,request,deployment,grant,deadline.Token);
+                // A final reply is already recorded; a failing QUIT cannot undo it.
+                try { if(client.IsConnected) await client.DisconnectAsync(true,deadline.Token); }
+                catch(Exception) { }
+                return result;
+            }
+            finally { socket?.Dispose(); }
         }
-        catch (Exception)
-        {
-            // No exception details, protocol logger, addresses, credentials or raw SMTP replies.
-            return EmailTransportOutcome.Uncertain;
-        }
-        finally { if(bytes is not null) CryptographicOperations.ZeroMemory(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    // MailKit's SMTP extension hooks are intentionally scoped to this one client/send.
-    // The UUID is separate from Message-ID and never inserted into signed MIME headers.
-    private sealed class CorrelatedSmtpClient(Guid? token) : SmtpClient
+    private static async Task<DeliveryResult> TransmitAsync(SessionClient client,DataBoundary boundary,FormatOptions format,
+        MimeMessage message,DeliveryRequest request,SmtpRelayOptions? deployment,HandoffGrant grant,CancellationToken ct)
     {
-        protected override string? GetEnvelopeId(MimeMessage message)=>token?.ToString("N");
+        var addresses=grant.Recipients;
+        var mailboxes=addresses.Select(address=>new MailboxAddress(string.Empty,address)).ToArray();
+        DeliveryResult Result(RecipientState state,int? code,string? enhanced,string? reason) => new(true,
+            mailboxes.Select((mailbox,i)=>client.Refused.TryGetValue(mailbox,out var refused)
+                ?new RecipientOutcome(addresses[i],refused.State,refused.Code,refused.Enhanced)
+                :new RecipientOutcome(addresses[i],state,code,enhanced)).ToArray(),reason);
+
+        if(deployment?.DsnReturnPath is not null)
+        {
+            // The envelope identifier is private and never the message identifier.
+            if(grant.FeedbackToken==Guid.Empty || grant.FeedbackToken==request.Email.Envelope.MessageId)
+                return Result(RecipientState.Deferred,null,null,"invalid_correlation");
+            client.EnvelopeId=grant.FeedbackToken;
+        }
+        try
+        {
+            var response=await client.SendAsync(format,message,
+                new MailboxAddress(string.Empty,deployment?.DsnReturnPath??request.Email.Envelope.From),mailboxes,ct);
+            return Result(RecipientState.Accepted,250,SmtpReplyClassifier.EnhancedStatus(response),
+                client.Refused.Count>0?"relay_reply":null);
+        }
+        catch(NoRecipientAcceptedException) { return Result(RecipientState.Deferred,null,null,"relay_reply"); }
+        catch(SmtpCommandException ex) when(SmtpReplyClassifier.Classify((int)ex.StatusCode)
+            is { } state && state!=RecipientState.Accepted)
+        {
+            return Result(state,(int)ex.StatusCode,SmtpReplyClassifier.EnhancedStatus(ex.Message),"relay_reply");
+        }
+        catch(Exception)
+        {
+            // No exception details, addresses, credentials or raw SMTP replies leave this method.
+            return Result(boundary.Started?RecipientState.Uncertain:RecipientState.Deferred,null,null,"connection_lost");
+        }
+    }
+
+    private static DeliveryResult Unsent(DeliveryRequest request,RecipientState state,string reason,int? code=null,
+        string? enhanced=null) =>
+        new(false,request.Recipients.Select(address=>new RecipientOutcome(address,state,code,enhanced)).ToArray(),reason);
+
+    private static string SetupReason(Exception exception,bool authenticating) => exception switch
+    {
+        DestinationException { Failure: DestinationFailure.Dns } => "dns_failed",
+        DestinationException { Failure: DestinationFailure.Address } => "address_not_allowed",
+        SslHandshakeException => "tls_failed",
+        AuthenticationException => "auth_failed",
+        // STARTTLS or AUTH is not offered.
+        NotSupportedException => authenticating?"auth_failed":"tls_failed",
+        SmtpCommandException => authenticating?"auth_failed":"relay_reply",
+        OperationCanceledException or TimeoutException => "timeout",
+        SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain } => "dns_failed",
+        _ => "connect_failed"
+    };
+
+    // Only the exact composed and signed representation is offered to a relay.
+    private static MimeMessage? Load(byte[] bytes,FormatOptions format,DeliveryRequest request)
+    {
+        var envelope=request.Email.Envelope;
+        if(request.Recipients.Count==0 || request.Recipients.Any(x=>!envelope.Recipients.Contains(x,StringComparer.Ordinal)) ||
+            !IsSevenBitWire(bytes)) return null;
+        MimeMessage? message=null;
+        try
+        {
+            using var input=new MemoryStream(bytes,writable:false);
+            message=MimeMessage.Load(input);
+            if(MatchesEnvelope(message,envelope))
+            {
+                // Do not hand a representation to SMTP that already changed during parsing.
+                using var roundtrip=new MemoryStream();
+                message.WriteTo(format,roundtrip);
+                if(roundtrip.ToArray().AsSpan().SequenceEqual(bytes)) return message;
+            }
+        }
+        catch(FormatException) { }
+        message?.Dispose();
+        return null;
+    }
+
+    private sealed class NoRecipientAcceptedException : Exception;
+
+    // MailKit's SMTP extension hooks are intentionally scoped to this one client and send.
+    // The envelope identifier is separate from Message-ID and never inserted into signed MIME headers.
+    private sealed class SessionClient(IProtocolLogger logger) : SmtpClient(logger)
+    {
+        public Guid? EnvelopeId {get;set;}
+        public Dictionary<MailboxAddress,(RecipientState State,int Code,string? Enhanced)> Refused {get;}=
+            new(ReferenceEqualityComparer.Instance);
+
+        protected override string? GetEnvelopeId(MimeMessage message)=>EnvelopeId?.ToString("N");
         protected override DeliveryStatusNotification? GetDeliveryStatusNotifications(MimeMessage message,MailboxAddress mailbox)=>
-            token.HasValue?DeliveryStatusNotification.Failure | DeliveryStatusNotification.Delay:null;
+            EnvelopeId.HasValue?DeliveryStatusNotification.Failure | DeliveryStatusNotification.Delay:null;
+
+        // One refused recipient does not stop the others (002-FR-014).
+        protected override void OnRecipientNotAccepted(MimeMessage message,MailboxAddress mailbox,SmtpResponse response)
+        {
+            var code=(int)response.StatusCode;
+            var state=SmtpReplyClassifier.Classify(code);
+            Refused[mailbox]=(state is null or RecipientState.Accepted?RecipientState.Deferred:state.Value,code,
+                SmtpReplyClassifier.EnhancedStatus(response.Response));
+        }
+
+        protected override void OnNoRecipientsAccepted(MimeMessage message)=>throw new NoRecipientAcceptedException();
+    }
+
+    // Nothing is stored or written anywhere: it only notices that the server asked for the message data.
+    private sealed class DataBoundary : IProtocolLogger
+    {
+        private readonly LinePrefix ready=new("354"),chunk=new("BDAT ");
+        public bool Started {get;private set;}
+        public IAuthenticationSecretDetector? AuthenticationSecretDetector {get;set;}
+        public void LogConnect(Uri uri) { }
+        public void LogClient(byte[] buffer,int offset,int count) => Started|=chunk.Feed(buffer.AsSpan(offset,count));
+        public void LogServer(byte[] buffer,int offset,int count) => Started|=ready.Feed(buffer.AsSpan(offset,count));
+        public void Dispose() { }
+    }
+
+    private sealed class LinePrefix(string prefix)
+    {
+        private int position;
+        private bool matching=true;
+
+        public bool Feed(ReadOnlySpan<byte> bytes)
+        {
+            var found=false;
+            foreach(var value in bytes)
+            {
+                if(value=='\n') { position=0; matching=true; continue; }
+                if(!matching) continue;
+                if(value!=prefix[position]) matching=false;
+                else if(++position==prefix.Length) { found=true; matching=false; }
+            }
+            return found;
+        }
     }
 
     private static bool IsSevenBitWire(byte[] bytes)

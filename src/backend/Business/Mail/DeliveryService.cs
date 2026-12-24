@@ -1,0 +1,203 @@
+using System.Diagnostics;
+using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
+
+namespace Rystem.CommunicationServices.Business.Mail;
+
+// Operational results only; the database remains the source of truth for message status.
+public enum DispatchCycleResult
+{
+    Idle, RetryRecorded, PermanentFailureRecorded, NotStarted, AcceptedRecorded,
+    UncertainRecorded, RecoveryRequired
+}
+
+/// <summary>
+/// One attempt of one delivery unit; no scheduling and no public entry point. The database is the source of truth:
+/// a result that cannot be recorded is left to lease recovery, and nothing is ever sent twice from here.
+/// </summary>
+public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer composer, IOutboxDkimSigner signer,
+    IDeliveryTransport transport, DomainAdmissionPolicy policy, TimeProvider clock,
+    ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null)
+{
+    public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(10);
+    private static readonly TransportKind[] Kinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
+    private readonly RelayDestinationRules rules = destinations ?? new();
+    private readonly Func<double> sample = jitter ?? Random.Shared.NextDouble;
+
+    public async Task<DispatchCycleResult> RunOnceAsync(CancellationToken stoppingToken)
+    {
+        stoppingToken.ThrowIfCancellationRequested();
+        DeliveryLease? lease;
+        using (var claim = Linked(PreparationBudget, stoppingToken))
+        {
+            try { lease = await store.ClaimAsync(Kinds, claim.Token); }
+            catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+        }
+        if (lease is null) return DispatchCycleResult.Idle;
+
+        DeliveryRoute route;
+        RelayEndpoint? relay;
+        SignedOutboundEmail? signed = null;
+        using (var preparation = Linked(PreparationBudget, stoppingToken))
+        {
+            var expected = OutboundEnvelope.TryCreate(lease.Message, policy);
+            OutboundEmail? unsigned = null;
+            try { unsigned = expected is null ? null : composer.Compose(lease.Message, clock.GetUtcNow()); }
+            catch (Exception) { }
+            if (expected is null || unsigned is null || !expected.Matches(unsigned.Envelope))
+                return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
+
+            try
+            {
+                if (await store.RouteAsync(lease.Reference, preparation.Token) is not { } found)
+                    return DispatchCycleResult.NotStarted;
+                route = found;
+            }
+            catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+            if (route.Status != TransportSelectionStatus.Selected)
+                return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred,
+                    route.Status == TransportSelectionStatus.NotAllowed ? "transport_not_allowed" : "not_configured");
+            // The kind recorded on the message is never replaced, and a saved relay has no fallback.
+            if (!TryOpen(lease, route, out relay))
+                return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "credential_unavailable");
+
+            try
+            {
+                preparation.Token.ThrowIfCancellationRequested();
+                signed = await signer.SignAsync(lease.Message, unsigned, preparation.Token);
+                preparation.Token.ThrowIfCancellationRequested();
+                if (signed is not null && (!signed.Revision.Matches(lease.Message.Fence) ||
+                    !expected.Matches(signed.Email.Envelope))) signed = null;
+            }
+            catch (Exception) { signed = null; }
+        }
+        // Nothing has left and nothing was attempted: the next worker takes it without losing an attempt.
+        if (stoppingToken.IsCancellationRequested) return await ReleaseAsync(lease);
+        if (signed is null) return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "signing_unavailable");
+
+        var recipients = signed.Email.Envelope.Recipients;
+        if (lease.Ordinals.Any(x => x > recipients.Count))
+            return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
+        var current = signed;
+        BegunHandoff? begun = null;
+        var refused = false;
+        var ambiguous = false;
+        // The monotonic budget starts before the fence and is shorter than the lease it renews.
+        var started = Stopwatch.GetTimestamp();
+        using var handoff = Linked(HandoffBudget, stoppingToken);
+
+        async Task<HandoffGrant?> BeginAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Stopwatch.GetElapsedTime(started) >= HandoffBudget || !IsEligible(lease, current.Revision))
+            {
+                refused = true;
+                return null;
+            }
+            // The database may have committed even if the response was lost.
+            ambiguous = true;
+            begun = await store.BeginAsync(lease.Reference, current.Revision, route.Revision, ct);
+            ambiguous = false;
+            if (begun is null || begun.Ordinals.Count == 0 || begun.Ordinals.Any(x => x < 1 || x > recipients.Count))
+            {
+                refused = true;
+                return null;
+            }
+            return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
+        }
+
+        DeliveryResult? result = null;
+        try
+        {
+            result = await transport.DeliverAsync(new(signed.Email, relay,
+                lease.Ordinals.Select(x => recipients[x - 1]).ToArray()), BeginAsync, handoff.Token);
+        }
+        catch (Exception) { }
+        // Never send or ask for a retry on an ambiguous fence; lease recovery decides from the durable state.
+        if (ambiguous) return DispatchCycleResult.RecoveryRequired;
+
+        var attempted = begun is not null && !refused ? begun.Ordinals : lease.Ordinals;
+        if (refused)
+            // The database may already have finished the unit; only a still-current lease records the retry.
+            return await FinishAsync(lease, attempted, RecipientState.Deferred, "not_started", DispatchCycleResult.NotStarted);
+        // Without an answer, only the fence says whether something may have left.
+        var unknown = begun is null ? RecipientState.Deferred : RecipientState.Uncertain;
+        var outcomes = attempted.Select(ordinal =>
+        {
+            var address = recipients[ordinal - 1];
+            var found = result?.Recipients.FirstOrDefault(x => string.Equals(x.Address, address, StringComparison.Ordinal));
+            var allowed = found is not null && (begun is not null ? found.State is RecipientState.Accepted
+                    or RecipientState.Deferred or RecipientState.Rejected or RecipientState.Failed or RecipientState.Uncertain
+                : found.State is RecipientState.Deferred or RecipientState.Rejected or RecipientState.Failed);
+            return allowed ? new RecipientResult(ordinal, found!.State, found.Code, found.EnhancedStatus)
+                : new RecipientResult(ordinal, unknown);
+        }).ToArray();
+        return await RecordAsync(lease, outcomes, result?.Reason ?? (result is null ? "connection_lost" : null),
+            DispatchCycleResult.RecoveryRequired);
+    }
+
+    private bool IsEligible(DeliveryLease lease, DkimHandoffRevision revision) =>
+        lease.Reference.TenantId == lease.Message.Fence.TenantId && revision.Matches(lease.Message.Fence) &&
+        ApiKeySendAuthorizationService.IsEligible(lease.Message.Fence, policy);
+
+    private bool TryOpen(DeliveryLease lease, DeliveryRoute route, out RelayEndpoint? relay)
+    {
+        relay = null;
+        if (route.Relay is not { } saved) return lease.Kind == TransportKind.PlatformRelay;
+        if (protector is null) return false;
+        var tenant = lease.Kind == TransportKind.TenantRelay;
+        var settings = saved.Relay;
+        try
+        {
+            var password = protector.Unprotect(new(tenant ? lease.Reference.TenantId : RelayCredentialContext.Platform,
+                saved.CredentialRevision, settings.Host, settings.Port, settings.Tls, settings.Username), saved.Credential);
+            relay = new(settings.Host, settings.Port, settings.Tls, settings.Username, password,
+                tenant ? rules.AllowPrivateTenantRelay : rules.AllowPrivatePlatformRelay);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static CancellationTokenSource Linked(TimeSpan budget, CancellationToken stoppingToken)
+    {
+        var source = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        source.CancelAfter(budget);
+        return source;
+    }
+
+    private Task<DispatchCycleResult> FinishAsync(DeliveryLease lease, IReadOnlyList<int> ordinals, RecipientState state,
+        string reason, DispatchCycleResult rejected = DispatchCycleResult.RecoveryRequired) =>
+        RecordAsync(lease, ordinals.Select(x => new RecipientResult(x, state)).ToArray(), reason, rejected);
+
+    private async Task<DispatchCycleResult> RecordAsync(DeliveryLease lease, RecipientResult[] outcomes, string? reason,
+        DispatchCycleResult rejected)
+    {
+        var states = outcomes.Select(x => x.State).ToArray();
+        var success = states.Contains(RecipientState.Deferred) ? DispatchCycleResult.RetryRecorded
+            : states.Contains(RecipientState.Uncertain) ? DispatchCycleResult.UncertainRecorded
+            : states.Contains(RecipientState.Accepted) ? DispatchCycleResult.AcceptedRecorded
+            : DispatchCycleResult.PermanentFailureRecorded;
+        // Shutdown must not prevent a short best-effort completion write. No retry loop.
+        using var deadline = new CancellationTokenSource(CompletionBudget);
+        try
+        {
+            return await store.CompleteAsync(lease.Reference, outcomes, reason,
+                RetrySchedule.Delay(Math.Max(1, lease.Attempts), sample()), deadline.Token) ? success : rejected;
+        }
+        catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+    }
+
+    private async Task<DispatchCycleResult> ReleaseAsync(DeliveryLease lease)
+    {
+        using var deadline = new CancellationTokenSource(CompletionBudget);
+        try
+        {
+            return await store.ReleaseAsync(lease.Reference, TimeSpan.Zero, deadline.Token)
+                ? DispatchCycleResult.NotStarted : DispatchCycleResult.RecoveryRequired;
+        }
+        catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+    }
+}

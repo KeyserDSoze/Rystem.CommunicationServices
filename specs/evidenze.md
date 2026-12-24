@@ -229,3 +229,42 @@ Observed, not changed: a relay that cannot be reached leaves the message `uncert
 Limits of this evidence: CI not run (nothing pushed). Password-authenticated database roles only (no Entra tokens); 007 tasks are not marked. One combined process, synthetic DNS and relay, no real authenticator app, Chromium only, no Azure. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`; edge smokes not repeated because no edge configuration changed.
 
 CI for `6599a9e` (second factor, readiness, DKIM test serialization) on tag `test-20261224-mfa-2`: `CI` 51590779331, `Frontend CI` 51590779398 and `Azure Terraform validation` 51590779353 passed. The first run on `8381674` (CI 51589335707) failed for one test competing for the DKIM generation slot.
+
+## 2026-12-24 — Tenant relay delivery, delivery units and per-recipient outcomes
+
+| Item | Value |
+|---|---|
+| Scope | Specification 002 phases 1–4 (T001–T018, T020, T021; T019 open for event append), ADR 0261, schemas 47 and 48, issue #285. Direct-MX is not included and is refused. |
+| Revision | Uncommitted working tree on `main`, based on `d14efaf`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22; Docker; ephemeral PostgreSQL 17 Alpine on tmpfs (1.5 GB; 512 MB filled up), stopped after testing; Chromium. |
+| Baseline (T001) | Domains.Tests 208 passed; Applications.Tests 581 passed, 2 skipped (HTML dispatch tests of `c3c3442` included); typecheck, build, `npm test` 73 passed. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 360 passed; Applications.Tests 675 passed, 2 skipped; 0 failed. Release build without warnings. |
+| Frontend | `npm run typecheck`, `npm run build`, `npm run test:dev` 8 passed, `npm test` 87 passed (synthetic responses). |
+| End to end | `tools/e2e/run-portal-e2e.sh` — 3 passed: the platform relay is saved and tested in the portal, an own relay at `127.0.0.1` is refused, the message reaches the capture and its DKIM signature verifies. |
+| SMTP labs | TLS lab 11/11; Postfix and Mailpit labs passed. Run with a CA bundle (`SSL_CERT_FILE`) instead of the system trust store; for Postfix, `dkimpy` came from a temporary virtual environment. |
+| Smokes and tooling | `tools/containers/run-smoke.sh`, `run-edge-smoke.sh`, `run-admin-edge-smoke.sh` exit 0; `python3 -m unittest discover` in `tools/containers` 62 OK, 10 skipped, in `tools/e2e` 29 OK. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure | Green |
+|---|---|---|
+| Kinds, relay settings, public addresses (T002, T003) | 76 failed, 227 passed | Domains 303 passed |
+| Credential protector (T004) | 13 of 13 failed | 13 passed |
+| Transport storage and administration (T005, T006) | 15 failed, 13 passed of 28 | 28 passed |
+| Admin NGINX allow list | 8 failures in `test_admin_route_contract.py` | 3 tests passed |
+| Delivery portal (T012) | 13 failed, 24 passed | `npm test` 86 passed |
+| Reply classification, status, retry (T014) | 57 failed, 303 passed | Domains 360 passed |
+| Delivery units and transport (T015, T016) | `Mail.Delivery*` and `RelayDelivery*`: 79 of 79 failed (`NotImplementedException`, missing function `42883`, missing table `42P01`) | passed in the full run |
+| Enqueue without a selection (T017) | Expected `409 Conflict`, got `202 Accepted` | passed in the full run |
+| Suppression while the relay is unreachable | Expected `NotStarted`, got `RetryRecorded` | passed |
+| Transport readiness, backend | 3 failed, 11 passed | 14 passed |
+| Transport readiness, portal | 10 failed in `onboarding.spec.ts` | `npm test` 87 passed |
+| Stack credential key | `test_stack.py` failed with `KeyError` | `tools/e2e` 29 passed |
+
+Not red first: the test that a DNS refresh between attempts keeps the message (existing behaviour of ADR 0255). Several Phase 4 red runs failed on missing implementation, not on an assertion.
+
+Behaviour changed from the baseline: a relay that cannot be reached no longer leaves the message `uncertain`; it is retried until the retry window ends in `expired`, without an attempt limit.
+
+Limits of this evidence: CI not run (nothing pushed). No real relay or mailbox provider, no Azure, no upgrade of a production database, Chromium only. One earlier full run had a single PostgreSQL connection-slot failure (`53300`) that did not recur (peak 46 connections in a later run). `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
+
+CI for `8f3a705` on tag `test-20261224-e2e-3`: `CI` 51604052386 (including `portal-e2e` against the real backend), `Frontend CI` 51604052444 and `Azure Terraform validation` 51604052357 passed. Two earlier runs failed on the new job only: argument parsing on Python 3.12.3 and the DKIM verifier image not being built in advance.

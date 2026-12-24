@@ -39,7 +39,13 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_mfa_use_step(uuid, uuid, bytea, bigint),
     rystem.rystem_mfa_use_recovery(uuid, uuid, bytea),
     rystem.rystem_mfa_failed(uuid, uuid),
-    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[])
+    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]),
+    rystem.rystem_platform_transport_policy_read(uuid, uuid, bigint, uuid),
+    rystem.rystem_platform_transport_policy_save(uuid, uuid, bigint, uuid, boolean, boolean, boolean, bigint),
+    rystem.rystem_platform_relay_read(uuid, uuid, bigint),
+    rystem.rystem_platform_relay_save(uuid, uuid, bigint, text, integer, smallint, text, bytea, text, smallint, bigint),
+    rystem.rystem_platform_relay_secret(uuid, uuid, bigint),
+    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint)
 TO rystem_auth;
 
 GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
@@ -52,9 +58,16 @@ GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_dns_reserve_manual() TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION
+    rystem.rystem_transport_read(uuid, uuid, bigint),
+    rystem.rystem_transport_save(uuid, uuid, bigint, smallint, text, integer, smallint, text, bytea, text, smallint, integer, bigint),
+    rystem.rystem_transport_secret(uuid, uuid, bigint),
+    rystem.rystem_transport_selection(uuid),
+    rystem.rystem_transport_test_reserve(uuid, uuid, bigint)
+TO rystem_tenant;
 ```
 
-Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13), rystem_readiness (schema 46) and the API-key and suppression functions of the sections below. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
+Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13), rystem_readiness (schema 46), the transport functions (schema 47) and the API-key and suppression functions of the sections below. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
 ## 3. Start the HTTP host
 
@@ -271,6 +284,8 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim(),
 
 This cross-tenant trusted worker capability exposes only claimed payload. No direct grants, enqueue/auth/signing/SMTP capability, or host registration. Do not log lease tokens, payload, fingerprint or SQL parameters. See ADR 0043.
 
+The worker functions of this and the later sections up to schema 41 were replaced by [schema 48](#schema-47-and-48-relay-delivery-adr-0261); grant only those of schema 48.
+
 ### Schema 29: recipient suppression (#78)
 
 Apply offline migration. Grant only to scoped tenant role:
@@ -373,7 +388,7 @@ EmailSmtp__Port=<explicit port>
 EmailSmtp__Tls=StartTls
 ```
 
-ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 35 worker / schema 17 signing execute grants; no table access. Disabled by default; no SMTP connection before confirmed handoff. One dispatch at a time per instance, 1s active / 5s idle / 30s recovery delay. See ADR 0058.
+ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 48 worker / schema 17 signing execute grants; no table access. Disabled by default; nothing of a message is offered to a relay before the confirmed handoff (the connection, TLS and authentication come first). One dispatch at a time per instance, 1s active / 5s idle / 30s recovery delay. See ADR 0058 and ADR 0261. With a relay credential key configured, the `EmailSmtp` settings are optional because every relay can be saved in the portal.
 
 ### Schema 36: feedback correlation (#95)
 
@@ -524,6 +539,39 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_
 Startup refuses a tenant role without it, and an auth role with it. The function answers [send readiness](admin-api.md#send-readiness): flags, times, a queue count and one sender address of the current organization, for a current administrator of it only. It returns no recipient, subject or body.
 
 Optionally set `Portal__PublicApiBaseUrl` to the public HTTPS base URL of the sending API, and copy the updated `admin-nginx.conf`.
+
+### Schema 47 and 48: relay delivery (ADR 0261)
+
+Upgrade offline. Messages are not delivered by a mix of old and new processes:
+
+1. Back up the database, then stop every application and worker process.
+2. Run the initialization of section 1. Schema 48 gives every stored message one delivery unit for the platform relay; a message whose handoff was in progress becomes `uncertain` and is not sent again. Organizations that exist at the upgrade get the platform relay selected; organizations created later select nothing until their administrator does.
+3. Grant the new functions. The three `rystem_api_key_outbox_worker_*` functions no longer exist. The auth and tenant role grants of section 2 gained the platform transport and transport functions, and the worker role needs:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    rystem.rystem_delivery_claim(integer[]),
+    rystem.rystem_delivery_route(uuid,uuid,uuid,uuid),
+    rystem.rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint),
+    rystem.rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision),
+    rystem.rystem_delivery_release(uuid,uuid,uuid,uuid,double precision)
+TO rystem_outbox_worker;
+```
+
+4. To let administrators save relay passwords, set on the hosts that serve administration and on those that dispatch:
+
+```text
+EmailDelivery__CredentialKeyId=<identifier>
+EmailDelivery__CredentialKey=<secret 32-byte key encoded as base64, different from the DKIM key>
+# Only if the platform relay saved in the portal has a private address:
+EmailDelivery__AllowPrivatePlatformRelay=true
+```
+
+The key encrypts the stored passwords: losing it means entering them again. Without it, delivery through the deployment's `EmailSmtp` relay keeps working and no password can be saved or used.
+
+5. Copy the updated `admin-nginx.conf`, then start the processes together.
+
+Delivery is retried until the organization's retry window (1–120 hours, default 120) ends; there is no attempt limit. Messages queued before the upgrade keep at least 24 hours. No table privilege is added to any role.
 
 ### Capability pool composition (#206)
 

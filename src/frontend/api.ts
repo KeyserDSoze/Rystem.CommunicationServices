@@ -8,10 +8,12 @@ export interface Session {
   mfaVerified?: boolean;
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
-export const errorCodes = ["already_exists","conflict","csrf_invalid","dns_record_missing","dns_unavailable",
+export const errorCodes = ["already_exists","conflict","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
   "invalid_request","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
-  "request_too_large","sender_address_invalid","throttled","unauthorized","unexpected","version_conflict"] as const;
+  "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
+  "request_too_large","return_path_unavailable","sender_address_invalid","throttled","transport_not_allowed","unauthorized",
+  "unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
 export class ApiFailure extends Error {
   constructor(public readonly status: number, public readonly code?: ErrorCode) { super("Request refused"); }
@@ -491,9 +493,9 @@ export async function revokeDkimKey(domain:Domain,key:DkimKey):Promise<void>{
 }
 
 // The codes, states and reasons of SendReadinessService.cs.
-export const readinessCodes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","queue","retention","public_api","test_message"] as const;
+export const readinessCodes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","transport","queue","retention","public_api","test_message"] as const;
 const readinessReasons=["no_domain","not_verified","waiting","expired","expiring","refresh_disabled","disabled","no_key","no_sender",
-  "full","bounce_hold","delayed","overdue","no_url","none_recent"] as const;
+  "full","bounce_hold","delayed","overdue","no_url","none_recent","no_transport","transport_not_allowed"] as const;
 export type ReadinessCode=typeof readinessCodes[number];
 export interface ReadinessCheck {code:ReadinessCode;state:"ok"|"attention"|"blocked";reason:typeof readinessReasons[number]|null;until:string|null}
 export interface Readiness {state:"ready"|"attention"|"blocked";publicApiBaseUrl:string|null;exampleSenderId:string|null;exampleFrom:string|null;checks:ReadinessCheck[]}
@@ -516,4 +518,94 @@ export async function readReadiness():Promise<Readiness>{
  const checks=x.checks.map(readinessCheck);
  if(new Set(checks.map(c=>c.code)).size!==checks.length)throw new ApiFailure(0);
  return {state:x.state,publicApiBaseUrl:x.publicApiBaseUrl,exampleSenderId:x.exampleSenderId,exampleFrom:x.exampleFrom,checks};
+}
+
+export const transportKinds=["platform_relay","tenant_relay","direct"] as const;
+export type TransportKind=typeof transportKinds[number];
+export type TlsMode="starttls"|"implicit";
+export interface Relay {host:string;port:number;tls:TlsMode;username:string;passwordSet:boolean}
+/** A missing password keeps the saved one. */
+export interface RelayInput {host:string;port:number;tls:TlsMode;username:string;password?:string}
+export type DeliveryStatus="selected"|"not_configured"|"not_allowed"|"unavailable";
+export interface Transport {selected:TransportKind|null;status:DeliveryStatus;allowed:TransportKind[];relay:Relay|null;
+  returnPathMode:"sender"|"aligned";retryWindowHours:number;revision:number}
+export const relayTestResults=["ok","not_configured","dns_failed","address_not_allowed","connect_failed","tls_failed",
+  "authentication_failed","timeout","failed"] as const;
+export type RelayTestResult=typeof relayTestResults[number];
+export interface DeliveryPolicy {organizationId:string;allowed:TransportKind[];selected:TransportKind|null;revision:number}
+export interface PlatformRelay {relay:Relay|null;returnPathMode:"sender"|"aligned";revision:number;source:"portal"|"deployment"}
+
+function record(value:unknown):Record<string,unknown>{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ return value as Record<string,unknown>;
+}
+const kind=(x:unknown):x is TransportKind=>transportKinds.includes(x as TransportKind);
+function kinds(value:unknown):TransportKind[]{
+ if(!Array.isArray(value)||value.length>transportKinds.length||!value.every(kind)||new Set(value).size!==value.length)throw new ApiFailure(0);
+ return value;
+}
+function relay(value:unknown):Relay|null{
+ if(value===null)return null;
+ const x=record(value);
+ // A password in an answer would be a server fault: nothing of it is kept or shown.
+ if(typeof x.host!=="string"||!x.host||x.host.length>253||!nonnegative(x.port)||x.port<1||x.port>65535||
+   (x.tls!=="starttls"&&x.tls!=="implicit")||typeof x.username!=="string"||x.username.length>256||
+   typeof x.passwordSet!=="boolean"||"password" in x)throw new ApiFailure(0);
+ return {host:x.host,port:x.port,tls:x.tls,username:x.username,passwordSet:x.passwordSet};
+}
+function returnPath(value:unknown):"sender"|"aligned"{
+ if(value!=="sender"&&value!=="aligned")throw new ApiFailure(0);
+ return value;
+}
+function transport(value:unknown):Transport{
+ const x=record(value);
+ if(!(x.selected===null||kind(x.selected))||!["selected","not_configured","not_allowed","unavailable"].includes(x.status as string)||
+   !nonnegative(x.retryWindowHours)||x.retryWindowHours<1||x.retryWindowHours>120||!nonnegative(x.revision))throw new ApiFailure(0);
+ return {selected:x.selected,status:x.status as DeliveryStatus,allowed:kinds(x.allowed),relay:relay(x.relay),
+   returnPathMode:returnPath(x.returnPathMode),retryWindowHours:x.retryWindowHours,revision:x.revision};
+}
+function testResult(value:unknown):RelayTestResult{
+ const result=relayTestResults.find(x=>x===record(value).result);
+ if(!result)throw new ApiFailure(0);
+ return result;
+}
+const transportPath="/api/admin/email/transport";
+export async function readTransport():Promise<Transport>{
+ return transport(await request(transportPath,"GET"));
+}
+export async function saveTransport(input:{selected:TransportKind;relay:RelayInput|null;retryWindowHours:number;
+  returnPathMode:"sender"|"aligned";expectedRevision:number}):Promise<Transport>{
+ return transport(await request(transportPath,"POST",input,await token()));
+}
+export async function testTransport():Promise<RelayTestResult>{
+ return testResult(await request(transportPath+"/test","POST",{},await token()));
+}
+
+const delivery="/api/admin/email/delivery";
+function deliveryPolicy(value:unknown,organizationId:string):DeliveryPolicy{
+ const x=record(value);
+ if(x.organizationId!==organizationId||!(x.selected===null||kind(x.selected))||!nonnegative(x.revision))throw new ApiFailure(0);
+ return {organizationId,allowed:kinds(x.allowed),selected:x.selected,revision:x.revision};
+}
+export async function readDeliveryPolicy(organizationId:string):Promise<DeliveryPolicy>{
+ if(!nonemptyId(organizationId))throw new ApiFailure(400);
+ return deliveryPolicy(await request(delivery+"/organizations/"+organizationId,"GET"),organizationId);
+}
+export async function saveDeliveryPolicy(organizationId:string,allowed:TransportKind[],expectedRevision:number):Promise<DeliveryPolicy>{
+ if(!nonemptyId(organizationId))throw new ApiFailure(400);
+ return deliveryPolicy(await request(delivery+"/organizations/"+organizationId,"POST",{allowed,expectedRevision},await token()),organizationId);
+}
+function platformRelay(value:unknown):PlatformRelay{
+ const x=record(value);
+ if(!nonnegative(x.revision)||(x.source!=="portal"&&x.source!=="deployment"))throw new ApiFailure(0);
+ return {relay:relay(x.relay),returnPathMode:returnPath(x.returnPathMode),revision:x.revision,source:x.source};
+}
+export async function readPlatformRelay():Promise<PlatformRelay>{
+ return platformRelay(await request(delivery+"/platform-relay","GET"));
+}
+export async function savePlatformRelay(input:RelayInput,returnPathMode:"sender"|"aligned",expectedRevision:number):Promise<PlatformRelay>{
+ return platformRelay(await request(delivery+"/platform-relay","POST",{...input,returnPathMode,expectedRevision},await token()));
+}
+export async function testPlatformRelay():Promise<RelayTestResult>{
+ return testResult(await request(delivery+"/platform-relay/test","POST",{},await token()));
 }

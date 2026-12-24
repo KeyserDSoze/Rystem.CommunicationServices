@@ -7,6 +7,7 @@ public static class AdminError
     public const string AlreadyExists="already_exists";
     public const string Conflict="conflict";
     public const string CsrfInvalid="csrf_invalid";
+    public const string DirectUnavailable="direct_unavailable";
     public const string DnsRecordMissing="dns_record_missing";
     public const string DnsUnavailable="dns_unavailable";
     public const string DomainNotAllowed="domain_not_allowed";
@@ -23,9 +24,16 @@ public static class AdminError
     public const string MfaRequired="mfa_required";
     public const string NotFound="not_found";
     public const string PasswordRejected="password_rejected";
+    public const string RelayAddressNotAllowed="relay_address_not_allowed";
+    public const string RelayHostInvalid="relay_host_invalid";
+    public const string RelayPasswordRequired="relay_password_required";
+    public const string RelayPortNotAllowed="relay_port_not_allowed";
+    public const string RelayRequired="relay_required";
     public const string RequestTooLarge="request_too_large";
+    public const string ReturnPathUnavailable="return_path_unavailable";
     public const string SenderAddressInvalid="sender_address_invalid";
     public const string Throttled="throttled";
+    public const string TransportNotAllowed="transport_not_allowed";
     public const string Unauthorized="unauthorized";
     public const string Unexpected="unexpected";
     public const string VersionConflict="version_conflict";

@@ -88,6 +88,9 @@ public sealed class OutboxCapacityTests : PostgresHostFixture
                 VALUES ('{tenant}','{domain}','{domainName}',repeat('x',84),true,clock_timestamp()+interval '1 hour');
             INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domain}','sender@{domainName}');
             """);
+        // Schemas before 47 have no selection; the upgrade selects the platform relay for existing organizations.
+        if (await Scalar(source, "SELECT to_regclass('email_transport_configurations') IS NOT NULL") is true)
+            await Execute(source, $"INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1)");
         await using var scoped = new TenantDatabase(source, null);
         var issued = await new PostgresApiKeyStore(scoped, new DomainAdmissionPolicy(allowTestDomains: true))
             .IssueAsync(new(tenant, admin, 0), "Capacity", 30, [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None);

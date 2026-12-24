@@ -1,7 +1,9 @@
 using Rystem.CommunicationServices.Domains.Email;
 using System.Net;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Npgsql;
@@ -165,6 +167,23 @@ builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppr
 builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();
 builder.Services.AddSingleton(sp => ReadinessConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<SendReadinessService>();
+builder.Services.TryAddSingleton<IHostResolver, SystemHostResolver>();
+// Null without a configured key: relay passwords are then neither saved nor used.
+builder.Services.AddSingleton<ITransportCredentialProtector>(sp =>
+    EmailDeliveryConfiguration.CreateProtector(sp.GetRequiredService<IConfiguration>())!);
+builder.Services.AddSingleton(sp => EmailDeliveryConfiguration.Destinations(
+    sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>()));
+builder.Services.AddSingleton<PostgresTransportConfigurationStore>();
+builder.Services.AddSingleton<ITransportConfigurationStore>(sp => sp.GetRequiredService<PostgresTransportConfigurationStore>());
+builder.Services.AddSingleton<ITransportSelector>(sp => sp.GetRequiredService<PostgresTransportConfigurationStore>());
+builder.Services.AddSingleton<IPlatformDeliveryStore, PostgresPlatformDeliveryStore>();
+builder.Services.AddSingleton<SafeSocketConnector>();
+builder.Services.AddSingleton<IRelayProbe>(sp => new SmtpRelayProbe(sp.GetRequiredService<SafeSocketConnector>(),
+    sp.GetService<SmtpAdditionalTrust>()));
+builder.Services.AddSingleton(sp => new TransportConfigurationService(
+    sp.GetRequiredService<ITransportConfigurationStore>(), sp.GetRequiredService<IPlatformDeliveryStore>(),
+    sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<IRelayProbe>(),
+    sp.GetRequiredService<RelayDestinationRules>(), sp.GetService<ITransportCredentialProtector>()));
 builder.Services.AddSingleton<IDkimKeyStore, PostgresDkimKeyStore>();
 builder.Services.AddSingleton<IDkimKeyGenerator>(sp =>
     Rystem.CommunicationServices.Applications.Email.DkimConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
@@ -173,7 +192,7 @@ builder.Services.AddSingleton(sp => new PostgresDnsRefreshStore(DatabaseSources.
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DnsRefreshHostedService>();
 builder.Services.AddSingleton(sp => new PostgresOutboxRetentionStore(DatabaseSources.Create(sp,"PostgresOutboxRetention")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxRetentionHostedService>();
-builder.Services.AddSingleton(sp => new PostgresOutboxWorkerStore(DatabaseSources.Create(sp,"PostgresOutboxWorker")));
+builder.Services.AddSingleton(sp => new PostgresDeliveryStore(DatabaseSources.Create(sp,"PostgresOutboxWorker")));
 builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(DatabaseSources.Create(sp,"PostgresDkimSigning")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>();
 builder.Services.AddSingleton(sp => new PostgresFeedbackCorrelationStore(DatabaseSources.Create(sp,"PostgresFeedbackCorrelation")));
@@ -315,6 +334,10 @@ if (enabled)
         app.Configuration["DataProtection:Mode"] is null or "Default")
         app.Logger.LogWarning("Second factor secrets use the default Data Protection key ring. Keep it on persistent storage, " +
             "or set DataProtection:Mode; if it is lost, administrators need offline recovery.");
+
+    // An unusable relay credential key or a lab setting in production stops the host here.
+    _ = app.Services.GetService<ITransportCredentialProtector>();
+    _ = app.Services.GetRequiredService<RelayDestinationRules>();
 
     // An unusable Portal:PublicApiBaseUrl stops the host here, not at the first request.
     if (RuntimeProfiles.MapsAdministration(runtimeProfile))

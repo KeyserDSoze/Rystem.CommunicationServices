@@ -8,9 +8,9 @@ import {Section} from "./PortalNavigation";
 
 type Code=api.ReadinessCode;
 type Link={section:Section;label:TextKey};
-const links:Partial<Record<Section,TextKey>>={domains:"openDomains",senders:"openSenders",keys:"openKeys",suppressions:"openSuppressions"};
+const links:Partial<Record<Section,TextKey>>={domains:"openDomains",senders:"openSenders",keys:"openKeys",delivery:"openDelivery",suppressions:"openSuppressions"};
 const names:Record<Code,TextKey>={domain_verified:"checkDomain",dns_proof:"checkProof",dkim_active:"checkDkim",sender_enabled:"checkSender",
- api_key:"checkKey",queue:"checkQueue",retention:"checkRetention",public_api:"checkPublicApi",test_message:"checkTest"};
+ api_key:"checkKey",transport:"checkTransport",queue:"checkQueue",retention:"checkRetention",public_api:"checkPublicApi",test_message:"checkTest"};
 
 // What to say for a check that is not ok, and where it can be solved. No place means the platform operator.
 function advice(check:api.ReadinessCheck):{text:TextKey;section?:Section}|null{
@@ -23,6 +23,8 @@ function advice(check:api.ReadinessCheck):{text:TextKey;section?:Section}|null{
    case "disabled": return {text:check.code==="retention"?"reasonRetentionDisabled":"reasonDkimDisabled"};
    case "no_key": return check.code==="api_key"?{text:"reasonNoApiKey",section:"keys"}:{text:"reasonNoDkimKey",section:"domains"};
    case "no_sender": return {text:"reasonNoSender",section:"senders"};
+   case "no_transport": return {text:"reasonNoTransport",section:"delivery"};
+   case "transport_not_allowed": return {text:"reasonTransportNotAllowed",section:"delivery"};
    case "full": return {text:"reasonQueueFull"};
    case "bounce_hold": return {text:"reasonBounceHold",section:"suppressions"};
    case "delayed": return {text:"reasonQueueDelayed"};
@@ -44,11 +46,12 @@ function guide(readiness:api.Readiness){
    {id:"dkim",name:"stepDkim",done:check("dkim_active").state!=="blocked",check:check("dkim_active")},
    {id:"sender",name:"stepSender",done:check("sender_enabled").state==="ok",check:check("sender_enabled")},
    {id:"key",name:"stepKey",done:check("api_key").state==="ok",check:check("api_key")},
+   {id:"transport",name:"stepTransport",done:check("transport").state==="ok",check:check("transport")},
    {id:"test",name:"stepTest",done:check("test_message").state==="ok",check:check("test_message")}
  ];
  const current=all.find(x=>!x.done);
- // The test message is the last step: until it is the current one there is nothing to do about it.
- const problems=readiness.checks.filter(x=>x.state!=="ok"&&x.code!=="test_message"&&x!==current?.check&&advice(x));
+ // A step not yet reached, such as a first delivery choice or the test message, is not a problem of its own.
+ const problems=readiness.checks.filter(x=>x.state!=="ok"&&x.code!=="test_message"&&x.reason!=="no_transport"&&x!==current?.check&&advice(x));
  return {all,current,problems};
 }
 

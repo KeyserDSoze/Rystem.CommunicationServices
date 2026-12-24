@@ -1,6 +1,7 @@
 using Npgsql;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -71,7 +72,7 @@ public sealed class DeploymentRoleProvisioningTests
             await dns.ValidateAsync(runtime, tenant, Ct);
             await using var retention = new PostgresOutboxRetentionStore(As("rystem_outbox_retention"));
             await retention.ValidateAsync(runtime, tenant, Ct);
-            await using var worker = new PostgresOutboxWorkerStore(As("rystem_outbox_worker"));
+            await using var worker = new PostgresDeliveryStore(As("rystem_outbox_worker"));
             await worker.ValidateAsync(runtime, tenant, Ct);
             await using var signing = new PostgresDkimSigningStore(As("rystem_signing"));
             await signing.ValidateAsync(runtime, tenant, Ct);

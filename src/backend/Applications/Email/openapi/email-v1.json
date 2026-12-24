@@ -58,7 +58,7 @@
             "description": "The API key may not send from this sender and address now."
           },
           "409": {
-            "description": "Refused because of the idempotency key or a suppressed recipient.",
+            "description": "Refused because of the idempotency key, a suppressed recipient, or because the organization has no usable transport.",
             "content": {
               "application/json": {
                 "schema": {
@@ -375,7 +375,8 @@
             "type": "string",
             "enum": [
               "idempotency_conflict",
-              "recipient_suppressed"
+              "recipient_suppressed",
+              "transport_not_configured"
             ]
           }
         }
@@ -411,8 +412,7 @@
           },
           "attemptCount": {
             "type": "integer",
-            "minimum": 0,
-            "maximum": 5
+            "minimum": 0
           },
           "createdAt": {
             "type": "string",
@@ -436,6 +436,7 @@
               "authorization_denied",
               "permanent_failure",
               "recipient_suppressed",
+              "expired",
               null
             ]
           },

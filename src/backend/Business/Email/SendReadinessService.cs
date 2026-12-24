@@ -1,4 +1,6 @@
 using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Business.Email;
 
@@ -12,7 +14,7 @@ public sealed record SendReadiness(ReadinessState State, string? PublicApiBaseUr
     IReadOnlyList<ReadinessCheck> Checks);
 
 /// <summary>Reports configuration and recent evidence. It promises nothing about delivery.</summary>
-public sealed class SendReadinessService(ISendReadinessStore store, SendReadinessSettings settings)
+public sealed class SendReadinessService(ISendReadinessStore store, SendReadinessSettings settings, ITransportSelector transports)
 {
     private const int Capacity = 10_000;
     // A proof lasts 24 hours and is renewed at 12: less than 11 left means nothing is renewing it.
@@ -24,6 +26,8 @@ public sealed class SendReadinessService(ISendReadinessStore store, SendReadines
         var signing = settings.DkimEnabled && facts.DkimReady;
         var sender = signing && facts.ReadySender is not null;
         var granted = sender && facts.GrantedSender is not null;
+        // The store has checked the actor; the selection is the one that enqueue applies.
+        var transport = (await transports.SelectAsync(actor.TenantId, ct)).Status;
         ReadinessCheck[] checks =
         [
             facts.DomainVerified ? Ok("domain_verified")
@@ -32,6 +36,8 @@ public sealed class SendReadinessService(ISendReadinessStore store, SendReadines
             Dkim(facts),
             sender ? Ok("sender_enabled") : Blocked("sender_enabled", signing ? "no_sender" : "waiting"),
             granted ? Ok("api_key") : Blocked("api_key", sender ? "no_key" : "waiting"),
+            transport == TransportSelectionStatus.Selected ? Ok("transport")
+                : Blocked("transport", transport == TransportSelectionStatus.NotAllowed ? "transport_not_allowed" : "no_transport"),
             facts.Unfinished >= Capacity ? Blocked("queue", "full")
                 : facts.BounceHold ? Blocked("queue", "bounce_hold")
                 : facts.OldestUnfinished < facts.CheckedAt - TimeSpan.FromMinutes(5) ? Attention("queue", "delayed")

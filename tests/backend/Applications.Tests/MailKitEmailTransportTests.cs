@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using MimeKit;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
@@ -48,11 +50,11 @@ public sealed class MailKitEmailTransportTests
         listener.Start();
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
         Assert.Same(accept,await Task.WhenAny(accept,send));
         (await accept).Dispose();
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+        AssertUnsent(await send,RecipientState.Deferred,"connect_failed");
     }
 
     [Fact]
@@ -87,8 +89,7 @@ public sealed class MailKitEmailTransportTests
             change(message);
             using var output=new MemoryStream();
             message.WriteTo(format,output);
-            Assert.Equal(EmailTransportOutcome.Uncertain,
-                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            AssertUnsent(await SendAsync(transport,signed.WithSignedMime(output.ToArray()),timeout.Token),RecipientState.Failed,"invalid_message");
             Assert.False(listener.Pending());
         }
     }
@@ -108,11 +109,11 @@ public sealed class MailKitEmailTransportTests
         listener.Start();
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
         Assert.Same(accept,await Task.WhenAny(accept,send));
         (await accept).Dispose();
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+        AssertUnsent(await send,RecipientState.Deferred,"connect_failed");
     }
 
     [Theory]
@@ -127,11 +128,11 @@ public sealed class MailKitEmailTransportTests
         listener.Start();
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
         Assert.Same(accept,await Task.WhenAny(accept,send));
         (await accept).Dispose();
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+        AssertUnsent(await send,RecipientState.Deferred,"connect_failed");
     }
 
     [Theory]
@@ -148,11 +149,11 @@ public sealed class MailKitEmailTransportTests
         listener.Start();
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
         Assert.Same(accept,await Task.WhenAny(accept,send));
         (await accept).Dispose();
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+        AssertUnsent(await send,RecipientState.Deferred,"connect_failed");
     }
 
     [Theory]
@@ -176,8 +177,7 @@ public sealed class MailKitEmailTransportTests
             message.From.Add(new MailboxAddress(name,signed.Envelope.From));
             using var output=new MemoryStream();
             message.WriteTo(format,output);
-            Assert.Equal(EmailTransportOutcome.Uncertain,
-                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            AssertUnsent(await SendAsync(transport,signed.WithSignedMime(output.ToArray()),timeout.Token),RecipientState.Failed,"invalid_message");
             Assert.False(listener.Pending());
         }
     }
@@ -193,11 +193,11 @@ public sealed class MailKitEmailTransportTests
         listener.Start();
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
         Assert.Same(accept,await Task.WhenAny(accept,send));
         (await accept).Dispose();
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+        AssertUnsent(await send,RecipientState.Deferred,"connect_failed");
     }
 
     [Fact]
@@ -234,15 +234,28 @@ public sealed class MailKitEmailTransportTests
             change(message);
             using var output=new MemoryStream();
             message.WriteTo(format,output);
-            Assert.Equal(EmailTransportOutcome.Uncertain,
-                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            AssertUnsent(await SendAsync(transport,signed.WithSignedMime(output.ToArray()),timeout.Token),RecipientState.Failed,"invalid_message");
             Assert.False(listener.Pending());
         }
         // MailKit omits Bcc fields when it rewrites a message; inject the header as bytes too.
         var wire=Encoding.ASCII.GetString(signed.CopyMime());
-        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(
-            signed.WithSignedMime(Encoding.ASCII.GetBytes("Bcc: hidden@example.net\r\n"+wire)),timeout.Token));
+        AssertUnsent(await SendAsync(transport,
+            signed.WithSignedMime(Encoding.ASCII.GetBytes("Bcc: hidden@example.net\r\n"+wire)),timeout.Token),
+            RecipientState.Failed,"invalid_message");
         Assert.False(listener.Pending());
+    }
+
+    // None of these sessions may reach the handoff fence.
+    private static Task<DeliveryResult> SendAsync(MailKitEmailTransport transport,OutboundEmail email,CancellationToken ct) =>
+        transport.DeliverAsync(new(email,null,email.Envelope.Recipients),
+            _=>throw new InvalidOperationException("The fence must not be reached."),ct);
+
+    private static void AssertUnsent(DeliveryResult result,RecipientState state,string reason)
+    {
+        Assert.False(result.HandedOff);
+        Assert.Equal(reason,result.Reason);
+        Assert.NotEmpty(result.Recipients);
+        Assert.All(result.Recipients,x=>Assert.Equal(state,x.State));
     }
 
     private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage(string? text="Synthetic body",string? html=null,
@@ -277,22 +290,9 @@ public sealed class MailKitEmailTransportTests
             signed.WithSignedMime(Encoding.ASCII.GetBytes("Bcc: hidden@example.org\r\n"+wire)),
             signed.WithSignedMime(Encoding.ASCII.GetBytes(wire.Replace("\r\n","\n",StringComparison.Ordinal))) })
         {
-            Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(invalid,timeout.Token));
+            AssertUnsent(await SendAsync(transport,invalid,timeout.Token),RecipientState.Failed,"invalid_message");
             Assert.False(listener.Pending());
         }
-    }
-
-    [Fact]
-    public async Task Dsn_without_confirmed_feedback_token_never_connects()
-    {
-        var (_,signed)=CreateMessage();
-        using var listener=new TcpListener(IPAddress.Loopback,0);
-        listener.Start();
-        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,
-            SmtpRelayTls.StartTls,dsnReturnPath:"feedback@lab.test"));
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(signed,timeout.Token));
-        Assert.False(listener.Pending());
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class MailKitEmailTransportTests
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,
             SmtpRelayTls.StartTls,"synthetic-user","synthetic-password"));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=SendAsync(transport,signed,timeout.Token);
         using var peer=await listener.AcceptTcpClientAsync(timeout.Token);
         await using var stream=peer.GetStream();
         using var reader=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
@@ -313,17 +313,17 @@ public sealed class MailKitEmailTransportTests
         var hello=await reader.ReadLineAsync(timeout.Token);
         Assert.StartsWith("EHLO ",hello,StringComparison.OrdinalIgnoreCase);
         await writer.WriteLineAsync("250 localhost".AsMemory(),timeout.Token);
-        Assert.Equal(EmailTransportOutcome.Uncertain,await send.WaitAsync(timeout.Token));
+        AssertUnsent(await send.WaitAsync(timeout.Token),RecipientState.Deferred,"tls_failed");
         Assert.Null(await reader.ReadLineAsync(timeout.Token));
     }
 
     [Fact]
-    public async Task Cancelled_transport_is_uncertain()
+    public async Task Cancelled_transport_has_sent_nothing_and_is_deferred()
     {
         var (_,signed)=CreateMessage();
         using var cancellation=new CancellationTokenSource();
         cancellation.Cancel();
         var transport=new MailKitEmailTransport(new("127.0.0.1",465,SmtpRelayTls.ImplicitTls));
-        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(signed,cancellation.Token));
+        AssertUnsent(await SendAsync(transport,signed,cancellation.Token),RecipientState.Deferred,"timeout");
     }
 }

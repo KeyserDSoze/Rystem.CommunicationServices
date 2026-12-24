@@ -113,6 +113,8 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="idempotency_conflict"});
             case OutboxEnqueueStatus.RecipientSuppressed:
                 return Results.Conflict(new {code="recipient_suppressed"});
+            case OutboxEnqueueStatus.TransportNotConfigured:
+                return Results.Conflict(new {code="transport_not_configured"});
             case OutboxEnqueueStatus.Throttled:
                 http.Response.Headers.RetryAfter="60";
                 return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -213,6 +215,7 @@ public static class PublicEmailEndpoints
                 OutboxMessageFailure.AuthorizationDenied=>"authorization_denied",
                 OutboxMessageFailure.PermanentFailure=>"permanent_failure",
                 OutboxMessageFailure.RecipientSuppressed=>"recipient_suppressed",
+                OutboxMessageFailure.Expired=>"expired",
                 _=>throw new InvalidOperationException("Unsupported outbox failure.")
             },
             temporaryBounces=found.TemporaryBounces,hardBounces=found.HardBounces

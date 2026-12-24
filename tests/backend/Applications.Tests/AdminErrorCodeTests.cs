@@ -54,10 +54,11 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
         var id = await ReadyTenant(platform, tenant);
         Assert.NotEqual(Guid.Empty, id);
 
+        static bool ForPlatform(string path) => path.StartsWith(Organizations + "/", StringComparison.Ordinal) && path.EndsWith("/active", StringComparison.Ordinal)
+            || path == Organizations || path.StartsWith("/api/admin/email/delivery/", StringComparison.Ordinal);
         foreach (var route in routes.Where(x => x.Method == HttpMethod.Post))
         {
-            var client = route.Path.StartsWith(Organizations + "/", StringComparison.Ordinal) && route.Path.EndsWith("/active", StringComparison.Ordinal)
-                || route.Path == Organizations ? platform : tenant;
+            var client = ForPlatform(route.Path) ? platform : tenant;
             // Binding precedes the CSRF filter, so a required property has to be present.
             var body = route.Path.EndsWith("/activate", StringComparison.Ordinal) ? "{\"expectedActiveKeyId\":null}" : "{}";
             await Refused(await Send(client, route.Method, route.Path, body, null), HttpStatusCode.BadRequest, "csrf_invalid");
@@ -71,8 +72,7 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
         var refused = 0;
         foreach (var route in routes.Where(x => x.Path is not ("/api/admin/auth/logout" or "/api/admin/auth/password" or "/api/admin/auth/login")))
         {
-            var client = route.Path.StartsWith(Organizations + "/", StringComparison.Ordinal) && route.Path.EndsWith("/active", StringComparison.Ordinal)
-                || route.Path == Organizations ? platform : tenant;
+            var client = ForPlatform(route.Path) ? platform : tenant;
             foreach (var (body, type) in new[] { ("{not json", "application/json"), ("{}", "text/plain") })
             {
                 using var response = await Send(client, route.Method, route.Path, body, await Csrf(client), type);

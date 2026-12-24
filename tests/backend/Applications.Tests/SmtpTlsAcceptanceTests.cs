@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
@@ -67,20 +69,22 @@ public sealed class SmtpTlsAcceptanceTests
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
         // Even when DSN mode is disabled the real dispatcher carries a feedback UUID.
         var token=Guid.NewGuid();
-        signed=signed.WithFeedbackToken(token);
         var capture=ReceiveAsync(listener,certificate,mode,signed.Envelope,dsn,advertiseDsn,token,timeout.Token);
         var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,mode,
             dsnReturnPath:dsn?"feedback@lab.test":null));
-        var send=transport.SendAsync(signed,timeout.Token);
+        var send=transport.DeliverAsync(new(signed,null,signed.Envelope.Recipients),
+            _=>Task.FromResult<HandoffGrant?>(new(token,signed.Envelope.Recipients)),timeout.Token);
         await Task.WhenAll(send,capture);
         var received=await capture;
         if(dsn && !advertiseDsn)
         {
-            Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+            // Without the extension nothing is offered, so the message stays deliverable.
+            Assert.Equal((false,"dsn_unsupported"),((await send).HandedOff,(await send).Reason));
             Assert.Empty(received);
             return;
         }
-        Assert.Equal(EmailTransportOutcome.Accepted,await send);
+        Assert.All((await send).Recipients,x=>Assert.Equal(RecipientState.Accepted,x.State));
+        Assert.NotEmpty((await send).Recipients);
         Assert.Equal(signed.CopyMime(),received);
         var wire=Encoding.ASCII.GetString(received);
         Assert.DoesNotContain(token.ToString("N"),wire,StringComparison.OrdinalIgnoreCase);

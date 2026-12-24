@@ -2,8 +2,8 @@ import {test,expect,Page} from "@playwright/test";
 
 const identity={id:"11111111-1111-4111-8111-111111111111",tenantId:"22222222-2222-4222-8222-222222222222",username:"tenant",mustChangePassword:false,isPlatformAdministrator:false};
 const senderId="44444444-4444-4444-8444-444444444444",url="https://mail.example.test",from="ops@ready.example.test";
-const codes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","queue","retention","public_api","test_message"];
-const steps=["organization","domain","dns","dkim","sender","key","test"];
+const codes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","transport","queue","retention","public_api","test_message"];
+const steps=["organization","domain","dns","dkim","sender","key","transport","test"];
 
 type Change=Record<string,[string,string?,string?]>;
 function readiness(changes:Change={},extra:Record<string,unknown>={}){
@@ -15,7 +15,7 @@ function readiness(changes:Change={},extra:Record<string,unknown>={}){
  return {state,publicApiBaseUrl:url,exampleSenderId:senderId,exampleFrom:from,checks,...extra};
 }
 const fresh=()=>readiness({domain_verified:["blocked","no_domain"],dns_proof:["blocked","waiting"],dkim_active:["blocked","waiting"],
- sender_enabled:["blocked","waiting"],api_key:["blocked","waiting"],test_message:["attention","none_recent"]},{exampleSenderId:null,exampleFrom:null});
+ sender_enabled:["blocked","waiting"],api_key:["blocked","waiting"],transport:["blocked","no_transport"],test_message:["attention","none_recent"]},{exampleSenderId:null,exampleFrom:null});
 const untested=(extra:Record<string,unknown>={})=>readiness({test_message:["attention","none_recent"]},extra);
 
 type Server={answer:unknown;status:number;reads:number};
@@ -46,7 +46,7 @@ test("a new organization sees what to do first and can go there",async({page})=>
  await backend(page,fresh());
  await page.goto("/");
  await expect(text(page,"Sending: blocked")).toBeVisible();
- await statuses(page,["Done","Current step","Blocked","Blocked","Blocked","Blocked","Blocked"]);
+ await statuses(page,["Done","Current step","Blocked","Blocked","Blocked","Blocked","Blocked","Blocked"]);
  await expect(step(page,"domain")).toContainText("Register a domain you own.");
  await expect(step(page,"dns")).toContainText("Finish the earlier steps first.");
  await expect(example(page)).toHaveCount(0);
@@ -64,25 +64,38 @@ test("the guide resumes from server state and stores nothing",async({page})=>{
  server.answer=readiness({domain_verified:["blocked","not_verified"],dns_proof:["blocked","waiting"],dkim_active:["blocked","waiting"],
    sender_enabled:["blocked","waiting"],api_key:["blocked","waiting"],test_message:["attention","none_recent"]},{exampleSenderId:null,exampleFrom:null});
  await page.reload();
- await statuses(page,["Done","Done","Current step","Blocked","Blocked","Blocked","Blocked"]);
+ await statuses(page,["Done","Done","Current step","Blocked","Blocked","Blocked","Done","Blocked"]);
  await expect(step(page,"dns")).toContainText("Publish the TXT record shown for the domain, then verify it.");
  // Coming back to the overview reads it again.
  server.answer=readiness({sender_enabled:["blocked","no_sender"],api_key:["blocked","waiting"],test_message:["attention","none_recent"]},{exampleSenderId:null,exampleFrom:null});
  await button(page,"Domains section").click();
  await button(page,"Overview section").click();
- await statuses(page,["Done","Done","Done","Done","Current step","Blocked","Blocked"]);
+ await statuses(page,["Done","Done","Done","Done","Current step","Blocked","Done","Blocked"]);
  await button(page,"Open Senders").click();
  await expect(button(page,"Load senders")).toBeVisible();
  server.answer=readiness({api_key:["blocked","no_key"],test_message:["attention","none_recent"]});
  await button(page,"Overview section").click();
- await statuses(page,["Done","Done","Done","Done","Done","Current step","Blocked"]);
+ await statuses(page,["Done","Done","Done","Done","Done","Current step","Done","Blocked"]);
  await button(page,"Open API keys").click();
  await expect(button(page,"Load API keys")).toBeVisible();
  await button(page,"Overview section").click();
  server.answer=untested();
  await button(page,"Check again").click();
- await statuses(page,["Done","Done","Done","Done","Done","Done","Current step"]);
+ await statuses(page,["Done","Done","Done","Done","Done","Done","Done","Current step"]);
  expect(await stored(page)).toBe(before);
+});
+
+test("a delivery method is chosen before the test message",async({page})=>{
+ const server=await backend(page,readiness({transport:["blocked","no_transport"],test_message:["attention","none_recent"]}));
+ await page.goto("/");
+ await expect(text(page,"Sending: blocked")).toBeVisible();
+ await statuses(page,["Done","Done","Done","Done","Done","Done","Current step","Blocked"]);
+ await expect(step(page,"transport")).toContainText("Choose how email is sent. Messages are refused until you do.");
+ await button(page,"Open Delivery").click();
+ await expect(button(page,"Load delivery settings")).toBeVisible();
+ server.answer=readiness({transport:["blocked","transport_not_allowed"],test_message:["attention","none_recent"]});
+ await button(page,"Overview section").click();
+ await expect(step(page,"transport")).toContainText("The platform operator no longer allows the chosen delivery method.");
 });
 
 test("an example request is offered for the first message and copied without a key",async({page})=>{

@@ -2,7 +2,9 @@
 -- Source: docs/database-runtime.md. Schema rystem; the role is created by provision.sh.
 GRANT USAGE ON SCHEMA rystem TO rystem_outbox_worker;
 GRANT EXECUTE ON FUNCTION
-    rystem.rystem_api_key_outbox_worker_claim(),
-    rystem.rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
-    rystem.rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer)
+    rystem.rystem_delivery_claim(integer[]),
+    rystem.rystem_delivery_route(uuid,uuid,uuid,uuid),
+    rystem.rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint),
+    rystem.rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision),
+    rystem.rystem_delivery_release(uuid,uuid,uuid,uuid,double precision)
 TO rystem_outbox_worker;

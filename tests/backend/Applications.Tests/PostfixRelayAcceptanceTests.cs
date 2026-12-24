@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
@@ -31,7 +33,10 @@ public sealed class PostfixRelayAcceptanceTests
         var signed=unsigned.WithSignedMime(new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),key,identity,fence.Address));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var transport=new MailKitEmailTransport(new(host,25,SmtpRelayTls.StartTls));
-        Assert.Equal(EmailTransportOutcome.Accepted,await transport.SendAsync(signed,timeout.Token));
+        var result=await transport.DeliverAsync(new(signed,null,signed.Envelope.Recipients),
+            _=>Task.FromResult<HandoffGrant?>(new(Guid.NewGuid(),signed.Envelope.Recipients)),timeout.Token);
+        Assert.True(result.HandedOff);
+        Assert.All(result.Recipients,x=>Assert.Equal(RecipientState.Accepted,x.State));
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory,"postfix.eml"),signed.CopyMime(),timeout.Token);
         await File.WriteAllTextAsync(Path.Combine(directory,"postfix.owner"),identity.TxtName,timeout.Token);

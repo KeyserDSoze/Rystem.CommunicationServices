@@ -2,7 +2,7 @@ namespace Rystem.CommunicationServices.Business.Email;
 
 // AcceptedByTransport is SMTP acceptance, never proof of final mailbox delivery.
 public enum OutboxMessageState { Pending, Leased, HandingOff, AcceptedByTransport, Failed, Uncertain }
-public enum OutboxMessageFailure { RetryExhausted, HandoffUnknown, AuthorizationDenied, PermanentFailure, RecipientSuppressed }
+public enum OutboxMessageFailure { RetryExhausted, HandoffUnknown, AuthorizationDenied, PermanentFailure, RecipientSuppressed, Expired }
 public sealed record OutboxMessageStatus(Guid MessageId,OutboxMessageState State,int AttemptCount,
     DateTimeOffset CreatedAt,DateTimeOffset? CompletedAt,OutboxMessageFailure? Failure,int TemporaryBounces=0,int HardBounces=0);
 

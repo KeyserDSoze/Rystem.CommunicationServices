@@ -78,6 +78,7 @@ public sealed class PostgresOutboxStatusStore(NpgsqlDataSource dataSource) : IOu
             "authorization_denied" => OutboxMessageFailure.AuthorizationDenied,
             "permanent_failure" => OutboxMessageFailure.PermanentFailure,
             "recipient_suppressed" => OutboxMessageFailure.RecipientSuppressed,
+            "expired" => OutboxMessageFailure.Expired,
             _ => throw new InvalidOperationException("Unsupported outbox failure code.")
         };
         return new(reader.GetGuid(0),state,reader.GetInt32(2),reader.GetFieldValue<DateTimeOffset>(3),

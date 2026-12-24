@@ -23,5 +23,11 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_mfa_use_step(uuid, uuid, bytea, bigint),
     rystem.rystem_mfa_use_recovery(uuid, uuid, bytea),
     rystem.rystem_mfa_failed(uuid, uuid),
-    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[])
+    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]),
+    rystem.rystem_platform_transport_policy_read(uuid, uuid, bigint, uuid),
+    rystem.rystem_platform_transport_policy_save(uuid, uuid, bigint, uuid, boolean, boolean, boolean, bigint),
+    rystem.rystem_platform_relay_read(uuid, uuid, bigint),
+    rystem.rystem_platform_relay_save(uuid, uuid, bigint, text, integer, smallint, text, bytea, text, smallint, bigint),
+    rystem.rystem_platform_relay_secret(uuid, uuid, bigint),
+    rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint)
 TO rystem_auth;

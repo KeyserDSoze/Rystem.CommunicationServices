@@ -32,6 +32,11 @@ Username/password admin/admin on fresh database; replace immediately. For the po
 | POST | /api/admin/organizations/current/administrators/{id}/enabled | Set enabled state, revoke prior sessions |
 | POST | /api/admin/organizations/current/administrators/{id}/reset | JSON temporaryPassword and the own code; reset another administrator of the same organization and remove their second factor |
 | GET | /api/admin/email/readiness | What the own organization still needs before it can send |
+| GET, POST | /api/admin/email/transport | Read or save how the own organization delivers ([delivery](#delivery)) |
+| POST | /api/admin/email/transport/test | Connect and authenticate to the saved own relay; sends nothing |
+| GET, POST | /api/admin/email/delivery/organizations/{id} | Platform admin only; which delivery options an organization may use |
+| GET, POST | /api/admin/email/delivery/platform-relay | Platform admin only; the platform relay |
+| POST | /api/admin/email/delivery/platform-relay/test | Platform admin only; test the saved platform relay |
 
 Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (429 with Retry-After; see [sign-in limits](#sign-in-limits)). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
@@ -86,6 +91,7 @@ Email domain routes: see [domain registration and DNS verification](email-domain
 | `dkim_active` | blocked `disabled`, `waiting`, `no_key`; attention `expiring` (under 11 hours) |
 | `sender_enabled` | blocked `waiting`, `no_sender` |
 | `api_key` | blocked `waiting`, `no_key` (no live key granted to a usable sender, directly or through an enabled group) |
+| `transport` | blocked `no_transport` (nothing usable selected: messages are refused), `transport_not_allowed` |
 | `queue` | blocked `full` (10,000 unfinished messages), `bounce_hold`; attention `delayed` (a message waiting over 5 minutes) |
 | `retention` | attention `disabled`, `overdue` (content of a message finished over 31 days ago still stored) |
 | `public_api` | attention `no_url` |
@@ -94,6 +100,14 @@ Email domain routes: see [domain registration and DNS verification](email-domain
 `exampleSenderId` and `exampleFrom` are a sender for the example request: one that a live key may use, otherwise one on a ready domain, otherwise null. `waiting` means an earlier step must be done first. `disabled` and `refresh_disabled` are reported only by a combined host, which would run that worker itself; with split processes only the data shows whether they run. Nothing here promises delivery, and no recipient, subject or body is read.
 
 `publicApiBaseUrl` comes from the optional `Portal__PublicApiBaseUrl`, shown to administrators as the address their applications call. It must be an absolute `https` URL without user information, query or fragment, otherwise the host does not start.
+
+## Delivery
+
+Specification 002 ([ADR 0261](../adr/0261-relay-delivery-units.md)). An organization selects `platform_relay` or `tenant_relay`; `direct` is refused until it exists. A new organization has selected nothing, and the public API answers `409 transport_not_configured` until it does. Organizations that existed before schema 47 have the platform relay selected.
+
+`GET email/transport` returns `selected`, `status` (`selected`, `not_configured`, `not_allowed`, `unavailable`), `allowed`, `relay` (`host`, `port`, `tls` as `starttls` or `implicit`, `username`, `passwordSet`; never the password), `returnPathMode`, `retryWindowHours` and `revision`. `POST email/transport` takes `selected`, `relay` (`host`, `port`, `tls`, `username`, `password`), `retryWindowHours` (1–120), `returnPathMode` (`sender`) and `expectedRevision`. Without a `password` the stored one is kept only if host, port, security and username are unchanged. An own relay must resolve to public addresses and use port 465, 587 or 2525.
+
+The platform relay saved in the portal replaces the deployment's `EmailSmtp` settings, with no fallback to them.
 
 ## Refusal codes
 
@@ -112,7 +126,7 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `unauthorized` | 401 | No valid session |
 | `forbidden` | 403 | The signed-in administrator may not do this, including before the initial password is replaced or the second factor exists |
 | `not_found` | 404 | Unknown, foreign or retired item, or unknown route |
-| `feature_disabled` | 404 | DKIM administration is switched off on this server |
+| `feature_disabled` | 404, 409 | 404: DKIM administration is switched off on this server; 409: no relay credential key is configured |
 | `method_not_allowed` | 405 | Wrong method |
 | `already_exists` | 409 | Duplicate name, username, sender or group member |
 | `conflict` | 409 | The current state does not allow the operation |
@@ -122,6 +136,14 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `domain_unavailable` | 409 | The domain is disabled or cannot be claimed; the answer does not say which |
 | `last_administrator` | 409 | The last enabled or a protected administrator cannot be disabled |
 | `request_too_large` | 413 | Body over the limit |
+| `relay_required` | 400 | The own relay was selected without its settings |
+| `relay_password_required` | 400 | Host, port, security or username changed, or no password is saved |
+| `relay_host_invalid` | 400 | Not a host name or IP address |
+| `relay_address_not_allowed` | 400 | The relay resolves to an address that is not allowed |
+| `relay_port_not_allowed` | 400 | An own relay uses port 465, 587 or 2525 |
+| `return_path_unavailable` | 400 | This return path mode is not available yet |
+| `direct_unavailable` | 400 | Direct delivery does not exist yet |
+| `transport_not_allowed` | 403 | The platform administrator does not allow this option |
 | `dns_record_missing` | 422 | The expected TXT record was not found |
 | `throttled` | 429 | Too many attempts; see Retry-After |
 | `unexpected` | 500+ | Server error |

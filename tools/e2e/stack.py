@@ -45,6 +45,7 @@ def new_secrets():
              "RYSTEM_OWNER_PASSWORD", *(role.upper() + "_PASSWORD" for role in roles)]
     values = {name: secrets.token_urlsafe(24) for name in names}
     values["DKIM_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    values["CREDENTIAL_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     return values
 
 

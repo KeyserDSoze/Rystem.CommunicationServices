@@ -71,6 +71,8 @@ Outbox enqueue (#76, ADR 0042): owner-private payload, execute-only atomic curre
 
 Outbox worker lifecycle (#77, ADR 0043): exclusive token leases, current fence at handoff, bounded pre-handoff retry and terminal uncertain on ambiguous handoff. Never auto-resend ambiguous messages.
 
+Relay delivery (specification 002, ADR 0261): a failure that certainly happened before the message data was sent is retried until the retry window ends; only a loss after the data started, or an unrecorded result of a fenced attempt, is `uncertain` and never resent. Relay passwords are encrypted at rest under `EmailDelivery:CredentialKey`, never returned or logged. An organization's own relay must resolve to public addresses on port 465, 587 or 2525, and the connection goes to the checked address.
+
 Recipient suppression (#78, ADR 0044): tenant-local immutable audited adds, case-insensitive exact mailbox match, atomic enqueue and handoff rejection, no quota charge for blocked new messages. No automatic release or SMTP guarantee.
 
 Outbox status (#79, ADR 0045): dedicated metadata-only role, current exact tenant/key/message scope, no payload or lease data. SMTP acceptance is not delivery.

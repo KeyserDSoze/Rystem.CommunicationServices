@@ -53,6 +53,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         var domain = Guid.NewGuid();
         await Execute($"""
             INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic contract');
+            INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1);
             INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                 VALUES ('{tenant}','{administrator}','contract','unused',false,0);
             INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
@@ -370,6 +371,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         var blocked = Request();
         blocked["recipients"] = new JsonArray("blocked@example.org");
         await Post(await Submit(blocked, "blocked"), HttpStatusCode.Conflict);
+        await Execute("DELETE FROM email_transport_configurations");
+        await Post(await Submit(Request(), "unconfigured"), HttpStatusCode.Conflict);
+        await Execute("INSERT INTO email_transport_configurations(tenant_id,selected_kind) SELECT tenant_id,1 FROM administrators WHERE username='contract'");
         await Post(await Send(client, HttpMethod.Post, Messages, secret, "large",
             new StringContent(new string(' ', PublicEmailEndpoints.MaximumRequestBytes + 1), Encoding.UTF8, "application/json")), HttpStatusCode.RequestEntityTooLarge);
         await Post(await Send(client, HttpMethod.Post, Messages, secret, "media", new StringContent("{}")), HttpStatusCode.UnsupportedMediaType);
@@ -395,7 +399,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             "state='sent',lease_id=NULL,lease_until=NULL,completed_at=clock_timestamp()",
             "state='uncertain',failure_code='handoff_unknown'",
             "state='failed',failure_code='retry_exhausted'", "failure_code='authorization_denied'",
-            "failure_code='permanent_failure'", "failure_code='recipient_suppressed'"
+            "failure_code='permanent_failure'", "failure_code='recipient_suppressed'", "failure_code='expired'"
         })
         {
             await Execute($"UPDATE email_outbox SET {update} WHERE id='{id}'; DELETE FROM email_api_key_ingress_budget;");

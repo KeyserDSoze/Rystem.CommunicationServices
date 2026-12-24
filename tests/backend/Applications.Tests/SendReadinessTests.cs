@@ -22,7 +22,7 @@ public sealed class SendReadinessTests : PostgresHostFixture
     private const string Keys = "/api/admin/email/api-keys";
     private const string PublicUrl = "https://mail.example.test";
     private static readonly string[] Codes = ["domain_verified", "dns_proof", "dkim_active", "sender_enabled", "api_key",
-        "queue", "retention", "public_api", "test_message"];
+        "transport", "queue", "retention", "public_api", "test_message"];
     private readonly Records dns = new();
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class SendReadinessTests : PostgresHostFixture
         Assert.Equal("blocked", readiness.State);
         Assert.Equal(Codes, readiness.Order);
         AssertChecks(readiness, "blocked:no_domain", "blocked:waiting", "blocked:waiting", "blocked:waiting", "blocked:waiting",
-            "ok", "ok", "ok", "attention:none_recent");
+            "blocked:no_transport", "ok", "ok", "ok", "attention:none_recent");
 
         var domain = await CreatedAsync(browser, Domains, new { name = "ready.rystem.com" });
         var domainId = domain.GetProperty("id").GetGuid();
@@ -56,14 +56,19 @@ public sealed class SendReadinessTests : PostgresHostFixture
 
         await IssueAsync(browser, "sender", sender);
         readiness = await ReadAsync(browser);
-        Assert.Equal(("attention", "ok", "attention:none_recent"), (readiness.State, readiness["api_key"], readiness["test_message"]));
+        // Nothing is accepted for sending before a delivery method is chosen.
+        Assert.Equal(("blocked", "ok", "blocked:no_transport"), (readiness.State, readiness["api_key"], readiness["transport"]));
+
+        await SelectPlatformRelayAsync(browser);
+        readiness = await ReadAsync(browser);
+        Assert.Equal(("attention", "ok", "attention:none_recent"), (readiness.State, readiness["transport"], readiness["test_message"]));
 
         await OutboxAsync("sent", 1, "clock_timestamp() - interval '8 days'");
         Assert.Equal("attention:none_recent", (await ReadAsync(browser))["test_message"]);
         await OutboxAsync("sent", 1, "clock_timestamp()");
         readiness = await ReadAsync(browser);
         Assert.Equal("ready", readiness.State);
-        AssertChecks(readiness, "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok");
+        AssertChecks(readiness, "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok");
         Assert.Equal((PublicUrl, sender, "ops@ready.rystem.com"), (readiness.Url, readiness.Sender, readiness.From));
     }
 
@@ -102,7 +107,7 @@ public sealed class SendReadinessTests : PostgresHostFixture
             await ExecuteAsync($"UPDATE email_domains SET verified_until = {lapsed}");
             readiness = await ReadAsync(browser);
             AssertChecks(readiness, "blocked:not_verified", "blocked:expired", "blocked:waiting", "blocked:waiting", "blocked:waiting",
-                "ok", "ok", "ok", "ok");
+                "ok", "ok", "ok", "ok", "ok");
         }
     }
 
@@ -151,6 +156,23 @@ public sealed class SendReadinessTests : PostgresHostFixture
         Assert.Equal("attention:overdue", (await ReadAsync(browser))["retention"]);
         await ExecuteAsync("UPDATE email_outbox SET payload_purged_at=clock_timestamp(), recipients=NULL, subject=NULL, text_body=NULL");
         Assert.Equal("ok", (await ReadAsync(browser))["retention"]);
+    }
+
+    [Fact]
+    public async Task A_delivery_method_that_the_platform_no_longer_allows_blocks_sending()
+    {
+        await using var host = Host();
+        using var browser = await SignedInAsync(host);
+        await ReadyAsync(browser, "ready.rystem.com");
+
+        await ExecuteAsync("INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,revision) SELECT id,false,1 FROM tenants");
+        var readiness = await ReadAsync(browser);
+        Assert.Equal(("blocked", "blocked:transport_not_allowed"), (readiness.State, readiness["transport"]));
+
+        // Direct delivery does not exist yet, so choosing it sends nothing.
+        await ExecuteAsync("UPDATE email_transport_policies SET allow_platform_relay=true, allow_direct=true");
+        await ExecuteAsync("UPDATE email_transport_configurations SET selected_kind=3");
+        Assert.Equal("blocked:no_transport", (await ReadAsync(browser))["transport"]);
     }
 
     [Fact]
@@ -309,8 +331,16 @@ public sealed class SendReadinessTests : PostgresHostFixture
         await DkimAsync(browser, domainId);
         var sender = (await CreatedAsync(browser, Senders, new { domainId, address = "ops@" + name })).GetProperty("id").GetGuid();
         await IssueAsync(browser, "sender", sender);
+        await SelectPlatformRelayAsync(browser);
         await OutboxAsync("sent", 1, "clock_timestamp()");
         return sender;
+    }
+
+    private static async Task SelectPlatformRelayAsync(TestBrowser browser)
+    {
+        using var response = await browser.SendAsync(HttpMethod.Post, "/api/admin/email/transport",
+            new { selected = "platform_relay", retryWindowHours = 120, returnPathMode = "sender", expectedRevision = 0 });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     private async Task VerifyAsync(TestBrowser browser, JsonElement domain)

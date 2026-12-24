@@ -18,46 +18,46 @@ Each phase is committed only when green. Write the tests of a phase first, obser
 
 The HTML dispatch fix (tasks T002–T003 of the first draft of this list) is done by commit `c3c3442` and owned by 001. The current T002–T003 are different tasks and remain open.
 
-- [ ] T001 Record the existing `Domains.Tests`, `Applications.Tests` and Playwright baseline in `specs/evidenze.md`, and confirm the 001 HTML dispatch tests (`c3c3442`) are green.
+- [x] T001 Record the existing `Domains.Tests`, `Applications.Tests` and Playwright baseline in `specs/evidenze.md`, and confirm the 001 HTML dispatch tests (`c3c3442`) are green.
 
 ## Phase 2 — Transport configuration (002-US-01)
 
 ### Tests first
 
-- [ ] T002 [P] Add kind, allowed-kind, return-path mode and relay setting tests in `tests/backend/Domains.Tests/Mail/TransportConfigurationTests.cs` (002-AC-02, 002-AC-04).
-- [ ] T003 [P] Add address classification tests in `tests/backend/Domains.Tests/Mail/PublicAddressPolicyTests.cs` (002-AC-05).
-- [ ] T004 [P] Add credential round-trip, wrong owner/host/revision and tamper tests in `tests/backend/Applications.Tests/Mail/TransportCredentialProtectorTests.cs`.
-- [ ] T005 [P] Add PostgreSQL tests for isolation, revisions, migration defaults, platform relay precedence, roles and audit in `tests/backend/Applications.Tests/Mail/TransportConfigurationPersistenceTests.cs`.
-- [ ] T006 Add tenant and platform admin HTTP tests (authorization, CSRF, write-only password, connection test, errors) in `tests/backend/Applications.Tests/Mail/TransportAdminHttpTests.cs` (002-AC-01, 002-AC-19).
+- [x] T002 [P] Add kind, allowed-kind, return-path mode and relay setting tests in `tests/backend/Domains.Tests/Mail/TransportConfigurationTests.cs` (002-AC-02, 002-AC-04).
+- [x] T003 [P] Add address classification tests in `tests/backend/Domains.Tests/Mail/PublicAddressPolicyTests.cs` (002-AC-05).
+- [x] T004 [P] Add credential round-trip, wrong owner/host/revision and tamper tests in `tests/backend/Applications.Tests/Mail/TransportCredentialProtectorTests.cs`.
+- [x] T005 [P] Add PostgreSQL tests for isolation, revisions, migration defaults, platform relay precedence, roles and audit in `tests/backend/Applications.Tests/Mail/TransportConfigurationPersistenceTests.cs`.
+- [x] T006 Add tenant and platform admin HTTP tests (authorization, CSRF, write-only password, connection test, errors) in `tests/backend/Applications.Tests/Mail/TransportAdminHttpTests.cs` (002-AC-01, 002-AC-19).
 
 ### Implementation
 
-- [ ] T007 Implement `src/backend/Domains/Mail/TransportKind.cs` and `PublicAddressPolicy.cs`.
-- [ ] T008 Implement `ITransportSelector`, `ITransportConfigurationStore`, `ITransportCredentialProtector` and `TransportConfigurationService` in `src/backend/Business/Mail/`.
-- [ ] T009 Add the policy, configuration and platform settings migration in `src/backend/Infrastructures/Administration/AdministrationMigration*.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs`, `RuntimeDatabaseGuard.cs`.
-- [ ] T010 Implement `PostgresTransportConfigurationStore.cs`, `TransportCredentialProtector.cs` and `SafeSocketConnector.cs` in `src/backend/Infrastructures/Mail/`.
-- [ ] T011 Implement `src/backend/Applications/Email/TransportEndpoints.cs` and `DeliveryPlatformEndpoints.cs`, registered from `Administration/AdminEndpoints.cs`.
+- [x] T007 Implement `src/backend/Domains/Mail/TransportKind.cs` and `PublicAddressPolicy.cs`.
+- [x] T008 Implement `ITransportSelector`, `ITransportConfigurationStore`, `ITransportCredentialProtector` and `TransportConfigurationService` in `src/backend/Business/Mail/`.
+- [x] T009 Add the policy, configuration and platform settings migration in `src/backend/Infrastructures/Administration/AdministrationMigration*.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs`, `RuntimeDatabaseGuard.cs`.
+- [x] T010 Implement `PostgresTransportConfigurationStore.cs`, `TransportCredentialProtector.cs` and `SafeSocketConnector.cs` in `src/backend/Infrastructures/Mail/`.
+- [x] T011 Implement `src/backend/Applications/Email/TransportEndpoints.cs` and `DeliveryPlatformEndpoints.cs`, registered from `Administration/AdminEndpoints.cs`.
 
 ## Phase 3 — Portal for transports (002-US-01)
 
-- [ ] T012 [P] Add `src/frontend/tests/delivery.spec.ts` and `delivery-platform.spec.ts`: tenant mode selection, denied mode, platform relay, password never redisplayed, connection test, EN/IT.
-- [ ] T013 Implement `src/frontend/DeliveryPanel.tsx` and `DeliveryPlatformPanel.tsx`; update `api.ts`, `i18n.ts`, `PortalNavigation.tsx`, `App.tsx`.
+- [x] T012 [P] Add `src/frontend/tests/delivery.spec.ts` and `delivery-platform.spec.ts`: tenant mode selection, denied mode, platform relay, password never redisplayed, connection test, EN/IT.
+- [x] T013 Implement `src/frontend/DeliveryPanel.tsx` and `DeliveryPlatformPanel.tsx`; update `api.ts`, `i18n.ts`, `PortalNavigation.tsx`, `App.tsx`.
 
 ## Phase 4 — Delivery units and per-recipient outcomes (002-US-02)
 
 ### Tests first
 
-- [ ] T014 [P] Add reply classification, aggregate status and retry/expiry tests in `tests/backend/Domains.Tests/Mail/DeliveryOutcomeTests.cs` and `RetryScheduleTests.cs` (002-AC-07).
-- [ ] T015 [P] Add migration tests from existing outbox data and unit creation per kind in `tests/backend/Applications.Tests/Mail/DeliveryMigrationTests.cs`.
-- [ ] T016 [P] Add claim/begin/complete/release, lease recovery, concurrent claim, revocation, suppression before and after first handoff and DNS-refresh-between-attempts tests in `tests/backend/Applications.Tests/Mail/DeliveryStoreTests.cs` (002-AC-09).
-- [ ] T017 Add enqueue tests for `transport_not_configured`, kind snapshot and replay after a selection change in `tests/backend/Applications.Tests/AdminHttpTests.cs` (002-AC-02, 002-AC-03).
+- [x] T014 [P] Add reply classification, aggregate status and retry/expiry tests in `tests/backend/Domains.Tests/Mail/DeliveryOutcomeTests.cs` and `RetryScheduleTests.cs` (002-AC-07).
+- [x] T015 [P] Add migration tests from existing outbox data and unit creation per kind in `tests/backend/Applications.Tests/Mail/DeliveryMigrationTests.cs`.
+- [x] T016 [P] Add claim/begin/complete/release, lease recovery, concurrent claim, revocation, suppression before and after first handoff and DNS-refresh-between-attempts tests in `tests/backend/Applications.Tests/Mail/DeliveryStoreTests.cs` (002-AC-09).
+- [x] T017 Add enqueue tests for `transport_not_configured`, kind snapshot and replay after a selection change in `tests/backend/Applications.Tests/AdminHttpTests.cs` (002-AC-02, 002-AC-03). Store-level cases are in `Mail/DeliveryEnqueueTests.cs`.
 
 ### Implementation
 
-- [ ] T018 Implement `DeliveryOutcome.cs`, `SmtpReplyClassifier.cs`, `RetrySchedule.cs` in `src/backend/Domains/Mail/`.
-- [ ] T019 Add the delivery-unit migration (tables, claim/begin/complete/release, enqueue snapshot, status, retention, bounce recording, event append) with role guards.
-- [ ] T020 Implement `src/backend/Business/Mail/IDeliveryStore.cs`, `IDeliveryTransport.cs`, `DeliveryService.cs` and `src/backend/Infrastructures/Mail/PostgresDeliveryStore.cs`.
-- [ ] T021 Move `Business/Email/OutboxDispatchService.cs`, `OutboxWorkerLifecycle.cs`, `EmailTransport.cs` and `Applications/Email/OutboxDispatchHostedService.cs` to units (`platform_relay`, using the portal platform relay when saved), keeping dispatch tests and the Postfix relay lab green.
+- [x] T018 Implement `DeliveryOutcome.cs`, `SmtpReplyClassifier.cs`, `RetrySchedule.cs` in `src/backend/Domains/Mail/`.
+- [ ] T019 Add the delivery-unit migration (tables, claim/begin/complete/release, enqueue snapshot, status, retention, bounce recording, event append) with role guards. Open: event append waits for the 003 mail event outbox; the rest is delivered in schema 48.
+- [x] T020 Implement `src/backend/Business/Mail/IDeliveryStore.cs`, `IDeliveryTransport.cs`, `DeliveryService.cs` and `src/backend/Infrastructures/Mail/PostgresDeliveryStore.cs`.
+- [x] T021 Move `Business/Email/OutboxDispatchService.cs`, `OutboxWorkerLifecycle.cs`, `EmailTransport.cs` and `Applications/Email/OutboxDispatchHostedService.cs` to units (`platform_relay`, using the portal platform relay when saved), keeping dispatch tests and the Postfix relay lab green.
 
 ## Phase 5 — Message list, status and test send (002-US-06)
 
