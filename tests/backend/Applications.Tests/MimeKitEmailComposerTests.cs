@@ -13,13 +13,14 @@ public sealed class MimeKitEmailComposerTests
 {
     private static readonly DateTimeOffset ServerDate=new(2026,12,8,10,20,30,TimeSpan.FromHours(1));
 
-    private static OutboxLease Lease(string body="First line\nSecond line è")
+    private static OutboxLease Lease(string? body="First line\nSecond line è",string? htmlBody=null)
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
         var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"Sales@mail.test",
             "mail.test",0,0,0,null,null);
-        var submission=EmailSubmission.TryCreate(sender,fence.Address,["A@example.org","b@example.net"],"Caffè",body,"private-key")!;
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["A@example.org","b@example.net"],"Caffè",
+            body,htmlBody,"private-key")!;
         return new(new(tenant,Guid.NewGuid(),Guid.NewGuid()),ServerDate.AddMinutes(2),1,fence,submission);
     }
 
@@ -70,6 +71,28 @@ public sealed class MimeKitEmailComposerTests
         Assert.Null(composer.Compose(lease with {Fence=lease.Fence with {DomainName="other.example.net"}},ServerDate));
         Assert.Null(composer.Compose(lease,default));
         Assert.Null(new MimeKitEmailComposer(new DomainAdmissionPolicy()).Compose(lease,ServerDate));
+    }
+
+    [Fact]
+    public void Composes_html_and_plain_alternatives_and_supports_html_only_messages()
+    {
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
+        var combined=Lease("Plain fallback","<p>HTML &amp; details</p>");
+        var combinedEmail=composer.Compose(combined,ServerDate)!;
+        using var combinedMessage=MimeMessage.Load(new MemoryStream(combinedEmail.CopyMime()));
+        var alternative=Assert.IsType<MultipartAlternative>(combinedMessage.Body);
+        Assert.Collection(alternative,
+            part=>Assert.Equal("plain",Assert.IsType<TextPart>(part).ContentType.MediaSubtype),
+            part=>Assert.Equal("html",Assert.IsType<TextPart>(part).ContentType.MediaSubtype));
+        Assert.Equal(combined.Submission.TextBody,combinedMessage.TextBody!.TrimEnd('\r','\n'));
+        Assert.Contains("HTML &amp; details",combinedMessage.HtmlBody,StringComparison.Ordinal);
+
+        var htmlOnly=Lease(null,"<p>HTML only</p>");
+        var htmlOnlyEmail=composer.Compose(htmlOnly,ServerDate)!;
+        using var htmlOnlyMessage=MimeMessage.Load(new MemoryStream(htmlOnlyEmail.CopyMime()));
+        Assert.IsType<TextPart>(htmlOnlyMessage.Body);
+        Assert.Equal("html",Assert.IsType<TextPart>(htmlOnlyMessage.Body).ContentType.MediaSubtype);
+        Assert.Contains("HTML only",htmlOnlyMessage.HtmlBody,StringComparison.Ordinal);
     }
 
     [Fact]

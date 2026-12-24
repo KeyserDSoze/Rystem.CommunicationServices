@@ -1,10 +1,8 @@
 # Email submission contract (internal)
 
-The domain contract supports a bounded plain-text email with a managed sender UUID, canonical From mailbox, 1–20 unique ordered To mailboxes, nonblank subject up to 200 UTF-8 bytes, nonempty text body up to 32 KiB UTF-8 after CRLF normalization, and case-sensitive idempotency key of 1–128 ASCII letters/digits/dot/underscore/hyphen. No arbitrary headers, HTML, attachments, CC/BCC or raw MIME. Local mailbox parts preserve case; domains are normalized. The sender must be verified and authorized separately.
+The current domain contract supports bounded plain-text and/or HTML content with a managed sender UUID, canonical From mailbox, 1–20 unique ordered To mailboxes, nonblank subject up to 200 UTF-8 bytes, and a case-sensitive idempotency key of 1–128 ASCII letters/digits/dot/underscore/hyphen. Each supplied content part is limited to 32 KiB UTF-8 after CRLF normalization. No arbitrary headers, attachments, CC/BCC or raw MIME. Local mailbox parts preserve case; domains are normalized. The sender must be verified and authorized separately.
 
-The versioned SHA-256 fingerprint is specified in ADR 0041. It is not a secret or encryption; never log it or message payload. Future durable submission must bind the idempotency key to tenant and API key, compare the fingerprint, reserve quotas and enqueue in one database transaction. Same scope/key/payload returns the original message ID; differing payload conflicts. These semantics are planned, not implemented yet.
-
-No HTTP endpoint, outbox, suppression, retry, DKIM integration or SMTP delivery in this increment.
+Text-only submissions retain the exact v1 SHA-256 fingerprint from ADR 0041. Submissions containing HTML use v2 from ADR 0251 and include both normalized alternatives. A fingerprint is not a secret or encryption; never log it or message payload. Durable submission binds the idempotency key to tenant and API key, compares version and fingerprint, reserves quotas and enqueues in one database transaction. Same scope/key/payload returns the original message ID; differing payload conflicts.
 
 Update (#76): the internal PostgreSQL enqueue now implements the scoped idempotency and atomic quota semantics above (ADR 0042); no public route or worker yet. Duplicate returns original ID only with current authorization, and the 10,000 retained-message cap denies new rows without charging quota.
 
@@ -33,3 +31,5 @@ Update (#92): hosted dispatch is available with explicit opt-in, dedicated role 
 Update (#93): hosted dispatch acceptance exercises restricted authorization/enqueue, persisted signed dispatch, revocation/suppression after enqueue, restart and idempotent replay, plus independent DKIM verification of delivered Maildir copies.
 
 Update (#94): strict bounded RFC 3464 machine-part parser and internal provenance-correlated application; only failed 5.1.1 hard and delayed 4.x temporary. Actual trusted relay acquisition remains pending.
+
+Update (ADR 0251, schema 38): the opt-in public API and durable outbox support HTML-only and combined text/HTML submissions. MIME uses an HTML part or `multipart/alternative`; text-only v1 fingerprint and replay semantics are preserved. Attachments, staged upload, storage and scanning remain unimplemented and blocked on the open decisions in `specs/questioni-aperte.md`.

@@ -65,17 +65,51 @@ public sealed class EmailSubmissionTests
     }
 
     [Fact]
+    public void Supports_html_only_and_combined_content_with_versioned_fingerprints()
+    {
+        var html = EmailSubmission.TryCreate(Sender,"Sales@EXAMPLE.COM",["a@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>First\r\nSecond</p>",idempotencyKey:"html-1")!;
+        Assert.Null(html.TextBody);
+        Assert.Equal("<p>First\nSecond</p>",html.HtmlBody);
+
+        var combined = EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello",
+            textBody:"Fallback",htmlBody:"<p>First\nSecond</p>",idempotencyKey:"html-2")!;
+        Assert.Equal("Fallback",combined.TextBody);
+        Assert.Equal(html.HtmlBody,combined.HtmlBody);
+        Assert.NotEqual(html.CopyFingerprint(),combined.CopyFingerprint());
+
+        var equivalent = EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>First\nSecond</p>",idempotencyKey:"different-key")!;
+        Assert.Equal(html.CopyFingerprint(),equivalent.CopyFingerprint());
+        var changed = EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>First\nSecond!</p>",idempotencyKey:"html-1")!;
+        Assert.NotEqual(html.CopyFingerprint(),changed.CopyFingerprint());
+
+        Assert.Null(EmailSubmission.TryCreate(Sender,"a@example.com",["b@example.net"],"Hello",
+            textBody:null,htmlBody:null,idempotencyKey:"empty"));
+        Assert.Null(EmailSubmission.TryCreate(Sender,"a@example.com",["b@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>Bad\u0000Content</p>",idempotencyKey:"control"));
+        Assert.Null(EmailSubmission.TryCreate(Sender,"a@example.com",["b@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>Bad\rContent</p>",idempotencyKey:"lone-cr"));
+        Assert.Null(EmailSubmission.TryCreate(Sender,"a@example.com",["b@example.net"],"Hello",
+            textBody:null,htmlBody:"\ud800",idempotencyKey:"unicode"));
+        Assert.Null(EmailSubmission.TryCreate(Sender,"a@example.com",["b@example.net"],"Hello",
+            textBody:null,htmlBody:new string('x',EmailSubmission.MaximumBodyBytes+1),idempotencyKey:"large"));
+    }
+
+    [Fact]
     public void Payload_is_immutable_and_default_serialization_and_logging_are_redacted()
     {
         var input = new[] {"private@example.net"};
-        var message = EmailSubmission.TryCreate(Sender,"private@example.com",input,"Private subject","Private body","private-key")!;
+        var message = EmailSubmission.TryCreate(Sender,"private@example.com",input,"Private subject","Private body",
+            "<p>Private HTML</p>","private-key")!;
         input[0]="changed@example.net";
         Assert.Equal("private@example.net",Assert.Single(message.Recipients));
         var fingerprint=message.CopyFingerprint();
         Array.Clear(fingerprint);
         Assert.NotEqual(fingerprint,message.CopyFingerprint());
         var serialized = JsonSerializer.Serialize(message);
-        foreach (var sensitive in new[] {"private@example.com","private@example.net","Private subject","Private body","private-key"})
+        foreach (var sensitive in new[] {"private@example.com","private@example.net","Private subject","Private body","Private HTML","private-key"})
         {
             Assert.DoesNotContain(sensitive,serialized,StringComparison.Ordinal);
             Assert.DoesNotContain(sensitive,message.ToString(),StringComparison.Ordinal);

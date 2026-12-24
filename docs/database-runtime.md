@@ -232,18 +232,18 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_ingress_reserve(integer) TO ryst
 
 No direct privileges on email_api_key_ingress_budget. 30 attempts/minute per hashed peer bucket (4096 buckets plus unknown); authentication retains its global budget. The helper requires HTTPS and reads only the server-established remote peer, never forwarding headers itself. No public registration. Deployment must configure trusted ingress, TLS, peer propagation and upstream resource limits before public exposure. See ADR 0040.
 
-### Schema 27: atomic outbox enqueue (#76)
+### Schema 27+: atomic outbox enqueue (#76, updated by schema 38)
 
 Apply offline migration. The separate enqueue role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
 
 ```sql
 GRANT USAGE ON SCHEMA rystem TO rystem_outbox_enqueue;
-GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO rystem_outbox_enqueue;
 ```
 
 No direct privileges on email_outbox, no separate quota function grant to enqueue role. Do not separately reserve quota before enqueue. Message payload is stored as plaintext in PostgreSQL; secure storage, backups, logs, retention and worker access are release gates. No public registration. See ADR 0042.
 
-### Schema 28: outbox worker lifecycle (#77)
+### Schema 28+: outbox worker lifecycle (#77, updated by schema 38)
 
 Apply offline migration. The dedicated worker role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
 
@@ -299,7 +299,7 @@ GRANT USAGE ON SCHEMA rystem TO rystem_outbox_retention;
 GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_retention() TO rystem_outbox_retention;
 ```
 
-Each invocation processes at most 100 terminal messages in one tenant. At 720 hours from completion, null recipients/subject/body; at 2160 hours delete the row and cascade bounce outcomes. No caller-supplied cutoff. No hosted scheduler yet; run bounded maintenance and monitor backlog before production. Logical deletion is not secure physical erasure from WAL, snapshots or backups. See ADR 0047.
+Each invocation processes at most 100 terminal messages in one tenant. At 720 hours from completion, null recipients/subject and both body alternatives; at 2160 hours delete the row and cascade bounce outcomes. No caller-supplied cutoff. No hosted scheduler yet; run bounded maintenance and monitor backlog before production. Logical deletion is not secure physical erasure from WAL, snapshots or backups. See ADR 0047.
 
 ### Suppression administration HTTP (#82)
 
@@ -389,7 +389,7 @@ Offline migration repairs inconsistent hard suppression release flags and enforc
 
 ### Opt-in public email API (#145, #146)
 
-Schema 37 unchanged. After provisioning and granting the existing five restricted capability roles, explicitly configure:
+After provisioning and granting the restricted capability roles for the current schema, explicitly configure:
 
 ```text
 EmailPublicApi__Enabled=true
@@ -401,6 +401,19 @@ ConnectionStrings__PostgresOutboxStatus=<dedicated status connection>
 ```
 
 The host validates each role before mapping public routes, no fallback to owner/admin/tenant roles, no independent quota reservation before enqueue. See [public email API](public-email-api.md) and [container deployment](container-deployment.md). Do not expose HTTP without established trusted HTTPS.
+
+### Schema 38: HTML outbox content (ADR 0251)
+
+The migration adds `html_body`, preserves v1 for text-only fingerprints, adds v2 for HTML-bearing submissions, and returns both alternatives from the worker claim. Because PostgreSQL cannot alter the worker claim table return type in place, schema 38 drops and recreates that function; it also replaces the enqueue function with an 18-argument signature. Re-grant both restricted capabilities after migration:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(
+    uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer)
+    TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_outbox_worker;
+```
+
+Do not grant direct table access. Existing text-only clients and the retention horizon remain unchanged. HTML is opaque content and must not be rendered as trusted administrative UI. Attachments are not implemented by this migration.
 
 ### Capability pool composition (#206)
 

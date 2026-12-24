@@ -40,7 +40,7 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
                 AND (SELECT count(*)=1 AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
-                    AND p.pronargs=16),false)
+                    AND p.pronargs=18),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname='rystem_api_key_outbox_enqueue')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -60,7 +60,7 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
             return new(OutboxEnqueueStatus.Denied);
         await using var command = source.CreateCommand("""
             SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,@address,@name,@tv,@sv,@dv,@group,@gv,
-                @idempotency,@fingerprint,@recipients,@subject,@body)
+                @idempotency,@fingerprint,@recipients,@subject,@body,@html,@fingerprint_version)
             """);
         command.Parameters.AddWithValue("tenant",fence.TenantId);
         command.Parameters.AddWithValue("key",fence.KeyId);
@@ -77,7 +77,9 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
         command.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
         command.Parameters.AddWithValue("recipients",NpgsqlDbType.Array | NpgsqlDbType.Text,submission.Recipients.ToArray());
         command.Parameters.AddWithValue("subject",submission.Subject);
-        command.Parameters.AddWithValue("body",submission.TextBody);
+        command.Parameters.AddWithValue("body",NpgsqlDbType.Text,(object?)submission.TextBody ?? DBNull.Value);
+        command.Parameters.AddWithValue("html",NpgsqlDbType.Text,(object?)submission.HtmlBody ?? DBNull.Value);
+        command.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new(OutboxEnqueueStatus.Denied);
         var status = reader.GetInt32(0);

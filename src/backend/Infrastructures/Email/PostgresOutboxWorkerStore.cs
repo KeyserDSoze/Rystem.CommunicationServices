@@ -70,11 +70,13 @@ public sealed class PostgresOutboxWorkerStore(NpgsqlDataSource dataSource) : IOu
                 reader.IsDBNull(13)?null:reader.GetGuid(13),reader.IsDBNull(14)?null:reader.GetInt64(14));
             var recipients=reader.GetFieldValue<string[]>(17);
             var subject=reader.GetString(18);
-            var body=reader.GetString(19);
-            var submission=EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,subject,body,reader.GetString(15));
+            var body=reader.IsDBNull(19)?null:reader.GetString(19);
+            var html=reader.IsDBNull(20)?null:reader.GetString(20);
+            var submission=EmailSubmission.TryCreate(fence.SenderId,fence.Address,recipients,subject,body,html,reader.GetString(15));
             if (submission is not null && string.Equals(submission.From,fence.Address,StringComparison.Ordinal) &&
                 submission.Recipients.SequenceEqual(recipients,StringComparer.Ordinal) &&
                 string.Equals(submission.TextBody,body,StringComparison.Ordinal) &&
+                string.Equals(submission.HtmlBody,html,StringComparison.Ordinal) &&
                 CryptographicOperations.FixedTimeEquals(submission.CopyFingerprint(),reader.GetFieldValue<byte[]>(16)))
                 lease=new(reference,reader.GetFieldValue<DateTimeOffset>(3),reader.GetInt32(4),fence,submission);
         }

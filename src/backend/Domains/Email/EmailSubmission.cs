@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Rystem.CommunicationServices.Domains.Email;
 
-/// <summary>Validated immutable plain-text submission; not a transport permit or persistent idempotency record.</summary>
+/// <summary>Validated immutable email content; not a transport permit or persistent idempotency record.</summary>
 public sealed class EmailSubmission
 {
     public const int MaximumRecipients = 20;
@@ -13,16 +13,19 @@ public sealed class EmailSubmission
     public const int MaximumBodyBytes = 32 * 1024;
     public const int MaximumIdempotencyKeyLength = 128;
     public const string FingerprintVersion = "rystem.email.submission.v1";
+    public const string HtmlFingerprintVersion = "rystem.email.submission.v2";
     private static readonly UTF8Encoding StrictUtf8 = new(false,true);
     private readonly byte[] fingerprint;
 
-    private EmailSubmission(Guid senderId,string from,string[] recipients,string subject,string textBody,string idempotencyKey)
+    private EmailSubmission(Guid senderId,string from,string[] recipients,string subject,string? textBody,string? htmlBody,
+        string idempotencyKey)
     {
         SenderId=senderId;
         From=from;
         Recipients=Array.AsReadOnly(recipients);
         Subject=subject;
         TextBody=textBody;
+        HtmlBody=htmlBody;
         IdempotencyKey=idempotencyKey;
         fingerprint=ComputeFingerprint();
     }
@@ -31,28 +34,29 @@ public sealed class EmailSubmission
     [JsonIgnore] public string From { get; }
     [JsonIgnore] public IReadOnlyList<string> Recipients { get; }
     [JsonIgnore] public string Subject { get; }
-    [JsonIgnore] public string TextBody { get; }
+    [JsonIgnore] public string? TextBody { get; }
+    [JsonIgnore] public string? HtmlBody { get; }
+    [JsonIgnore] public int FingerprintVersionNumber => HtmlBody is null?1:2;
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
 
     public static EmailSubmission? TryCreate(Guid senderId,string? from,IReadOnlyCollection<string?>? recipients,
         string? subject,string? textBody,string? idempotencyKey)
+        => TryCreate(senderId,from,recipients,subject,textBody,null,idempotencyKey);
+
+    public static EmailSubmission? TryCreate(Guid senderId,string? from,IReadOnlyCollection<string?>? recipients,
+        string? subject,string? textBody,string? htmlBody,string? idempotencyKey)
     {
         if (senderId==Guid.Empty || SenderAddress.Normalize(from) is not { } normalizedFrom ||
             recipients is null || recipients.Count is < 1 or > MaximumRecipients ||
             !IsValidIdempotencyKey(idempotencyKey) ||
             string.IsNullOrWhiteSpace(subject) || subject.Length>MaximumSubjectBytes ||
             subject.Any(c=>char.IsControl(c) || c is '\u2028' or '\u2029') ||
-            string.IsNullOrEmpty(textBody) || textBody.Length>MaximumBodyBytes*2) return null;
-        var normalizedBody=textBody.Replace("\r\n","\n",StringComparison.Ordinal);
-        if (normalizedBody.Length>MaximumBodyBytes ||
-            normalizedBody.Any(c=>char.IsControl(c) && c is not ('\n' or '\t'))) return null;
-        try
-        {
-            if (StrictUtf8.GetByteCount(subject)>MaximumSubjectBytes ||
-                StrictUtf8.GetByteCount(normalizedBody)>MaximumBodyBytes) return null;
-        }
+            !TryNormalizeBody(textBody,out var normalizedText) ||
+            !TryNormalizeBody(htmlBody,out var normalizedHtml) ||
+            normalizedText is null && normalizedHtml is null) return null;
+        try { if (StrictUtf8.GetByteCount(subject)>MaximumSubjectBytes) return null; }
         catch (EncoderFallbackException) { return null; }
 
         var seen=new HashSet<string>(StringComparer.Ordinal);
@@ -64,7 +68,7 @@ public sealed class EmailSubmission
             normalizedRecipients.Add(normalized);
         }
         if (normalizedRecipients.Count!=recipients.Count || normalizedRecipients.Count==0) return null;
-        return new(senderId,normalizedFrom,normalizedRecipients.ToArray(),subject,normalizedBody,idempotencyKey!);
+        return new(senderId,normalizedFrom,normalizedRecipients.ToArray(),subject,normalizedText,normalizedHtml,idempotencyKey!);
     }
 
     public static bool IsValidIdempotencyKey(string? value) =>
@@ -76,14 +80,37 @@ public sealed class EmailSubmission
     private byte[] ComputeFingerprint()
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendString(hash,FingerprintVersion);
+        AppendString(hash,HtmlBody is null?FingerprintVersion:HtmlFingerprintVersion);
         AppendString(hash,SenderId.ToString("N"));
         AppendString(hash,From);
         AppendLength(hash,Recipients.Count);
         foreach (var recipient in Recipients) AppendString(hash,recipient);
         AppendString(hash,Subject);
-        AppendString(hash,TextBody);
+        if (HtmlBody is null)
+            AppendString(hash,TextBody!);
+        else
+        {
+            AppendString(hash,TextBody ?? string.Empty);
+            AppendString(hash,HtmlBody);
+        }
         return hash.GetHashAndReset();
+    }
+
+    private static bool TryNormalizeBody(string? body,out string? normalized)
+    {
+        normalized=null;
+        if (string.IsNullOrEmpty(body)) return true;
+        if (body.Length>MaximumBodyBytes*2) return false;
+        var value=body.Replace("\r\n","\n",StringComparison.Ordinal);
+        if (value.Length>MaximumBodyBytes || value.Any(c=>char.IsControl(c) && c is not ('\n' or '\t')))
+            return false;
+        try
+        {
+            if (StrictUtf8.GetByteCount(value)>MaximumBodyBytes) return false;
+        }
+        catch (EncoderFallbackException) { return false; }
+        normalized=value;
+        return true;
     }
 
     private static void AppendString(IncrementalHash hash,string value)

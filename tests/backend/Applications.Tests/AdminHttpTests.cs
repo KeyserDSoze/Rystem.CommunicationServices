@@ -377,7 +377,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {auth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic public API'),('{foreignTenant}','Synthetic foreign tenant');
                 INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
@@ -441,8 +441,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 using var insecure=host.CreateClient(new WebApplicationFactoryClientOptions
                 {BaseAddress=new Uri("http://localhost"),AllowAutoRedirect=false});
                 insecure.DefaultRequestHeaders.Add("X-Forwarded-Proto","https");
-                object Payload(Guid? selected=null,string recipient="first@lab.test",string text="Synthetic body")=>
-                    new {senderId=selected??sender,from="sender@mail.test",recipients=new[]{recipient},subject="Synthetic subject",textBody=text};
+                object Payload(Guid? selected=null,string recipient="first@lab.test",string? text="Synthetic body",string? html=null)=>
+                    new {senderId=selected??sender,from="sender@mail.test",recipients=new[]{recipient},subject="Synthetic subject",textBody=text,htmlBody=html};
                 async Task<HttpResponseMessage> Submit(HttpClient target,string? credential,HttpContent content,string? idempotency="synthetic-key")
                 {
                     using var request=new HttpRequestMessage(HttpMethod.Post,route){Content=content};
@@ -485,6 +485,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
                 using(var response=await Submit(client,foreignSecret,JsonContent.Create(Payload())))
                     Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:null,html:"<p>Bad\u0000HTML</p>"))))
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
                 using(var response=await Submit(client,secret,JsonContent.Create(Payload(recipient:"blocked@lab.test")),"suppressed-key"))
                     Assert.Equal(HttpStatusCode.Conflict,response.StatusCode);
                 Guid message;
@@ -506,6 +508,23 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 }
                 using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:"Changed"))))
                     Assert.Equal(HttpStatusCode.Conflict,response.StatusCode);
+                Guid htmlMessage;
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:null,html:"<p>HTML body</p>")),"html-key"))
+                {
+                    Assert.Equal(HttpStatusCode.Accepted,response.StatusCode);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    htmlMessage=body.GetProperty("messageId").GetGuid();
+                    Assert.False(body.GetProperty("duplicate").GetBoolean());
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:null,html:"<p>HTML body</p>")),"html-key"))
+                {
+                    Assert.Equal(HttpStatusCode.Accepted,response.StatusCode);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    Assert.Equal(htmlMessage,body.GetProperty("messageId").GetGuid());
+                    Assert.True(body.GetProperty("duplicate").GetBoolean());
+                }
+                using(var response=await Submit(client,secret,JsonContent.Create(Payload(text:null,html:"<p>Changed HTML</p>")),"html-key"))
+                    Assert.Equal(HttpStatusCode.Conflict,response.StatusCode);
                 using(var response=await Read(message,secret))
                 {
                     Assert.Equal(HttpStatusCode.OK,response.StatusCode);
@@ -516,6 +535,12 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     Assert.Equal(0,body.GetProperty("attemptCount").GetInt32());
                     Assert.Equal(new[]{"attemptCount","completedAt","createdAt","failure","hardBounces","messageId","state","temporaryBounces"},
                         body.EnumerateObject().Select(x=>x.Name).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+                }
+                using(var response=await Read(htmlMessage,secret))
+                {
+                    Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+                    var body=await response.Content.ReadFromJsonAsync<JsonElement>();
+                    Assert.Equal("pending",body.GetProperty("state").GetString());
                 }
                 foreach(var credential in new[]{otherSecret,foreignSecret})
                 {
@@ -537,7 +562,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     Assert.Equal("60",response.Headers.RetryAfter?.Delta?.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
                 await using var count=new NpgsqlCommand("SELECT count(*) FROM email_outbox",db);
-                Assert.Equal(1L,(long)(await count.ExecuteScalarAsync())!);
+                Assert.Equal(2L,(long)(await count.ExecuteScalarAsync())!);
             }
         }
         finally
@@ -583,7 +608,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                     rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                     rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
@@ -645,7 +670,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 using var request=new HttpRequestMessage(HttpMethod.Post,publicRoute)
                 {
                     Content=JsonContent.Create(new {senderId=submission.SenderId,from=submission.From,
-                        recipients=submission.Recipients,subject=submission.Subject,textBody=submission.TextBody})
+                        recipients=submission.Recipients,subject=submission.Subject,textBody=submission.TextBody,
+                        htmlBody=submission.HtmlBody})
                 };
                 request.Headers.Authorization=new("Bearer",secret);
                 request.Headers.Add("Idempotency-Key",submission.IdempotencyKey);
@@ -670,12 +696,13 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 Assert.Equal(expectedAttempts,body.GetProperty("attemptCount").GetInt32());
                 Assert.Equal(0,body.GetProperty("hardBounces").GetInt32());
             }
-            async Task<(Guid Id,EmailSubmission Submission,ApiKeySendFence Fence)> Queue(Guid key,DateTimeOffset expires,string idempotency,string[] recipients,bool throughPublicApi=false)
+            async Task<(Guid Id,EmailSubmission Submission,ApiKeySendFence Fence)> Queue(Guid key,DateTimeOffset expires,
+                string idempotency,string[] recipients,bool throughPublicApi=false,string? htmlBody=null)
             {
                 var fence=await auth.AuthorizeAsync(new AuthenticatedApiKey(tenant,key,expires),sender,"sender@mail.test",CancellationToken.None);
                 Assert.NotNull(fence);
                 var submission=EmailSubmission.TryCreate(sender,fence.Address,recipients,"Synthetic Postfix acceptance",
-                    "Synthetic body\nSecond line è",idempotency)!;
+                    "Synthetic body\nSecond line è",htmlBody,idempotency)!;
                 if(throughPublicApi)
                 {
                     await using var publicHost=PublicHost();
@@ -689,7 +716,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 Assert.Equal(OutboxEnqueueStatus.Enqueued,result.Status);
                 return (result.MessageId!.Value,submission,fence);
             }
-            var good=await Queue(active.Id,active.ExpiresAt,"hosted-good",["first@lab.test","second@lab.test"],throughPublicApi:true);
+            var good=await Queue(active.Id,active.ExpiresAt,"hosted-good",["first@lab.test","second@lab.test"],
+                throughPublicApi:true,htmlBody:"<p>Synthetic HTML</p>");
             var stale=await Queue(revoked.Id,revoked.ExpiresAt,"hosted-revoked",["first@lab.test"]);
             var blocked=await Queue(active.Id,active.ExpiresAt,"hosted-blocked",["unknown@lab.test"]);
             await keys.RevokeAsync(actor,revoked.Id,CancellationToken.None);
@@ -897,7 +925,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_worker_claim(),
                     rystem_api_key_outbox_worker_begin(uuid,uuid,uuid,uuid,bigint,bigint),
                     rystem_api_key_outbox_worker_complete(uuid,uuid,uuid,integer) TO {worker};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
                 """);
             string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;

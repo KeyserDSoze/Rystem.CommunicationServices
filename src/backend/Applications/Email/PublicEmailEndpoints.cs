@@ -106,7 +106,7 @@ public static class PublicEmailEndpoints
     {
         if(root.ValueKind!=JsonValueKind.Object) return null;
         Guid sender=Guid.Empty;
-        string? from=null,subject=null,body=null;
+        string? from=null,subject=null,textBody=null,htmlBody=null;
         List<string?>? recipients=null;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
@@ -122,7 +122,13 @@ public static class PublicEmailEndpoints
                 case "subject" when value.ValueKind==JsonValueKind.String:
                     subject=value.GetString(); break;
                 case "textBody" when value.ValueKind==JsonValueKind.String:
-                    body=value.GetString(); break;
+                    textBody=value.GetString(); break;
+                case "textBody" when value.ValueKind==JsonValueKind.Null:
+                    textBody=null; break;
+                case "htmlBody" when value.ValueKind==JsonValueKind.String:
+                    htmlBody=value.GetString(); break;
+                case "htmlBody" when value.ValueKind==JsonValueKind.Null:
+                    htmlBody=null; break;
                 case "recipients" when value.ValueKind==JsonValueKind.Array:
                     if(value.GetArrayLength() is <1 or >EmailSubmission.MaximumRecipients) return null;
                     recipients=[];
@@ -135,7 +141,7 @@ public static class PublicEmailEndpoints
                 default: return null;
             }
         }
-        return EmailSubmission.TryCreate(sender,from,recipients,subject,body,key);
+        return EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key);
     }
 
     private static Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,

@@ -19,10 +19,19 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         message.Subject=submission.Subject;
         message.Date=serverDate.ToUniversalTime();
         message.MessageId=envelope.InternetMessageId;
-        var body=new TextPart("plain");
-        body.SetText(Encoding.UTF8,submission.TextBody.Replace("\n","\r\n",StringComparison.Ordinal));
-        body.ContentTransferEncoding=ContentEncoding.Base64;
-        message.Body=body;
+        if (submission.HtmlBody is null)
+            message.Body=CreateTextPart("plain",submission.TextBody!);
+        else if (submission.TextBody is null)
+            message.Body=CreateTextPart("html",submission.HtmlBody);
+        else
+        {
+            var alternatives=new MultipartAlternative
+            {
+                CreateTextPart("plain",submission.TextBody),
+                CreateTextPart("html",submission.HtmlBody)
+            };
+            message.Body=alternatives;
+        }
         message.Prepare(EncodingConstraint.SevenBit);
         var options=FormatOptions.Default.Clone();
         options.NewLineFormat=NewLineFormat.Dos;
@@ -30,5 +39,13 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         using var output=new MemoryStream();
         message.WriteTo(options,output);
         return new OutboundEmail(envelope,output.ToArray());
+    }
+
+    private static TextPart CreateTextPart(string mediaSubtype,string content)
+    {
+        var part=new TextPart(mediaSubtype);
+        part.SetText(Encoding.UTF8,content.Replace("\n","\r\n",StringComparison.Ordinal));
+        part.ContentTransferEncoding=ContentEncoding.Base64;
+        return part;
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Npgsql;
+using NpgsqlTypes;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
@@ -634,7 +635,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await Execute($"""
             CREATE ROLE {outboxRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {outboxRole};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text) TO {outboxRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO {outboxRole};
             """);
         try
         {
@@ -697,10 +698,12 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         var key=(await keys.IssueAsync(Actor,"Worker",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
         async Task<Guid> Enqueue(string idempotency)
         {
-            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject","Body",idempotency)!;
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject",
+                textBody:null,htmlBody:"<p>HTML worker content</p>",idempotencyKey:idempotency)!;
             await using var cmd=source.CreateCommand("""
                 SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,ARRAY['b@example.net'],'Subject','Body')
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
+                    ARRAY['b@example.net'],'Subject',NULL::text,'<p>HTML worker content</p>',2)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -740,6 +743,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var lease=Assert.Single(claims,x=>x is not null)!;
             Assert.Equal(id,lease.Reference.MessageId);
             Assert.Equal(1,lease.AttemptCount);
+            Assert.Null(lease.Submission.TextBody);
+            Assert.Equal("<p>HTML worker content</p>",lease.Submission.HtmlBody);
             Assert.DoesNotContain("b@example.net",JsonSerializer.Serialize(lease),StringComparison.Ordinal);
             Assert.False(await lifecycle.CompleteAsync(lease,OutboxCompletion.Accepted,Ct));
             Assert.True(await lifecycle.CompleteAsync(lease,OutboxCompletion.Retry,Ct));
@@ -856,7 +861,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var submission=EmailSubmission.TryCreate(sender,"a@mail.test",[recipient],"Subject","Body",idempotency)!;
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,@recipients,'Subject','Body')
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
+                    @recipients,'Subject','Body',NULL::text,1)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -917,7 +923,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await using (var command=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                 0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'private-idempotency',@fingerprint,
-                ARRAY['private@example.net'],'Private subject','Private body')
+                ARRAY['private@example.net'],'Private subject','Private body',NULL::text,1)
             """))
         {
             command.Parameters.AddWithValue("tenant",tenant);
@@ -1021,7 +1027,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             var submission=EmailSubmission.TryCreate(sender,"a@mail.test",recipients,"Subject","Body",idempotency)!;
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,@recipients,'Subject','Body')
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
+                    @recipients,'Subject','Body',NULL::text,1)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -1083,7 +1090,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await Execute($"""
                     ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
                     UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
-                    DELETE FROM rystem_schema_migrations WHERE version=37;
+                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38);
                     """);
                 await new PostgresAdministratorStore(source).MigrateAsync(Ct);
                 await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");
@@ -1123,12 +1130,13 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         var keys=new PostgresApiKeyStore(database,policy);
         var sender=(await store.CreateAsync(Actor,domain,"a@mail.test",Ct)).Sender!.Identity.Id;
         var key=(await keys.IssueAsync(Actor,"Retention",30,[new("email.send",GrantTarget.Sender,sender)],Ct)).Key!;
-        async Task<(int Status,Guid? Id)> Enqueue(string idempotency,string body="Body")
+        async Task<(int Status,Guid? Id)> Enqueue(string idempotency,string? body="Body",string? html=null)
         {
-            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject",body,idempotency)!;
+            var submission=EmailSubmission.TryCreate(sender,"a@mail.test",["b@example.net"],"Subject",body,html,idempotency)!;
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,ARRAY['b@example.net'],'Subject',@body)
+                    0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
+                    ARRAY['b@example.net'],'Subject',@body,@html,@fingerprint_version)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -1136,12 +1144,14 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             cmd.Parameters.AddWithValue("domain",domain);
             cmd.Parameters.AddWithValue("idempotency",idempotency);
             cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
-            cmd.Parameters.AddWithValue("body",body);
+            cmd.Parameters.AddWithValue("body",NpgsqlDbType.Text,(object?)body??DBNull.Value);
+            cmd.Parameters.AddWithValue("html",NpgsqlDbType.Text,(object?)html??DBNull.Value);
+            cmd.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
             await using var reader=await cmd.ExecuteReaderAsync(Ct);
             Assert.True(await reader.ReadAsync(Ct));
             return (reader.GetInt32(0),reader.IsDBNull(1)?null:reader.GetGuid(1));
         }
-        var scrub=await Enqueue("scrub");
+        var scrub=await Enqueue("scrub",body:null,html:"<p>Private HTML</p>");
         var remove=await Enqueue("remove");
         var recent=await Enqueue("recent");
         var pending=await Enqueue("pending");
@@ -1176,7 +1186,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             Assert.Equal(1,race.Sum(x=>x.Purged));
             Assert.Equal(1,race.Sum(x=>x.Deleted));
             Assert.Equal(new OutboxRetentionResult(0,0),await first.RunBatchAsync(Ct));
-            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_outbox WHERE id='{scrub.Id}' AND recipients IS NULL AND subject IS NULL AND text_body IS NULL AND payload_purged_at IS NOT NULL"))
+            await using (var command=source.CreateCommand($"SELECT count(*) FROM email_outbox WHERE id='{scrub.Id}' AND recipients IS NULL AND subject IS NULL AND text_body IS NULL AND html_body IS NULL AND payload_purged_at IS NOT NULL"))
                 Assert.Equal(1L,(long)(await command.ExecuteScalarAsync(Ct))!);
             await using (var command=source.CreateCommand($"SELECT count(*) FROM email_outbox WHERE id IN ('{recent.Id}','{pending.Id}') AND text_body='Body'"))
                 Assert.Equal(2L,(long)(await command.ExecuteScalarAsync(Ct))!);
@@ -1186,8 +1196,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 Assert.Equal(1,(int)(await command.ExecuteScalarAsync(Ct))!);
             await using (var command=source.CreateCommand($"SELECT rystem_api_key_bounce_record('{tenant}','{scrub.Id}','b@example.net',2)"))
                 Assert.Equal(0,(int)(await command.ExecuteScalarAsync(Ct))!);
-            Assert.Equal((2,scrub.Id),await Enqueue("scrub"));
-            Assert.Equal((3,(Guid?)null),await Enqueue("scrub","Different"));
+            Assert.Equal((2,scrub.Id),await Enqueue("scrub",body:null,html:"<p>Private HTML</p>"));
+            Assert.Equal((3,(Guid?)null),await Enqueue("scrub",body:null,html:"<p>Different HTML</p>"));
             await using (var command=source.CreateCommand($"SELECT attempts FROM email_send_key_budget WHERE key_id='{key.Id}'"))
                 Assert.Equal(4,(int)(await command.ExecuteScalarAsync(Ct))!);
             var reused=await Enqueue("remove");
@@ -1217,7 +1227,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Guid message;
         await using (var cmd=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'hard',@fingerprint,ARRAY['hard@example.net'],'Subject','Body')
+                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'hard',@fingerprint,
+                ARRAY['hard@example.net'],'Subject','Body',NULL::text,1)
             """))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);
@@ -1284,7 +1295,8 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         Guid message;
         await using (var cmd=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
-                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'overflow',@fingerprint,ARRAY['overflow@example.net'],'Subject','Body')
+                0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'overflow',@fingerprint,
+                ARRAY['overflow@example.net'],'Subject','Body',NULL::text,1)
             """))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);
