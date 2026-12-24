@@ -26,8 +26,13 @@ public static class MembershipEndpoints
     private static async Task<IResult> Create(CreateRequest request, HttpContext http, MembershipService service, CancellationToken ct)
     {
         var result = await service.CreateAsync(Actor(http), request.Username, request.InitialPassword, ct);
-        return result.Status == MembershipStatus.Success
-            ? Results.Json(result.Member, statusCode: StatusCodes.Status201Created) : Status(result.Status);
+        return result.Status switch
+        {
+            MembershipStatus.Success => Results.Json(result.Member, statusCode: StatusCodes.Status201Created),
+            // Creation conflicts only on the username.
+            MembershipStatus.Conflict => AdminError.Result(StatusCodes.Status409Conflict, AdminError.AlreadyExists),
+            _ => Status(result.Status)
+        };
     }
 
     private static async Task<IResult> SetEnabled(Guid id, EnabledRequest request, HttpContext http,
@@ -40,9 +45,10 @@ public static class MembershipEndpoints
     private static IResult Status(MembershipStatus status) => status switch
     {
         MembershipStatus.Success => Results.NoContent(),
-        MembershipStatus.Conflict => Results.Conflict(),
+        MembershipStatus.Conflict => AdminError.Result(StatusCodes.Status409Conflict, AdminError.LastAdministrator),
         MembershipStatus.NotFound => Results.NotFound(),
         MembershipStatus.Forbidden => Results.Forbid(),
+        MembershipStatus.PasswordRejected => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected),
         _ => Results.BadRequest()
     };
 

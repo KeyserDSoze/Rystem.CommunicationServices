@@ -1,0 +1,55 @@
+namespace Rystem.CommunicationServices.Applications.Administration;
+
+/// <summary>Stable refusal codes of the administration API. The body holds nothing else; the portal owns the wording.
+/// The portal keeps the same closed list in api.ts.</summary>
+public static class AdminError
+{
+    public const string AlreadyExists="already_exists";
+    public const string Conflict="conflict";
+    public const string CsrfInvalid="csrf_invalid";
+    public const string DnsRecordMissing="dns_record_missing";
+    public const string DnsUnavailable="dns_unavailable";
+    public const string DomainNotAllowed="domain_not_allowed";
+    public const string DomainNotVerified="domain_not_verified";
+    public const string DomainUnavailable="domain_unavailable";
+    public const string FeatureDisabled="feature_disabled";
+    public const string Forbidden="forbidden";
+    public const string InvalidCredentials="invalid_credentials";
+    public const string InvalidRequest="invalid_request";
+    public const string LastAdministrator="last_administrator";
+    public const string LimitReached="limit_reached";
+    public const string MethodNotAllowed="method_not_allowed";
+    public const string NotFound="not_found";
+    public const string PasswordRejected="password_rejected";
+    public const string RequestTooLarge="request_too_large";
+    public const string SenderAddressInvalid="sender_address_invalid";
+    public const string Throttled="throttled";
+    public const string Unauthorized="unauthorized";
+    public const string Unexpected="unexpected";
+    public const string VersionConflict="version_conflict";
+
+    public static IResult Result(int status,string code) => Results.Json(new Body(code),statusCode:status);
+
+    public static IResult TooManyRequests(HttpContext http)
+    {
+        http.Response.Headers.RetryAfter="60";
+        return Result(StatusCodes.Status429TooManyRequests,Throttled);
+    }
+
+    /// <summary>Refusals decided by the framework (authentication, binding, routing) leave no body; code them by status.</summary>
+    public static Task WriteDefaultAsync(HttpResponse response,CancellationToken ct) =>
+        response.WriteAsJsonAsync(new Body(response.StatusCode switch
+        {
+            StatusCodes.Status401Unauthorized=>Unauthorized,
+            StatusCodes.Status403Forbidden=>Forbidden,
+            StatusCodes.Status404NotFound=>NotFound,
+            StatusCodes.Status405MethodNotAllowed=>MethodNotAllowed,
+            StatusCodes.Status409Conflict=>Conflict,
+            StatusCodes.Status413PayloadTooLarge=>RequestTooLarge,
+            StatusCodes.Status429TooManyRequests=>Throttled,
+            >=StatusCodes.Status500InternalServerError=>Unexpected,
+            _=>InvalidRequest
+        }),ct);
+
+    public sealed record Body(string Code);
+}

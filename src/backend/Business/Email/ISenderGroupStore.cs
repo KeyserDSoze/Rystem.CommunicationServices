@@ -4,7 +4,7 @@ namespace Rystem.CommunicationServices.Business.Email;
 
 // Administrative snapshot only. Never infer dispatch permission from membership alone.
 public sealed record StoredSenderGroup(Guid TenantId, Guid Id, string Name, bool Enabled, long Version, IReadOnlyList<Guid> SenderIds);
-public sealed record SenderGroupResult(DomainStatus Status, StoredSenderGroup? Group = null);
+public sealed record SenderGroupResult(DomainStatus Status, StoredSenderGroup? Group = null, DomainReason Reason = DomainReason.None);
 public sealed record SenderGroupListResult(DomainStatus Status, IReadOnlyList<StoredSenderGroup>? Groups = null);
 
 public interface ISenderGroupStore

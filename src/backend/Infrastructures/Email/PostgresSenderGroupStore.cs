@@ -18,14 +18,14 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         await using var count = Command(scope, "SELECT count(*) FROM email_sender_groups WHERE tenant_id=@tenant", actor.TenantId);
-        if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumGroups) return new(DomainStatus.Conflict);
+        if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumGroups) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
         var id = Guid.NewGuid();
         await using var insert = Command(scope, """
             INSERT INTO email_sender_groups(tenant_id,id,name) VALUES (@tenant,@id,@name)
             ON CONFLICT (tenant_id,name) DO NOTHING
             """, actor.TenantId, id);
         insert.Parameters.AddWithValue("name", name!);
-        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
+        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, null, "group.created", ct);
         await scope.Transaction.CommitAsync(ct);
         return new(DomainStatus.Success, new(actor.TenantId,id,name!,true,0,[]));
@@ -60,11 +60,13 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         var group = await ReadAsync(scope, actor.TenantId, groupId, ct);
         if (group is null) return new(DomainStatus.NotFound);
-        if (group.Version != expectedVersion) return new(DomainStatus.Conflict);
+        if (group.Version != expectedVersion) return new(DomainStatus.Conflict, Reason: DomainReason.VersionConflict);
         var contains = group.SenderIds.Contains(senderId);
         if (included)
         {
-            if (!group.Enabled || contains || group.SenderIds.Count >= MaximumMembers) return new(DomainStatus.Conflict);
+            if (!group.Enabled) return new(DomainStatus.Conflict);
+            if (contains) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
+            if (group.SenderIds.Count >= MaximumMembers) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
             SenderIdentity sender;
             await using (var read = Command(scope, """
                 SELECT domain_id,address,enabled FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE

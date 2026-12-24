@@ -269,6 +269,9 @@ if (enabled)
     if (app.Configuration.GetValue<bool>("EmailDkim:Enabled"))
         _ = app.Services.GetRequiredService<IDkimKeyGenerator>();
 
+    app.UseWhen(http => http.Request.Path.StartsWithSegments("/api/admin", StringComparison.OrdinalIgnoreCase),
+        admin => admin.UseStatusCodePages(context =>
+            AdminError.WriteDefaultAsync(context.HttpContext.Response, context.HttpContext.RequestAborted)));
     app.Use(async (http, next) =>
     {
         if (http.Request.Path.StartsWithSegments("/api/admin", StringComparison.OrdinalIgnoreCase))

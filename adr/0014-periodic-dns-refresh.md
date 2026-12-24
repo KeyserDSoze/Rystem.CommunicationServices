@@ -1,6 +1,6 @@
 # ADR 0014 — Durable periodic DNS refresh
 
-Status: accepted (#34, parent #33). Public-zone/resolver deployment policy remains #35.
+Status: accepted (#34, parent #33). Public-zone/resolver deployment policy remains #35. The default is changed for combined public API hosts by [ADR 0254](0254-continuity-of-sending.md).
 
 Schema 12 schedules only previously claimed, enabled, non-retired domains belonging to active tenants. Initial acquisition always requires manual verification; the worker cannot acquire a new claim. Existing claims are due 12 hours before proof expiry or immediately when proof is absent. Success grants 24 hours of freshness and schedules another check in 12 hours. Confirmed missing proof clears freshness immediately and retries in one hour. DNS unavailability does not extend or clear previous freshness and retries in 15 minutes. Database time is authoritative.
 

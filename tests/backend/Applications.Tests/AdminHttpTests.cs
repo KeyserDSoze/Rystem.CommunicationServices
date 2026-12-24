@@ -19,72 +19,8 @@ using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Tests;
 
-public sealed class AdminHttpTests : IAsyncLifetime
+public sealed class AdminHttpTests : PostgresHostFixture
 {
-    private const string Initial = "test-initial-secret-123456";
-    private const string Replacement = "replacement-password-123";
-    private readonly string schema = "test_" + Guid.NewGuid().ToString("N");
-    private readonly string connection = Environment.GetEnvironmentVariable("TEST_POSTGRES")
-        ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
-    private WebApplicationFactory<Program> factory = null!;
-    private string ScopedConnection => new NpgsqlConnectionStringBuilder(connection) { SearchPath = schema }.ConnectionString;
-
-    public async Task InitializeAsync()
-    {
-        await using var db = new NpgsqlConnection(connection);
-        await db.OpenAsync();
-        await using var command = new NpgsqlCommand($"CREATE SCHEMA {schema}", db);
-        await command.ExecuteNonQueryAsync();
-        factory = MakeFactory(Initial);
-    }
-
-    private WebApplicationFactory<Program> MakeFactory(string? secret) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Postgres"] = ScopedConnection,
-                ["Administration:InitialPassword"] = secret,
-                ["Administration:AllowDevelopmentDefaults"] = "false"
-            }));
-        });
-
-    public async Task DisposeAsync()
-    {
-        if (factory is not null) await factory.DisposeAsync();
-        await using var db = new NpgsqlConnection(connection);
-        await db.OpenAsync();
-        await using var command = new NpgsqlCommand($"DROP SCHEMA IF EXISTS {schema} CASCADE", db);
-        await command.ExecuteNonQueryAsync();
-    }
-
-    private HttpClient Client(WebApplicationFactory<Program>? host = null) =>
-        (host ?? factory).CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
-        });
-
-    private static async Task<string> Csrf(HttpClient client)
-    {
-        using var response = await client.GetAsync("/api/admin/auth/csrf");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(response.Headers.CacheControl?.NoStore == true);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        return body.GetProperty("token").GetString()!;
-    }
-
-    private static async Task<HttpResponseMessage> Post(HttpClient client, string path, object payload, string? csrf)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/auth/" + path)
-        { Content = JsonContent.Create(payload) };
-        if (csrf is not null) request.Headers.Add("X-CSRF-TOKEN", csrf);
-        return await client.SendAsync(request);
-    }
-
-    private static async Task<HttpResponseMessage> Login(HttpClient client, string password, string username = "admin") =>
-        await Post(client, "login", new { username, password }, await Csrf(client));
-
     [Fact]
     public async Task Readiness_is_distinct_from_liveness_and_checks_supported_database_schema()
     {
@@ -412,6 +348,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var settings=new Dictionary<string,string?>
             {
                 ["EmailPublicApi:Enabled"]="true",
+                ["EmailOutbox:RetentionEnabled"]="false",
+                ["EmailDns:RefreshEnabled"]="false",
                 ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
                 ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(auth),
                 ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
@@ -424,6 +362,14 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 foreach(var pair in overrides) values[pair.Key]=pair.Value;
                 return MakeFactory(null).WithWebHostBuilder(builder=>
                     builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(values)));
+            }
+            // The same host without worker flags runs retention and DNS refresh, or names what is missing.
+            foreach(var (flag,setting) in new[]{
+                ("EmailDns:RefreshEnabled","ConnectionStrings:PostgresDnsWorker"),
+                ("EmailOutbox:RetentionEnabled","ConnectionStrings:PostgresOutboxRetention")})
+            {
+                await using var unflagged=Host(new(){[flag]=null});
+                Assert.Contains(setting,Assert.ThrowsAny<Exception>(()=>unflagged.CreateClient()).ToString());
             }
             foreach(var overrides in new Dictionary<string,string?>[]
             {
@@ -668,6 +614,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var publicSettings=new Dictionary<string,string?>
             {
                 ["EmailPublicApi:Enabled"]="true",
+                ["EmailOutbox:RetentionEnabled"]="false",
+                ["EmailDns:RefreshEnabled"]="false",
                 ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
                 ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(keyauth),
                 ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
@@ -926,6 +874,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var settings=new Dictionary<string,string?>
             {
                 ["EmailPublicApi:Enabled"]="true",
+                ["EmailOutbox:RetentionEnabled"]="false",
+                ["EmailDns:RefreshEnabled"]="false",
                 ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
                 ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(keyauth),
                 ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
@@ -961,7 +911,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
                 Assert.Empty(lease.Submission.Bcc);
             }
             // An upgrade repair replays the latest migrations over rows that already use v3.
-            await Execute("DELETE FROM rystem_schema_migrations WHERE version IN (38,39,40)");
+            await Execute("DELETE FROM rystem_schema_migrations WHERE version IN (38,39,40,41)");
             await new PostgresAdministratorStore(source).MigrateAsync();
             await using var repaired=new NpgsqlCommand($"""
                 SELECT (SELECT count(*) FROM email_outbox WHERE fingerprint_version=3 AND cc_count=1)=1
@@ -974,25 +924,6 @@ public sealed class AdminHttpTests : IAsyncLifetime
         {
             foreach(var role in roles)
                 await Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
-        }
-    }
-
-    // Builds an earlier database from the shipped migrations, as a deployment before an upgrade.
-    private async Task BuildSchemaAsync(NpgsqlConnection db,int upTo)
-    {
-        async Task Execute(string sql)
-        {
-            await using var cmd=new NpgsqlCommand(sql,db);
-            await cmd.ExecuteNonQueryAsync();
-        }
-        await Execute("CREATE TABLE rystem_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
-        var assembly=typeof(Rystem.CommunicationServices.Infrastructures.Administration.PostgresAdministratorStore).Assembly;
-        for(var version=1;version<=upTo;version++)
-        {
-            var sql=(string)assembly.GetType($"Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration{version:000}",true)!
-                .GetField("Sql",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
-            await Execute(sql.Replace("__SCHEMA__",schema,StringComparison.Ordinal));
-            await Execute($"INSERT INTO rystem_schema_migrations(version) VALUES ({version})");
         }
     }
 
@@ -1063,7 +994,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
 
             using var initialized=Client();
             Assert.Equal(HttpStatusCode.OK,(await initialized.GetAsync("/api/health")).StatusCode);
-            Assert.Equal(40,await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+            Assert.Equal(PostgresAdministratorStore.SchemaVersion,await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
             Assert.Equal(true,await Scalar($"SELECT display_name IS NULL AND profile_version=0 AND version=0 FROM email_senders WHERE id='{sender}'"));
             Assert.Equal(true,await Scalar($"SELECT from_display_name IS NULL AND state='pending' FROM email_outbox WHERE id='{queued}'"));
             Assert.Equal(true,await Scalar($"""
@@ -1095,7 +1026,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
             Assert.Null(claimed[queued]);
             Assert.Equal("Upgraded Sender",claimed[after.MessageId!.Value]);
             // Replaying the migration over populated rows keeps them.
-            await Execute("DELETE FROM rystem_schema_migrations WHERE version=40");
+            await Execute("DELETE FROM rystem_schema_migrations WHERE version>=40");
             await new PostgresAdministratorStore(source).MigrateAsync();
             Assert.Equal(true,await Scalar($"""
                 SELECT (SELECT display_name='Upgraded Sender' AND profile_version=1 FROM email_senders WHERE id='{sender}')
@@ -1194,6 +1125,8 @@ public sealed class AdminHttpTests : IAsyncLifetime
             var publicSettings=new Dictionary<string,string?>
             {
                 ["EmailPublicApi:Enabled"]="true",
+                ["EmailOutbox:RetentionEnabled"]="false",
+                ["EmailDns:RefreshEnabled"]="false",
                 ["ConnectionStrings:PostgresApiKeyIngress"]=ConnectionFor(ingress),
                 ["ConnectionStrings:PostgresApiKeyAuthentication"]=ConnectionFor(keyauth),
                 ["ConnectionStrings:PostgresApiKeySendAuthorization"]=ConnectionFor(sendauth),
@@ -3615,7 +3548,7 @@ public sealed class AdminHttpTests : IAsyncLifetime
         }
         var actor = new Rystem.CommunicationServices.Business.Administration.MembershipActor(tenantId, adminId, version);
         var store = restart.Services.GetRequiredService<Rystem.CommunicationServices.Business.Email.IDkimKeyStore>();
-        var (status, snapshot) = await store.BeginAsync(actor, id, CancellationToken.None);
+        var (status, snapshot, _) = await store.BeginAsync(actor, id, CancellationToken.None);
         Assert.Equal(Rystem.CommunicationServices.Business.Email.DomainStatus.Success, status);
         Assert.NotNull(snapshot);
         var generator = restart.Services.GetRequiredService<Rystem.CommunicationServices.Business.Email.IDkimKeyGenerator>();

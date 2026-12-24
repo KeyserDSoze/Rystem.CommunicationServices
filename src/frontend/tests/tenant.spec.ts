@@ -8,7 +8,7 @@ test("tenant administration uses scoped routes and explicit revocation",async({p
  let senders:unknown[]=[];
  let revoked=false;
  let mutations=0;
- const domain={id:domainId,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"synthetic-proof",verified:false,claimed:false,enabled:true};
+ const domain={id:domainId,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"synthetic-proof",verified:false,verifiedUntil:null,claimed:false,enabled:true};
  await page.route("**/api/admin/**",async route=>{
    const request=route.request(),path=new URL(request.url()).pathname;
    if(path.endsWith("/auth/me")) return route.fulfill({json:{id:"11111111-1111-4111-8111-111111111111",tenantId,username:"tenant",mustChangePassword:false,isPlatformAdministrator:false}});

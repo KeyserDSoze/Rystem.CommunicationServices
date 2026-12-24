@@ -39,6 +39,34 @@ def no_store(headers):
                for value in headers.get_all("Cache-Control", [])
                for part in value.split(","))
 
+def strict_transport(headers):
+    values = headers.get_all("Strict-Transport-Security", [])
+    match = re.match(r"max-age=([0-9]{1,10})(?:;|$)", values[0].strip()) if len(values) == 1 else None
+    return match is not None and int(match.group(1)) >= 31536000
+
+def restrictive_policy(headers):
+    values = headers.get_all("Content-Security-Policy", [])
+    if len(values) != 1 or "," in values[0]:
+        return False
+    directives = {}
+    for part in values[0].split(";"):
+        tokens = part.split()
+        if tokens:
+            # Browsers keep the first occurrence of a directive; a repeated one is a mistake.
+            if tokens[0].lower() in directives:
+                return False
+            directives[tokens[0].lower()] = [token.lower() for token in tokens[1:]]
+    required = {"default-src": ["'none'"], "script-src": ["'self'"], "base-uri": ["'none'"],
+                "form-action": ["'none'"], "frame-ancestors": ["'none'"], "object-src": ["'none'"]}
+    if any(directives.get(name) != value for name, value in required.items()):
+        return False
+    # No directive, including finer-grained overrides, may name an external source or evaluation.
+    return all(token in ("'self'", "'none'", "data:") or (name == "style-src" and token == "'unsafe-inline'")
+               for name, tokens in directives.items() for token in tokens)
+
+def nosniff(headers):
+    return [value.strip().lower() for value in headers.get_all("X-Content-Type-Options", [])] == ["nosniff"]
+
 def unique_json_object(pairs):
     result = {}
     for key, value in pairs:
@@ -62,7 +90,12 @@ def verify_admin(target, ca=None):
     admin = origin(target)
     context = ssl.create_default_context(cafile=ca)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    status, headers, data = get(admin, context, "/", 256*1024)
+    def guarded(path, maximum=MAX_RESPONSE):
+        status, headers, data = get(admin, context, path, maximum)
+        if not strict_transport(headers) or not restrictive_policy(headers):
+            raise ValueError()
+        return status, headers, data
+    status, headers, data = guarded("/", 256*1024)
     if (status != 200 or not no_store(headers)
             or headers.get_content_type() != "text/html"
             or b"/pwa/manifest.webmanifest" not in data
@@ -71,26 +104,26 @@ def verify_admin(target, ca=None):
             or headers.get("X-Frame-Options", "").upper() != "DENY"
             or headers.get("Referrer-Policy", "").lower() != "no-referrer"):
         raise ValueError()
-    status, headers, data = get(admin, context, "/pwa/manifest.webmanifest")
+    status, headers, data = guarded("/pwa/manifest.webmanifest")
     if status != 200 or not no_store(headers) or headers.get_content_type() != "application/manifest+json":
         raise ValueError()
     manifest = json.loads(data)
     if not isinstance(manifest, dict) or any(manifest.get(k) != v for k,v in {
         "id":"/", "scope":"/", "start_url":"/", "display":"standalone"}.items()):
         raise ValueError()
-    status, headers, data = get(admin, context, "/sw.js")
+    status, headers, data = guarded("/sw.js")
     if status != 200 or not no_store(headers) or headers.get_content_type() not in ("application/javascript", "text/javascript") or not data:
         raise ValueError()
     for path in ("/api/admin/auth/me", "/api/admin/profile", "/api/admin/organizations/current"):
-        status, headers, _ = get(admin, context, path)
+        status, headers, _ = guarded(path)
         if status != 401 or not no_store(headers):
             raise ValueError()
     for path in ("/api/email/messages", "/api/health", "/api/ready", "/api/admin/unknown"):
-        status, headers, _ = get(admin, context, path)
+        status, headers, _ = guarded(path)
         if status != 404 or not no_store(headers):
             raise ValueError()
     for path in ("/api/admin/auth/%6de", "/api/admin/auth/me?unexpected=synthetic"):
-        status, headers, _ = get(admin, context, path)
+        status, headers, _ = guarded(path)
         if status != 400 or not no_store(headers):
             raise ValueError()
     return {"adminTls":True, "portalShell":True, "adminAuthenticationRequired":True,
@@ -114,6 +147,7 @@ def verify_bearer(target, context):
         raise ValueError()
     if not any(value.strip().lower() == "bearer" for value in headers.get_all("WWW-Authenticate", [])):
         raise ValueError()
+    return headers
 
 def app_service_target(host):
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:[.][a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?[.]azurewebsites[.]net",host):
@@ -188,12 +222,14 @@ def verify(backend, backend_ca=None, edge=None, edge_ca=None, admin=None, admin_
         context = ssl.create_default_context(cafile=edge_ca)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         for path in ("/api/admin/profile", "/api/ready"):
-            status, _, _ = get(public, context, path)
-            if status != 404:
+            status, headers, _ = get(public, context, path)
+            if status != 404 or not strict_transport(headers) or not nosniff(headers):
                 raise ValueError()
         # One unauthenticated GET consumes normal ingress admission. Do not
         # bypass rate limits or use a real message identifier or API key.
-        verify_bearer(public, context)
+        headers = verify_bearer(public, context)
+        if not strict_transport(headers) or not nosniff(headers):
+            raise ValueError()
         result.update(edgeTls=True, privateRoutesDenied=True, bearerRequired=True)
     if admin:
         result.update(verify_admin(admin, admin_ca))

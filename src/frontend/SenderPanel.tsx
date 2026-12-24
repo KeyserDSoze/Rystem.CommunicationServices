@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {TextInput} from "react-native";
 import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
 
 export function SenderPanel({language,dark,busy,perform}:{
@@ -45,6 +46,7 @@ export function SenderPanel({language,dark,busy,perform}:{
            <Button disabled={busy} onPress={()=>action(()=>api.enableSender(x.id,!x.enabled))}>{t(x.enabled?"disable":"enable")}</Button>
          </XStack>
        </XStack>
+       <CopyField language={language} label={t("senderId")} value={x.id}/>
        {editing===x.id&&<YStack gap="$2">
          <Paragraph>{t("newDisplayName")}</Paragraph>
          {input(t("newDisplayName"),draft,setDraft,200)}

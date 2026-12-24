@@ -6,6 +6,8 @@ Opt-in with `EmailPublicApi:Enabled=true`; administration and migrated tenant se
 
 Responses: 202 with messageId, duplicate and relative Location for a new or exact duplicate enqueue; 400 malformed/insecure; 401 invalid bearer; 403 denied sender; 409 idempotency conflict or recipient suppressed (code only); 413 excessive body; 415 non-JSON; 429 rate limited, 503 capacity (Retry-After 60 seconds). No SMTP call in the endpoint.
 
+Capacity is 10,000 unfinished messages per tenant; finished messages do not count. A host that serves this API and its workers (the `Combined` profile) runs retention and DNS refresh by default, so it also needs `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and a resolver, or an explicit `false` for the worker ([ADR 0254](../adr/0254-continuity-of-sending.md); read the data erasure note in [database runtime](database-runtime.md#schema-41-outbox-capacity-and-worker-defaults-adr-0254) before upgrading).
+
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
 
 ## OpenAPI description

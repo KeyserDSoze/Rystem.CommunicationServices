@@ -121,6 +121,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         return Factory(new()
         {
             ["EmailPublicApi:Enabled"] = "true",
+            ["EmailOutbox:RetentionEnabled"] = "false",
+            ["EmailDns:RefreshEnabled"] = "false",
             ["ConnectionStrings:PostgresApiKeyIngress"] = Role(0),
             ["ConnectionStrings:PostgresApiKeyAuthentication"] = Role(1),
             ["ConnectionStrings:PostgresApiKeySendAuthorization"] = Role(2),

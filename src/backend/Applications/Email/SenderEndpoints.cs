@@ -38,13 +38,24 @@ public static class SenderEndpoints
     private static async Task<IResult> CreateSender(CreateSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
     {
         if (request.DomainId is not Guid domainId || domainId == Guid.Empty) return Results.BadRequest();
-        return SenderResponse(await store.CreateAsync(Actor(http), domainId, request.Address, request.DisplayName, ct), StatusCodes.Status201Created);
+        var result = await store.CreateAsync(Actor(http), domainId, request.Address, request.DisplayName, ct);
+        return result.Reason switch
+        {
+            DomainReason.AddressInvalid => AdminError.Result(result.Status == DomainStatus.Invalid
+                ? StatusCodes.Status400BadRequest : StatusCodes.Status409Conflict, AdminError.SenderAddressInvalid),
+            DomainReason.NotVerified => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DomainNotVerified),
+            _ => SenderResponse(result, StatusCodes.Status201Created)
+        };
     }
 
     private static async Task<IResult> EnableSender(Guid id, EnableSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
     {
         if (request.Enabled is not bool enabled) return Results.BadRequest();
-        return SenderResponse(await store.SetEnabledAsync(Actor(http), id, enabled, ct), StatusCodes.Status200OK);
+        var result = await store.SetEnabledAsync(Actor(http), id, enabled, ct);
+        // Only the domain's state stands in the way of enabling a sender.
+        return result.Status == DomainStatus.Conflict
+            ? AdminError.Result(StatusCodes.Status409Conflict, AdminError.DomainNotVerified)
+            : SenderResponse(result, StatusCodes.Status200OK);
     }
 
     private static async Task<IResult> RenameSender(Guid id, RenameSenderRequest request, HttpContext http, ISenderStore store, CancellationToken ct)
@@ -58,7 +69,10 @@ public static class SenderEndpoints
             catch (InvalidOperationException) { return Results.BadRequest(); } // unpaired surrogate escape
         }
         else if (request.DisplayName.ValueKind != JsonValueKind.Null) return Results.BadRequest();
-        return SenderResponse(await store.SetDisplayNameAsync(Actor(http), id, version, name, ct), StatusCodes.Status200OK);
+        var result = await store.SetDisplayNameAsync(Actor(http), id, version, name, ct);
+        return result.Status == DomainStatus.Conflict
+            ? AdminError.Result(StatusCodes.Status409Conflict, AdminError.VersionConflict)
+            : SenderResponse(result, StatusCodes.Status200OK);
     }
 
     private static async Task<IResult> ListGroups(Guid? after, int? limit, HttpContext http, ISenderGroupStore store, CancellationToken ct)
@@ -74,7 +88,10 @@ public static class SenderEndpoints
     {
         if (request.Enabled is not bool enabled || request.ExpectedVersion is not long version || version < 0)
             return Results.BadRequest();
-        return GroupResponse(await store.SetEnabledAsync(Actor(http), id, version, enabled, ct), StatusCodes.Status200OK);
+        var result = await store.SetEnabledAsync(Actor(http), id, version, enabled, ct);
+        return result.Status == DomainStatus.Conflict
+            ? AdminError.Result(StatusCodes.Status409Conflict, AdminError.VersionConflict)
+            : GroupResponse(result, StatusCodes.Status200OK);
     }
 
     private static async Task<IResult> SetMember(Guid id, Guid senderId, SetMemberRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct)
@@ -92,13 +109,19 @@ public static class SenderEndpoints
         new(group.Id, group.Name, group.Enabled, group.Version, group.SenderIds);
 
     private static IResult SenderResponse(SenderResult result, int successCode) =>
-        result.Status == DomainStatus.Success ? Results.Json(PublicSender(result.Sender!), statusCode: successCode) : Status(result.Status);
+        result.Status == DomainStatus.Success ? Results.Json(PublicSender(result.Sender!), statusCode: successCode) : Status(result.Status, result.Reason);
 
     private static IResult GroupResponse(SenderGroupResult result, int successCode) =>
-        result.Status == DomainStatus.Success ? Results.Json(PublicGroup(result.Group!), statusCode: successCode) : Status(result.Status);
+        result.Status == DomainStatus.Success ? Results.Json(PublicGroup(result.Group!), statusCode: successCode) : Status(result.Status, result.Reason);
 
-    private static IResult Status(DomainStatus status) => status switch
+    private static IResult Status(DomainStatus status, DomainReason reason = DomainReason.None) => status switch
     {
+        DomainStatus.Conflict when reason == DomainReason.LimitReached =>
+            AdminError.Result(StatusCodes.Status409Conflict, AdminError.LimitReached),
+        DomainStatus.Conflict when reason == DomainReason.AlreadyExists =>
+            AdminError.Result(StatusCodes.Status409Conflict, AdminError.AlreadyExists),
+        DomainStatus.Conflict when reason == DomainReason.VersionConflict =>
+            AdminError.Result(StatusCodes.Status409Conflict, AdminError.VersionConflict),
         DomainStatus.Forbidden => Results.Forbid(),
         DomainStatus.NotFound => Results.NotFound(),
         DomainStatus.Conflict => Results.Conflict(),

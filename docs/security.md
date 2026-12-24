@@ -210,3 +210,19 @@ Production dispatch (#166, ADR 0137) requires both `EmailSmtp__Username` and `Em
 Worker telemetry (#175, ADR 0146): .NET Meter `Rystem.CommunicationServices.Workers` emits `rystem.email.worker.cycles` and `rystem.email.worker.duration` (seconds) for dispatch, retention, DNS refresh and local DSN intake. Fixed worker/outcome labels only. The DSN completed cycle includes time waiting for a connection and does not mean a report was applied; dispatch worked does not mean delivery. No identifiers, payloads, exception details, tracing, exporter or public endpoint. Idle polling delay excluded. Configure private collection independently.
 
 Opt-in aggregate metrics exporter (#177, ADR 0148). See [telemetry](telemetry.md); no traces, logs or automatic instrumentation.
+
+## Edge response headers (specification 012)
+
+The private administration edge (`deploy/nginx/admin-nginx.conf`) sends each of these exactly once on documents, assets, API answers and errors, and hides any copy sent by the backend:
+
+| Header | Value |
+| --- | --- |
+| `Strict-Transport-Security` | `max-age=31536000` (no `includeSubDomains`, no preload) |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Cache-Control`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` | `no-store`, `nosniff`, `DENY`, `no-referrer` |
+
+Inline styles are allowed because the UI libraries inject them; inline and evaluated scripts are not. A `location` that adds its own `add_header` would drop all inherited headers, so none may. The public email edge sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+
+The portal tests serve the built portal with the headers read from `admin-nginx.conf` and fail on any policy violation. Browsers ignore HSTS on a certificate they do not trust, so it takes effect only with a trusted edge certificate. After HSTS has been received, a browser refuses plain HTTP and untrusted certificates for that host for one year.

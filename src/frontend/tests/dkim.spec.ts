@@ -10,7 +10,7 @@ test("DKIM activation uses explicit expected active key and confirmation",async(
    const req=route.request(),path=new URL(req.url()).pathname;
    if(path.endsWith("/auth/me"))return route.fulfill({json:{id:"11111111-1111-4111-8111-111111111111",tenantId,username:"tenant",mustChangePassword:false,isPlatformAdministrator:false}});
    if(path.endsWith("/auth/csrf"))return route.fulfill({json:{token:"synthetic-csrf"}});
-   if(path.endsWith("/domains"))return route.fulfill({json:[{id,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"proof",verified:true,claimed:true,enabled:true}]});
+   if(path.endsWith("/domains"))return route.fulfill({json:[{id,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"proof",verified:true,verifiedUntil:null,claimed:true,enabled:true}]});
    if(req.method()==="POST"){
      expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");
      if(path.endsWith("/dkim")){const x=key(keys.length===0?first:second);keys.push(x);return route.fulfill({status:201,json:x});}

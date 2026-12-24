@@ -9,7 +9,7 @@ public sealed record StoredApiKey(Guid Id, string Name, DateTimeOffset CreatedAt
     IReadOnlyList<SendGrant> Grants, DateTimeOffset? RevokedAt = null, Guid? ReplacedBy = null);
 
 public sealed record ApiKeyIssueResult(DomainStatus Status, StoredApiKey? Key = null,
-    [property: JsonIgnore] NewApiKey? Credential = null)
+    [property: JsonIgnore] NewApiKey? Credential = null, DomainReason Reason = DomainReason.None)
 {
     public override string ToString() => Status.ToString();
 }

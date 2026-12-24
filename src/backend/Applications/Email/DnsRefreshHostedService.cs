@@ -13,9 +13,15 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!configuration.GetValue<bool>("EmailDns:RefreshEnabled")) return;
+        if (!EmailWorkerDefaults.Enabled(configuration, EmailWorkerDefaults.DnsRefresh))
+        {
+            if (EmailWorkerDefaults.OnByDefault(configuration))
+                logger.LogWarning("DNS refresh is disabled by EmailDns:RefreshEnabled: domain and DKIM proofs expire after 24 hours and sending stops.");
+            return;
+        }
         if (!configuration.GetValue("Administration:Enabled", true))
             throw new InvalidOperationException("DNS refresh requires initialized administration.");
+        EmailWorkerDefaults.RequireConnection(configuration, "PostgresDnsWorker", EmailWorkerDefaults.DnsRefresh);
         var store = services.GetRequiredService<PostgresDnsRefreshStore>();
         await store.ValidateAsync(services.GetRequiredService<NpgsqlDataSource>(),
             services.GetRequiredService<TenantDatabase>(), cancellationToken);
@@ -24,6 +30,8 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
         if (RefreshDkimPublication(configuration))
             dkimRefresh = new DkimRefreshService(store, services.GetRequiredService<IDomainDns>(),
                 services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
+        else if (EmailWorkerDefaults.OnByDefault(configuration))
+            logger.LogWarning("DKIM publication refresh is disabled by EmailDns:RefreshDkim: publication proofs expire after 24 hours and signing stops.");
         await base.StartAsync(cancellationToken);
     }
 
@@ -31,7 +39,7 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
     // private-key generator or wrapping secret in this worker.
     public static bool RefreshDkimPublication(IConfiguration configuration) =>
         configuration.GetValue<bool?>("EmailDns:RefreshDkim") ??
-        configuration.GetValue<bool>("EmailDkim:Enabled");
+        (configuration.GetValue<bool>("EmailDkim:Enabled") || EmailWorkerDefaults.OnByDefault(configuration));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

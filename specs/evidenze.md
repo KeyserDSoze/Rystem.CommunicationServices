@@ -102,3 +102,33 @@ Red runs, followed by green:
 Not run: CI (including the new validator step), Postfix and Mailpit laboratories (they change the system trust store), any real relay or mailbox provider. `tools/containers/check-compose.sh` fails on this host with `KeyError: 'create_host_path'` in the local Docker Compose output; neither the script nor the Compose files changed. The `npm install` lockfile was not kept. This local evidence does not establish delivery, header rendering at a mailbox provider or production readiness.
 
 CI for `7981e6b` (Cc, Bcc, Reply-To) on tag `test-20261224-recipients`: `CI` 51546910077, `Frontend CI` 51546910032 and `Azure Terraform validation` 51546909958 passed.
+
+## Portal security, sending continuity and actionable errors verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Scope | Specification 012 T001, Phase 1 (T003–T006), Phase 3 (T012–T016) and Phase 4 (T017–T022), ADR 0254, schema 41, issue #283. |
+| Revision | Uncommitted working tree on `main`, based on `26f6b4b`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22.23.5; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing; Docker NGINX for the edge smokes. |
+| Baseline (T001) | At `26f6b4b` before changes: Domains.Tests 157 passed; Applications.Tests 482 passed, 2 skipped; `python3 -m unittest discover -s tools/containers` 60 tests OK, 10 skipped; `npm run typecheck` and `npm run build` succeeded, `npm test` 16 passed; both edge smokes passed; `check-compose.sh` already failed with `KeyError: 'create_host_path'`. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 157 passed; Applications.Tests 504 passed, 2 skipped; total 661 passed, 2 skipped, 0 failed. |
+| Frontend | In `src/frontend`: `npm run typecheck` and `npm run build` succeeded; `npm test` 52 passed (synthetic HTTP responses, served with the admin edge headers). |
+| Edge and tooling | `run-smoke.sh`, `run-edge-smoke.sh` and `run-admin-edge-smoke.sh` passed; `python3 -m unittest discover -s tools/containers` 62 tests OK, 10 skipped. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| Admin edge headers (T003, T006) | `run-admin-edge-smoke.sh` failed on missing HSTS, CSP, Permissions-Policy, COOP and CORP. |
+| Public edge headers (T003, T006) | `run-edge-smoke.sh` failed on missing HSTS and `nosniff`. |
+| Deployment probe (T004) | 13 assertions in `test_deployment_probe.py` failed. |
+| Built portal under the policy (T005) | `tests/security-headers.spec.ts`: 2 failed (no HSTS; an injected inline script ran), 4 passed. |
+| Outbox capacity (T012) | 3 `OutboxCapacityTests` failed (`Expected: 1, Actual: 5`). |
+| Worker defaults (T014) | 7 `EmailWorkerDefaultsTests` failed, 9 passed (unchanged behaviour). |
+| Refusal codes (T017) | 3 of 3 `AdminErrorCodeTests` failed on refusals without a body. |
+| Portal messages (T019) | `tests/errors.spec.ts`: 19 failed, 5 passed (messages already correct), against the portal build made before the change. An earlier run that looked for a wrong button name is not counted. |
+| Identifiers (T021) | `tests/identifiers.spec.ts`: 6 of 6 failed, against the portal build made before the change. |
+
+Not run: CI, Postfix and Mailpit laboratories, any real relay, DNS provider, browser other than Chromium or production deployment. The `npm install` lockfile was not kept. 012-AC-18 is only partly met: an explicit opt-out is logged, but the overview and readiness display belong to Phase 8. The restore verification change for the new worker defaults has no dedicated test.
+
+CI for `26f6b4b` (display name, OpenAPI, IDN DKIM) on tag `test-20261224-displayname`: `CI` 51554176134, `Frontend CI` 51554176153 and `Azure Terraform validation` 51554176064 passed.

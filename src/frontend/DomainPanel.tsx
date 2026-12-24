@@ -4,6 +4,7 @@ import { Button, H2, Paragraph, YStack, XStack } from "tamagui";
 import {DkimPanel} from "./DkimPanel";
 import {DomainDiagnosticsPanel} from "./DomainDiagnosticsPanel";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import { Language, translate } from "./i18n";
 
 export function DomainPanel({language,dark,busy,perform}:{
@@ -30,9 +31,11 @@ export function DomainPanel({language,dark,busy,perform}:{
     {items.map(item=><YStack key={item.id} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
       <Paragraph fontWeight="600">{item.name}</Paragraph>
       <Paragraph>{t(item.verified?"verified":"notVerified")} · {t(item.enabled?"enabled":"disabled")}</Paragraph>
+      {item.verifiedUntil&&<Paragraph>{t(Date.parse(item.verifiedUntil)>Date.now()?"proofUntil":"proofExpired")}: {new Date(item.verifiedUntil).toLocaleString(language)}</Paragraph>}
+      <CopyField language={language} label={t("domainId")} value={item.id}/>
       <Paragraph>{t("txtHelp")}</Paragraph>
-      <Paragraph selectable>{item.txtName}</Paragraph>
-      <Paragraph selectable>{item.txtValue}</Paragraph>
+      <CopyField language={language} label={t("txtRecordName")} value={item.txtName}/>
+      <CopyField language={language} label={t("txtRecordValue")} value={item.txtValue}/>
       <XStack flexWrap="wrap" gap="$2">
         <Button disabled={busy||!item.enabled} onPress={()=>action(()=>api.verifyDomain(item.id))}>{t("verifyDomain")}</Button>
         <Button disabled={busy} onPress={()=>action(()=>api.enableDomain(item.id,!item.enabled))}>{t(item.enabled?"disable":"enable")}</Button>

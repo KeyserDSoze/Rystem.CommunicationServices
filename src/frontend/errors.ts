@@ -1,0 +1,25 @@
+import { ApiFailure, ErrorCode } from "./api";
+import { TextKey } from "./i18n";
+
+const messages: Record<ErrorCode, TextKey> = {
+  already_exists: "alreadyExists", conflict: "conflict", csrf_invalid: "csrfInvalid",
+  dns_record_missing: "dnsRecordMissing", dns_unavailable: "dnsUnavailable",
+  domain_not_allowed: "domainNotAllowed", domain_not_verified: "domainNotVerified", domain_unavailable: "domainUnavailable",
+  feature_disabled: "featureDisabled", forbidden: "forbidden", invalid_credentials: "invalidCredentials",
+  invalid_request: "invalid", last_administrator: "lastAdministrator", limit_reached: "limitReached",
+  method_not_allowed: "invalid", not_found: "notFound", password_rejected: "passwordRejected",
+  request_too_large: "requestTooLarge", sender_address_invalid: "senderAddressInvalid", throttled: "throttled",
+  unauthorized: "sessionEnded", unexpected: "unavailable", version_conflict: "versionConflict"
+};
+// Answers without a known code, for example from the edge. No response text is ever shown.
+function byStatus(status: number): TextKey {
+  if (status === 429) return "throttled";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "notFound";
+  if (status === 409) return "conflict";
+  return status >= 400 && status < 500 ? "invalid" : "unavailable";
+}
+export function errorKey(failure: unknown): TextKey {
+  if (!(failure instanceof ApiFailure)) return "unavailable";
+  return failure.code ? messages[failure.code] : byStatus(failure.status);
+}

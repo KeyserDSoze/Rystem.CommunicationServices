@@ -41,7 +41,9 @@ public sealed class PostgresApiKeyStore(TenantDatabase database, DomainAdmission
             command.Parameters.AddWithValue("days",lifetimeDays);
             command.Parameters.AddWithValue("senders",NpgsqlDbType.Array | NpgsqlDbType.Uuid,senderIds);
             command.Parameters.AddWithValue("groups",NpgsqlDbType.Array | NpgsqlDbType.Uuid,groupIds);
-            if (await command.ExecuteScalarAsync(ct) is not DateTime expiry) return new(DomainStatus.Conflict);
+            // Actor and targets were just checked under lock, so the function refuses only for the key limits.
+            if (await command.ExecuteScalarAsync(ct) is not DateTime expiry)
+                return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
             var expires = new DateTimeOffset(expiry,TimeSpan.Zero);
             await scope.Transaction.CommitAsync(ct);
             return new(DomainStatus.Success,new(credential.Id,name!,expires.AddDays(-lifetimeDays),expires,snapshot),credential);

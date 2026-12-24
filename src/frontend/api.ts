@@ -5,8 +5,20 @@ export interface Session {
   mustChangePassword: boolean;
   isPlatformAdministrator: boolean;
 }
+// The closed list of AdminError.cs. Anything else in a response body is ignored.
+export const errorCodes = ["already_exists","conflict","csrf_invalid","dns_record_missing","dns_unavailable",
+  "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
+  "invalid_request","last_administrator","limit_reached","method_not_allowed","not_found","password_rejected",
+  "request_too_large","sender_address_invalid","throttled","unauthorized","unexpected","version_conflict"] as const;
+export type ErrorCode = typeof errorCodes[number];
 export class ApiFailure extends Error {
-  constructor(public readonly status: number) { super("Request refused"); }
+  constructor(public readonly status: number, public readonly code?: ErrorCode) { super("Request refused"); }
+}
+async function errorCode(response: Response): Promise<ErrorCode | undefined> {
+  try {
+    const body = await response.json() as { code?: unknown } | null;
+    return errorCodes.find(code => code === body?.code);
+  } catch { return undefined; }
 }
 const auth = "/api/admin/auth";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,7 +38,7 @@ async function request(path: string, method: "GET" | "POST", body?: unknown, csr
       redirect: "error", signal: controller.signal,
       ...(method === "POST" ? { body: JSON.stringify(body) } : {})
     });
-    if (!response.ok) throw new ApiFailure(response.status);
+    if (!response.ok) throw new ApiFailure(response.status, await errorCode(response));
     if (response.status === 204) return null;
     return await response.json() as unknown;
   } catch (error) {
@@ -71,7 +83,7 @@ export async function logout(): Promise<void> {
 
 export interface Domain {
   id: string; name: string; txtName: string; txtValue: string;
-  verified: boolean; enabled: boolean; claimed: boolean;
+  verified: boolean; verifiedUntil: string|null; enabled: boolean; claimed: boolean;
 }
 function domain(value: unknown): Domain {
   if (!value || typeof value !== "object") throw new ApiFailure(0);
@@ -81,9 +93,10 @@ function domain(value: unknown): Domain {
       typeof x.txtName !== "string" || x.txtName.length > 300 ||
       typeof x.txtValue !== "string" || x.txtValue.length > 512 ||
       typeof x.verified !== "boolean" || typeof x.enabled !== "boolean" ||
-      typeof x.claimed !== "boolean") throw new ApiFailure(0);
+      typeof x.claimed !== "boolean" ||
+      !(x.verifiedUntil === null || validDate(x.verifiedUntil))) throw new ApiFailure(0);
   return {id:x.id,name:x.name,txtName:x.txtName,txtValue:x.txtValue,
-    verified:x.verified,enabled:x.enabled,claimed:x.claimed};
+    verified:x.verified,verifiedUntil:x.verifiedUntil,enabled:x.enabled,claimed:x.claimed};
 }
 const domains = "/api/admin/email/domains";
 export async function listDomains(): Promise<Domain[]> {

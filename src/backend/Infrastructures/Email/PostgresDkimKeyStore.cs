@@ -36,14 +36,15 @@ public sealed class PostgresDkimKeyStore(TenantDatabase database, DomainAdmissio
         return new(DomainStatus.Success, keys, domain.Domain.Name);
     }
 
-    public async Task<(DomainStatus Status, DomainVerification? Domain)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
+    public async Task<(DomainStatus Status, DomainVerification? Domain, DomainReason Reason)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
-        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (DomainStatus.Forbidden, null);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (DomainStatus.Forbidden, null, default);
         var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope, actor.TenantId, domainId, ct);
-        if (domain is null) return (DomainStatus.NotFound, null);
-        if (!domain.Domain.Verified || !domain.Domain.Claimed || !await HasCapacityAsync(scope, actor.TenantId, domainId, ct))
-            return (DomainStatus.Conflict, null);
+        if (domain is null) return (DomainStatus.NotFound, null, default);
+        if (!domain.Domain.Verified || !domain.Domain.Claimed) return (DomainStatus.Conflict, null, DomainReason.NotVerified);
+        if (!await HasCapacityAsync(scope, actor.TenantId, domainId, ct))
+            return (DomainStatus.Conflict, null, DomainReason.LimitReached);
         await using var reserve = new NpgsqlCommand("""
             INSERT INTO email_dkim_creation_windows(tenant_id,started_at,attempts)
             VALUES (@tenant,clock_timestamp(),1)
@@ -57,9 +58,9 @@ public sealed class PostgresDkimKeyStore(TenantDatabase database, DomainAdmissio
             RETURNING attempts
             """, scope.Connection, scope.Transaction);
         reserve.Parameters.AddWithValue("tenant", actor.TenantId);
-        if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null);
+        if (await reserve.ExecuteScalarAsync(ct) is null) return (DomainStatus.Throttled, null, default);
         await scope.Transaction.CommitAsync(ct);
-        return (DomainStatus.Success, domain);
+        return (DomainStatus.Success, domain, default);
     }
 
     public async Task<DkimCreateResult> CompleteAsync(MembershipActor actor, DomainVerification domain,

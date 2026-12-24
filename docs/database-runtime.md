@@ -338,7 +338,7 @@ EmailOutbox__RetentionEnabled=true
 ConnectionStrings__PostgresOutboxRetention=<dedicated secret connection string>
 ```
 
-Disabled by default, no connection resolution while disabled. Enabled requires initialized administration and validates the distinct execute-only role before startup. Do not reuse owner, runtime or tenant credentials. One cycle immediately and then 60 seconds after completion/failure, up to 10 batches of 100, cooperative 30-second per-batch cancellation. Multiple instances use existing DB locks. Logs contain aggregate counts or generic warnings. Monitor lag, health of maintenance and backup lifecycle; no automatic enablement or deployment secret defaults. See ADR 0051.
+On a combined host serving the public API it is enabled by default ([Schema 41](#schema-41-outbox-capacity-and-worker-defaults-adr-0254)); elsewhere it is disabled by default. No connection resolution while disabled. Enabled requires initialized administration and validates the distinct execute-only role before startup. Do not reuse owner, runtime or tenant credentials. One cycle immediately and then 60 seconds after completion/failure, up to 10 batches of 100, cooperative 30-second per-batch cancellation. Multiple instances use existing DB locks. Logs contain aggregate counts or generic warnings. Monitor lag, health of maintenance and backup lifecycle; no deployment secret defaults. See ADR 0051.
 
 ### Schema 35: DKIM revision handoff fence (#90)
 
@@ -440,6 +440,18 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_
 ```
 
 Without the first grant, startup validation refuses a tenant role that can already create or enable senders; without the second, the worker refuses to start. The worker claim function is dropped and recreated because it returns one more column. The enqueue and retention functions keep their signatures and grants; enqueue now copies the sender's current name and retention clears it. The migration adds `display_name` and `profile_version` to `email_senders`, `from_display_name` to `email_outbox` and the audit action `sender.display_name_changed`. Existing senders and queued messages have no name. A display name can be personal data.
+
+### Schema 41: outbox capacity and worker defaults (ADR 0254)
+
+Upgrade offline: stop every application and worker process, run the initialization of section 1, then start the processes. No new grant: the enqueue function keeps its signature. The migration adds the partial index `email_outbox_unfinished` and counts only `pending`, `leased` and `handing_off` messages against the limit of 10,000 per tenant.
+
+**A combined host serving the public API now runs retention and DNS refresh unless told otherwise** (`HostRuntime__Profile` unset or `Combined`, and `EmailPublicApi__Enabled=true`). Before upgrading such a host:
+
+- **Data erasure**: the first retention run erases the content of messages finished more than 30 days ago and deletes rows finished more than 90 days ago, together with their bounce outcomes. It cannot be undone. Take a backup and tell the owners of the data.
+- Provision the retention role (schema 32) and the DNS worker role (with its four functions), and set `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and `EmailDns__ResolverAddress`. A missing one stops startup with its name. DKIM publication refresh is on too and needs no extra role.
+- To opt out, set `EmailOutbox__RetentionEnabled=false` or `EmailDns__RefreshEnabled=false` explicitly. The host logs a warning. Without refresh, domain and DKIM proofs expire after 24 hours and sending stops.
+
+Split profiles keep their explicit flags, and hosts without the public API are unchanged.
 
 ### Capability pool composition (#206)
 

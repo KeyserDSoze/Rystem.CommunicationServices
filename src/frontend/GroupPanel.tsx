@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {TextInput} from "react-native";
 import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
 
 export function GroupPanel({language,dark,busy,perform}:{
@@ -33,6 +34,7 @@ export function GroupPanel({language,dark,busy,perform}:{
      {items.length===0&&<Paragraph>{t("noGroups")}</Paragraph>}
      {items.map(g=><YStack key={g.id} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
        <Paragraph fontWeight="600">{g.name}</Paragraph>
+       <CopyField language={language} label={t("groupId")} value={g.id}/>
        <Paragraph>{t(g.enabled?"enabled":"disabled")} · {t("groupMembers")}: {g.senderIds.length}</Paragraph>
        <Button disabled={busy} onPress={()=>mutate(()=>api.enableGroup(g.id,!g.enabled,g.version))}>{t(g.enabled?"disable":"enable")}</Button>
        {g.senderIds.map(id=><XStack key={id} flexWrap="wrap" alignItems="center" gap="$2">

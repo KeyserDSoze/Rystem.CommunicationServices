@@ -3,7 +3,7 @@ const tenantId="22222222-2222-4222-8222-222222222222",domainId="33333333-3333-43
 const firstId="44444444-4444-4444-8444-444444444444",secondId="55555555-5555-4555-8555-555555555555";
 type Sender={id:string;domainId:string;address:string;enabled:boolean;version:number;displayName:string|null;profileVersion:number};
 test("sender display names can be set, renamed and removed against a profile version",async({page})=>{
- const domain={id:domainId,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"synthetic-proof",verified:true,claimed:true,enabled:true};
+ const domain={id:domainId,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"synthetic-proof",verified:true,verifiedUntil:null,claimed:true,enabled:true};
  const senders:Sender[]=[];
  const bodies:unknown[]=[];
  await page.route("**/api/admin/**",async route=>{

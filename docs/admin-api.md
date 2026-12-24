@@ -38,3 +38,37 @@ See [audit and organization settings](administration-audit.md). Login also limit
 See [organization lifecycle](organization-lifecycle.md) for active status and session revocation. Suspended organizations cannot authenticate.
 
 Email domain routes: see [domain registration and DNS verification](email-domains.md). All writes require CSRF and use the authenticated tenant.
+
+## Refusal codes
+
+Every refused `/api/admin` request answers with its HTTP status and a JSON body holding only `code`, for example `{"code":"dns_record_missing"}`. No server text is returned. Codes are stable; clients choose their own wording and should fall back on the status for a code they do not know. Answers produced by the edge proxy (its own 429, 413 or 5xx) carry no code.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_request` | 400, 415 | Malformed or invalid input, or a request refused before a specific rule applied |
+| `csrf_invalid` | 400 | X-CSRF-TOKEN missing or not valid for this session |
+| `password_rejected` | 400 | Current password wrong, or new or temporary password outside the rules |
+| `domain_not_allowed` | 400 | The name is not an admissible domain |
+| `sender_address_invalid` | 400, 409 | Not a valid address, or not at the selected domain |
+| `invalid_credentials` | 401 | Sign-in failed |
+| `unauthorized` | 401 | No valid session |
+| `forbidden` | 403 | The signed-in administrator may not do this, including before the initial password is replaced |
+| `not_found` | 404 | Unknown, foreign or retired item, or unknown route |
+| `feature_disabled` | 404 | DKIM administration is switched off on this server |
+| `method_not_allowed` | 405 | Wrong method |
+| `already_exists` | 409 | Duplicate name, username, sender or group member |
+| `conflict` | 409 | The current state does not allow the operation |
+| `version_conflict` | 409 | The item changed after it was read; reload |
+| `limit_reached` | 409 | A tenant or domain limit is full |
+| `domain_not_verified` | 409 | The operation needs a currently verified, enabled domain |
+| `domain_unavailable` | 409 | The domain is disabled or cannot be claimed; the answer does not say which |
+| `last_administrator` | 409 | The last enabled or a protected administrator cannot be disabled |
+| `request_too_large` | 413 | Body over the limit |
+| `dns_record_missing` | 422 | The expected TXT record was not found |
+| `throttled` | 429 | Too many attempts; see Retry-After |
+| `unexpected` | 500+ | Server error |
+| `dns_unavailable` | 503 | DNS could not be reached; nothing changed |
+
+## Identifiers and proof expiry
+
+The portal shows organization, domain, sender, sender group and API key identifiers in full with a copy control; applications need the sender identifier to send. Domain reads include `verifiedUntil` (null when there is no current proof) and DKIM key reads include `publicationVerifiedUntil`; both are shown by the portal. Copying uses the browser clipboard, which needs HTTPS or a loopback origin; otherwise the text stays selectable.

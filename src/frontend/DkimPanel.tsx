@@ -1,6 +1,7 @@
 import React,{useState} from "react";
 import {Button,Paragraph,YStack,XStack} from "tamagui";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
 const labels:Record<api.DkimStatus,TextKey>={pending:"dkimPending",active:"dkimActive",retiring:"dkimRetiring",revoked:"revoked"};
 type Review={kind:"activate"|"revoke";key:api.DkimKey;expectedActiveKeyId:string|null};
@@ -34,8 +35,8 @@ export function DkimPanel({domain,language,busy,perform}:{
          <Paragraph fontWeight="600">{key.selector} · {t(labels[key.status])}</Paragraph>
          <Paragraph>{t(fresh?"dkimPublicationVerified":"dkimPublicationUnverified")}</Paragraph>
          {fresh&&key.publicationVerifiedUntil&&<Paragraph>{t("dkimVerifiedUntil")}: {new Date(key.publicationVerifiedUntil).toLocaleString(language)}</Paragraph>}
-         {key.status!=="revoked"&&<><Paragraph>{t("dkimTxtHelp")}</Paragraph><Paragraph selectable>{key.txtName}</Paragraph>
-           <Paragraph selectable>{key.txtValue}</Paragraph>
+         {key.status!=="revoked"&&<><Paragraph>{t("dkimTxtHelp")}</Paragraph><CopyField language={language} label={t("dkimTxtName")} value={key.txtName}/>
+           <CopyField language={language} label={t("dkimTxtValue")} value={key.txtValue}/>
            <Paragraph>{t("dkimSegments")}: {key.txtSegments.length}</Paragraph>
            {key.txtSegments.map((segment,i)=><Paragraph key={i} selectable>{i+1}: {segment}</Paragraph>)}</>}
          {key.status==="retiring"&&<Paragraph>{t("retainDkimTxt")}</Paragraph>}

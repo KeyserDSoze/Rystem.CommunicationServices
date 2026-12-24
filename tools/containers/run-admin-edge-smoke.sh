@@ -32,7 +32,10 @@ docker run -d --name "$upstream" --network "$network" --network-alias applicatio
 mkdir -p "$work/portal/pwa"
 printf 'synthetic portal' > "$work/portal/index.html"
 printf '{"display":"standalone"}' > "$work/portal/pwa/manifest.webmanifest"
-chmod 755 "$work/portal" "$work/portal/pwa"
+printf '// synthetic worker' > "$work/portal/sw.js"
+mkdir -p "$work/portal/_expo/static/js"
+printf '// synthetic bundle' > "$work/portal/_expo/static/js/app.js"
+chmod 755 "$work/portal" "$work/portal/pwa" "$work/portal/_expo" "$work/portal/_expo/static" "$work/portal/_expo/static/js"
 start_edge() {
   docker run -d --name "$edge" --network "$network" --ip 172.30.237.10 \
     --user 101:101 --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -65,6 +68,59 @@ wait_status() {
 }
 wait_status /api/admin/profile 200
 test "$(request "$url/")" = 'synthetic portal'
+# Every protective header exactly once, whatever the upstream sends.
+require_headers() {
+  local expected="$1"; shift
+  local status
+  status="$(request -D "$work/security" -o /dev/null -w '%{http_code}' "$@")"
+  if [ "$status" != "$expected" ]; then
+    printf 'Admin edge header probe: expected HTTP %s, observed %s for %s\n' "$expected" "$status" "${*: -1}" >&2
+    return 1
+  fi
+  python3 - "$work/security" "$status ${*: -1}" <<'PY'
+import sys
+expected = {
+    "strict-transport-security": "max-age=31536000",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-origin",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+}
+lines = open(sys.argv[1]).read().splitlines()
+starts = [i for i, line in enumerate(lines) if line.startswith("HTTP/")]
+headers = [line.split(":", 1) for line in lines[starts[-1] + 1:] if ":" in line]
+wrong = []
+for name, value in expected.items():
+    found = [v.strip() for k, v in headers if k.strip().lower() == name]
+    if found != [value]:
+        wrong.append(f"{name}={found}")
+if wrong:
+    sys.exit(f"Admin edge headers wrong on {sys.argv[2]}: " + "; ".join(wrong))
+PY
+}
+# Documents and assets.
+require_headers 200 "$url/"
+require_headers 200 "$url/index.html"
+require_headers 200 "$url/sw.js"
+require_headers 200 "$url/pwa/manifest.webmanifest"
+require_headers 200 "$url/_expo/static/js/app.js"
+# API answers and edge errors.
+require_headers 200 "$url/api/admin/profile"
+require_headers 404 "$url/api/admin/unknown"
+require_headers 404 "$url/assets/missing.png"
+require_headers 404 "$url/other"
+require_headers 405 -X POST "$url/index.html"
+require_headers 400 "$url/?synthetic=1"
+require_headers 400 --path-as-is "$url/api/admin//auth/me"
+require_headers 421 -H 'Host: wrong.test' "$url/"
+head -c 65537 /dev/zero > "$work/oversize"
+require_headers 413 --data-binary @"$work/oversize" "$url/api/admin/auth/login"
 request -D "$work/headers" -o /dev/null "$url/pwa/manifest.webmanifest"
 grep -qi '^Content-Type: application/manifest+json' "$work/headers"
 grep -qi '^Cache-Control: no-store' "$work/headers"
@@ -101,9 +157,22 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations?lim
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/current/AUDIT")" = 404
+# A fixed synthetic burst: rejections carry the same headers.
+for i in $(seq 1 60); do
+  (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &
+done
+wait
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+limited = [t for t in (p.read_text() for p in Path(sys.argv[1]).glob("burst-*")) if t.split(None, 2)[1] == "429"]
+assert limited, "no rejected request in the burst"
+for name in ("strict-transport-security", "content-security-policy", "cross-origin-resource-policy"):
+    assert sum(line.lower().startswith(name + ":") for line in limited[0].splitlines()) == 1, name
+PY
 docker rm -f "$edge" >/dev/null
 cp "$work/edge.crt" "$work/upstream-ca.crt"
 start_edge
 wait_status / 200
-test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/me")" = 502
+require_headers 502 "$url/api/admin/auth/me"
 echo "Isolated private admin HTTPS edge acceptance passed."

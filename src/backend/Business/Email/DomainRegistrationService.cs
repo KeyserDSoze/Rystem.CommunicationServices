@@ -5,7 +5,9 @@ using Rystem.CommunicationServices.Domains.Email;
 namespace Rystem.CommunicationServices.Business.Email;
 
 public enum DomainStatus { Success, Invalid, Forbidden, NotFound, Conflict, ProofMissing, DnsUnavailable, Throttled }
-public sealed record DomainResult(DomainStatus Status, DomainRegistration? Domain = null);
+/// <summary>Why a request was refused, where the status alone does not tell.</summary>
+public enum DomainReason { None, LimitReached, AlreadyExists, NotVerified, VersionConflict, AddressInvalid }
+public sealed record DomainResult(DomainStatus Status, DomainRegistration? Domain = null, DomainReason Reason = DomainReason.None);
 public sealed record DomainVerification(DomainRegistration Domain, long Version);
 public sealed record DomainDiagnostics(Guid DomainId, string Scope, SpfPublication Spf, DmarcPublication Dmarc);
 public sealed record DomainDiagnosticsResult(DomainStatus Status, DomainDiagnostics? Diagnostics = null);

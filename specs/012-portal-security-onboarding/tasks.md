@@ -12,15 +12,15 @@
 
 ## Phase 0 — Baseline and decisions
 
-- [ ] T001 Record the current backend, tool and Playwright baseline in `specs/evidenze.md` (not a Red phase).
+- [x] T001 Record the current backend, tool and Playwright baseline in `specs/evidenze.md` (not a Red phase).
 - [ ] T002 Confirm or change 012-PD-01–12 and OQ-019 in `specs/questioni-aperte.md`.
 
 ## Phase 1 — Security headers [012-US-03]
 
-- [ ] T003 [P] [012-US-03] Extend `tools/containers/run-admin-edge-smoke.sh` and `run-edge-smoke.sh` to require the headers of 012-FR-013 once each on documents, assets, API answers and errors (012-AC-13).
-- [ ] T004 [P] [012-US-03] Extend `tools/containers/test_deployment_probe.py`, then `verify-deployment.py`, with HSTS and CSP.
-- [ ] T005 [012-US-03] Add `src/frontend/tests/serve-dist.py` (headers read from `deploy/nginx/admin-nginx.conf`) and `tests/security-headers.spec.ts` (headers present, no violation, light and dark); use it in `playwright.config.ts` (012-AC-14).
-- [ ] T006 [012-US-03] Add the headers to `deploy/nginx/admin-nginx.conf`, `admin-proxy.conf`, `nginx.conf` and `email-proxy.conf`; keep `render_edges.py` tests green; update `docs/security.md` and `docs/container-deployment.md`.
+- [x] T003 [P] [012-US-03] Extend `tools/containers/run-admin-edge-smoke.sh` and `run-edge-smoke.sh` to require the headers of 012-FR-013 once each on documents, assets, API answers and errors (012-AC-13).
+- [x] T004 [P] [012-US-03] Extend `tools/containers/test_deployment_probe.py`, then `verify-deployment.py`, with HSTS and CSP.
+- [x] T005 [012-US-03] Add `src/frontend/tests/serve-dist.py` (headers read from `deploy/nginx/admin-nginx.conf`) and `tests/security-headers.spec.ts` (headers present, no violation, light and dark); use it in `playwright.config.ts` (012-AC-14).
+- [x] T006 [012-US-03] Add the headers to `deploy/nginx/admin-nginx.conf`, `admin-proxy.conf`, `nginx.conf` and `email-proxy.conf`; keep `render_edges.py` tests green; update `docs/security.md` and `docs/container-deployment.md`.
 
 ## Phase 2 — Development proxy and real-backend portal test [012-US-08]
 
@@ -32,20 +32,20 @@
 
 ## Phase 3 — Sending does not stop [012-US-04]
 
-- [ ] T012 [P] [012-US-04] Add `tests/backend/Applications.Tests/OutboxCapacityTests.cs`: 10,000 finished rows accept, 10,000 unfinished refuse, other tenant unaffected, upgrade with data (012-AC-15, 012-AC-16).
-- [ ] T013 [012-US-04] Add `AdministrationMigration<next>.cs` (partial index, enqueue count); migration duties.
-- [ ] T014 [P] [012-US-04] Add `tests/backend/Applications.Tests/EmailWorkerDefaultsTests.cs`: default on, explicit off with warning, missing setting named, split profiles unchanged, DKIM refresh follows (012-AC-17).
-- [ ] T015 [012-US-04] Add `src/backend/Applications/Email/EmailWorkerDefaults.cs`; use it in `OutboxRetentionHostedService.cs` and `DnsRefreshHostedService.cs`; set explicit flags in existing public API tests.
-- [ ] T016 [012-US-04] Write the continuity ADR in `adr/`; update `docs/database-runtime.md`, `docs/email-domains.md`, `docs/public-email-api.md` and the `deploy/compose.yml` documentation, including the data erasure note for upgrades.
+- [x] T012 [P] [012-US-04] Add `tests/backend/Applications.Tests/OutboxCapacityTests.cs`: 10,000 finished rows accept, 10,000 unfinished refuse, other tenant unaffected, upgrade with data (012-AC-15, 012-AC-16).
+- [x] T013 [012-US-04] Add `AdministrationMigration<next>.cs` (partial index, enqueue count); migration duties.
+- [x] T014 [P] [012-US-04] Add `tests/backend/Applications.Tests/EmailWorkerDefaultsTests.cs`: default on, explicit off with warning, missing setting named, split profiles unchanged, DKIM refresh follows (012-AC-17).
+- [x] T015 [012-US-04] Add `src/backend/Applications/Email/EmailWorkerDefaults.cs`; use it in `OutboxRetentionHostedService.cs` and `DnsRefreshHostedService.cs`; set explicit flags in existing public API tests.
+- [x] T016 [012-US-04] Write the continuity ADR in `adr/`; update `docs/database-runtime.md`, `docs/email-domains.md`, `docs/public-email-api.md` and the `deploy/compose.yml` documentation, including the data erasure note for upgrades.
 
 ## Phase 4 — Actionable errors and identifiers [012-US-06]
 
-- [ ] T017 [012-US-06] Add `tests/backend/Applications.Tests/AdminErrorCodeTests.cs` (extract `PostgresHostFixture.cs` from `AdminHttpTests.cs` if not yet done): a stable `code` for every refusal of every admin route, no detail leaked (012-AC-24).
-- [ ] T018 [012-US-06] Add `src/backend/Applications/Administration/AdminError.cs`; use it in `AdminEndpoints.cs`, `MembershipEndpoints.cs`, `Organization*Endpoints.cs`, `Email/{Domain,Sender,ApiKey,RecipientSuppression}Endpoints.cs`.
-- [ ] T019 [P] [012-US-06] Add `src/frontend/tests/errors.spec.ts`: each code in EN/IT, 422 never "unavailable", unknown code fallback, message visible on a narrow screen (012-AC-23).
-- [ ] T020 [012-US-06] Add `src/frontend/errors.ts`; update `api.ts`, `App.tsx`, `i18n.ts`.
-- [ ] T021 [P] [012-US-06] Add `src/frontend/tests/identifiers.spec.ts`: full IDs, copy, clipboard unavailable, proof expiry (012-AC-25).
-- [ ] T022 [012-US-06] Add `CopyField.tsx`; use it in `SenderPanel.tsx`, `GroupPanel.tsx`, `KeyPanel.tsx` (IDs and the one-time secret), `DomainPanel.tsx`, `DkimPanel.tsx`, `OrganizationPanel.tsx` and the overview; return `verifiedUntil` through `api.ts`; update `docs/admin-api.md`.
+- [x] T017 [012-US-06] Add `tests/backend/Applications.Tests/AdminErrorCodeTests.cs` (extract `PostgresHostFixture.cs` from `AdminHttpTests.cs` if not yet done): a stable `code` for every refusal of every admin route, no detail leaked (012-AC-24).
+- [x] T018 [012-US-06] Add `src/backend/Applications/Administration/AdminError.cs`; use it in `AdminEndpoints.cs`, `MembershipEndpoints.cs`, `Organization*Endpoints.cs`, `Email/{Domain,Sender,ApiKey,RecipientSuppression}Endpoints.cs`.
+- [x] T019 [P] [012-US-06] Add `src/frontend/tests/errors.spec.ts`: each code in EN/IT, 422 never "unavailable", unknown code fallback, message visible on a narrow screen (012-AC-23).
+- [x] T020 [012-US-06] Add `src/frontend/errors.ts`; update `api.ts`, `App.tsx`, `i18n.ts`.
+- [x] T021 [P] [012-US-06] Add `src/frontend/tests/identifiers.spec.ts`: full IDs, copy, clipboard unavailable, proof expiry (012-AC-25).
+- [x] T022 [012-US-06] Add `CopyField.tsx`; use it in `SenderPanel.tsx`, `GroupPanel.tsx`, `KeyPanel.tsx` (IDs and the one-time secret), `DomainPanel.tsx`, `DkimPanel.tsx`, `OrganizationPanel.tsx` and the overview; return `verifiedUntil` through `api.ts`; update `docs/admin-api.md`.
 
 ## Phase 5 — Lockout-resistant sign-in [012-US-01]
 

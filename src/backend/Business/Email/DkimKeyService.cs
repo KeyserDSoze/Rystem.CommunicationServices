@@ -18,7 +18,7 @@ public sealed record PendingDkimKey(Guid Id, Guid DomainId, string Selector, str
         new(key.Identity.KeyId, key.Identity.DomainId, key.Identity.Selector, key.Identity.TxtName,
             key.TxtValue, key.TxtSegments, key.PublicKey, createdAt);
 }
-public sealed record DkimCreateResult(DomainStatus Status, PendingDkimKey? Key = null);
+public sealed record DkimCreateResult(DomainStatus Status, PendingDkimKey? Key = null, DomainReason Reason = DomainReason.None);
 public sealed record DkimListResult(DomainStatus Status, IReadOnlyList<PendingDkimKey>? Keys = null, string? DomainName = null);
 public enum DkimPublicationOutcome { Verified, Missing, Unavailable }
 public sealed record DkimPublicationAttempt(DomainVerification Domain, DkimPublicKey Key, long Version);
@@ -29,7 +29,7 @@ public interface IDkimKeyStore
     Task<DomainStatus> ActivateAsync(MembershipActor actor, Guid domainId, Guid keyId, Guid? expectedActiveKeyId, CancellationToken ct);
     Task<DomainStatus> RevokeAsync(MembershipActor actor, Guid domainId, Guid keyId, CancellationToken ct);
     Task<DkimListResult> ListAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
-    Task<(DomainStatus Status, DomainVerification? Domain)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
+    Task<(DomainStatus Status, DomainVerification? Domain, DomainReason Reason)> BeginAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<DkimCreateResult> CompleteAsync(MembershipActor actor, DomainVerification domain, DkimCreationMaterial key, CancellationToken ct);
 }
 
@@ -73,8 +73,8 @@ public sealed class DkimKeyService(IDkimKeyStore store, IDkimKeyGenerator genera
         if (!await GenerationSlot.WaitAsync(0, ct)) return new(DomainStatus.Throttled);
         try
         {
-            var (status, domain) = await store.BeginAsync(actor, domainId, ct);
-            if (domain is null) return new(status);
+            var (status, domain, reason) = await store.BeginAsync(actor, domainId, ct);
+            if (domain is null) return new(status, Reason: reason);
             var identity = new DkimKeyIdentity(actor.TenantId, domainId, Guid.NewGuid(), domain.Domain.Name);
             if (!identity.IsValid() || !policy.IsAllowed(identity.DomainName)) return new(DomainStatus.Conflict);
             ct.ThrowIfCancellationRequested();

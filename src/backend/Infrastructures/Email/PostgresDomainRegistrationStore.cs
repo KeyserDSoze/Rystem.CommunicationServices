@@ -33,11 +33,11 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         if (!await LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         await using var count = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant AND NOT retired", scope.Connection, scope.Transaction);
         count.Parameters.AddWithValue("tenant", actor.TenantId);
-        if ((long)(await count.ExecuteScalarAsync(ct))! >= 100) return new(DomainStatus.Conflict);
+        if ((long)(await count.ExecuteScalarAsync(ct))! >= 100) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
         // Bound retained identities as well as current registrations until retention is implemented.
         await using var total = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant", scope.Connection, scope.Transaction);
         total.Parameters.AddWithValue("tenant", actor.TenantId);
-        if ((long)(await total.ExecuteScalarAsync(ct))! >= 1000) return new(DomainStatus.Conflict);
+        if ((long)(await total.ExecuteScalarAsync(ct))! >= 1000) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
         await using var insert = new NpgsqlCommand("""
             INSERT INTO email_domains(tenant_id, id, name, txt_value)
             VALUES (@tenant, @id, @name, @token)
@@ -47,7 +47,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         insert.Parameters.AddWithValue("id", id);
         insert.Parameters.AddWithValue("name", name);
         insert.Parameters.AddWithValue("token", token);
-        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
+        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, "domain.registered", ct);
         await scope.Transaction.CommitAsync(ct);
         return new(DomainStatus.Success, new(actor.TenantId, id, name, token, false, null, true, false));
@@ -95,7 +95,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         try
         {
             await using var reader = await command.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) return new(DomainStatus.Conflict);
+            if (!await reader.ReadAsync(ct)) return new(DomainStatus.Conflict, Reason: DomainReason.VersionConflict);
             result = Read(reader);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&

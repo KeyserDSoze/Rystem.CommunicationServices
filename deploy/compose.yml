@@ -1,5 +1,7 @@
 # Private reference topology. All state and credentials must be provisioned first.
 # Run from repository root with docker compose --env-file <private paths file> -f deploy/compose.yml.
+# With EmailPublicApi__Enabled=true in the runtime env file, retention and DNS refresh run by default
+# and erase old message content: see docs/container-deployment.md before upgrading.
 services:
   application:
     image: ${RYSTEM_APPLICATION_IMAGE:?reviewed application image required}

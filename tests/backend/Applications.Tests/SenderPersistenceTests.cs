@@ -1248,7 +1248,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await Execute($"""
                     ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
                     UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
-                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39,40);
+                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39,40,41);
                     """);
                 await new PostgresAdministratorStore(source).MigrateAsync(Ct);
                 await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");

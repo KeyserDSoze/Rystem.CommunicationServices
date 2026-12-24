@@ -13,6 +13,8 @@ import { GroupPanel } from "./GroupPanel";
 import { SuppressionPanel } from "./SuppressionPanel";
 import { KeyPanel } from "./KeyPanel";
 import { Language, TextKey, translate } from "./i18n";
+import { errorKey } from "./errors";
+import { CopyField } from "./CopyField";
 
 const config = createTamagui(defaultConfig);
 
@@ -62,8 +64,7 @@ export default function App() {
     catch (failure) {
       const status = failure instanceof api.ApiFailure ? failure.status : 0;
       if (authenticated && status === 401) setSession(null);
-      setError(status === 429 ? "throttled" : status === 403 ? "forbidden" :
-        status === 409 ? "conflict" : status === 400 || status === 401 ? "invalid" : "unavailable");
+      setError(errorKey(failure));
     } finally {
       clearPasswords(); running.current = false; setBusy(false);
       if(refreshPending.current && !logoutPendingRef.current) { refreshPending.current=false; void refresh(); }
@@ -125,6 +126,10 @@ export default function App() {
   return <TamaguiProvider config={config} defaultTheme={theme}>
     <Theme name={theme}>
       <YStack flex={1} backgroundColor="$background">
+        {/* Outside the scroll area, so it stays in view above whichever action was refused. */}
+        {error && <YStack paddingHorizontal={20} paddingTop="$3">
+          <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>
+        </YStack>}
         <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }}>
           <YStack width="100%" maxWidth={session && !session.mustChangePassword ? 1024 : 640} alignSelf="center" gap="$5" paddingVertical="$5">
             <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="$2">
@@ -138,7 +143,6 @@ export default function App() {
               </XStack>
             </XStack>
             <YStack borderWidth={1} borderColor="$borderColor" borderRadius="$5" padding="$5" gap="$4">
-              {error && <Paragraph accessibilityRole="alert" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>}
               {notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>}
               {logoutPending ? <>
                 <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>
@@ -168,7 +172,7 @@ export default function App() {
                 <Paragraph>{t("ready")}</Paragraph>
                 <Button disabled={busy} onPress={()=>void refresh()}>{t("refreshSession")}</Button>
                 <PortalNavigation platform={session.isPlatformAdministrator} section={activeSection} onSelect={navigate} language={language} busy={busy}/>
-                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><Paragraph>{t("currentTenantId")}: {session.tenantId}</Paragraph></YStack>}
+                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><CopyField language={language} label={t("currentTenantId")} value={session.tenantId}/></YStack>}
                 {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {!session.isPlatformAdministrator && <>{activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}</>}
                 {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}

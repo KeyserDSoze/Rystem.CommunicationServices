@@ -61,6 +61,8 @@ public static class ApiKeyEndpoints
 
     private static IResult Disclose(ApiKeyIssueResult result)
     {
+        if (result.Reason == DomainReason.LimitReached)
+            return AdminError.Result(StatusCodes.Status409Conflict, AdminError.LimitReached);
         if (result.Status != DomainStatus.Success) return Status(result.Status);
         if (result.Key is null || result.Credential is null || result.Credential.Id!=result.Key.Id)
             return Results.StatusCode(StatusCodes.Status500InternalServerError);

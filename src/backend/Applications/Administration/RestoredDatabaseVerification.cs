@@ -28,12 +28,12 @@ public static class RestoredDatabaseVerification
             await services.ValidatePublicEmailApiAsync(ct);
             roles+=5;
         }
-        if(configuration.GetValue<bool>("EmailDns:RefreshEnabled"))
+        if(EmailWorkerDefaults.Enabled(configuration,EmailWorkerDefaults.DnsRefresh))
         {
             await services.GetRequiredService<PostgresDnsRefreshStore>().ValidateAsync(runtime,tenant,ct);
             roles++;
         }
-        if(configuration.GetValue<bool>("EmailOutbox:RetentionEnabled"))
+        if(EmailWorkerDefaults.Enabled(configuration,EmailWorkerDefaults.Retention))
         {
             await services.GetRequiredService<PostgresOutboxRetentionStore>().ValidateAsync(runtime,tenant,ct);
             roles++;

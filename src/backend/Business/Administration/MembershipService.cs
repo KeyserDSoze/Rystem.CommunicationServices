@@ -3,7 +3,7 @@ using Rystem.CommunicationServices.Domains.Administration;
 namespace Rystem.CommunicationServices.Business.Administration;
 
 public sealed record MembershipActor(Guid TenantId, Guid AdministratorId, long Version);
-public enum MembershipStatus { Success, Invalid, Forbidden, NotFound, Conflict }
+public enum MembershipStatus { Success, Invalid, Forbidden, NotFound, Conflict, PasswordRejected }
 public sealed record MembershipResult(MembershipStatus Status, AdministratorMembership? Member = null);
 
 public interface IMembershipStore
@@ -21,9 +21,10 @@ public sealed class MembershipService(IMembershipStore store, IAdministratorPass
     public async Task<MembershipResult> CreateAsync(MembershipActor actor, string? username,
         string? initialPassword, CancellationToken ct)
     {
-        if (!Organization.IsValidUsername(username) ||
-            initialPassword is not { Length: >= 20 and <= 128 } || string.IsNullOrWhiteSpace(initialPassword))
+        if (!Organization.IsValidUsername(username))
             return new(MembershipStatus.Invalid);
+        if (initialPassword is not { Length: >= 20 and <= 128 } || string.IsNullOrWhiteSpace(initialPassword))
+            return new(MembershipStatus.PasswordRejected);
         var administrator = new Administrator(actor.TenantId, Guid.NewGuid(), username!,
             hasher.Hash(initialPassword), true, 0);
         return await store.CreateAsync(actor, administrator, ct);

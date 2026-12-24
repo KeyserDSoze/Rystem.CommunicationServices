@@ -26,7 +26,11 @@ public static class RecipientSuppressionEndpoints
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!,CultureInfo.InvariantCulture));
 
     private static async Task<IResult> Add(AddRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
-        => Status(await store.AddAsync(Actor(http),request.Address,ct));
+    {
+        var status=await store.AddAsync(Actor(http),request.Address,ct);
+        // Adding conflicts only when the tenant's list is full.
+        return status==DomainStatus.Conflict ? AdminError.Result(StatusCodes.Status409Conflict,AdminError.LimitReached) : Status(status);
+    }
 
     private static async Task<IResult> Release(ReleaseRequest request,HttpContext http,IRecipientSuppressionStore store,CancellationToken ct)
         => Status(await store.ReleaseAsync(Actor(http),request.Address,request.Revision??Guid.Empty,request.Reason,ct));
@@ -54,7 +58,9 @@ public static class RecipientSuppressionEndpoints
         var result=await store.ReconcileHoldAsync(Actor(http),request.Revision??Guid.Empty,ct);
         return result.Status==DomainStatus.Success
             ? Results.Ok(new { released=result.Released,moved=result.Moved,remaining=result.Remaining })
-            : Status(result.Status);
+            : result.Status==DomainStatus.Conflict
+                ? AdminError.Result(StatusCodes.Status409Conflict,AdminError.VersionConflict)
+                : Status(result.Status);
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

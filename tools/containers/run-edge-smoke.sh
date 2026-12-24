@@ -50,6 +50,41 @@ for i in $(seq 1 40); do
   if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
   sleep .5
 done
+# HSTS and nosniff exactly once, whatever the upstream sends.
+check_headers() {
+  python3 - "$1" "$2" <<'PY'
+import sys
+expected = {"strict-transport-security": "max-age=31536000", "x-content-type-options": "nosniff",
+            "cache-control": "no-store"}
+lines = open(sys.argv[1]).read().splitlines()
+starts = [i for i, line in enumerate(lines) if line.startswith("HTTP/")]
+headers = [line.split(":", 1) for line in lines[starts[-1] + 1:] if ":" in line]
+wrong = []
+for name, value in expected.items():
+    found = [v.strip() for k, v in headers if k.strip().lower() == name]
+    if found != [value]:
+        wrong.append(f"{name}={found}")
+if wrong:
+    sys.exit(f"Email edge headers wrong on {sys.argv[2]}: " + "; ".join(wrong))
+PY
+}
+require_headers() {
+  local expected="$1"; shift
+  local status
+  status="$(request -D "$work/security" -o /dev/null -w '%{http_code}' "$@")"
+  if [ "$status" != "$expected" ]; then
+    printf 'Email edge header probe: expected HTTP %s, observed %s for %s\n' "$expected" "$status" "${*: -1}" >&2
+    return 1
+  fi
+  check_headers "$work/security" "$status ${*: -1}"
+}
+require_headers 404 "$url/api/admin/profile"
+require_headers 405 "$url/api/email/messages"
+require_headers 421 -H 'Host: wrong.test' "$url/api/email/messages"
+require_headers 400 "$url/api/email/messages?unused=1"
+require_headers 200 -d '{}' "$url/api/email/messages"
+require_headers 200 "$url/api/email/messages/00000000-0000-0000-0000-000000000001"
+require_headers 200 "$url/api/email/openapi.json"
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/profile")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/ready")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages")" = 405
@@ -83,19 +118,22 @@ assert x["path"] == "/api/email/openapi.json" and x["method"] == "GET" and x["co
 PY
 test "$(request -o /dev/null -w '%{http_code}' -X POST "$url/api/email/openapi.json")" = 405
 head -c 65537 /dev/zero > "$work/oversize"
-test "$(request -o /dev/null -w '%{http_code}' --data-binary @"$work/oversize" "$url/api/email/messages")" = 413
+require_headers 413 --data-binary @"$work/oversize" "$url/api/email/messages"
 # Fixed synthetic burst from the same runner. At least one request must be
 # rejected by edge admission; never use real API credentials.
 for i in $(seq 1 24); do
-  (request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001" > "$work/burst-$i") &
+  (request -D "$work/burst-headers-$i" -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001" > "$work/burst-$i") &
 done
 wait
 python3 - "$work" <<'PY'
 from pathlib import Path
 import sys
-results = [p.read_text() for p in Path(sys.argv[1]).glob("burst-*")]
+results = [p.read_text() for p in Path(sys.argv[1]).glob("burst-[0-9]*")]
 assert len(results) == 24 and set(results) <= {"200", "429"} and "429" in results
 PY
+for i in $(seq 1 24); do
+  if [ "$(cat "$work/burst-$i")" = 429 ]; then check_headers "$work/burst-headers-$i" "429 burst"; break; fi
+done
 docker rm -f "$edge" >/dev/null
 # Present a different CA. Backend verification must fail, never silently downgrade.
 cp "$work/edge.crt" "$work/upstream-ca.crt"
@@ -104,5 +142,5 @@ for i in $(seq 1 40); do
   if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
   sleep .5
 done
-test "$(request -o /dev/null -w '%{http_code}' -d '{}' "$url/api/email/messages")" = 502
+require_headers 502 -d '{}' "$url/api/email/messages"
 echo "Isolated HTTPS edge acceptance passed."

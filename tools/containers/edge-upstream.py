@@ -26,6 +26,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Set-Cookie", "synthetic=ignored")
+        # Conflicting copies of edge-owned headers: the edge must hide them.
+        for name in ("Strict-Transport-Security", "Content-Security-Policy", "Permissions-Policy",
+                     "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "X-Content-Type-Options",
+                     "X-Frame-Options", "Referrer-Policy", "Cache-Control"):
+            self.send_header(name, "synthetic-upstream")
         self.end_headers()
         self.wfile.write(body)
 

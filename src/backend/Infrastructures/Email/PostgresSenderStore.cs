@@ -18,9 +18,9 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
     public async Task<SenderResult> CreateAsync(MembershipActor actor, Guid domainId, string? address, string? displayName, CancellationToken ct)
     {
         var name = SenderDisplayName.Normalize(displayName);
-        if (actor.TenantId == Guid.Empty || domainId == Guid.Empty || SenderAddress.Normalize(address) is null ||
-            (displayName is not null && name is null))
-            return new(DomainStatus.Invalid);
+        if (actor.TenantId == Guid.Empty || domainId == Guid.Empty || SenderAddress.Normalize(address) is null)
+            return new(DomainStatus.Invalid, Reason: DomainReason.AddressInvalid);
+        if (displayName is not null && name is null) return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         var domain = await PostgresDomainRegistrationStore.ReadDiagnosticsAsync(scope, actor.TenantId, domainId, ct);
@@ -28,10 +28,12 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         var id = Guid.NewGuid();
         var identity = SenderIdentity.TryCreate(actor.TenantId, id, address, domain.Domain, true,
             await NowAsync(scope, ct), policy);
-        if (identity is null) return new(DomainStatus.Conflict);
+        if (identity is null)
+            return new(DomainStatus.Conflict, Reason: domain.Domain.Verified && domain.Domain.Claimed && domain.Domain.Enabled
+                ? DomainReason.AddressInvalid : DomainReason.NotVerified);
         await using var count = new NpgsqlCommand("SELECT count(*) FROM email_senders WHERE tenant_id=@tenant", scope.Connection, scope.Transaction);
         count.Parameters.AddWithValue("tenant", actor.TenantId);
-        if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumSenders) return new(DomainStatus.Conflict);
+        if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumSenders) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
 
         await using var insert = new NpgsqlCommand("""
             INSERT INTO email_senders(tenant_id,id,domain_id,address,display_name)
@@ -45,7 +47,7 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         insert.Parameters.AddWithValue("domain", domainId);
         insert.Parameters.AddWithValue("address", identity.Address);
         insert.Parameters.AddWithValue("name", NpgsqlDbType.Text, (object?)name ?? DBNull.Value);
-        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict);
+        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, "sender.created", ct);
         await scope.Transaction.CommitAsync(ct);
         return new(DomainStatus.Success, new(identity, 0, name));

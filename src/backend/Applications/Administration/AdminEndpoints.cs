@@ -35,9 +35,9 @@ public static class AdminEndpoints
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
-        if (!http.Request.Headers.ContainsKey("X-CSRF-TOKEN")) return Results.BadRequest();
+        if (!http.Request.Headers.ContainsKey("X-CSRF-TOKEN")) return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.CsrfInvalid);
         try { await http.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(http); }
-        catch (AntiforgeryValidationException) { return Results.BadRequest(); }
+        catch (AntiforgeryValidationException) { return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.CsrfInvalid); }
         return await next(context);
     }
 
@@ -46,10 +46,11 @@ public static class AdminEndpoints
     {
         var peer = http.Connection.RemoteIpAddress;
         if (peer?.IsIPv4MappedToIPv6 == true) peer = peer.MapToIPv4();
-        if (!await sessions.ReserveSourceAttemptAsync(peer?.ToString() ?? "unknown", ct)) return Throttled(http);
+        if (!await sessions.ReserveSourceAttemptAsync(peer?.ToString() ?? "unknown", ct)) return AdminError.TooManyRequests(http);
         var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId);
-        if (result.Status == LoginStatus.Throttled) return Throttled(http);
-        if (result.Status != LoginStatus.Success) return Results.Unauthorized();
+        if (result.Status == LoginStatus.Throttled) return AdminError.TooManyRequests(http);
+        if (result.Status != LoginStatus.Success)
+            return AdminError.Result(StatusCodes.Status401Unauthorized, AdminError.InvalidCredentials);
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
         http.Response.Cookies.Append(settings.CookieName, result.Token!, settings.Cookie());
         return Results.Ok(AdminAuthentication.PublicState(result.Administrator!));
@@ -60,9 +61,9 @@ public static class AdminEndpoints
     {
         var tenant = Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!);
         var id = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        if (!await sessions.ReservePasswordAttemptAsync(id, ct)) return Throttled(http);
+        if (!await sessions.ReservePasswordAttemptAsync(id, ct)) return AdminError.TooManyRequests(http);
         if (!await administrators.ChangePasswordAsync(tenant, id, request.OldPassword ?? "", request.NewPassword ?? "", ct))
-            return Results.BadRequest();
+            return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected);
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
         http.Response.Cookies.Delete(settings.CookieName, settings.Cookie());
         return Results.NoContent();
@@ -93,14 +94,9 @@ public static class AdminEndpoints
         {
             OrganizationCreationStatus.Success => Results.Json(result.Organization, statusCode: StatusCodes.Status201Created),
             OrganizationCreationStatus.Forbidden => Results.Forbid(),
+            OrganizationCreationStatus.PasswordRejected => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected),
             _ => Results.BadRequest()
         };
-    }
-
-    private static IResult Throttled(HttpContext http)
-    {
-        http.Response.Headers.RetryAfter = "60";
-        return Results.StatusCode(StatusCodes.Status429TooManyRequests);
     }
 
     private static object State(ClaimsPrincipal user) => new

@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Email;
 // Enabled is administrative intent, not a current authorization decision.
 // Version fences authorization; ProfileVersion covers only the display name.
 public sealed record StoredSender(SenderIdentity Identity, long Version, string? DisplayName = null, long ProfileVersion = 0);
-public sealed record SenderResult(DomainStatus Status, StoredSender? Sender = null);
+public sealed record SenderResult(DomainStatus Status, StoredSender? Sender = null, DomainReason Reason = DomainReason.None);
 public sealed record SenderListResult(DomainStatus Status, IReadOnlyList<StoredSender>? Senders = null);
 
 public interface ISenderStore

@@ -13,9 +13,15 @@ public sealed class OutboxRetentionHostedService(IConfiguration configuration,IS
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!configuration.GetValue<bool>("EmailOutbox:RetentionEnabled")) return;
+        if (!EmailWorkerDefaults.Enabled(configuration,EmailWorkerDefaults.Retention))
+        {
+            if (EmailWorkerDefaults.OnByDefault(configuration))
+                logger.LogWarning("Outbox retention is disabled by EmailOutbox:RetentionEnabled: message content and history are not erased.");
+            return;
+        }
         if (!configuration.GetValue("Administration:Enabled",true))
             throw new InvalidOperationException("Outbox retention requires initialized administration.");
+        EmailWorkerDefaults.RequireConnection(configuration,"PostgresOutboxRetention",EmailWorkerDefaults.Retention);
         var store=services.GetRequiredService<PostgresOutboxRetentionStore>();
         await store.ValidateAsync(services.GetRequiredService<NpgsqlDataSource>(),
             services.GetRequiredService<TenantDatabase>(),cancellationToken);

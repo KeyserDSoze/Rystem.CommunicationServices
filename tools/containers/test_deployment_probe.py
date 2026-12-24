@@ -9,10 +9,25 @@ import threading
 import unittest
 
 SCRIPT = Path(__file__).with_name("verify-deployment.py")
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; "
+       "form-action 'none'; frame-ancestors 'none'; object-src 'none'")
+EDGE_HEADERS = {"admin": {"Strict-Transport-Security": "max-age=31536000", "Content-Security-Policy": CSP},
+                "edge": {"Strict-Transport-Security": "max-age=31536000", "X-Content-Type-Options": "nosniff"}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+    def end_headers(self):
+        # Edge-owned headers. Tests override or repeat them to simulate a bad deployment.
+        kind = "admin" if self.server.mode.startswith("admin") else self.server.mode
+        headers = dict(EDGE_HEADERS.get(kind, {}))
+        headers.update(getattr(self.server, "edge_headers", {}))
+        for name, values in headers.items():
+            for value in (values if isinstance(values, list) else [values]):
+                if value is not None:
+                    self.send_header(name, value)
+        super().end_headers()
     def do_GET(self):
         if self.server.mode == "redirect":
             self.send_response(302)
@@ -183,6 +198,35 @@ class DeploymentProbeTests(unittest.TestCase):
         self.servers[2].mode = "admin-unsafe"
         self.invoke("--admin", self.admin, "--admin-ca", str(self.cert), success=False)
         self.invoke("--admin", self.backend, "--admin-ca", str(self.cert), success=False)
+
+    def test_admin_origin_requires_hsts_and_restrictive_policy_once(self):
+        args = ("--admin", self.admin, "--admin-ca", str(self.cert))
+        self.invoke(*args)
+        cases = {
+            "hsts missing": {"Strict-Transport-Security": None},
+            "hsts short": {"Strict-Transport-Security": "max-age=60"},
+            "hsts repeated": {"Strict-Transport-Security": ["max-age=31536000", "max-age=31536000"]},
+            "policy missing": {"Content-Security-Policy": None},
+            "policy repeated": {"Content-Security-Policy": [CSP, CSP]},
+            "inline script": {"Content-Security-Policy": CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")},
+            "eval": {"Content-Security-Policy": CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'")},
+            "external origin": {"Content-Security-Policy": CSP.replace("connect-src 'self'", "connect-src *")},
+            "open default": {"Content-Security-Policy": CSP.replace("default-src 'none'", "default-src 'self' https:")},
+            "framing": {"Content-Security-Policy": CSP.replace("frame-ancestors 'none'; ", "")},
+            "element override": {"Content-Security-Policy": CSP + "; script-src-elem *"},
+        }
+        for name, headers in cases.items():
+            self.servers[2].edge_headers = headers
+            with self.subTest(name=name):
+                self.invoke(*args, success=False)
+
+    def test_public_edge_requires_hsts_and_nosniff(self):
+        args = ("--edge", self.edge, "--edge-ca", str(self.cert))
+        self.invoke(*args)
+        for name in ("Strict-Transport-Security", "X-Content-Type-Options"):
+            self.servers[1].edge_headers = {name: None}
+            with self.subTest(name=name):
+                self.invoke(*args, success=False)
 
     def test_isolated_email_backend_and_route_denial(self):
         args = ("--email-backend", self.email_backend, "--email-backend-ca", str(self.cert))

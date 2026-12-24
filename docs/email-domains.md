@@ -40,7 +40,7 @@ The real DNS adapter is exercised against a deterministic loopback UDP responder
 
 ## Periodic refresh (#34)
 
-Opt in only with a trusted resolver: set EmailDns__RefreshEnabled=true and ConnectionStrings__PostgresDnsWorker to the dedicated EXECUTE-only role described in [database runtime](database-runtime.md). The default is disabled. The hosted worker processes previously claimed, enabled domains in active organizations, never initial claims. Each job is persisted with a 60-second lease and verification version; replicas cannot hold the same live lease. Expired work can be recovered after restart.
+Opt in only with a trusted resolver: set EmailDns__RefreshEnabled=true and ConnectionStrings__PostgresDnsWorker to the dedicated EXECUTE-only role described in [database runtime](database-runtime.md). A combined host serving the public API enables it by default, with DKIM publication refresh, and needs the same connection and resolver or an explicit `EmailDns__RefreshEnabled=false` ([ADR 0254](../adr/0254-continuity-of-sending.md)); elsewhere the default is disabled. The hosted worker processes previously claimed, enabled domains in active organizations, never initial claims. Each job is persisted with a 60-second lease and verification version; replicas cannot hold the same live lease. Expired work can be recovered after restart.
 
 | DNS result | Proof | Next attempt |
 |---|---|---|

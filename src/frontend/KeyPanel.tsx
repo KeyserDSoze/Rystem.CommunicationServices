@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {TextInput,AppState} from "react-native";
 import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
 
 type Choice={grant:api.KeyGrant;label:string};
@@ -50,7 +51,7 @@ export function KeyPanel({language,dark,busy,perform}:{
  if(disclosed)return <YStack gap="$3"><H2 size="$6">{t("apiKeys")}</H2>
    <Paragraph accessibilityRole="alert">{t("secretWarning")}</Paragraph>
    <Paragraph fontWeight="600">{disclosed.key.name}</Paragraph>
-   <Paragraph selectable>{disclosed.secret}</Paragraph>
+   <CopyField language={language} label={t("keySecret")} value={disclosed.secret}/>
    <Button onPress={clearSecret}>{t("dismissSecret")}</Button>
  </YStack>;
  return <YStack gap="$3">
@@ -80,6 +81,7 @@ export function KeyPanel({language,dark,busy,perform}:{
    {loaded&&items.length===0&&<Paragraph>{t("noKeys")}</Paragraph>}
    {items.map(x=><YStack key={x.id} borderWidth={1} borderColor="$borderColor" borderRadius="$4" padding="$3" gap="$2">
      <Paragraph fontWeight="600">{x.name}</Paragraph>
+     <CopyField language={language} label={t("keyId")} value={x.id}/>
      <Paragraph>{t(x.revokedAt?"revoked":Date.parse(x.expiresAt)<=Date.now()?"expired":"activeKey")}</Paragraph>
      <Paragraph>{t("expires")}: {new Date(x.expiresAt).toLocaleString(language)}</Paragraph>
      {x.replacedBy&&<Paragraph>{t("replacement")}: {x.replacedBy}</Paragraph>}

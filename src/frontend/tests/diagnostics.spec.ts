@@ -6,7 +6,7 @@ test("publication diagnostics are explicit and fail closed on wrong domain",asyn
    const req=route.request(),path=new URL(req.url()).pathname;
    if(path.endsWith("/auth/me"))return route.fulfill({json:{id:"11111111-1111-4111-8111-111111111111",tenantId,username:"tenant",mustChangePassword:false,isPlatformAdministrator:false}});
    if(path.endsWith("/auth/csrf"))return route.fulfill({json:{token:"synthetic-csrf"}});
-   if(path.endsWith("/domains"))return route.fulfill({json:[{id,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"proof",verified:true,claimed:true,enabled:true}]});
+   if(path.endsWith("/domains"))return route.fulfill({json:[{id,name:"example.test",txtName:"_rystem-verification.example.test",txtValue:"proof",verified:true,verifiedUntil:null,claimed:true,enabled:true}]});
    if(path.endsWith("/"+id+"/diagnostics")){calls++;expect(req.method()).toBe("POST");expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");expect(req.postDataJSON()).toEqual({});
      return route.fulfill({json:{domainId:calls===1?id:tenantId,scope:"exact-owner-publication-only",spf:{status:"present"},dmarc:{status:"present",policy:"reject",dkimAlignment:"s",spfAlignment:"r",testMode:"n"}}});}
    return route.fulfill({status:404});

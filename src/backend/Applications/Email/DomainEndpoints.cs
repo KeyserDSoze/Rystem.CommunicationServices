@@ -21,12 +21,22 @@ public static class DomainEndpoints
             group.MapPost("/{id:guid}/dkim/{keyId:guid}/activate", ActivateDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
             group.MapPost("/{id:guid}/dkim/{keyId:guid}/revoke", RevokeDkim).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         }
+        else
+        {
+            group.MapGet("/{id:guid}/dkim", DkimDisabled);
+            group.MapPost("/{id:guid}/dkim", DkimDisabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/verify", DkimDisabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/activate", DkimDisabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+            group.MapPost("/{id:guid}/dkim/{keyId:guid}/revoke", DkimDisabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        }
         group.MapPost("", Register).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/verify", Verify).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/diagnostics", Diagnose).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/enabled", SetEnabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/release", Release).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
+
+    private static IResult DkimDisabled() => AdminError.Result(StatusCodes.Status404NotFound, AdminError.FeatureDisabled);
 
     private static MembershipActor Actor(HttpContext http) => new(
         Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!),
@@ -40,17 +50,18 @@ public static class DomainEndpoints
         return Results.Ok(await service.ListAsync(Actor(http).TenantId, after, count, ct));
     }
 
-    private static async Task<IResult> Register(RegisterRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
-        Result(await service.RegisterAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
+    private static async Task<IResult> Register(RegisterRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct)
+    {
+        var result = await service.RegisterAsync(Actor(http), request.Name, ct);
+        return result.Status == DomainStatus.Invalid
+            ? AdminError.Result(StatusCodes.Status400BadRequest, AdminError.DomainNotAllowed)
+            : Result(result, StatusCodes.Status201Created);
+    }
 
     private static async Task<IResult> Verify(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)
     {
         var result = await service.VerifyAsync(Actor(http), id, ct);
-        if (result.Status == DomainStatus.Throttled)
-        {
-            http.Response.Headers.RetryAfter = "60";
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        }
+        if (result.Status == DomainStatus.Throttled) return AdminError.TooManyRequests(http);
         return Result(result, StatusCodes.Status200OK);
     }
 
@@ -63,27 +74,27 @@ public static class DomainEndpoints
     private static async Task<IResult> CreateDkim(Guid id, HttpContext http, DkimKeyService service, CancellationToken ct)
     {
         var result = await service.CreateAsync(Actor(http), id, ct);
-        if (result.Status == DomainStatus.Throttled)
+        if (result.Status == DomainStatus.Throttled) return AdminError.TooManyRequests(http);
+        return result.Status switch
         {
-            http.Response.Headers.RetryAfter = "60";
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        }
-        return result.Status == DomainStatus.Success ? Results.Json(result.Key, statusCode: StatusCodes.Status201Created) : LifecycleResult(result.Status);
+            DomainStatus.Success => Results.Json(result.Key, statusCode: StatusCodes.Status201Created),
+            DomainStatus.Conflict when result.Reason == DomainReason.LimitReached =>
+                AdminError.Result(StatusCodes.Status409Conflict, AdminError.LimitReached),
+            DomainStatus.Conflict when result.Reason == DomainReason.NotVerified =>
+                AdminError.Result(StatusCodes.Status409Conflict, AdminError.DomainNotVerified),
+            _ => LifecycleResult(result.Status)
+        };
     }
 
     private static async Task<IResult> VerifyDkim(Guid id, Guid keyId, HttpContext http, DkimKeyService service, CancellationToken ct)
     {
         var result = await service.VerifyPublicationAsync(Actor(http), id, keyId, ct);
-        if (result.Status == DomainStatus.Throttled)
-        {
-            http.Response.Headers.RetryAfter = "60";
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        }
+        if (result.Status == DomainStatus.Throttled) return AdminError.TooManyRequests(http);
         return result.Status switch
         {
             DomainStatus.Success => Results.Ok(result.Key),
-            DomainStatus.ProofMissing => Results.UnprocessableEntity(),
-            DomainStatus.DnsUnavailable => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+            DomainStatus.ProofMissing => AdminError.Result(StatusCodes.Status422UnprocessableEntity, AdminError.DnsRecordMissing),
+            DomainStatus.DnsUnavailable => AdminError.Result(StatusCodes.Status503ServiceUnavailable, AdminError.DnsUnavailable),
             _ => LifecycleResult(result.Status)
         };
     }
@@ -97,12 +108,13 @@ public static class DomainEndpoints
     private static async Task<IResult> Diagnose(Guid id, HttpContext http, DomainRegistrationService service, CancellationToken ct)
     {
         var result = await service.DiagnoseAsync(Actor(http), id, ct);
-        if (result.Status == DomainStatus.Throttled)
+        if (result.Status == DomainStatus.Throttled) return AdminError.TooManyRequests(http);
+        return result.Status switch
         {
-            http.Response.Headers.RetryAfter = "60";
-            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        }
-        return result.Status == DomainStatus.Success ? Results.Ok(result.Diagnostics) : LifecycleResult(result.Status);
+            DomainStatus.Success => Results.Ok(result.Diagnostics),
+            DomainStatus.Conflict => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DomainNotVerified),
+            _ => LifecycleResult(result.Status)
+        };
     }
 
     private static async Task<IResult> SetEnabled(Guid id, EnabledRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct) =>
@@ -125,9 +137,16 @@ public static class DomainEndpoints
         DomainStatus.Success => Results.Json(result.Domain, statusCode: successCode),
         DomainStatus.Forbidden => Results.Forbid(),
         DomainStatus.NotFound => Results.NotFound(),
-        DomainStatus.Conflict => Results.Conflict(),
-        DomainStatus.ProofMissing => Results.UnprocessableEntity(),
-        DomainStatus.DnsUnavailable => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+        DomainStatus.Conflict => AdminError.Result(StatusCodes.Status409Conflict, result.Reason switch
+        {
+            DomainReason.LimitReached => AdminError.LimitReached,
+            DomainReason.AlreadyExists => AdminError.AlreadyExists,
+            DomainReason.VersionConflict => AdminError.VersionConflict,
+            // Disabled here, or claimed elsewhere: the answer does not say which.
+            _ => AdminError.DomainUnavailable
+        }),
+        DomainStatus.ProofMissing => AdminError.Result(StatusCodes.Status422UnprocessableEntity, AdminError.DnsRecordMissing),
+        DomainStatus.DnsUnavailable => AdminError.Result(StatusCodes.Status503ServiceUnavailable, AdminError.DnsUnavailable),
         _ => Results.BadRequest()
     };
 

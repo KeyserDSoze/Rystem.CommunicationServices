@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {Button,H2,Paragraph,YStack,XStack} from "tamagui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
+import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
 export function OrganizationPanel({session,language,dark,busy,perform}:{
  session:api.Session;language:Language;dark:boolean;busy:boolean;perform:(action:()=>Promise<void>,authenticated?:boolean)=>Promise<void>;
@@ -37,7 +38,7 @@ export function OrganizationPanel({session,language,dark,busy,perform}:{
    {uncertain&&<><Paragraph accessibilityRole="alert">{t("uncertainOrganization")}</Paragraph>
      {loaded&&<Button disabled={busy} onPress={()=>setUncertain(false)}>{t("reviewedOrganizations")}</Button>}</>}
    {created&&<YStack gap="$2"><Paragraph>{t("organizationCreated")}: {created.name}</Paragraph>
-     <Paragraph selectable>{created.id}</Paragraph><Paragraph>{t("deliverOrganization")}</Paragraph>
+     <CopyField language={language} label={t("newOrganizationId")} value={created.id}/><Paragraph>{t("deliverOrganization")}</Paragraph>
      <Button disabled={busy} onPress={()=>setCreated(null)}>{t("dismiss")}</Button></YStack>}
    <AdminField label={t("organizationName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={120}/>
    <AdminField label={t("initialAdministrator")} value={username} onChange={setUsername} dark={dark} busy={busy} maxLength={64}/>
@@ -47,7 +48,7 @@ export function OrganizationPanel({session,language,dark,busy,perform}:{
    <Button disabled={busy||uncertain||!!review||!api.validOrganizationName(name)||!api.validUsername(username)||!api.validTemporaryPassword(password)||password!==confirmPassword} onPress={create}>{t("createOrganization")}</Button>
    {loaded&&items.length===0&&<Paragraph>{t("noOrganizations")}</Paragraph>}
    {items.map(x=><YStack key={x.id} borderWidth={1} borderColor="$borderColor" padding="$3" borderRadius="$4" gap="$2">
-     <Paragraph fontWeight="600">{x.name}</Paragraph><Paragraph selectable>{x.id}</Paragraph>
+     <Paragraph fontWeight="600">{x.name}</Paragraph><CopyField language={language} label={t("organizationId")} value={x.id}/>
      <Paragraph>{t(x.active?"organizationActive":"organizationSuspended")}</Paragraph>
      {x.id===session.tenantId?<Paragraph>{t("protectedOrganization")}</Paragraph>:
        review?.id===x.id?<><Paragraph>{t(x.active?"suspendWarning":"reactivateWarning")}</Paragraph><XStack flexWrap="wrap" gap="$2">

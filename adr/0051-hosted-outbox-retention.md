@@ -1,6 +1,6 @@
 # ADR 0051 — Opt-in hosted outbox retention
 
-Status: accepted (#85, parent #5).
+Status: accepted (#85, parent #5). The default is changed for combined public API hosts by [ADR 0254](0254-continuity-of-sending.md).
 
 Register an internal BackgroundService in the application host. Disabled by default; disabled or offline initialization does not resolve its database connection. Enable explicitly using EmailOutbox:RetentionEnabled=true and ConnectionStrings:PostgresOutboxRetention, with the dedicated restricted role from schema 32. Require initialized administration, validate identity and privilege boundaries before starting, including development/testing; never fall back to owner credentials. No additional HTTP endpoint.
 
