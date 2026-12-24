@@ -194,3 +194,38 @@ Existing tests changed: the recovery function guard excludes exactly the route `
 Limits of this evidence: T046 and T054 stay open because the end-to-end test of Phase 2 does not exist, and T055 waits for specification 002. So 012-AC-20 to 012-AC-22 are covered by backend tests and intercepted browser tests, not by a browser against the real backend. No authenticator app was used. Not run: CI, Postfix and Mailpit laboratories, any real relay, DNS provider, browser other than Chromium or production deployment. The `npm install` lockfile was not kept. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
 
 CI for `77e205a` (sign-in protection, password recovery) on tag `test-20261224-signin`: `CI` 51579026773, `Frontend CI` 51579026875 and `Azure Terraform validation` 51579026924 passed.
+
+## 2026-12-24 — Local stack and browser-to-mail test against the real backend
+
+| Item | Value |
+|---|---|
+| Scope | Specification 012 Phase 2 (T007–T010), T046, T054, Phase 10 (T061, T062), ADR 0260, issue #283. T011 and T063 stay open. |
+| Revision | Uncommitted working tree on `main`, based on `a81afcd`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22.23.5; Docker with Compose 2.40.3; ephemeral PostgreSQL 17 Alpine on tmpfs for the backend suite, stopped after testing; Chromium. |
+| End to end | `tools/e2e/run-portal-e2e.sh` — 3 passed (16 s of browser time): sign-in with password replacement and TOTP, organization and its administrator, domain, DNS proof through the stub, DKIM activation, sender, API key; then the platform organization sends the portal's example `curl` request, reaches `accepted_by_transport`, the capture shows the expected sender and recipient, `dkimpy` verifies the signature against the published record (and rejects a changed body), and the overview reads `ready`. No script error or policy violation. |
+| Stack start | 70 s for the first start with the base images present; 17 s afterwards. Ports on 127.0.0.1 only; `down` left no container, volume, network or state folder. |
+| Manual exploration | In Chromium against the same stack: every section loaded; groups, suppression and release, SPF/DMARC check, key rotation and revocation, organization rename and suspend/reactivate, administrator create/disable/enable/reset, domain disable, new recovery codes, password change and sign-out worked, with no error in the application or PostgreSQL logs. Not automated. |
+| Development proxy | `npm run dev` with a development backend: sign-in, reload WebSocket and live reload on `127.0.0.1:8090` and `localhost:8090`; all three ports on loopback; stopping it freed the Expo port. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 208 passed; Applications.Tests 581 passed, 2 skipped; total 789 passed, 2 skipped, 0 failed. |
+| Frontend | `npm run typecheck`, `npm run build`, `npm run test:dev` 8 passed, `npm test` 73 passed (synthetic responses). |
+| Tooling | `python3 -m unittest discover -s tools/e2e` 27 passed; `-s tools/containers` 62 OK, 10 skipped. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| Development proxy (T007) | Tests failed on the missing module. |
+| Expo on loopback, stopped with the proxy | Found by running it: Expo listened on every interface (`*:8082`) and kept running after `SIGTERM`. Each new test failed before its fix (missing `expoCommand`, then `npx` instead of Node). |
+| DNS stub (T008) | Tests failed on the missing module. |
+| Role grant files (007 T006, used here) | 2 `DeploymentRoleProvisioningTests` failed on the missing files. |
+| Stack driver (T009) | `test_stack.py` failed with `No module named 'stack'`. |
+| Provisioning with a missing password | Exited 0 and sent a partial script to the server; the new test failed until the check moved before the pipeline. |
+| Browser to mail without mail services (T061) | With the capture stopped the message ended `uncertain` instead of `accepted_by_transport`. |
+
+Not red first: `portal.spec.ts` and `send.spec.ts` were written against the finished product and passed; apart from the run without mail capture, their only earlier failures were in the test tooling (verifier image build on a resolver that fails IPv6 queries; status polled above the 30 requests a minute the public API allows).
+
+Observed, not changed: a relay that cannot be reached leaves the message `uncertain` and it is never retried, as decided in ADR 0052 for failures after the handoff starts.
+
+Limits of this evidence: CI not run (nothing pushed). Password-authenticated database roles only (no Entra tokens); 007 tasks are not marked. One combined process, synthetic DNS and relay, no real authenticator app, Chromium only, no Azure. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`; edge smokes not repeated because no edge configuration changed.
+
+CI for `6599a9e` (second factor, readiness, DKIM test serialization) on tag `test-20261224-mfa-2`: `CI` 51590779331, `Frontend CI` 51590779398 and `Azure Terraform validation` 51590779353 passed. The first run on `8381674` (CI 51589335707) failed for one test competing for the DKIM generation slot.

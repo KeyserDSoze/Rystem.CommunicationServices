@@ -2,6 +2,36 @@
 
 For an organization administrator, including the platform administrator for its own organization. The **Overview** of the portal shows the same steps and which one comes next.
 
+## Try it on your machine
+
+One command starts the real backend, the portal behind its NGINX edge, the public API edge, PostgreSQL, a DNS stub and a mail capture. Nothing leaves the machine: the stack has no route out and every port listens on `127.0.0.1` only. It is for trying the product and for tests, **not for production**.
+
+Needs Linux (or macOS) with Docker and Compose, Python 3, Node 22 and `openssl`. From the repository root:
+
+```sh
+python3 tools/e2e/stack.py up
+```
+
+It builds what it needs, keeps running and prints the addresses, a **temporary administrator password** (shown once) and the password of the mail inbox. The first start takes a few minutes while images and packages download; with the base images already present it took about 70 seconds, and later starts less.
+
+1. Open `https://rystem.localhost:9443` and sign in as `admin`, leaving the organization ID empty. The certificate is made for this run and installed nowhere, so the browser warns: continue anyway. If `rystem.localhost` does not resolve in your browser, add `127.0.0.1 rystem.localhost` to the hosts file.
+2. Follow the [steps](#steps) below. Use a domain name under a real suffix that you make up, such as `my-rystem-demo.org`; reserved ones such as `.test` are refused.
+3. When the portal shows a TXT record (domain ownership, then DKIM), publish it in the stub with the name and value you copied:
+   ```sh
+   python3 tools/e2e/stack.py dns '<TXT name>' '<TXT value>'
+   ```
+4. Run the example request from the Overview after `export CURL_CA_BUNDLE=<certificate path printed at start>`. Read the captured message at `http://127.0.0.1:9445` (user `rystem`).
+5. Remove everything, data and secrets included:
+   ```sh
+   python3 tools/e2e/stack.py down
+   ```
+
+`stack.py status` prints the addresses again; a lost temporary password means `down` and `up`. If a port is taken, another one is chosen and printed. On a remote machine, forward the three ports first, for example `ssh -L 9443:127.0.0.1:9443 -L 9444:127.0.0.1:9444 -L 9445:127.0.0.1:9445 user@host`.
+
+Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.
+
+`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
+
 ## Before you begin (platform operator)
 
 - Initialize the database and grant the runtime roles ([database runtime](database-runtime.md)).

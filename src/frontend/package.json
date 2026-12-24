@@ -5,9 +5,11 @@
   "main": "index.ts",
   "scripts": {
     "web": "expo start --web",
+    "dev": "node scripts/dev-server.mjs",
     "typecheck": "tsc --noEmit",
     "build": "expo export --platform web && node scripts/prepare-pwa.mjs",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:dev": "node --test scripts/test-dev-server.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "56.0.14",

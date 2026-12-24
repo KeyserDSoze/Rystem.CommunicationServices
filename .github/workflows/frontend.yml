@@ -21,6 +21,7 @@ jobs:
       # lockfile is committed. Never use --force or legacy peer resolution.
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
+      - run: npm run test:dev
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm test

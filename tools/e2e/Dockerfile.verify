@@ -1,0 +1,5 @@
+# Debian based: Alpine cannot resolve names behind some home routers that mishandle IPv6 queries.
+FROM python:3.13-slim
+RUN pip install --no-cache-dir dkimpy==1.1.8
+USER 65534
+ENTRYPOINT ["python","/tools/verify_dkim.py"]

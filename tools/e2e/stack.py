@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Start and stop the disposable local stack (deploy/compose.e2e.yml).
+
+    stack.py up                  build and start, print the address and the temporary password
+    stack.py dns NAME VALUE      publish a TXT record in the stack's DNS stub
+    stack.py dns                 list the published records
+    stack.py status              print the addresses again (never the initial password)
+    stack.py down                stop and remove containers, volumes, network and secrets
+
+Everything listens on 127.0.0.1. Secrets and certificates are generated for each run and kept in a
+private folder that "down" deletes. Nothing is installed in the system trust store.
+"""
+import argparse
+import base64
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import dns_stub
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE = ROOT / "deploy" / "compose.e2e.yml"
+PORTS = {"admin": 9443, "api": 9444, "mail": 9445}
+MARKER = "stack.json"
+
+
+class StackError(Exception):
+    pass
+
+
+def new_secrets():
+    roles = sorted(path.stem for path in (ROOT / "deploy/database/roles").glob("*.sql"))
+    names = ["INITIAL_PASSWORD", "POSTGRES_PASSWORD", "SMTP_PASSWORD", "MAIL_UI_PASSWORD", "PFX_PASSWORD",
+             "RYSTEM_OWNER_PASSWORD", *(role.upper() + "_PASSWORD" for role in roles)]
+    values = {name: secrets.token_urlsafe(24) for name in names}
+    values["DKIM_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    return values
+
+
+def default_state(project):
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "rystem-e2e" / project
+
+
+def create_state(state):
+    if state.exists() and any(state.iterdir()):
+        raise StackError(f"{state} is not empty. Is the stack already running? Remove it with: stack.py down")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state.chmod(0o700)
+
+
+def write_private(path, text):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
+        stream.write(text)
+    path.chmod(0o600)
+
+
+def rename_edge(configuration, placeholder, host):
+    """The reviewed edge configuration with the local host name in its two places."""
+    replacements = (f"server_name {placeholder};", f"$host != {placeholder})")
+    if any(configuration.count(old) != 1 for old in replacements):
+        raise StackError("The edge configuration changed: its server name was not found where expected.")
+    for old in replacements:
+        configuration = configuration.replace(old, old.replace(placeholder, host))
+    return configuration
+
+
+def free_port(preferred, taken):
+    for port in (preferred, 0, 0, 0):
+        if port in taken and port:
+            continue
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            chosen = probe.getsockname()[1]
+            if chosen not in taken:
+                return chosen
+    raise StackError("No free loopback port.")
+
+
+def free_subnet(used):
+    networks = [ipaddress.ip_network(item, strict=False) for item in used]
+    for index in range(256):
+        candidate = ipaddress.ip_network(f"10.213.{index}.0/24")
+        if not any(network.version == 4 and candidate.overlaps(network) for network in networks):
+            return f"10.213.{index}"
+    raise StackError("No free 10.213.x.0/24 network.")
+
+
+def environment(state, values, ports, subnet, host):
+    return {**values, "RYSTEM_STATE": str(state), "RYSTEM_SUBNET": subnet, "RYSTEM_HOST": host,
+            "RYSTEM_ADMIN_PORT": ports["admin"], "RYSTEM_API_PORT": ports["api"], "RYSTEM_MAIL_PORT": ports["mail"]}
+
+
+def run(*command, cwd=ROOT, env=None, what=None):
+    result = subprocess.run(command, cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True)
+    if result.returncode:
+        tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-30:])
+        raise StackError(f"{what or command[0]} failed:\n{tail}")
+    return result.stdout
+
+
+def compose(project, state, *arguments, what=None):
+    return run("docker", "compose", "-p", project, "--env-file", str(state / "env"), "-f", str(COMPOSE),
+               *arguments, what=what or "docker compose " + arguments[0])
+
+
+def used_subnets():
+    identifiers = run("docker", "network", "ls", "-q").split()
+    used = run("docker", "network", "inspect", "--format",
+               "{{range .IPAM.Config}}{{.Subnet}} {{end}}", *identifiers).split()
+    if shutil.which("ip"):
+        used += [line.split()[0] for line in run("ip", "-4", "route").splitlines()
+                 if line and not line.startswith("default")]
+    return used
+
+
+def project_exists(project):
+    label = "label=com.docker.compose.project=" + project
+    return any(run("docker", *kind, "-q", "--filter", label).strip()
+               for kind in (("ps", "-a"), ("volume", "ls"), ("network", "ls")))
+
+
+def certificates(folder, host):
+    """A certificate authority for this run only. Its key is deleted once the leaves are signed."""
+    folder.mkdir(mode=0o755)
+
+    def openssl(*arguments, env=None):
+        run("openssl", *arguments, cwd=folder, env=env, what="Certificate generation")
+
+    def key_and(*arguments):
+        openssl("req", "-newkey", "rsa:2048", "-nodes", *arguments)
+
+    key_and("-x509", "-days", "30", "-subj", "/CN=Rystem local stack (one run)", "-keyout", "ca.key", "-out", "ca.crt",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    for name, names in (("edge", f"DNS:{host},IP:127.0.0.1"), ("application", "DNS:application.internal")):
+        (folder / "extensions").write_text(
+            f"subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n"
+            "keyUsage=critical,digitalSignature,keyEncipherment\nauthorityKeyIdentifier=keyid\n")
+        key_and("-subj", f"/CN={name}", "-keyout", name + ".key", "-out", name + ".csr")
+        openssl("x509", "-req", "-in", name + ".csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
+                "-days", "30", "-extfile", "extensions", "-out", name + ".crt")
+    # The capture server's own certificate, trusted by the application alone.
+    key_and("-x509", "-days", "30", "-subj", "/CN=mailpit", "-addext", "subjectAltName=DNS:mailpit",
+            "-keyout", "relay.key", "-out", "relay.crt")
+    return openssl
+
+
+def make_tls(folder, host, password):
+    openssl = certificates(folder, host)
+    openssl("pkcs12", "-export", "-inkey", "application.key", "-in", "application.crt", "-out", "application.pfx",
+            "-passout", "env:PFX_PASSWORD", env={"PFX_PASSWORD": password})
+    for leftover in ("ca.key", "ca.srl", "edge.csr", "application.csr", "application.key", "application.crt", "extensions"):
+        (folder / leftover).unlink(missing_ok=True)
+    # Readable by the unprivileged container users; the parent folder is private.
+    for path in folder.iterdir():
+        path.chmod(0o644)
+    public = subprocess.run("openssl x509 -in edge.crt -pubkey -noout | openssl pkey -pubin -outform der",
+                            shell=True, cwd=folder, capture_output=True, check=True).stdout
+    return base64.b64encode(hashlib.sha256(public).digest()).decode()
+
+
+def build_portal(target):
+    frontend = ROOT / "src" / "frontend"
+    if not (frontend / "node_modules").is_dir():
+        run("npm", "install", "--no-audit", "--no-fund", "--no-package-lock", cwd=frontend, what="npm install")
+    run("npm", "run", "build", cwd=frontend, env={"CI": "1"}, what="Portal build")
+    shutil.copytree(frontend / "dist", target, ignore=shutil.ignore_patterns("metadata.json"))
+    for path in (target, *target.rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+def get(port, path, context=None, headers=None):
+    connection = (http.client.HTTPSConnection("127.0.0.1", port, timeout=5, context=context) if context
+                  else http.client.HTTPConnection("127.0.0.1", port, timeout=5))
+    try:
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        response.read()
+        return response.status
+    finally:
+        connection.close()
+
+
+def wait_until_ready(info, state):
+    context = ssl.create_default_context(cafile=str(state / "tls" / "ca.crt"))
+    authorization = "Basic " + base64.b64encode(f"rystem:{info['mailPassword']}".encode()).decode()
+    probes = {
+        "Portal": lambda: get(info["adminPort"], "/api/admin/auth/csrf", context, {"Host": info["host"]}),
+        "Public API": lambda: get(info["apiPort"], "/api/email/openapi.json", context, {"Host": info["host"]}),
+        "Mail capture": lambda: get(info["mailPort"], "/api/v1/info", headers={"Authorization": authorization})
+    }
+    deadline = time.monotonic() + 120
+    for name, probe in probes.items():
+        status = None
+        while status != 200:
+            if time.monotonic() > deadline:
+                raise StackError(f"{name} did not become ready (last answer: {status}).")
+            try:
+                status = probe()
+            except (OSError, http.client.HTTPException) as error:
+                status = type(error).__name__
+            if status != 200:
+                time.sleep(0.5)
+
+
+def read_info(state):
+    try:
+        return json.loads((state / MARKER).read_text())
+    except FileNotFoundError:
+        raise StackError("The stack is not running. Start it with: stack.py up") from None
+
+
+def describe(info, state):
+    host, ca = info["host"], state / "tls" / "ca.crt"
+    return f"""
+  Portal         https://{host}:{info['adminPort']}
+  Sign in as     admin   (leave the organization ID empty)
+  Captured mail  http://127.0.0.1:{info['mailPort']}   user rystem   password {info['mailPassword']}
+  Public API     https://{host}:{info['apiPort']}
+  Certificate    {ca}
+                 For this run only and not installed anywhere: accept the browser warning, and for curl
+                 use   export CURL_CA_BUNDLE={ca}
+  Publish DNS    python3 tools/e2e/stack.py dns '<TXT name>' '<TXT value>'{info['option']}
+  Stop, remove   python3 tools/e2e/stack.py down{info['option']}
+"""
+
+
+def up(project, state, host):
+    started = time.monotonic()
+    for tool in ("docker", "openssl", "npm"):
+        if not shutil.which(tool):
+            raise StackError(f"{tool} is required.")
+    if project_exists(project):
+        raise StackError(f"Docker already has resources of the project {project}. Remove them with: stack.py down")
+    create_state(state)
+
+    def step(text):
+        print(f"[{time.monotonic() - started:5.0f}s] {text}", flush=True)
+
+    try:
+        values = new_secrets()
+        ports = {}
+        for name, preferred in PORTS.items():
+            ports[name] = free_port(preferred, set(ports.values()))
+        subnet = free_subnet(used_subnets())
+        write_private(state / "env", "".join(f"{key}={value}\n" for key, value in
+                                             environment(state, values, ports, subnet, host).items()))
+        step("Generating certificates")
+        pin = make_tls(state / "tls", host, values["PFX_PASSWORD"])
+        (state / "nginx").mkdir(mode=0o755)
+        for name, placeholder in (("admin-nginx.conf", "admin.example.test"), ("nginx.conf", "mail.example.test")):
+            target = state / "nginx" / name
+            target.write_text(rename_edge((ROOT / "deploy/nginx" / name).read_text(), placeholder, host))
+            target.chmod(0o644)
+        (state / "dns").mkdir(mode=0o755)
+        (state / "dns").chmod(0o755)
+        dns_stub.save(state / "dns" / "records.json", {})
+        step("Building the portal")
+        build_portal(state / "portal")
+        step("Building the application image (slow the first time)")
+        compose(project, state, "build", "application", what="Application image build")
+        step("Starting PostgreSQL, DNS stub and mail capture")
+        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "mailpit")
+        step("Creating database roles, migrating and granting")
+        compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
+        compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")
+        compose(project, state, "run", "--rm", "-T", "migrate", what="Migration")
+        compose(project, state, "run", "--rm", "-T", "provision", "grant", what="Grants")
+        step("Starting the application and the edges")
+        compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge")
+        info = {"project": project, "host": host, "adminPort": ports["admin"], "apiPort": ports["api"],
+                "mailPort": ports["mail"], "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
+                "option": "" if project == "rystem-try" else f" --project {project} --state {state}"}
+        wait_until_ready(info, state)
+    except BaseException:
+        if (state / "env").exists():
+            try:
+                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal"))
+            except StackError:
+                pass
+        down(project, state)
+        raise
+    write_private(state / MARKER, json.dumps(info))
+    step("Ready")
+    print(describe(info, state))
+    print(f"  Temporary administrator password (shown once, you must replace it):\n\n      {values['INITIAL_PASSWORD']}\n")
+    return values["INITIAL_PASSWORD"]
+
+
+def down(project, state):
+    if not shutil.which("docker"):
+        raise StackError("docker is required.")
+    # Without the Compose file: the project label finds everything even when the state is gone.
+    run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans", cwd="/", what="docker compose down")
+    if state.exists():
+        if any(state.iterdir()) and not ((state / "env").exists() or (state / MARKER).exists()):
+            raise StackError(f"{state} does not look like a stack folder; not deleted.")
+        shutil.rmtree(state)
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("up", "down", "dns", "status"))
+    parser.add_argument("values", nargs="*")
+    parser.add_argument("--project", default="rystem-try", help="Compose project name (default: %(default)s)")
+    parser.add_argument("--state", type=Path, help="private folder for secrets and certificates")
+    parser.add_argument("--host", default="rystem.localhost", help="browser host name (default: %(default)s)")
+    parser.add_argument("--password-file", type=Path, help="up: also write the temporary password here (mode 0600)")
+    options = parser.parse_args(arguments)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", options.project):
+        parser.error("a project name has lower case letters, digits, - and _")
+    if not re.fullmatch(r"([a-z0-9-]+\.)*localhost", options.host):
+        parser.error("the host must be localhost or end in .localhost")
+    if len(options.values) != (2 if options.command == "dns" and options.values else 0):
+        parser.error("dns takes a name and a value; other commands take none")
+    state = (options.state or default_state(options.project)).resolve()
+    try:
+        if options.command == "up":
+            password = up(options.project, state, options.host)
+            if options.password_file:
+                write_private(options.password_file, password)
+        elif options.command == "down":
+            down(options.project, state)
+            print("Stack removed.")
+        elif options.command == "status":
+            print(describe(read_info(state), state))
+        else:
+            read_info(state)
+            records = state / "dns" / "records.json"
+            if options.values:
+                dns_stub.add(records, *options.values)
+                print("Published.")
+            else:
+                for name, values in sorted(dns_stub.load(records).items()):
+                    for value in values:
+                        print(f"{name}  TXT  {value}")
+    except (StackError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

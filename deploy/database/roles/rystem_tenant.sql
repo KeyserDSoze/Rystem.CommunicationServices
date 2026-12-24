@@ -1,0 +1,43 @@
+-- ConnectionStrings:PostgresTenant: tenant administration under row-level security.
+-- Source: docs/database-runtime.md. Schema rystem; the role is created by provision.sh.
+GRANT USAGE ON SCHEMA rystem TO rystem_tenant;
+GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(enabled, version) ON rystem.administrators TO rystem_tenant;
+GRANT SELECT, DELETE ON rystem.admin_sessions TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.administrator_audit, rystem.organization_audit TO rystem_tenant;
+
+GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until)
+    ON rystem.email_domains TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
+
+GRANT SELECT(tenant_id, domain_id, id, public_key, created_at, publication_version, publication_verified_until,
+        publication_domain_version, lifecycle_state),
+    INSERT(tenant_id, domain_id, id, public_key, wrapping_key_id, envelope),
+    UPDATE(publication_version, publication_verified_until, publication_domain_version, lifecycle_state)
+    ON rystem.email_dkim_keys TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_dkim_audit TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_dkim_creation_windows TO rystem_tenant;
+
+GRANT SELECT, INSERT(tenant_id, id, domain_id, address, display_name), UPDATE(enabled, version, display_name, profile_version)
+    ON rystem.email_senders TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_sender_audit TO rystem_tenant;
+GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(enabled, version) ON rystem.email_sender_groups TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.email_sender_group_members TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_sender_group_audit TO rystem_tenant;
+
+GRANT SELECT(tenant_id, id, name, created_at, expires_at, revoked_at, replaced_by) ON rystem.email_api_keys TO rystem_tenant;
+GRANT SELECT ON rystem.email_api_key_grants, rystem.email_api_key_audit TO rystem_tenant;
+
+GRANT EXECUTE ON FUNCTION
+    rystem.rystem_dns_reserve_manual(),
+    rystem.rystem_readiness(uuid, uuid, bigint),
+    rystem.rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
+    rystem.rystem_api_key_revoke(uuid,uuid,bigint,uuid),
+    rystem.rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer),
+    rystem.rystem_api_key_suppression_add(uuid,uuid,bigint,text),
+    rystem.rystem_api_key_suppression_list(uuid,uuid,bigint,text,integer),
+    rystem.rystem_api_key_suppression_release(uuid,uuid,bigint,text,uuid,text),
+    rystem.rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
+    rystem.rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid)
+TO rystem_tenant;

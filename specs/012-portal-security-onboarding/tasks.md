@@ -24,11 +24,11 @@
 
 ## Phase 2 — Development proxy and real-backend portal test [012-US-08]
 
-- [ ] T007 [P] [012-US-08] Add `src/frontend/scripts/test-dev-server.mjs` (routing, host rewrite, upgrade, loopback only), then `scripts/dev-server.mjs`, the `dev` script in `package.json` and instructions in `docs/frontend.md` (012-AC-31).
-- [ ] T008 [P] [012-US-08] Add `tools/e2e/test_dns_stub.py`, then `tools/e2e/dns_stub.py`.
-- [ ] T009 [012-US-08] Add `deploy/compose.e2e.yml` and `tools/e2e/run-portal-e2e.sh` with per-run certificates and secrets and loopback ports only.
-- [ ] T010 [012-US-08] Add `src/frontend/playwright.e2e.config.ts` and `e2e/portal.spec.ts`: sign-in and password replacement as platform administrator, create organization, sign in to it, domain, verification through the stub, DKIM activation, sender, API key (012-AC-29 without MFA).
-- [ ] T011 [012-US-08] Add the job to `.github/workflows/ci.yml`; record an observed run.
+- [x] T007 [P] [012-US-08] Add `src/frontend/scripts/test-dev-server.mjs` (routing, host rewrite, upgrade, loopback only), then `scripts/dev-server.mjs`, the `dev` script in `package.json` and instructions in `docs/frontend.md` (012-AC-31).
+- [x] T008 [P] [012-US-08] Add `tools/e2e/test_dns_stub.py`, then `tools/e2e/dns_stub.py`.
+- [x] T009 [012-US-08] Add `deploy/compose.e2e.yml` and `tools/e2e/run-portal-e2e.sh` with per-run certificates and secrets and loopback ports only.
+- [x] T010 [012-US-08] Add `src/frontend/playwright.e2e.config.ts` and `e2e/portal.spec.ts`: sign-in and password replacement as platform administrator, create organization, sign in to it, domain, verification through the stub, DKIM activation, sender, API key (012-AC-29 without MFA).
+- [ ] T011 [012-US-08] Add the job to `.github/workflows/ci.yml`; record an observed run. Job added (`portal-e2e`); no CI run observed yet.
 
 ## Phase 3 — Sending does not stop [012-US-04]
 
@@ -78,7 +78,7 @@
 - [x] T043 [012-US-01] Add `MfaEndpoints.cs`; extend `AdminEndpoints.cs` login, `AdminAuthentication.cs` claim and both policies; set `RequireMfa=false` explicitly in existing test hosts; add `admin-nginx.conf` routes.
 - [x] T044 [012-US-01] Add `src/frontend/tests/mfa.spec.ts`: code step, enrolment with QR and text key, recovery codes once, nothing in storage, cleared when hidden, EN/IT.
 - [x] T045 [012-US-01] Add `MfaPanels.tsx`; update `App.tsx`, `AccountPanel.tsx`, `api.ts`, `i18n.ts`, `package.json` (pinned QR library); re-run the header test.
-- [ ] T046 [012-US-01] Enable MFA in the end-to-end test (computing codes in the test); update `docs/frontend.md`, `docs/admin-api.md` and the sign-in ADR. Documents and ADR 0258 done; the end-to-end test of Phase 2 does not exist yet.
+- [x] T046 [012-US-01] Enable MFA in the end-to-end test (computing codes in the test); update `docs/frontend.md`, `docs/admin-api.md` and the sign-in ADR.
 
 ## Phase 8 — Platform sections, readiness and first-run guide [012-US-05]
 
@@ -89,7 +89,7 @@
 - [x] T051 [012-US-05] Add `Applications/Email/ReadinessEndpoints.cs`, `Portal:PublicApiBaseUrl` and the `admin-nginx.conf` route.
 - [x] T052 [012-US-05] Add `src/frontend/tests/onboarding.spec.ts`: step states, resume, links, three readiness states, example request, narrow screen, IT (012-AC-20, 012-AC-22).
 - [x] T053 [012-US-05] Add `GettingStartedPanel.tsx` on the overview; link 005 and 002 panels where present; replace the stale `foundation` text key.
-- [ ] T054 [012-US-05] Write `docs/getting-started.md`; extend the end-to-end test to reach `ready` without leaving the platform session. Guide written; the end-to-end test of Phase 2 does not exist yet.
+- [x] T054 [012-US-05] Write `docs/getting-started.md`; extend the end-to-end test to reach `ready` without leaving the platform session.
 - [ ] T055 [012-US-05] When 002 T025 and T034–T036 are delivered, add the `transport`, `sender_dns` and test-send step with tests.
 
 ## Phase 9 — Configurable public limits [012-US-07]
@@ -104,9 +104,9 @@
 
 Needs 007 T006–T007.
 
-- [ ] T061 [012-US-08] Add `src/frontend/e2e/send.spec.ts`: submit with the key issued in the browser, poll status, read the capture, verify DKIM against the stub record; observe it fail without mail services (012-AC-30).
-- [ ] T062 [012-US-08] Add provisioning, public API, dispatch, retention, DNS refresh and Mailpit with STARTTLS to `deploy/compose.e2e.yml` and `run-portal-e2e.sh`.
-- [ ] T063 [012-US-08] Run the full test in CI from a clean environment and record it (012-SC-006).
+- [x] T061 [012-US-08] Add `src/frontend/e2e/send.spec.ts`: submit with the key issued in the browser, poll status, read the capture, verify DKIM against the stub record; observe it fail without mail services (012-AC-30).
+- [x] T062 [012-US-08] Add provisioning, public API, dispatch, retention, DNS refresh and Mailpit with STARTTLS to `deploy/compose.e2e.yml` and `run-portal-e2e.sh`.
+- [ ] T063 [012-US-08] Run the full test in CI from a clean environment and record it (012-SC-006). Passes locally from a new stack; no CI run observed yet.
 
 ## Cross-cutting verification
 

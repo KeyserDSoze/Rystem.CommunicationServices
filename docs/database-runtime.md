@@ -12,6 +12,8 @@ Run the application executable or dotnet run --project src/backend/Applications 
 
 ## 2. Grant the runtime roles
 
+`deploy/database/provision.sh` does this for password-authenticated local and test servers: `prepare` creates the logins and the schema before initialization, `grant` applies exactly `deploy/database/roles/*.sql` after it. It assumes the schema `rystem` and the role names of those files, is used by the [local stack](getting-started.md#try-it-on-your-machine) and does not support Entra token authentication. Keep the files in step with the grants described here.
+
 Create two distinct LOGIN roles without SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB, ownership or owner membership, with separate generated secrets. Example names below assume a dedicated schema rystem. Substitute your actual identifiers. The EXECUTE-only role must have no direct table/column grants. Use explicit function signatures rather than granting execution of arbitrary future functions.
 
 ```sql

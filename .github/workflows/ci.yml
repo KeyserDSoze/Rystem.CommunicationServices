@@ -46,6 +46,21 @@ jobs:
       - run: bash tools/containers/run-smoke.sh
       - run: bash tools/containers/run-edge-smoke.sh
       - run: bash tools/containers/run-admin-edge-smoke.sh
+  portal-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m unittest discover -s tools/e2e -v
+      - run: npm install --no-audit --no-fund
+        working-directory: src/frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: src/frontend
+      # Real backend, portal edge, database, DNS stub and mail capture, removed afterwards.
+      - run: bash tools/e2e/run-portal-e2e.sh
   backend:
     runs-on: ubuntu-latest
     services:

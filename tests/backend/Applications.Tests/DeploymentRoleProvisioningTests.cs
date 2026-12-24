@@ -1,0 +1,106 @@
+using Npgsql;
+using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests;
+
+/// <summary>The grant files of deploy/database, applied to a schema migrated by a non-superuser owner,
+/// must pass the startup guard of every capability.</summary>
+public sealed class DeploymentRoleProvisioningTests
+{
+    private static readonly string[] Roles =
+    [
+        "rystem_auth", "rystem_tenant", "rystem_api_key_ingress", "rystem_api_key_auth", "rystem_api_key_send",
+        "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
+        "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback"
+    ];
+
+    private static CancellationToken Ct => CancellationToken.None;
+
+    [Fact]
+    public void There_is_one_grant_file_per_capability()
+    {
+        Assert.Equal(Roles.Order(StringComparer.Ordinal),
+            Directory.GetFiles(GrantFolder(), "*.sql").Select(x => Path.GetFileNameWithoutExtension(x)!)
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Grant_files_pass_every_capability_guard_after_a_non_superuser_migration()
+    {
+        var server = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("TEST_POSTGRES")
+            ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test");
+        var database = "provision_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        var owner = "owner_" + Guid.NewGuid().ToString("N");
+        var inside = new NpgsqlConnectionStringBuilder(server.ConnectionString) { Database = database, Pooling = false };
+        string As(string role) => new NpgsqlConnectionStringBuilder(inside.ConnectionString)
+        {
+            Username = role, Password = password, SearchPath = "rystem"
+        }.ConnectionString;
+
+        await Execute(server.ConnectionString, $"CREATE DATABASE {database}");
+        try
+        {
+            await Execute(server.ConnectionString, $"CREATE ROLE {owner} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
+            foreach (var role in Roles)
+                await Execute(server.ConnectionString, $"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
+            await Execute(inside.ConnectionString, $"CREATE SCHEMA rystem AUTHORIZATION {owner}");
+            await using (var migrator = NpgsqlDataSource.Create(As(owner)))
+                await new PostgresAdministratorStore(migrator).MigrateAsync(Ct);
+            // Twice: provisioning is repeated after every upgrade.
+            for (var pass = 0; pass < 2; pass++)
+                foreach (var role in Roles)
+                    await Execute(inside.ConnectionString, await File.ReadAllTextAsync(Path.Combine(GrantFolder(), role + ".sql"), Ct));
+
+            await using var runtime = NpgsqlDataSource.Create(As("rystem_auth"));
+            await using var tenant = TenantDatabase.FromDedicatedSource(NpgsqlDataSource.Create(As("rystem_tenant")));
+            await RuntimeDatabaseGuard.ValidateAsync(runtime, tenant, Ct);
+            await using var ingress = new PostgresApiKeyIngressStore(As("rystem_api_key_ingress"));
+            await ingress.ValidateAsync(runtime, tenant, Ct);
+            await using var authentication = new PostgresApiKeyAuthenticationStore(As("rystem_api_key_auth"));
+            await authentication.ValidateAsync(runtime, tenant, Ct);
+            await using var send = new PostgresApiKeySendAuthorizationStore(As("rystem_api_key_send"));
+            await send.ValidateAsync(runtime, tenant, Ct);
+            await using var enqueue = new PostgresEmailOutboxStore(As("rystem_outbox_enqueue"));
+            await enqueue.ValidateAsync(runtime, tenant, Ct);
+            await using var status = new PostgresOutboxStatusStore(As("rystem_outbox_status"));
+            await status.ValidateAsync(runtime, tenant, Ct);
+            await using var dns = new PostgresDnsRefreshStore(As("rystem_dns_worker"));
+            await dns.ValidateAsync(runtime, tenant, Ct);
+            await using var retention = new PostgresOutboxRetentionStore(As("rystem_outbox_retention"));
+            await retention.ValidateAsync(runtime, tenant, Ct);
+            await using var worker = new PostgresOutboxWorkerStore(As("rystem_outbox_worker"));
+            await worker.ValidateAsync(runtime, tenant, Ct);
+            await using var signing = new PostgresDkimSigningStore(As("rystem_signing"));
+            await signing.ValidateAsync(runtime, tenant, Ct);
+            await using var correlation = new PostgresFeedbackCorrelationStore(As("rystem_feedback_correlation"));
+            await correlation.ValidateAsync(runtime, tenant, Ct);
+            await using var bounce = new PostgresRecipientBounceStore(As("rystem_bounce_feedback"));
+            await bounce.ValidateAsync(runtime, tenant, Ct);
+        }
+        finally
+        {
+            await Execute(server.ConnectionString, $"DROP DATABASE IF EXISTS {database} WITH (FORCE)");
+            foreach (var role in Roles.Append(owner))
+                await Execute(server.ConnectionString, $"DROP ROLE IF EXISTS {role}");
+        }
+    }
+
+    private static string GrantFolder()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "Rystem.CommunicationServices.slnx")))
+                return Path.Combine(directory.FullName, "deploy", "database", "roles");
+        throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private static async Task Execute(string connection, string sql)
+    {
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, db);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+}

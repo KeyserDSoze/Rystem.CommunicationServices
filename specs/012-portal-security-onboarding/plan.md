@@ -121,8 +121,8 @@ Worker health is inferred from data, not from flags, because split profiles hide
 ### Development proxy and end-to-end
 
 - `src/frontend/scripts/dev-server.mjs` (Node standard library): one loopback port, `/api` to `http://127.0.0.1:8081` with that host header, the rest to Expo on port 8082 including WebSocket upgrades.
-- `deploy/compose.e2e.yml`: PostgreSQL, application (`Testing`, direct HTTPS with generated certificates), admin NGINX with the real configuration and built portal, `tools/e2e/dns_stub.py` (UDP and TCP TXT, records added by the test), and in the last phase Mailpit with STARTTLS. Loopback ports only, per-run secrets.
-- Phase 2 covers the portal; it needs only the owner connection. The send part needs the restricted roles of public API, dispatch and workers, taken from 007 `deploy/database/roles/*.sql` and `provision.sh` (007 T006–T007). The 007 development stack smoke (007 T013) is scripted; this test is browser-driven and does not replace it.
+- `deploy/compose.e2e.yml`, driven by `tools/e2e/stack.py`: PostgreSQL, application (`Production` with restricted roles, direct HTTPS with generated certificates), the admin and public email NGINX edges with the real configurations and built portal, `tools/e2e/dns_stub.py` (UDP and TCP TXT, records added by the test) and Mailpit with STARTTLS. Loopback ports only, per-run secrets ([ADR 0260](../../adr/0260-local-stack-and-end-to-end-run.md)).
+- Restricted roles come from `deploy/database/roles/*.sql` and `provision.sh` (007 T006–T007, password authentication only). The 007 development stack smoke (007 T013) is scripted; this test is browser-driven and does not replace it.
 
 ## Project Structure
 

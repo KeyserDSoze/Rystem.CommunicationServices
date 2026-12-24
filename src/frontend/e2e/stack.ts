@@ -1,0 +1,29 @@
+import {execFileSync} from "node:child_process";
+import {existsSync,readFileSync,writeFileSync} from "node:fs";
+import {resolve} from "node:path";
+
+export const state=process.env.RYSTEM_E2E_STATE??"";
+if(!state)throw new Error("Set RYSTEM_E2E_STATE, or run tools/e2e/run-portal-e2e.sh.");
+const root=resolve(__dirname,"../../..");
+export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
+  {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;mailPassword:string;spkiPin:string};
+
+/** Publishes a TXT record in the stack's DNS stub. */
+export function publish(name:string,value:string){
+  execFileSync("python3",[root+"/tools/e2e/dns_stub.py","add","--records",state+"/dns/records.json",name,value]);
+}
+/** Checks a captured message with an independent DKIM implementation against the published record. */
+export function verifyDkim(wire:string):{verified:boolean;record:string}{
+  return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
+    "run","--rm","-T","verify"],{input:wire,encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+}
+export const initialPassword=()=>readFileSync(state+"/password","utf8").trim();
+
+const saved=state+"/platform.json";
+export interface Account {password:string;secret:string;lastStep:number}
+export const savePlatform=(account:Account)=>writeFileSync(saved,JSON.stringify(account),{mode:0o600});
+export function platform():Account{
+  if(!existsSync(saved))throw new Error("The portal project must run first.");
+  return JSON.parse(readFileSync(saved,"utf8"));
+}
+export const platformSession=state+"/platform-session.json";

@@ -36,6 +36,22 @@ Sender display names: optional at creation, edited or removed per sender against
 
 #192: online-only PWA manifest, generated icons, external registration and network-only root navigation worker added to npm run build. No API interception, CacheStorage, offline mode or queued writes. Installation UX across browsers and trusted HTTPS deployment remain unverified.
 
-012 Phase 7 (ADR 0258): sign-in asks for the code in a second step; the password is held in memory only between the two steps and is dropped on success, cancel or when the page is hidden. Without a factor the portal shows only the setup screen: QR code drawn in the page (pinned `qrcode-generator`, no image request, no change to the Content Security Policy) and the text key. The key and recovery codes are never stored in the browser and are removed when the page is hidden; an administrator who switched to an authenticator app on the same device just enters the code. The account page replaces the authenticator and creates new recovery codes, and a colleague reset asks for the administrator's own code. Synthetic coverage in `tests/mfa.spec.ts`; no real authenticator app or end-to-end browser run.
+012 Phase 7 (ADR 0258): sign-in asks for the code in a second step; the password is held in memory only between the two steps and is dropped on success, cancel or when the page is hidden. Without a factor the portal shows only the setup screen: QR code drawn in the page (pinned `qrcode-generator`, no image request, no change to the Content Security Policy) and the text key. The key and recovery codes are never stored in the browser and are removed when the page is hidden; an administrator who switched to an authenticator app on the same device just enters the code. The account page replaces the authenticator and creates new recovery codes, and a colleague reset asks for the administrator's own code. Synthetic coverage in `tests/mfa.spec.ts`; no real authenticator app; the end-to-end run below computes the codes.
 
 012 Phase 8: the platform administrator has every tenant section for its own organization, besides *Organizations*. The overview reads [send readiness](admin-api.md#send-readiness) and shows the [first-run steps](getting-started.md) as done, current or blocked, the items that need action with a link to their section, and, once a key can use a sender, a copyable example request with a key placeholder. It reads again on return to the overview or on *Check again* and stores nothing. The example is quoted for a POSIX shell. Synthetic coverage in `tests/onboarding.spec.ts`; no run against a real backend.
+
+## Development with live reload (012 Phase 2)
+
+The portal calls `/api` on its own origin, so development needs one address for both. Start a local backend on `http://127.0.0.1:8081` ([administrator API](admin-api.md)), then in `src/frontend`:
+
+```sh
+npm run dev
+```
+
+and open `http://127.0.0.1:8090` (`RYSTEM_DEV_PORT` changes the port). `scripts/dev-server.mjs` sends `/api` to the backend and everything else, the reload WebSocket included, to Expo on port 8082. Both listen on loopback only, and requests naming another host or coming from another origin are refused. Stopping it stops Expo. `npm run test:dev` checks these rules. Without a restricted deployment behind it, only administration works; to send, use the [local stack](getting-started.md#try-it-on-your-machine).
+
+## End-to-end tests (012 Phases 2 and 10)
+
+`tools/e2e/run-portal-e2e.sh` runs `e2e/` (`playwright.e2e.config.ts`) in Chromium against the [local stack](getting-started.md#try-it-on-your-machine): the built portal behind the real edge configurations, the application in `Production` with its restricted database roles, a DNS stub and a mail capture requiring STARTTLS. No response is intercepted. The browser trusts only the run's edge key. The test reads the authenticator key through the portal and computes the codes, sends with the portal's example `curl` request, and verifies the captured DKIM signature with `dkimpy` against the published record.
+
+It does not cover a real authenticator app, a real DNS provider or relay, browsers other than Chromium, Azure, or the portal sections outside the first-run journey.

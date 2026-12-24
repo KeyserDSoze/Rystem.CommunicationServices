@@ -6,7 +6,7 @@ Local development only, with a disposable PostgreSQL database:
 ```sh
 ASPNETCORE_ENVIRONMENT=Development Administration__AllowDevelopmentDefaults=true ConnectionStrings__Postgres='Host=127.0.0.1;Database=rystem_test;Username=rystem;Password=rystem_test' dotnet run --project src/backend/Applications --urls http://127.0.0.1:8081
 ```
-Username/password admin/admin on fresh database; replace immediately. Use a dedicated application database separate from tests. For liveness-only diagnostics explicitly set Administration__Enabled=false.
+Username/password admin/admin on fresh database; replace immediately. For the portal with live reload on the same origin, run `npm run dev` in `src/frontend` ([portal](frontend.md#development-with-live-reload-012-phase-2)); to try the whole product with one command, see [getting started](getting-started.md#try-it-on-your-machine). Use a dedicated application database separate from tests. For liveness-only diagnostics explicitly set Administration__Enabled=false.
 
 | Method | Path | Result |
 |---|---|---|
