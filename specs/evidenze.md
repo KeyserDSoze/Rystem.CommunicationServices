@@ -1,0 +1,40 @@
+# Verification evidence and residual checks
+
+Record only checks that actually ran. A task may be marked complete only when its evidence identifies revision, environment, command or procedure, date and result. Keep sensitive operational evidence in approved systems rather than this repository.
+
+## Baseline recorded 2026-12-23
+
+| Item | Value |
+|---|---|
+| Repository revision | `bbf1099` (`main` at inspection; working tree also contains the untracked functional-analysis draft). |
+| Environment | Linux development workspace; temporary .NET SDK 11.0.101 under `/tmp/opencode/dotnet11`; ephemeral PostgreSQL 17 Alpine container using tmpfs on `127.0.0.1:5432`. |
+| Inspection | Read current architecture, public API, submission, DNS/DKIM, TLS, deployment and acceptance documentation; inspected current domain submission, API parser and MIME composer. |
+| Result | At baseline, public submission was plain-text only and the outbound worker composed bounded plain-text MIME. Current API/status and private DSN paths do not implement customer webhooks or general inbound mailboxes. |
+| Tests | Baseline command `dotnet test Rystem.CommunicationServices.slnx -c Release --no-restore` — Domains.Tests: 115 passed; Applications.Tests: 422 passed, 2 skipped; total 537 passed, 2 skipped, 0 failed. PostgreSQL ran in an ephemeral tmpfs container, stopped after the run. This is the pre-runtime snapshot. |
+
+## Coverage matrix
+
+| Feature | Evidence present | Residual evidence required |
+|---|---|---|
+| 001 · Outbound HTML and attachments | Domain, public API, PostgreSQL outbox/worker, and independently parsed MIME tests cover HTML-only and combined content; exact HTML idempotency replay/conflict; v1 text compatibility; HTML retention; and upgrade/restart behavior. | Strict observed-red evidence remains incomplete for endpoint/MIME tests; attachment storage, scanning, lifecycle and actual hosted attachment transport acceptance remain blocked. |
+| 002 · Tenant-selected delivery | Existing relay/Postfix labs and configuration tests. | Tenant-specific selection, direct-MX live acceptance, network/reputation/IP readiness and no-duplicate uncertainty behavior. |
+| 003 · Delivery webhooks | Existing status and DSN tests. | Signature/replay, retry/deduplication, isolation, destination safety and hosted delivery acceptance. |
+| 004 · Inbound mailboxes | No general inbound mailbox implementation. | SMTP edge, anti-abuse, persistence/recovery, IMAP/API and both authentication paths in an isolated live deployment. |
+| 005 · Tenant DNS provisioning | Existing DNS ownership and diagnostic tests. | Provider-specific credential isolation, mutation/rollback tests and real provider acceptance. |
+| 006 · TLS/ACME lifecycle | Existing TLS validation and certificate staging helper tests/docs. | Automated ACME issuance/renewal, activation, monitoring and rollback for edge and MTA. |
+| 007 · Deployment expansion | Existing Docker packaging and Azure evidence/docs. | Kubernetes, AWS and Google Cloud validation and real environment acceptance per phase. |
+
+No product or deployment capability is declared production-ready by this baseline.
+
+## HTML runtime slice verified 2026-12-23
+
+| Item | Value |
+|---|---|
+| Revision | Uncommitted working tree on `main`, based on `bbf1099`; runtime changes are limited to the HTML slice. |
+| Environment | Linux development workspace; temporary .NET SDK 11.0.101 at `/tmp/opencode/dotnet11`; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing. |
+| Full test command | `dotnet test Rystem.CommunicationServices.slnx -c Release --no-restore` |
+| Result | Domains.Tests: 116 passed; Applications.Tests: 423 passed, 2 skipped; total 539 passed, 2 skipped, 0 failed. |
+| Coverage | HTML-only/combined domain validation and v2 fingerprint, API acceptance and replay/conflict, MIME alternatives, worker persistence/restart, retention compatibility, restricted database roles and schema 38 upgrade. |
+| Red-phase evidence | The new domain test first failed to compile because the HTML overload/property did not exist. The initial endpoint/MIME test run stopped at nullable compiler errors before executing those assertions; `specs/001-outbound-content/tasks.md` leaves those strict Red-phase tasks open. |
+| Migration fix | An initial full run found schema 38 was not repeatable during a simulated upgrade repair (`html_body` already existed). The migration was made idempotent; the focused upgrade test and final full suite then passed. |
+| Remaining gates | Attachment policy/provider decisions OQ-001–004 and OQ-014, attachment storage/scan tests and operational acceptance are unresolved. Green local tests do not establish production readiness. |
