@@ -1,4 +1,5 @@
 using Npgsql;
+using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Domains.Administration;
 
@@ -37,5 +38,25 @@ public sealed class PostgresAdminSessionStore(NpgsqlDataSource dataSource) : IAd
         await using var command = dataSource.CreateCommand("SELECT rystem_revoke_session(@digest)");
         command.Parameters.AddWithValue("digest", digest);
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<byte[]?> FindDeviceAsync(Guid tenantId, Guid administratorId, byte[][] digests, CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand("SELECT rystem_find_device(@tenant, @admin, @digests)");
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("admin", administratorId);
+        command.Parameters.AddWithValue("digests", digests);
+        return await command.ExecuteScalarAsync(ct) as byte[];
+    }
+
+    public async Task<bool> RememberDeviceAsync(byte[] digest, byte[]? replaced, Administrator admin, CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand("SELECT rystem_remember_device(@digest, @tenant, @admin, @version, @replaced)");
+        command.Parameters.AddWithValue("digest", digest);
+        command.Parameters.AddWithValue("tenant", admin.TenantId);
+        command.Parameters.AddWithValue("admin", admin.Id);
+        command.Parameters.AddWithValue("version", admin.Version);
+        command.Parameters.Add(new NpgsqlParameter("replaced", NpgsqlDbType.Bytea) { Value = (object?)replaced ?? DBNull.Value });
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 }

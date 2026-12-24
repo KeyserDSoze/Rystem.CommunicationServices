@@ -4,7 +4,7 @@ using Rystem.CommunicationServices.Domains.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Administration;
 
-public sealed class PostgresMembershipStore(TenantDatabase database) : IMembershipStore
+public sealed class PostgresMembershipStore(TenantDatabase database, NpgsqlDataSource authentication) : IMembershipStore
 {
     private const string Columns = "tenant_id, id, username, enabled, must_change_password, is_bootstrap";
 
@@ -96,6 +96,23 @@ public sealed class PostgresMembershipStore(TenantDatabase database) : IMembersh
             enabled ? "administrator.enabled" : "administrator.disabled", ct);
         await transaction.CommitAsync(ct);
         return MembershipStatus.Success;
+    }
+
+    // Only the authentication role touches password hashes; the function repeats the actor checks above.
+    public async Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string newHash, CancellationToken ct)
+    {
+        await using var command = authentication.CreateCommand("SELECT rystem_reset_password(@tenant, @actor, @version, @target, @hash)");
+        command.Parameters.AddWithValue("tenant", actor.TenantId);
+        command.Parameters.AddWithValue("actor", actor.AdministratorId);
+        command.Parameters.AddWithValue("version", actor.Version);
+        command.Parameters.AddWithValue("target", targetId);
+        command.Parameters.AddWithValue("hash", newHash);
+        return await command.ExecuteScalarAsync(ct) switch
+        {
+            0 => MembershipStatus.Success,
+            2 => MembershipStatus.NotFound,
+            _ => MembershipStatus.Forbidden
+        };
     }
 
     private static async Task<bool> LockAndCheckActorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

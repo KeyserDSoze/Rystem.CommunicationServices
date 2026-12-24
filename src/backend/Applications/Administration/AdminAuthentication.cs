@@ -15,6 +15,14 @@ public sealed record AdminHttpOptions(bool Development)
         HttpOnly = true, Secure = !Development, SameSite = SameSiteMode.Strict, Path = "/",
         IsEssential = true
     };
+
+    public string DeviceCookieName => Development ? "rystem-dev-device" : "__Host-rystem-device";
+    public CookieOptions DeviceCookie()
+    {
+        var options = Cookie();
+        options.MaxAge = TimeSpan.FromDays(90);
+        return options;
+    }
 }
 
 public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,

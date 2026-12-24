@@ -82,6 +82,7 @@ for(const scheme of ["light","dark"] as const){
    await click("Issue key");await click("Hide credential permanently");
    await click("Suppressions section");await click("Load suppressions and hold");await shows("No suppressions on this page.");
    await click("Audit section");await click("Load latest 50 events");await click("Show event details");
+   await click("Account section");await shows("Your password");
    await click("Switch theme");await click("Italiano");await shows("La sessione è attiva.");
    expect(problems).toEqual([]);
  });
@@ -94,6 +95,8 @@ for(const scheme of ["light","dark"] as const){
    await page.getByRole("button",{name:"Organizations section",exact:true}).click();
    await page.getByRole("button",{name:"Load organizations",exact:true}).click();
    await expect(page.getByText("Platform",{exact:true})).toBeVisible();
+   await page.getByRole("button",{name:"Account section",exact:true}).click();
+   await expect(page.getByText("Your password",{exact:true})).toBeVisible();
    expect(problems).toEqual([]);
  });
 }

@@ -18,7 +18,7 @@ Two defaults stopped a working installation. Enqueue counted every outbox row of
 
 - **Upgrade**: a combined public API host without these flags now needs both worker roles and connection strings, or explicit `false`. The first retention run erases the content of messages finished more than 30 days ago and deletes rows finished more than 90 days ago. This cannot be undone; take a backup first.
 - A tenant's stored history is bounded by time, not by count, so storage grows with traffic for 90 days.
-- DNS refresh raises the domain verification version, which the dispatch fence compares: a queued message claimed around a refresh can end as `failed` with `authorization_denied`. The fix belongs to feature 002 (002-FR-010).
+- DNS refresh raises the domain verification version, which the dispatch fence compares: a queued message claimed around a refresh can end as `failed` with `authorization_denied`. Fixed by [ADR 0255](0255-authorization-epoch-send-fence.md) (002-FR-010, schema 42).
 - Showing a disabled or overdue worker in the portal is the readiness work of specification 012 (012-AC-18), not delivered here.
 
 ## Alternatives

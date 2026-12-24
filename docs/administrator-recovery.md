@@ -1,0 +1,33 @@
+# Offline administrator recovery (specification 012)
+
+Use this when nobody can reset the account from the portal, for example when the platform administrator's password is lost. It needs operator access to the configuration and the **schema owner** database connection. No mail is sent, no HTTP route and no runtime database role can do it (ADR 0257).
+
+It changes one account: sets the temporary password, forces its replacement at next sign-in, enables the account, ends its sessions, forgets its known browsers, clears its sign-in throttling and records `administrator.recovered` in the audit feed of its organization. A suspended organization is refused; reactivate it first.
+
+## Settings
+
+| Setting | Value |
+|---|---|
+| `ConnectionStrings__Postgres` | Schema owner connection with explicit Search Path, as for [offline initialization](database-runtime.md#1-initialize-offline) |
+| `Administration__Recovery__Username` | Exact, case-sensitive user name |
+| `Administration__Recovery__TenantId` | Organization ID; leave unset for the platform administrator |
+| `Administration__Recovery__TemporaryPassword` | Unique generated secret, 20–128 characters |
+
+The application must be the same build as the database schema; the command never migrates. It takes exactly one argument, `--reset-administrator`, opens no listener, prints the organization and administrator IDs on success and exits with code 1 otherwise. A failure message does not say why: check the settings, the organization state and the schema version. The serving application can stay up.
+
+Never add these settings to the serving host: it refuses to start with a recovery password configured.
+
+## Docker
+
+Write the settings to a private file readable only by the operator, so secrets stay out of the command line and shell history:
+
+```sh
+docker run --rm --network <database network> --env-file /private/recovery.env \
+  <reviewed application image> --reset-administrator
+```
+
+Then delete the file. Deliver the temporary password securely; the administrator signs in and replaces it. If it was the platform administrator, keep the organization ID field of the sign-in form empty.
+
+## Azure
+
+Run the same image once as a job (for example an Azure Container Apps job with a manual trigger) with the argument `--reset-administrator`, on the private network of the database, with the settings above supplied as job secrets and the owner identity or connection that initialization uses. Remove the job's secrets after the run. Packaged infrastructure for this job belongs to specification 007 and is not provided yet; no Azure run has been performed.

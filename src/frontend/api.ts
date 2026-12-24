@@ -301,6 +301,7 @@ export interface OrganizationStatus extends Organization {active:boolean}
 export const validOrganizationName=(name:string)=>name.trim().length>=1&&name.trim().length<=120&&!/[\u0000-\u001f\u007f-\u009f]/.test(name);
 export const validUsername=(name:string)=>/^[A-Za-z0-9._-]{1,64}$/.test(name);
 export const validTemporaryPassword=(secret:string)=>secret.length>=20&&secret.length<=128&&!!secret.trim();
+export const validReplacementPassword=(secret:string)=>secret.length>=15&&secret.length<=128&&!!secret.trim();
 function organization(value:unknown):Organization{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<Organization>;
@@ -363,6 +364,11 @@ export async function createAdministrator(tenantId:string,username:string,initia
 export async function setAdministratorEnabled(id:string,enabled:boolean):Promise<void>{
  if(!nonemptyId(id))throw new ApiFailure(400);
  await request(administrators+"/"+id+"/enabled","POST",{enabled},await token());
+}
+
+export async function resetAdministratorPassword(id:string,temporaryPassword:string):Promise<void>{
+ if(!nonemptyId(id)||!validTemporaryPassword(temporaryPassword))throw new ApiFailure(400);
+ await request(administrators+"/"+id+"/reset","POST",{temporaryPassword},await token());
 }
 
 export interface AuditEvent {id:string;tenantId:string;actorTenantId:string;actorAdministratorId:string;targetAdministratorId:string|null;action:string;occurredAt:string}

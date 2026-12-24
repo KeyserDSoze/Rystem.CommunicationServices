@@ -1,10 +1,10 @@
 import React from "react";
 import {Button,Paragraph,XStack,YStack} from "tamagui";
 import {Language,TextKey,translate} from "./i18n";
-export type Section="overview"|"organizations"|"membership"|"domains"|"senders"|"groups"|"keys"|"suppressions"|"audit";
-const platformSections:Section[]=["overview","organizations","audit"];
-const tenantSections:Section[]=["overview","membership","domains","senders","groups","keys","suppressions","audit"];
-const labels:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",senders:"navSenders",groups:"navGroups",keys:"navKeys",suppressions:"navSuppressions",audit:"navAudit"};
+export type Section="overview"|"organizations"|"membership"|"domains"|"senders"|"groups"|"keys"|"suppressions"|"audit"|"account";
+const platformSections:Section[]=["overview","organizations","audit","account"];
+const tenantSections:Section[]=["overview","membership","domains","senders","groups","keys","suppressions","audit","account"];
+const labels:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",senders:"navSenders",groups:"navGroups",keys:"navKeys",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
 export const sectionsFor=(platform:boolean)=>platform?platformSections:tenantSections;
 export function PortalNavigation({platform,section,onSelect,language,busy}:{
  platform:boolean;section:Section;onSelect:(section:Section)=>void;language:Language;busy:boolean;

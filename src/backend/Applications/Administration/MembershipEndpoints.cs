@@ -13,6 +13,7 @@ public static class MembershipEndpoints
         group.MapGet("", List);
         group.MapPost("", Create).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/{id:guid}/enabled", SetEnabled).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/{id:guid}/reset", Reset).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static MembershipActor Actor(HttpContext http) => new(
@@ -42,6 +43,10 @@ public static class MembershipEndpoints
         return Status(await service.SetEnabledAsync(Actor(http), id, enabled, ct));
     }
 
+    private static async Task<IResult> Reset(Guid id, ResetRequest request, HttpContext http,
+        MembershipService service, CancellationToken ct) =>
+        Status(await service.ResetPasswordAsync(Actor(http), id, request.TemporaryPassword, ct));
+
     private static IResult Status(MembershipStatus status) => status switch
     {
         MembershipStatus.Success => Results.NoContent(),
@@ -57,4 +62,8 @@ public static class MembershipEndpoints
         public override string ToString() => "CreateRequest";
     }
     public sealed record EnabledRequest(bool? Enabled);
+    public sealed record ResetRequest(string? TemporaryPassword)
+    {
+        public override string ToString() => "ResetRequest";
+    }
 }

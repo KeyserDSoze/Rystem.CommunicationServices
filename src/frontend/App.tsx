@@ -5,6 +5,7 @@ import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
 import { PortalNavigation, Section, sectionsFor } from "./PortalNavigation";
 import { AuditPanel } from "./AuditPanel";
+import { AccountPanel } from "./AccountPanel";
 import { MembershipPanel } from "./MembershipPanel";
 import { OrganizationPanel } from "./OrganizationPanel";
 import { DomainPanel } from "./DomainPanel";
@@ -176,6 +177,7 @@ export default function App() {
                 {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {!session.isPlatformAdministrator && <>{activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}</>}
                 {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}
+                {activeSection==="account"&&<AccountPanel key={"account-"+session.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}}/>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

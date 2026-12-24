@@ -6,5 +6,9 @@ public sealed record Administrator(Guid TenantId, Guid Id, string Username, stri
     public static bool IsAcceptableReplacement(string? password) =>
         password is { Length: >= 15 and <= 128 } && !string.IsNullOrWhiteSpace(password);
 
+    /// <summary>A generated secret that someone else chooses and that must be replaced at first access.</summary>
+    public static bool IsAcceptableTemporary(string? password) =>
+        password is { Length: >= 20 and <= 128 } && !string.IsNullOrWhiteSpace(password);
+
     public override string ToString() => $"Administrator {Id} (tenant {TenantId})";
 }

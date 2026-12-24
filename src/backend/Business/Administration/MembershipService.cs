@@ -11,6 +11,7 @@ public interface IMembershipStore
     Task<IReadOnlyList<AdministratorMembership>> ListAsync(Guid tenantId, CancellationToken ct);
     Task<MembershipResult> CreateAsync(MembershipActor actor, Administrator administrator, CancellationToken ct);
     Task<MembershipStatus> SetEnabledAsync(MembershipActor actor, Guid targetId, bool enabled, CancellationToken ct);
+    Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string newHash, CancellationToken ct);
 }
 
 public sealed class MembershipService(IMembershipStore store, IAdministratorPasswordHasher hasher)
@@ -23,13 +24,18 @@ public sealed class MembershipService(IMembershipStore store, IAdministratorPass
     {
         if (!Organization.IsValidUsername(username))
             return new(MembershipStatus.Invalid);
-        if (initialPassword is not { Length: >= 20 and <= 128 } || string.IsNullOrWhiteSpace(initialPassword))
+        if (!Administrator.IsAcceptableTemporary(initialPassword))
             return new(MembershipStatus.PasswordRejected);
         var administrator = new Administrator(actor.TenantId, Guid.NewGuid(), username!,
-            hasher.Hash(initialPassword), true, 0);
+            hasher.Hash(initialPassword!), true, 0);
         return await store.CreateAsync(actor, administrator, ct);
     }
 
     public Task<MembershipStatus> SetEnabledAsync(MembershipActor actor, Guid targetId, bool enabled, CancellationToken ct) =>
         store.SetEnabledAsync(actor, targetId, enabled, ct);
+
+    public Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string? temporaryPassword,
+        CancellationToken ct) => Administrator.IsAcceptableTemporary(temporaryPassword)
+        ? store.ResetPasswordAsync(actor, targetId, hasher.Hash(temporaryPassword!), ct)
+        : Task.FromResult(MembershipStatus.PasswordRejected);
 }

@@ -49,24 +49,24 @@
 
 ## Phase 5 — Lockout-resistant sign-in [012-US-01]
 
-- [ ] T023 [P] [012-US-01] Add `tests/backend/Domains.Tests/LoginThrottlePolicyTests.cs`: bucket selection and address normalization.
-- [ ] T024 [012-US-01] Add `tests/backend/Applications.Tests/LoginThrottleHttpTests.cs`: known browser survives exhaustion, per-client isolation, account cap, unknown accounts, trusted proxy and spoofing, cookie flags, revocation on disable, persistence across hosts (012-AC-01–03).
-- [ ] T025 [012-US-01] Add `Domains/Administration/LoginThrottlePolicy.cs`; update `Business/Administration/AdminSessionService.cs`.
-- [ ] T026 [012-US-01] Add the migration (`admin_devices`, limits per bucket prefix); update `PostgresAdminSessionStore.cs`; migration duties.
-- [ ] T027 [012-US-01] Issue and read the cookie in `AdminEndpoints.cs`; add `Administration:TrustedProxyAddress`.
-- [ ] T028 [012-US-01] Change `run-admin-edge-smoke.sh` expectations (overwritten forwarding header), then `deploy/nginx/admin-proxy.conf`.
-- [ ] T029 [012-US-01] Write the sign-in ADR; update `docs/admin-api.md` and `docs/security.md`.
+- [x] T023 [P] [012-US-01] Add `tests/backend/Domains.Tests/LoginThrottlePolicyTests.cs`: bucket selection and address normalization.
+- [x] T024 [012-US-01] Add `tests/backend/Applications.Tests/LoginThrottleHttpTests.cs`: known browser survives exhaustion, per-client isolation, account cap, unknown accounts, trusted proxy and spoofing, cookie flags, revocation on disable, persistence across hosts (012-AC-01–03).
+- [x] T025 [012-US-01] Add `Domains/Administration/LoginThrottlePolicy.cs`; update `Business/Administration/AdminSessionService.cs`.
+- [x] T026 [012-US-01] Add the migration (`admin_devices`, limits per bucket prefix); update `PostgresAdminSessionStore.cs`; migration duties.
+- [x] T027 [012-US-01] Issue and read the cookie in `AdminEndpoints.cs`; add `Administration:TrustedProxyAddress`.
+- [x] T028 [012-US-01] Change `run-admin-edge-smoke.sh` expectations (overwritten forwarding header), then `deploy/nginx/admin-proxy.conf`.
+- [x] T029 [012-US-01] Write the sign-in ADR; update `docs/admin-api.md` and `docs/security.md`.
 
 ## Phase 6 — Password change, reset and recovery [012-US-02]
 
-- [ ] T030 [P] [012-US-02] Add `tests/backend/Applications.Tests/AdministratorResetHttpTests.cs`: reset effects, self, bootstrap, foreign tenant, stale actor, CSRF, audit (012-AC-09, 012-AC-10).
-- [ ] T031 [P] [012-US-02] Add `tests/backend/Applications.Tests/AdministratorRecoveryCommandTests.cs`: platform and tenant account, unthrottled, sessions gone, suspended tenant refused, extra arguments refused, runtime roles denied (012-AC-11, 012-AC-12).
-- [ ] T032 [012-US-02] Add `Business/Administration/AdministratorRecoveryService.cs`, the reset in `MembershipService.cs` and `PostgresMembershipStore.cs`, and the migration (audit actions, owner-only recovery function); migration duties.
-- [ ] T033 [012-US-02] Add the reset route in `MembershipEndpoints.cs` and `admin-nginx.conf`.
-- [ ] T034 [012-US-02] Add `Applications/Administration/AdministratorRecoveryCommand.cs` and its argument handling in `Program.cs`.
-- [ ] T035 [P] [012-US-02] Add `src/frontend/tests/account.spec.ts`: change password, reset a colleague, fields cleared, audit labels (012-AC-08).
-- [ ] T036 [012-US-02] Add `AccountPanel.tsx` (section for every role in `PortalNavigation.tsx`); add reset to `MembershipPanel.tsx`; labels in `AuditPanel.tsx`, `i18n.ts`, `api.ts`.
-- [ ] T037 [012-US-02] Write `docs/administrator-recovery.md` (Docker and Azure one-off job); update `docs/administrators.md`.
+- [x] T030 [P] [012-US-02] Add `tests/backend/Applications.Tests/AdministratorResetHttpTests.cs`: reset effects, self, bootstrap, foreign tenant, stale actor, CSRF, audit (012-AC-09, 012-AC-10).
+- [x] T031 [P] [012-US-02] Add `tests/backend/Applications.Tests/AdministratorRecoveryCommandTests.cs`: platform and tenant account, unthrottled, sessions gone, suspended tenant refused, extra arguments refused, runtime roles denied (012-AC-11, 012-AC-12).
+- [x] T032 [012-US-02] Add `Business/Administration/AdministratorRecoveryService.cs`, the reset in `MembershipService.cs` and `PostgresMembershipStore.cs`, and the migration (audit actions, owner-only recovery function); migration duties.
+- [x] T033 [012-US-02] Add the reset route in `MembershipEndpoints.cs` and `admin-nginx.conf`.
+- [x] T034 [012-US-02] Add `Applications/Administration/AdministratorRecoveryCommand.cs` and its argument handling in `Program.cs`.
+- [x] T035 [P] [012-US-02] Add `src/frontend/tests/account.spec.ts`: change password, reset a colleague, fields cleared, audit labels (012-AC-08).
+- [x] T036 [012-US-02] Add `AccountPanel.tsx` (section for every role in `PortalNavigation.tsx`); add reset to `MembershipPanel.tsx`; labels in `AuditPanel.tsx`, `i18n.ts`, `api.ts`.
+- [x] T037 [012-US-02] Write `docs/administrator-recovery.md` (Docker and Azure one-off job); update `docs/administrators.md`.
 
 ## Phase 7 — Second factor [012-US-01]
 

@@ -19,10 +19,19 @@ if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",String
     Environment.ExitCode=1;
     return;
 }
-var builder = WebApplication.CreateBuilder(verifyRestoredDatabase ? Array.Empty<string>() : args);
-if (verifyRestoredDatabase) builder.Logging.ClearProviders();
+var resetAdministrator = args.Length == 1 && args[0] == AdministratorRecoveryCommand.Argument;
+if (!resetAdministrator && args.Contains(AdministratorRecoveryCommand.Argument,StringComparer.Ordinal))
+{
+    Console.Error.WriteLine("Administrator recovery requires exactly one argument.");
+    Environment.ExitCode=1;
+    return;
+}
+// One-off commands read configuration only, stay quiet and open no listener.
+var offlineCommand = verifyRestoredDatabase || resetAdministrator;
+var builder = WebApplication.CreateBuilder(offlineCommand ? Array.Empty<string>() : args);
+if (offlineCommand) builder.Logging.ClearProviders();
 var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
-    verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
+    offlineCommand || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
 // Minimal acceptance hosts register no mail, secret, artifact, auth or telemetry services.
 // DatabaseCheck registers guarded pools; KeyRingCheck registers a dedicated synthetic ring.
 if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck or RuntimeProfile.KeyRingCheck or RuntimeProfile.ProxyCheck)
@@ -84,7 +93,7 @@ if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck o
 }
 
 // Only the serving host may load explicit version-pinned runtime secrets.
-if(!verifyRestoredDatabase && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
+if(!offlineCommand && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
     builder.Configuration.GetValue("Administration:Enabled",true))
 {
     using var secretDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -107,6 +116,7 @@ builder.Services.AddSingleton<PostgresAdministratorStore>();
 builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<PostgresAdministratorStore>());
 builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
 builder.Services.AddSingleton<IAdminSessionStore, PostgresAdminSessionStore>();
+builder.Services.AddSingleton<AdminClientAddress>();
 builder.Services.AddSingleton<AdministratorService>();
 builder.Services.AddSingleton<AdminSessionService>();
 builder.Services.AddSingleton<IOrganizationStore, PostgresOrganizationStore>();
@@ -170,7 +180,7 @@ builder.Services.AddAuthorization(options =>
             .RequireClaim(AdminAuthentication.PlatformClaim, "true"));
 });
 // The top-level using keeps the independent wrapping certificate alive until host exit.
-using var dataProtectionCertificate = verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly") ||
+using var dataProtectionCertificate = offlineCommand || builder.Configuration.GetValue<bool>("Administration:InitializeOnly") ||
     !builder.Configuration.GetValue("Administration:Enabled",true) || !RuntimeProfiles.MapsAdministration(runtimeProfile) ? null :
     PersistentDataProtection.Configure(builder.Services,builder.Configuration);
 builder.Services.AddAntiforgery();
@@ -186,13 +196,13 @@ builder.Services.AddOptions<AntiforgeryOptions>().Configure<AdminHttpOptions>((o
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 
 // Optional direct TLS is independent of the Data Protection wrapping certificate.
-using var backendTlsCertificate = verifyRestoredDatabase || builder.Configuration.GetValue<bool>("Administration:InitializeOnly")
+using var backendTlsCertificate = offlineCommand || builder.Configuration.GetValue<bool>("Administration:InitializeOnly")
     ? null : PrivateBackendTls.Configure(builder);
 
 var app = builder.Build();
 // Reject late profile changes, including attempts to bypass early listener/key-ring decisions.
 if(RuntimeProfiles.Read(app.Configuration,app.Environment.IsProduction(),
-    verifyRestoredDatabase || app.Configuration.GetValue<bool>("Administration:InitializeOnly"))!=runtimeProfile)
+    offlineCommand || app.Configuration.GetValue<bool>("Administration:InitializeOnly"))!=runtimeProfile)
     throw new InvalidOperationException("Runtime profile changed during host construction.");
 if (verifyRestoredDatabase)
 {
@@ -211,6 +221,23 @@ if (verifyRestoredDatabase)
         Environment.ExitCode=1;
     }
     finally { await app.DisposeAsync(); }
+    return;
+}
+if (resetAdministrator)
+{
+    var recovered = false;
+    try
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        recovered = await AdministratorRecoveryCommand.RunAsync(app.Services,app.Configuration,deadline.Token);
+    }
+    catch (Exception) { }
+    finally { await app.DisposeAsync(); }
+    if (!recovered)
+    {
+        Console.Error.WriteLine("Administrator recovery failed; review private configuration.");
+        Environment.ExitCode=1;
+    }
     return;
 }
 if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
@@ -239,6 +266,9 @@ app.MapGet("/api/ready",ApplicationReadiness.CheckAsync).AllowAnonymous();
 if (enabled)
 {
     _ = app.Services.GetRequiredService<DomainAdmissionPolicy>();
+    _ = app.Services.GetRequiredService<AdminClientAddress>();
+    if (!string.IsNullOrEmpty(app.Configuration["Administration:Recovery:TemporaryPassword"]))
+        throw new InvalidOperationException("Recovery settings belong to the offline recovery command only.");
     if (developmentDefaults && (!app.Environment.IsDevelopment() ||
         app.Configuration["urls"] != "http://127.0.0.1:8081" ||
         app.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any()))

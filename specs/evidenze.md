@@ -132,3 +132,33 @@ Red runs, followed by green:
 Not run: CI, Postfix and Mailpit laboratories, any real relay, DNS provider, browser other than Chromium or production deployment. The `npm install` lockfile was not kept. 012-AC-18 is only partly met: an explicit opt-out is logged, but the overview and readiness display belong to Phase 8. The restore verification change for the new worker defaults has no dedicated test.
 
 CI for `26f6b4b` (display name, OpenAPI, IDN DKIM) on tag `test-20261224-displayname`: `CI` 51554176134, `Frontend CI` 51554176153 and `Azure Terraform validation` 51554176064 passed.
+
+## Send fence across DNS refresh, sign-in protection and password recovery verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Scope | 002-FR-010 (ADR 0255, schema 42); specification 012 Phase 5 (T023–T029, ADR 0256, schema 43) and Phase 6 (T030–T037, ADR 0257, schema 44), issue #283. |
+| Revision | Uncommitted working tree on `main`, based on `6a19d32`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22.23.5; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing; Docker NGINX for the edge smokes. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 169 passed; Applications.Tests 552 passed, 2 skipped; total 721 passed, 2 skipped, 0 failed (two consecutive runs on a new database). |
+| Frontend | In `src/frontend`: `npm run typecheck` and `npm run build` succeeded; `npm test` 56 passed (synthetic HTTP responses, served with the admin edge headers). |
+| Edge and tooling | `run-smoke.sh`, `run-edge-smoke.sh` and `run-admin-edge-smoke.sh` passed; `python3 -m unittest discover -s tools/containers` 62 tests OK, 10 skipped. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| Queued message across a proof refresh (002-FR-010) | `DnsRefreshSendFenceTests`: 8 failed, 16 passed (the passing cases are the denials that must stay); 24 of 24 passed after the change. |
+| Throttle buckets (T023) | 9 `LoginThrottlePolicyTests` failed, 3 passed. |
+| Sign-in protection (T024) | 13 of 13 `LoginThrottleHttpTests` failed. |
+| Admin edge forwarded address (T028) | `run-admin-edge-smoke.sh` failed on `forwarded client address`. |
+| Password reset and offline recovery (T030, T031) | 11 of 11 `AdministratorResetHttpTests` and `AdministratorRecoveryCommandTests` failed. |
+| Reset route at the edge (T033) | The admin route contract test and `run-admin-edge-smoke.sh` failed until `admin-nginx.conf` admitted the route. |
+| Recovery function grant | With the role guard clause removed, the production restricted-role test failed; restored, it passed. |
+| Portal account page (T035) | `tests/account.spec.ts`: 4 of 4 failed. |
+
+One full run failed `Refresh_between_signing_and_handoff_does_not_deny` (`RetryRecorded` instead of `AcceptedRecorded`). DKIM signing has one slot per process and test classes sign in parallel; holding the slot on purpose gave the same failure. The three classes that sign now share an xUnit collection.
+
+Limits of this evidence: no 002 task is marked, because none is fully covered (recipient units and attempts are still open). The second factor (012 Phase 7) is not implemented, so 012-AC-09 and 012-AC-11 are met only for password, sessions and known browsers, and a reset needs no confirmation code yet. Not run: CI, Postfix and Mailpit laboratories, the Azure recovery job (packaging belongs to 007), any real relay, DNS provider or production deployment. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
+
+CI for `6a19d32` (portal hardening) on tag `test-20261224-portal`: `CI` 51566624158, `Frontend CI` 51566624258 and `Azure Terraform validation` 51566624234 passed.

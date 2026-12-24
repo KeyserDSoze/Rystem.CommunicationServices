@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
 
+// The DKIM signing slot is process-wide: classes that sign must not run in parallel.
+[Collection("DKIM signing")]
 public sealed class DkimMimeSignerTests
 {
     private static DkimKeyIdentity Identity() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "mail.example.net");

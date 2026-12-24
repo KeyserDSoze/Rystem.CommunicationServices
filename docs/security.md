@@ -211,6 +211,14 @@ Worker telemetry (#175, ADR 0146): .NET Meter `Rystem.CommunicationServices.Work
 
 Opt-in aggregate metrics exporter (#177, ADR 0148). See [telemetry](telemetry.md); no traces, logs or automatic instrumentation.
 
+## Administrator sign-in (specification 012)
+
+Attempts from other browsers cannot block a browser that has signed in before: it holds a random token, stored only as a digest, and has its own limit (ADR 0256, [limits](admin-api.md#sign-in-limits)). The token is not a session and grants no access. Answers and limits have the same shape for existing and unknown names.
+
+Set `Administration__TrustedProxyAddress` on the administration host to the one address of the admin NGINX. It overwrites `X-Forwarded-For` with its own peer; no other forwarded header is read. Without the setting all portal users share one client limit. Keep the backend reachable only through that proxy, and do not put another address-hiding hop in front of it unless a shared client limit is acceptable.
+
+Passwords (ADR 0257): an administrator can reset another of the same organization with a temporary password, never their own account or the platform administrator over HTTP. Recovery of any account is an offline command that needs the schema owner connection; runtime roles cannot execute it. Both end sessions, forget known browsers and are audited without the password. A second factor is not implemented yet.
+
 ## Edge response headers (specification 012)
 
 The private administration edge (`deploy/nginx/admin-nginx.conf`) sends each of these exactly once on documents, assets, API answers and errors, and hides any copy sent by the backend:

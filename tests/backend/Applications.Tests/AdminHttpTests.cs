@@ -19,6 +19,8 @@ using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Tests;
 
+// The DKIM signing slot is process-wide: classes that sign must not run in parallel.
+[Collection("DKIM signing")]
 public sealed class AdminHttpTests : PostgresHostFixture
 {
     [Fact]
@@ -110,7 +112,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
     {
         using var client = Client();
         for (var i = 0; i < 5; i++)
-            Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, "incorrect", "nonexistent")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, "incorrect")).StatusCode);
         await using var other = MakeFactory(null);
         using var otherClient = Client(other);
         using var response = await Login(otherClient, Initial);
@@ -911,7 +913,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 Assert.Empty(lease.Submission.Bcc);
             }
             // An upgrade repair replays the latest migrations over rows that already use v3.
-            await Execute("DELETE FROM rystem_schema_migrations WHERE version IN (38,39,40,41)");
+            await Execute("DELETE FROM rystem_schema_migrations WHERE version>=38");
             await new PostgresAdministratorStore(source).MigrateAsync();
             await using var repaired=new NpgsqlCommand($"""
                 SELECT (SELECT count(*) FROM email_outbox WHERE fingerprint_version=3 AND cc_count=1)=1
@@ -2205,7 +2207,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 CREATE ROLE {runtime} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
-                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean), rystem_find_device(uuid, uuid, bytea[]), rystem_remember_device(bytea, uuid, uuid, bigint, bytea), rystem_reset_password(uuid, uuid, bigint, uuid, text) TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
@@ -2360,6 +2362,24 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await tenant.GetAsync("/api/admin/organizations/current")).StatusCode);
             var member = await AddMember(tenant);
+            // A colleague reset works through the authentication role; offline recovery is open to neither runtime role.
+            Assert.Equal(HttpStatusCode.NoContent, (await SenderPost(tenant, "/api/admin/organizations/current/administrators/" + member + "/reset",
+                new { temporaryPassword = "reset-temporary-password-1" }, await Csrf(tenant))).StatusCode);
+            foreach (var role in new[] { runtime, scoped })
+            {
+                await using var db = new NpgsqlConnection(RoleConnection(role));
+                await db.OpenAsync();
+                await using var recovery = new NpgsqlCommand("SELECT * FROM rystem_recover_administrator(NULL,'admin','hash','')", db);
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+                    (await Assert.ThrowsAsync<PostgresException>(() => recovery.ExecuteScalarAsync())).SqlState);
+            }
+            await using (var grant = new NpgsqlCommand($"GRANT EXECUTE ON FUNCTION rystem_recover_administrator(uuid,text,text,text) TO {runtime}", owner))
+                await grant.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Rystem.CommunicationServices.Infrastructures.Administration.RuntimeDatabaseGuard.ValidateAsync(
+                production.Services.GetRequiredService<NpgsqlDataSource>(),
+                production.Services.GetRequiredService<Rystem.CommunicationServices.Infrastructures.Administration.TenantDatabase>()));
+            await using (var revoke = new NpgsqlCommand($"REVOKE EXECUTE ON FUNCTION rystem_recover_administrator(uuid,text,text,text) FROM {runtime}", owner))
+                await revoke.ExecuteNonQueryAsync();
             Assert.Equal(HttpStatusCode.NoContent, (await SetMemberEnabled(tenant, member, false)).StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, (await Rename(tenant, "Renamed in production", await Csrf(tenant))).StatusCode);
             var events = await tenant.GetFromJsonAsync<JsonElement>(AuditPath);
@@ -3861,10 +3881,10 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 new Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy(true));
             var mime = System.Text.Encoding.ASCII.GetBytes("From: sender@signing.example\r\nTo: recipient@example.org\r\nSubject: fixture\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nfixture\r\n");
             Assert.NotNull(await signer.TrySignAsync(tenantId, id, "sender@signing.example", mime, CancellationToken.None));
+            // Renewing a live domain proof is not an authorization change (002-FR-010).
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, "/" + id + "/verify", new { }, csrf)).StatusCode);
-            Assert.False(await store.IsCurrentAsync(snapshot, CancellationToken.None));
-            Assert.Null(await store.ReadAsync(tenantId, id, CancellationToken.None));
-            Assert.Null(await signer.TrySignAsync(tenantId, id, "sender@signing.example", mime, CancellationToken.None));
+            Assert.True(await store.IsCurrentAsync(snapshot, CancellationToken.None));
+            Assert.NotNull(await signer.TrySignAsync(tenantId, id, "sender@signing.example", mime, CancellationToken.None));
             Assert.Equal(HttpStatusCode.OK, (await DomainPost(tenant, route + "/" + keyId + "/verify", new { }, csrf)).StatusCode);
             var next = await store.ReadAsync(tenantId, id, CancellationToken.None);
             Assert.NotNull(next);

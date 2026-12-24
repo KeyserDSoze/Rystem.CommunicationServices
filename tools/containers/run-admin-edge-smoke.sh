@@ -145,7 +145,9 @@ import json, sys
 x=json.load(open(sys.argv[1]))
 assert x["path"] == "/api/admin/auth/login" and x["method"] == "POST"
 assert x["host"] == "admin.example.test"
-assert x["peer"] is None and x["forwarded"] is None and x["proto"] is None
+# The edge overwrites the forwarding header with its own peer (the host side of the isolated network).
+assert x["peer"] == "172.30.237.1", "forwarded client address"
+assert x["forwarded"] is None and x["proto"] is None
 assert x["cookie"] == "synthetic=present" and x["csrf"] == "synthetic-csrf"
 assert x["authorization"] is None
 PY
@@ -157,6 +159,9 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations?lim
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/domains/00000000-0000-0000-0000-000000000001/release")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/current/AUDIT")" = 404
+reset="$url/api/admin/organizations/current/administrators/00000000-0000-0000-0000-000000000001/reset"
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$reset")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$reset")" = 404
 # A fixed synthetic burst: rejections carry the same headers.
 for i in $(seq 1 60); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &

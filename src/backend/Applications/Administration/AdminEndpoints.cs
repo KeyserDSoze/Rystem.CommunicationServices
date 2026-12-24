@@ -42,31 +42,42 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> Login(LoginRequest request, HttpContext http, AdminSessionService sessions,
-        AdminHttpOptions settings, CancellationToken ct)
+        AdminClientAddress address, AdminHttpOptions settings, CancellationToken ct)
     {
-        var peer = http.Connection.RemoteIpAddress;
-        if (peer?.IsIPv4MappedToIPv6 == true) peer = peer.MapToIPv4();
-        if (!await sessions.ReserveSourceAttemptAsync(peer?.ToString() ?? "unknown", ct)) return AdminError.TooManyRequests(http);
-        var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId);
+        if (!address.TryResolve(http, out var client))
+            return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
+        var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId,
+            client, http.Request.Cookies[settings.DeviceCookieName]);
         if (result.Status == LoginStatus.Throttled) return AdminError.TooManyRequests(http);
         if (result.Status != LoginStatus.Success)
             return AdminError.Result(StatusCodes.Status401Unauthorized, AdminError.InvalidCredentials);
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
         http.Response.Cookies.Append(settings.CookieName, result.Token!, settings.Cookie());
+        RememberBrowser(http, settings, result.KnownBrowser);
         return Results.Ok(AdminAuthentication.PublicState(result.Administrator!));
     }
 
     private static async Task<IResult> ChangePassword(PasswordRequest request, HttpContext http,
-        AdministratorService administrators, AdminSessionService sessions, AdminHttpOptions settings, CancellationToken ct)
+        AdministratorService administrators, IAdministratorStore accounts, AdminSessionService sessions,
+        AdminHttpOptions settings, CancellationToken ct)
     {
         var tenant = Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!);
         var id = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         if (!await sessions.ReservePasswordAttemptAsync(id, ct)) return AdminError.TooManyRequests(http);
         if (!await administrators.ChangePasswordAsync(tenant, id, request.OldPassword ?? "", request.NewPassword ?? "", ct))
             return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected);
+        // The change forgot every browser; the one that knew both passwords stays known.
+        if (await accounts.FindAsync(tenant, id, ct) is { } changed)
+            RememberBrowser(http, settings,
+                await sessions.RememberBrowserAsync(changed, http.Request.Cookies[settings.DeviceCookieName], ct));
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
         http.Response.Cookies.Delete(settings.CookieName, settings.Cookie());
         return Results.NoContent();
+    }
+
+    private static void RememberBrowser(HttpContext http, AdminHttpOptions settings, string? value)
+    {
+        if (value is not null) http.Response.Cookies.Append(settings.DeviceCookieName, value, settings.DeviceCookie());
     }
 
     private static async Task<IResult> Logout(HttpContext http, AdminSessionService sessions, AdminHttpOptions settings, CancellationToken ct)

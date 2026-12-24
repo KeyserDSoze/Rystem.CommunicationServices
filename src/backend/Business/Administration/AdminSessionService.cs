@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using Rystem.CommunicationServices.Domains.Administration;
 
@@ -9,10 +10,14 @@ public interface IAdminSessionStore
     Task<bool> CreateAsync(byte[] digest, Administrator admin, CancellationToken ct);
     Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct);
     Task RevokeAsync(byte[] digest, CancellationToken ct);
+    /// <summary>The one digest of the list that names a current known browser of this account.</summary>
+    Task<byte[]?> FindDeviceAsync(Guid tenantId, Guid administratorId, byte[][] digests, CancellationToken ct);
+    Task<bool> RememberDeviceAsync(byte[] digest, byte[]? replaced, Administrator admin, CancellationToken ct);
 }
 
 public enum LoginStatus { Success, Invalid, Throttled }
-public sealed record AdminLoginResult(LoginStatus Status, Administrator? Administrator = null, string? Token = null)
+public sealed record AdminLoginResult(LoginStatus Status, Administrator? Administrator = null, string? Token = null,
+    string? KnownBrowser = null)
 {
     public override string ToString() => Status.ToString();
 }
@@ -20,34 +25,46 @@ public sealed record AdminLoginResult(LoginStatus Status, Administrator? Adminis
 public sealed class AdminSessionService(IAdministratorStore administrators, IAdminSessionStore sessions,
     IAdministratorPasswordHasher hasher)
 {
+    // A browser holds one token for each account that signed in from it, newest first.
+    private const int MaxAccountsPerBrowser = 5;
     private readonly Lazy<string> dummyHash = new(() => hasher.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
 
-    public async Task<AdminLoginResult> LoginAsync(string? username, string? password, CancellationToken ct, Guid? tenantId = null)
+    public async Task<AdminLoginResult> LoginAsync(string? username, string? password, CancellationToken ct, Guid? tenantId = null,
+        IPAddress? client = null, string? knownBrowser = null)
     {
-        // Explicit tenant login is scoped to an existing account; unknown IDs share one bucket.
-        // The bootstrap account keeps the same bucket even when its tenant ID is supplied.
+        // Without a tenant ID only the bootstrap account can be meant; any other name is unknown.
         var admin = tenantId is null ? await administrators.FindBootstrapAsync(ct) :
             username is { Length: >= 1 and <= 64 } ? await administrators.FindByUsernameAsync(tenantId.Value, username, ct) : null;
-        var bucket = tenantId is null || admin?.IsBootstrap == true ? "bootstrap-login" :
-            admin is null ? "unknown-tenant-login" : "tenant-login:" + admin.TenantId.ToString("N") + ":" + admin.Id.ToString("N");
-        if (!await sessions.ReserveAttemptAsync(bucket, ct))
-            return new(LoginStatus.Throttled);
+        if (!string.Equals(username, admin?.Username, StringComparison.Ordinal)) admin = null;
+
+        var (tokens, known) = await KnownBrowserAsync(knownBrowser, admin, ct);
+        foreach (var bucket in LoginThrottlePolicy.Buckets(client, admin?.Id, tenantId, username, known?.Digest))
+            if (!await sessions.ReserveAttemptAsync(bucket, ct))
+                return new(LoginStatus.Throttled);
         if (password is null || password.Length is < 1 or > 128)
             return new(LoginStatus.Invalid);
         if (admin is null)
         {
-            // Avoid a cheap credential-enumeration path for unknown tenant accounts.
+            // Avoid a cheap credential-enumeration path for unknown accounts.
             _ = hasher.Verify(dummyHash.Value, password);
             return new(LoginStatus.Invalid);
         }
-        var valid = hasher.Verify(admin.PasswordHash, password);
-        if (!valid || !string.Equals(username, admin.Username, StringComparison.Ordinal))
+        if (!hasher.Verify(admin.PasswordHash, password))
             return new(LoginStatus.Invalid);
 
         var random = RandomNumberGenerator.GetBytes(32);
         if (!await sessions.CreateAsync(SHA256.HashData(random), admin, ct))
             return new(LoginStatus.Invalid);
-        return new(LoginStatus.Success, admin, Convert.ToHexString(random));
+        return new(LoginStatus.Success, admin, Convert.ToHexString(random),
+            await RememberAsync(admin, tokens, known, ct));
+    }
+
+    /// <summary>Makes this browser known for an account that has just proved its password.
+    /// Returns the new cookie value, or null when the account changed meanwhile.</summary>
+    public async Task<string?> RememberBrowserAsync(Administrator admin, string? knownBrowser, CancellationToken ct)
+    {
+        var (tokens, known) = await KnownBrowserAsync(knownBrowser, admin, ct);
+        return await RememberAsync(admin, tokens, known, ct);
     }
 
     public Task<Administrator?> FindAsync(string? token, CancellationToken ct) =>
@@ -56,12 +73,32 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
     public Task RevokeAsync(string? token, CancellationToken ct) =>
         Digest(token) is { } digest ? sessions.RevokeAsync(digest, ct) : Task.CompletedTask;
 
-    public Task<bool> ReserveSourceAttemptAsync(string source, CancellationToken ct) =>
-        sessions.ReserveAttemptAsync("source-login:" +
-            Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source))), ct);
-
     public Task<bool> ReservePasswordAttemptAsync(Guid adminId, CancellationToken ct) =>
         sessions.ReserveAttemptAsync("password:" + adminId.ToString("N"), ct);
+
+    private sealed record Token(string Value, byte[] Digest);
+
+    private async Task<(IReadOnlyList<Token> Tokens, Token? Known)> KnownBrowserAsync(string? cookie, Administrator? admin,
+        CancellationToken ct)
+    {
+        var values = cookie is { Length: <= MaxAccountsPerBrowser * 65 } ? cookie.Split('.') : [];
+        var tokens = values.Take(MaxAccountsPerBrowser)
+            .Select(value => Digest(value) is { } digest ? new Token(value, digest) : null)
+            .OfType<Token>().ToList();
+        if (tokens.Count == 0) return (tokens, null);
+        // Unknown names are looked up too, so a cookie does not change how long they take.
+        var found = await sessions.FindDeviceAsync(admin?.TenantId ?? Guid.Empty, admin?.Id ?? Guid.Empty,
+            tokens.Select(x => x.Digest).ToArray(), ct);
+        return (tokens, found is null ? null : tokens.Find(x => x.Digest.AsSpan().SequenceEqual(found)));
+    }
+
+    private async Task<string?> RememberAsync(Administrator admin, IReadOnlyList<Token> tokens, Token? known, CancellationToken ct)
+    {
+        var random = RandomNumberGenerator.GetBytes(32);
+        if (!await sessions.RememberDeviceAsync(SHA256.HashData(random), known?.Digest, admin, ct)) return null;
+        return string.Join('.', tokens.Where(x => x != known).Select(x => x.Value)
+            .Prepend(Convert.ToHexString(random)).Take(MaxAccountsPerBrowser));
+    }
 
     private static byte[]? Digest(string? token)
     {

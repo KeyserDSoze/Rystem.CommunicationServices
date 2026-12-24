@@ -1,14 +1,15 @@
 using Npgsql;
+using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Domains.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Administration;
 
-public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IAdministratorStore
+public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IAdministratorStore, IAdministratorRecoveryStore
 {
     private const long MigrationLock = 73102011001;
     private const long BootstrapLock = 73102011002;
-    public const int SchemaVersion = 41;
+    public const int SchemaVersion = 44;
 
     public async Task MigrateAsync(CancellationToken ct = default)
     {
@@ -468,6 +469,42 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
                 "INSERT INTO rystem_schema_migrations(version) VALUES (41)", connection, transaction);
             await record.ExecuteNonQueryAsync(ct);
         }
+        if (version < 42)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration042.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (42)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 43)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration043.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (43)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+        if (version < 44)
+        {
+            await using var schemaCommand = new NpgsqlCommand("SELECT current_schema()", connection, transaction);
+            var schema = (string)(await schemaCommand.ExecuteScalarAsync(ct))!;
+            using var quoting = new NpgsqlCommandBuilder();
+            var sql = AdministrationMigration044.Sql.Replace("__SCHEMA__", quoting.QuoteIdentifier(schema), StringComparison.Ordinal);
+            await using var migration = new NpgsqlCommand(sql, connection, transaction);
+            await migration.ExecuteNonQueryAsync(ct);
+            await using var record = new NpgsqlCommand(
+                "INSERT INTO rystem_schema_migrations(version) VALUES (44)", connection, transaction);
+            await record.ExecuteNonQueryAsync(ct);
+        }
         await transaction.CommitAsync(ct);
     }
 
@@ -544,6 +581,31 @@ public sealed class PostgresAdministratorStore(NpgsqlDataSource dataSource) : IA
         command.Parameters.AddWithValue("id", administratorId);
         command.Parameters.AddWithValue("version", expectedVersion);
         return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    public async Task<RecoveredAdministrator?> RecoverAsync(Guid? tenantId, string username, string newHash,
+        string throttleName, CancellationToken ct = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        // Recovery never migrates: an older or newer database needs the matching build.
+        await using (var current = new NpgsqlCommand(
+            "SELECT COALESCE(max(version), 0) FROM rystem_schema_migrations", connection, transaction))
+            if ((int)(await current.ExecuteScalarAsync(ct))! != SchemaVersion)
+                throw new InvalidOperationException("Database schema version is not supported.");
+        RecoveredAdministrator? recovered = null;
+        await using (var command = new NpgsqlCommand(
+            "SELECT * FROM rystem_recover_administrator(@tenant, @username, @hash, @name)", connection, transaction))
+        {
+            command.Parameters.Add(new NpgsqlParameter("tenant", NpgsqlDbType.Uuid) { Value = (object?)tenantId ?? DBNull.Value });
+            command.Parameters.AddWithValue("username", username);
+            command.Parameters.AddWithValue("hash", newHash);
+            command.Parameters.AddWithValue("name", throttleName);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct)) recovered = new(reader.GetGuid(0), reader.GetGuid(1));
+        }
+        await transaction.CommitAsync(ct);
+        return recovered;
     }
 
     private static async Task LockAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long key, CancellationToken ct)

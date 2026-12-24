@@ -45,10 +45,10 @@ Order: resolve account and known-browser cookie → reserve → verify password 
 | Request | Buckets |
 | --- | --- |
 | Valid known-browser cookie for the account | `device:{digest}` only |
-| Otherwise, existing account | `login:{account}:{client}`, `login-account:{account}`, `source-login:{client}` |
-| Otherwise, unknown account | `unknown:{client}`, `source-login:{client}` |
+| Otherwise, existing account | `source-login:{client}`, `login:{account}:{client}`, `login-account:{account}` |
+| Otherwise, unknown account | `source-login:{client}`, `unknown:{client}:{name}`, `unknown-account:{name}` |
 
-`client` is the SHA-256 of the normalized address (IPv6 by /64). The dummy hash for unknown accounts stays. The limit per prefix is in `rystem_reserve_attempt` and the table check constraint. Cookie `__Host-rystem-device` holds 32 random bytes; only the digest is stored.
+Unknown names have their own buckets with the same limits, so their answers do not differ from those of existing accounts ([ADR 0256](../../adr/0256-lockout-resistant-sign-in.md)). `name` is the digest of the organization and submitted name. `client` is the SHA-256 of the normalized address (IPv6 by /64). The dummy hash for unknown accounts stays. The limit per prefix is in `rystem_reserve_attempt` and the table check constraint. Cookie `__Host-rystem-device` holds 32 random bytes; only the digest is stored.
 
 Admin proxy: `Administration:TrustedProxyAddress` reuses the `TrustedPublicProxy` rule; `admin-proxy.conf` sends `X-Forwarded-For $remote_addr`. In Azure the value and hop depend on the 007 topology; without it all clients share the proxy address, but known browsers are unaffected.
 
@@ -63,7 +63,7 @@ Admin proxy: `Administration:TrustedProxyAddress` reuses the `TrustedPublicProxy
 
 ### Reset and offline recovery
 
-- `POST /api/admin/organizations/current/administrators/{id}/reset` with `{temporaryPassword, code}`: same tenant lock and actor recheck as membership (ADR 0006).
+- `POST /api/admin/organizations/current/administrators/{id}/reset` with `{temporaryPassword}` (Phase 7 adds `code`): same tenant lock and actor recheck as membership (ADR 0006).
 - `Applications --reset-administrator` follows the shape of `--verify-restored-database`: exactly one argument, settings from configuration (`Administration:Recovery:{Username,TenantId,TemporaryPassword}`), owner connection, schema version check, no listener. It enables the account, forces password replacement, removes factor, recovery codes, known browsers, sessions and the account's throttle rows, and writes `administrator.recovered`. It refuses a suspended organization. No runtime role receives the function.
 
 ### Edge headers
@@ -87,7 +87,7 @@ If the Expo export contains an inline script, add its hash in the build step rat
 - New migration: partial index on `email_outbox(tenant_id) WHERE state IN ('pending','leased','handing_off')`; the latest enqueue definition counts only those states. Features 001 and 002 also replace that function: always start from the newest definition.
 - Defaults are resolved in one place (`EmailWorkerDefaults`): unset flag → true when profile is `Combined` and `EmailPublicApi:Enabled`. Split profiles keep explicit flags (`RuntimeProfiles.cs`). Existing tests that enable the public API set both flags explicitly.
 - Required settings (`ConnectionStrings:PostgresOutboxRetention`, `PostgresDnsWorker`, resolver) are reported by name.
-- DNS refresh raises `verification_version`, which the dispatch fence compares; queued messages claimed around a refresh can fail `authorization_denied`. The fix is 002-FR-010.
+- DNS refresh raises `verification_version`, which the dispatch fence compares; queued messages claimed around a refresh could fail `authorization_denied`. Fixed by 002-FR-010 ([ADR 0255](../../adr/0255-authorization-epoch-send-fence.md)), schema 42.
 
 ### Readiness
 

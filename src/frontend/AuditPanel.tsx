@@ -6,6 +6,7 @@ const actions:Record<string,TextKey>={
  "organization.created":"auditOrganizationCreated","organization.renamed":"auditOrganizationRenamed",
  "organization.suspended":"auditOrganizationSuspended","organization.reactivated":"auditOrganizationReactivated",
  "administrator.bootstrapped":"auditAdminBootstrapped","administrator.password_changed":"auditPasswordChanged",
+ "administrator.password_reset":"auditPasswordReset","administrator.recovered":"auditAdminRecovered",
  "administrator.created":"auditAdminCreated","administrator.disabled":"auditAdminDisabled","administrator.enabled":"auditAdminEnabled"
 };
 export function AuditPanel({session,language,busy,perform}:{

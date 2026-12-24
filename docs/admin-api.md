@@ -12,7 +12,7 @@ Username/password admin/admin on fresh database; replace immediately. Use a dedi
 |---|---|---|
 | GET | /api/health | Liveness |
 | GET | /api/admin/auth/csrf | Request token; stores antiforgery cookie |
-| POST | /api/admin/auth/login | JSON username/password/optional tenantId; 200 public state and session cookie, 401 invalid, 429 throttled |
+| POST | /api/admin/auth/login | JSON username/password/optional tenantId; 200 public state, session and known-browser cookies, 401 invalid, 429 throttled |
 | GET | /api/admin/auth/me | Authenticated state incl. mustChangePassword |
 | POST | /api/admin/auth/password | JSON oldPassword/newPassword; 204 and all prior sessions invalidated |
 | POST | /api/admin/auth/logout | 204; revokes current session |
@@ -26,14 +26,28 @@ Username/password admin/admin on fresh database; replace immediately. Use a dedi
 | GET | /api/admin/organizations/current/administrators | List own tenant administrators |
 | POST | /api/admin/organizations/current/administrators | Create administrator with mandatory password change |
 | POST | /api/admin/organizations/current/administrators/{id}/enabled | Set enabled state, revoke prior sessions |
+| POST | /api/admin/organizations/current/administrators/{id}/reset | JSON temporaryPassword; reset another administrator of the same organization |
 
-Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (five attempts per minute; 429 with Retry-After). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
+Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (429 with Retry-After; see [sign-in limits](#sign-in-limits)). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
 See [administrator membership](administrators.md) for payloads and status codes. Organization provisioning, membership and their audit events are implemented; broader audit, tenant lifecycle and database isolation remain #17. Production NGINX/Azure trusted TLS termination and shared Data Protection key ring are not yet implemented. See ADR 0004 and issues #7, #9, #13.
 
 See [database isolation](database-isolation.md) for the optional restricted membership/current-organization connection. Production requires separate auth and tenant roles (#20); remaining audit/lifecycle/abuse controls are #21.
 
-See [audit and organization settings](administration-audit.md). Login also limits direct peer attempts to 20 per minute. Forwarded headers are not trusted.
+See [audit and organization settings](administration-audit.md).
+
+## Sign-in limits
+
+A successful login also sets `__Host-rystem-device` (90 days), which makes that browser known for the account. It grants no access.
+
+| Request | Limit per minute |
+|---|---|
+| Browser known for the named account | 5 for that browser, and nothing else |
+| Any other browser | 5 per account and client, 20 per account, 20 per client |
+
+Unknown account names have limits of the same shape, kept per name, and never use an existing account's budget. Password change allows 5 attempts per account. Known browsers are forgotten when the password changes (the browser that changed it is remembered again) or the account is disabled.
+
+The client address is the direct peer. Only the proxy named by `Administration__TrustedProxyAddress` may supply it in `X-Forwarded-For`; a request from that address without one valid value, or over plain HTTP, is refused with 400. Forwarded headers from anyone else are ignored.
 
 See [organization lifecycle](organization-lifecycle.md) for active status and session revocation. Suspended organizations cannot authenticate.
 

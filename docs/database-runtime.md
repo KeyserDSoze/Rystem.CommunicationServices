@@ -8,7 +8,7 @@ Use a dedicated application database/schema and its non-superuser schema owner. 
 - Administration__InitializeOnly=true
 - Administration__InitialPassword: unique generated initial secret, 20–128 characters (first initialization only).
 
-Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to schema version 18, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
+Run the application executable or dotnet run --project src/backend/Applications --no-launch-profile. The initialization process migrates to the schema version of the build, initializes the bootstrap account if absent, and exits without opening an HTTP listener. Do not reuse the owner's credentials in the HTTP host. Subsequent migrations use the same offline mode; existing bootstrap credentials are not overwritten.
 
 ## 2. Grant the runtime roles
 
@@ -27,7 +27,10 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_revoke_session(bytea),
     rystem.rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text),
     rystem.rystem_list_organizations(uuid, uuid, bigint, uuid, integer),
-    rystem.rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean)
+    rystem.rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean),
+    rystem.rystem_find_device(uuid, uuid, bytea[]),
+    rystem.rystem_remember_device(bytea, uuid, uuid, bigint, bytea),
+    rystem.rystem_reset_password(uuid, uuid, bigint, uuid, text)
 TO rystem_auth;
 
 GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
@@ -452,6 +455,32 @@ Upgrade offline: stop every application and worker process, run the initializati
 - To opt out, set `EmailOutbox__RetentionEnabled=false` or `EmailDns__RefreshEnabled=false` explicitly. The host logs a warning. Without refresh, domain and DKIM proofs expire after 24 hours and sending stops.
 
 Split profiles keep their explicit flags, and hosts without the public API are unchanged.
+
+### Schema 42: authorization epoch for the send fence (ADR 0255)
+
+Upgrade offline: stop every application and worker process, run the initialization of section 1, then start the processes. No new grant: the replaced functions keep their signatures. The migration adds `authorization_version` and `dkim_proof_floor` to `email_domains`, both maintained by the database. Do not grant the tenant role `UPDATE` on them (never grant table-wide `UPDATE` on `email_domains`); startup validation refuses such a role. Messages already queued keep the outcome they would have had.
+
+### Schema 43: known browsers and sign-in limits (ADR 0256)
+
+Upgrade offline: stop every application and worker process, run the initialization of section 1, grant the two new functions to the auth role only, then start the processes. Startup refuses an auth role without them.
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_find_device(uuid, uuid, bytea[]),
+    rystem.rystem_remember_device(bytea, uuid, uuid, bigint, bytea)
+TO rystem_auth;
+```
+
+Neither runtime role receives a grant on the new table `admin_devices`. Behind the admin NGINX also set `Administration__TrustedProxyAddress` to its one address and copy the updated `admin-proxy.conf` ([security](security.md#administrator-sign-in-specification-012)).
+
+### Schema 44: password reset and offline recovery (ADR 0257)
+
+Upgrade offline as above, then grant the reset function to the auth role only:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_reset_password(uuid, uuid, bigint, uuid, text) TO rystem_auth;
+```
+
+Grant `rystem_recover_administrator` to **no** role: it belongs to the schema owner and [offline recovery](administrator-recovery.md), and startup refuses an auth role that can execute it. The migration also allows the audit actions `administrator.password_reset` and `administrator.recovered`.
 
 ### Capability pool composition (#206)
 

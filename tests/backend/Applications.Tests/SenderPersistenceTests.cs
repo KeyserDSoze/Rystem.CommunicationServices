@@ -647,7 +647,10 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await Execute($"UPDATE tenants SET active=false WHERE id='{tenant}'; UPDATE tenants SET active=true WHERE id='{tenant}'");
             Assert.False(await service.IsCurrentAsync(senderFence,Ct));
             var tenantFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct))!;
+            // A DNS refresh moves only the verification version; losing and regaining the proof is a real change.
             await Execute($"UPDATE email_domains SET verification_version=verification_version+1 WHERE id='{domain}'");
+            Assert.True(await service.IsCurrentAsync(tenantFence,Ct));
+            await Execute($"UPDATE email_domains SET verified_until=NULL WHERE id='{domain}'; UPDATE email_domains SET verified_until=clock_timestamp()+interval '1 hour' WHERE id='{domain}'");
             Assert.False(await service.IsCurrentAsync(tenantFence,Ct));
             var domainFence = (await service.AuthorizeAsync(directIdentity,sender,"Sales@mail.test",Ct))!;
             await keys.RevokeAsync(Actor,direct.Id,Ct);
@@ -1248,7 +1251,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await Execute($"""
                     ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
                     UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
-                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39,40,41);
+                    DELETE FROM rystem_schema_migrations WHERE version>=37;
                     """);
                 await new PostgresAdministratorStore(source).MigrateAsync(Ct);
                 await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");
