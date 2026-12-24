@@ -9,6 +9,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
 
+[Collection("DKIM signing")]
 public sealed class PlatformOwnOrganizationTests : PostgresHostFixture
 {
     private const string Domains = "/api/admin/email/domains";

@@ -14,6 +14,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
 
+[Collection("DKIM signing")]
 public sealed class AdminErrorCodeTests : PostgresHostFixture
 {
     private const string TenantInitial = "tenant-initial-secret-123";

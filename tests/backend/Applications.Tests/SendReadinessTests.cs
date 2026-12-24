@@ -12,6 +12,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
 
+[Collection("DKIM signing")]
 public sealed class SendReadinessTests : PostgresHostFixture
 {
     private const string Path = "/api/admin/email/readiness";
