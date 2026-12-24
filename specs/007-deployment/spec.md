@@ -2,8 +2,13 @@
 
 **Feature Directory**: `specs/007-deployment`
 **Created**: 2026-12-24
-**Status**: Draft — no deployment capability described here is implemented or enabled
+**Status**: Draft — the relay (GM-A) installation exists as code with offline tests; it has not been deployed to a real subscription and no gate is passed
 **Input**: Product-owner decisions: the MVP is an admin portal to configure domains, DNS and settings plus secure REST email sending that recipients accept as legitimate, **installed on Azure**, with both relay and direct-MX delivery. The local Docker Compose stack is a development and test environment only. Kubernetes and other clouds follow. Also [ADR 0250](../../adr/0250-expanded-email-platform-scope.md) and [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)
+
+**Owner decisions of 2026-12-24** (replace the earlier proposed defaults on access):
+
+1. After the DNS work, the Azure installation comes first, with **relay** delivery; direct-MX is not part of it yet.
+2. **Economy access**: the public API and the admin portal are published by Azure Container Apps ingress with free managed certificates; the portal is restricted to an operator IP allow list, in addition to mandatory MFA. **No Application Gateway and no VPN** (about EUR 435 per month less).
 
 The Azure-first MVP changes the target order recorded in ADR 0250, ADR 0252 and `questioni-aperte.md` (Docker/on-premises and Kubernetes first). Those records need an update before implementation.
 
@@ -23,19 +28,19 @@ As a platform operator, I want to deploy the platform to my Azure subscription f
 3. **007-AC-03** **Given** a failed step, **when** the command is rerun after correction, **then** it resumes without partial grants or duplicated resources.
 4. **007-AC-04** **Given** a deployed environment, **when** its configuration, Terraform inputs, job logs and container settings are inspected, **then** no password, key or token appears in clear text and database access uses managed identities.
 
-### User Story 2 — Use the portal privately and the API publicly (Priority: P0) [007-US-02]
+### User Story 2 — Use the portal from operator addresses and the API publicly (Priority: P0) [007-US-02]
 
-As a tenant administrator and sending application, I want a private administration portal and a public TLS REST API, so that configuration is protected and applications can send from the Internet.
+As a tenant administrator and sending application, I want an administration portal restricted to operator addresses and a public TLS REST API, so that configuration is protected and applications can send from the Internet.
 
 **Why this priority**: These are the two MVP interfaces.
-**Independent Test**: From the Internet call the API and try the portal and data services; from the approved private path sign in, configure a domain with DKIM and create an API key.
+**Independent Test**: From an address outside the allow list call the API and try the portal and data services; from an allowed address sign in, configure a domain with DKIM and create an API key.
 
 **Acceptance Scenarios**
 
-1. **007-AC-05** **Given** a deployment, **when** probed from the Internet, **then** only the API submission and message-status routes (and event polling once feature 003 delivers it) over TLS are reachable; portal, administration routes, database, vault, storage and registry are not.
-2. **007-AC-06** **Given** an operator on the approved private path, **when** they sign in for the first time, **then** they must replace the per-installation initial password and can generate and publish a DKIM key.
+1. **007-AC-05** **Given** a deployment, **when** probed from the Internet, **then** over TLS only the API submission, message-status and OpenAPI routes (and event polling once feature 003 delivers it) answer; from an address outside the operator ranges the portal and administration routes are refused; database, vault and storage are unreachable and the registry refuses unauthenticated access.
+2. **007-AC-06** **Given** an operator at an allowed address, **when** they sign in for the first time, **then** they must replace the per-installation initial password, enroll a second factor and can generate and publish a DKIM key.
 3. **007-AC-07** **Given** two callers with different public addresses, **when** one exceeds the source rate limit, **then** the other is not throttled, and a caller-supplied forwarding header does not change its identity.
-4. **007-AC-20** **Given** a renewed version of the gateway certificate in Key Vault, **when** the gateway next checks it, **then** it serves the new certificate without redeployment, while every other consumer stays on its pinned version.
+4. **007-AC-20** **Given** a custom API name with a free managed certificate, **when** the certificate nears expiry, **then** Azure renews it without redeployment, and the portal keeps being served with the platform certificate.
 
 ### User Story 3 — Send legitimately through relay or direct-MX (Priority: P0) [007-US-03]
 
@@ -106,9 +111,11 @@ As a platform operator, I want reviewed packaging for other providers without ch
 - Vault secret without expiry, disabled or expired; rotation while processes run; lost DKIM wrapping key.
 - Migration succeeds but grant provisioning fails; a migration recreated a function and dropped its grant; role already exists with another identity.
 - Token acquisition failure, private DNS failure, resolver down, registry unreachable from the private network.
-- Deployment runner unavailable; lost or locked Terraform state.
+- Installation interrupted; lost or locked Terraform state.
 - Delivery host stopped during an SMTP handoff (outcome uncertain); two delivery paths claiming the same queue.
 - Caller spoofing `X-Forwarded-For`; all callers behind one proxy address.
+- The operator's public address changes and the portal refuses them until the allow list is applied again.
+- A managed certificate cannot be issued or renewed (missing CNAME or TXT record, CAA without `digicert.com`, IP restriction on the app).
 
 ## Requirements
 
@@ -117,22 +124,22 @@ As a platform operator, I want reviewed packaging for other providers without ch
 #### Azure installation
 
 - **007-FR-001**: All Azure resources MUST be declared in Terraform, disabled by default, tested with mocked providers, protected by destruction guards for stateful data and applied only after review.
-- **007-FR-002**: One documented command, run from a deployment runner inside the private network, MUST orchestrate foundation, image build and publication, secret seeding, migration, provisioning, verification and workloads, and MUST be idempotent and resumable.
-- **007-FR-003**: A documented, repeatable bootstrap MUST create protected remote Terraform state and the runner with no public data-plane access.
-- **007-FR-004**: Workloads MUST pull images by digest from the private registry. Public network access to registry, database, vault and storage MUST NOT be enabled to complete a deployment.
+- **007-FR-002**: One documented command, run from an operator workstation that uses only the Azure management API (data-plane work runs as jobs inside the virtual network), MUST orchestrate foundation, image build and publication, secret seeding, migration, provisioning, verification and workloads, and MUST be idempotent and resumable.
+- **007-FR-003**: Terraform state MUST be kept private and backed up; it MUST NOT contain runtime secrets. **Proposed default (review)**: GM-A keeps it next to the installation settings on the operator workstation (007-PD-18); protected remote state is required before a team operates one installation.
+- **007-FR-004**: Workloads MUST pull images by digest from the installation's registry with a managed identity; anonymous and administrator access to the registry MUST be disabled. Public network access to database, vault and storage MUST NOT be enabled, also to complete a deployment. **Proposed default (review)**: the registry is Basic, with a public endpoint that requires Entra ID, so the images (public code only) can be built from a workstation.
 
 #### Database, identities and secrets
 
 - **007-FR-005**: Migration MUST run as a one-shot job with a schema-owner identity, and role provisioning as a one-shot job with a database administrator identity; neither identity is attached to a serving workload.
 - **007-FR-006**: Provisioning MUST be a versioned, idempotent reconciliation of identities and exact grants for every capability, MUST re-run after every migration, MUST refuse a role bound to a different identity and MUST be verified by the existing privilege guards.
 - **007-FR-007**: Database access MUST use a distinct managed identity per capability. Password authentication on the Azure database MUST stay disabled.
-- **007-FR-008**: Runtime secrets (DKIM wrapping key, relay credentials and their encryption key, TLS keys, initial administrator password) MUST be held in Key Vault with expiry, referenced by pinned version, readable only by the workload that needs each one and never present in Terraform inputs, images or logs. The one exception to pinning is the Application Gateway certificate: it MUST be referenced without a version so renewals are picked up (006-FR-027), with gateway read access to that secret only.
+- **007-FR-008**: Runtime secrets (DKIM, relay-credential and DNS-credential encryption keys, backend TLS key and password, initial administrator password) MUST be held in Key Vault, referenced by pinned version, readable only by the workload that needs each one and never present in Terraform inputs or state, images or logs. Expiry is set where it is meaningful (TLS); losing an encryption key loses data, so those have none. The initial administrator password is supplied by the operator and read unpinned by the migration job only. Relay credentials are entered in the portal and stored encrypted in the database.
 - **007-FR-009**: Generated secrets MUST be created once and never overwritten by a rerun; rotation MUST be an explicit documented operation.
 
 #### Access
 
-- **007-FR-010**: The submission API MUST be public over TLS with a publicly trusted certificate, limited to the submission, status and (once feature 003 delivers it) event polling routes, protected by a web application firewall and source rate limits.
-- **007-FR-011**: The portal and administration API MUST be reachable only through an approved private path by default.
+- **007-FR-010**: The submission API MUST be public over TLS with a publicly trusted certificate, limited to the submission, status, OpenAPI and (once feature 003 delivers it) event polling routes, protected by source rate limits. GM-A has no web application firewall (owner decision, 007-PD-04).
+- **007-FR-011**: The portal and administration API MUST be reachable only from the configured operator IPv4 ranges (deny by default, at least one range, none wider than /16, no private or unspecified range), and MUST keep mandatory MFA.
 - **007-FR-012**: The API MUST identify the caller's network address from a trusted proxy chain only, so that source limits are per caller and cannot be spoofed.
 - **007-FR-013**: Traffic between edge, application, database, vault and storage MUST use verified TLS.
 
@@ -142,7 +149,7 @@ As a platform operator, I want reviewed packaging for other providers without ch
 - **007-FR-015**: A direct-MX environment MUST use static, enumerated egress addresses with forward-confirmed reverse DNS matching the EHLO name. Availability is decided only by the delivery-node preflight of 002-FR-047 and 002-FR-048; deployment MUST NOT override it.
 - **007-FR-016**: Where the subscription does not permit outbound port 25, the `delivery` role MUST run for direct-MX on a host outside Azure (002-FR-049) or direct-MX is unavailable; relay MUST NOT be substituted implicitly and no database endpoint is exposed publicly.
 - **007-FR-017**: Production direct-MX MUST have the bounce-only listener on Azure: the `mx` role of feature 004 for the return-path domain only, without mailboxes, object storage or content scanning, using operator certificate files (006-US-02). This also applies when `delivery` runs outside Azure.
-- **007-FR-018**: The deployment MUST provide a validating DNS resolver on a private address to workloads that require one.
+- **007-FR-018**: The deployment MUST provide a DNSSEC-validating resolver on a private or loopback address to workloads that query DNS.
 
 #### Lifecycle and operations
 
@@ -177,16 +184,16 @@ Chosen so work is not blocked; not approved product decisions.
 
 | ID | Proposed default (review) |
 |---|---|
-| 007-PD-01 | Web portal, API and non-delivery workers run on Azure Container Apps, extending the existing Terraform; AKS is not used for the MVP. |
-| 007-PD-02 | One small Linux VM in the VNet (the mail VM) runs the validating resolver and the `delivery` role. |
+| 007-PD-01 | Web portal, API and non-delivery workers run on Azure Container Apps (Consumption), in a virtual network; AKS is not used for the MVP. |
+| 007-PD-02 | GM-B only: one small Linux VM in the VNet (the mail VM) runs the `delivery` role and its resolver. GM-A has no VM: the resolver is a sidecar of the portal and DNS refresh workloads. |
 | 007-PD-03 | The subscription is Enterprise Agreement or MCA-E, so the mail VM sends directly with its own static public IP. Otherwise: `delivery` for direct-MX runs on an operator-supplied Linux host outside Azure with static IP and PTR, connected through a site-to-site VPN and authenticating to Azure with an Azure Arc managed identity. |
-| 007-PD-04 | Public API through Application Gateway WAF v2 in front of Container Apps; the API app has an NGINX sidecar with the existing route admission. |
-| 007-PD-05 | Private portal access through a point-to-site VPN with Entra ID sign-in. |
-| 007-PD-06 | The deployment command runs on a private runner VM; CI holds no Azure credentials. |
+| 007-PD-04 | **Owner decision 2026-12-24**: the public API is Container Apps external ingress; no Application Gateway and no WAF. An NGINX sidecar keeps the existing route admission and rate limits. |
+| 007-PD-05 | **Owner decision 2026-12-24**: the portal is Container Apps external ingress with an operator IP allow list and mandatory MFA; no VPN. |
+| 007-PD-06 | The installation command runs on an operator workstation with the Azure CLI, Terraform and git; no runner VM; CI holds no Azure credentials. |
 | 007-PD-07 | MVP relay sending starts on the existing Container Apps dispatch worker; it is retired when the `delivery` role is accepted. |
 | 007-PD-08 | MVP content is text and HTML; attachments, mailboxes, IMAP and inbound mail other than bounce reception are not part of it. |
-| 007-PD-09 | API, portal and backend certificates are held in Key Vault (issued or imported by the operator, automatic renewal where Key Vault's integrated authorities apply). Microsoft free managed certificates are not used. The bounce listener uses operator certificate files delivered from Key Vault; in-house ACME follows feature 006 after the MVP. |
-| 007-PD-10 | Single region, zone redundancy not enabled; two replicas for the API, one for portal and each worker. |
+| 007-PD-09 | **Owner decision 2026-12-24**: free managed certificates. A custom API name gets an Azure managed certificate; the portal uses the platform host name and certificate, because a managed certificate cannot be issued or renewed for an app with IP restrictions. The internal edge-to-application certificate is generated inside the network and kept in Key Vault. The bounce listener (GM-B) uses operator certificate files; in-house ACME follows feature 006 after the MVP. |
+| 007-PD-10 | Single region, zone redundancy not enabled; one replica per workload (the API may scale to three). |
 | 007-PD-11 | Upgrades are stop-and-migrate within a maintenance window. |
 | 007-PD-12 | IPv4 only for mail egress and ingress. |
 | 007-PD-13 | Kubernetes packaging is one Helm chart. |
@@ -194,6 +201,8 @@ Chosen so work is not blocked; not approved product decisions.
 | 007-PD-15 | Order after the MVP: remaining mail roles on Azure, Kubernetes, AWS, Google Cloud. |
 | 007-PD-16 | Drain deadline 120 s for SMTP and delivery, 30 s for IMAP; the platform stop timeout is longer. |
 | 007-PD-17 | After the MVP, the webhook sender of feature 003 runs as its own Container Apps worker (runtime profile `Webhooks`, one replica, no ingress, own identity and database role). |
+| 007-PD-18 | Economy data tier: PostgreSQL Burstable B1ms (32 GiB, 35-day point-in-time restore), Basic registry, locally redundant blob storage, local Terraform state. A larger database SKU is a configuration change. |
+| 007-PD-19 | The application is told not to require authenticated DNS data: the resolver rejects invalid DNSSEC, and unsigned customer zones stay usable. |
 
 ### Capacity and service-level placeholders
 
@@ -213,7 +222,7 @@ Proposed answer to OQ-013.
 
 | Gate | Evidence required |
 |---|---|
-| GM-A Azure MVP, relay | Green CI for provisioning, Terraform and stack tests; reviewed plan; deployment and rerun in a dedicated subscription; exposure, identity and secret checks; 006-US-01 with its external checks (trusted certificates, gateway rotation without redeployment, served expiry visible); portal domain and DKIM setup; API send through the relay accepted by independent providers with SPF, DKIM and DMARC passing; restore drill, upgrade and rollback. |
+| GM-A Azure MVP, relay | Green CI for provisioning, Terraform and stack tests; reviewed plan; deployment and rerun in a dedicated subscription; exposure, identity and secret checks; the portal refused from an address outside the allow list; 006-US-01 with its external checks (trusted certificates on both host names, managed certificate issued for a custom API name, served expiry visible); portal domain and DKIM setup; API send through the relay accepted by independent providers with SPF, DKIM and DMARC passing; restore drill, upgrade and rollback. |
 | GM-B Azure MVP, direct-MX | GM-A; feature 002; the 004 bounce-only listener deployed with operator certificate files (006-US-02), STARTTLS verified from the Internet with and without SNI, relaying refused and a real bounce processed; outbound port 25 and reverse DNS verified; direct sends to independent providers with authentication and TLS results; pause and limits exercised. The MVP is complete when GM-A and GM-B pass. |
 | G1 Kubernetes | MVP gates; disposable-cluster install, scale, drain, network-policy and failure tests; then a real cluster. |
 | G2 AWS | G1; offline tests; live deployment; port 25 approval; object-store conformance; restore and rollback. |
@@ -247,27 +256,23 @@ Every gate also requires no open critical security finding on exposed interfaces
 
 ## Existing Behavior and Gap
 
-The Azure foundation is in [`infra/azure/network`](../../infra/azure/network); see [`docs/azure-deployment.md`](../../docs/azure-deployment.md) and [`docs/azure-runtime-rollout.md`](../../docs/azure-runtime-rollout.md). Everything is opt-in and no live deployment or acceptance has been recorded.
+The GM-A installation is [`infra/azure/install`](../../infra/azure/install) with [`tools/azure/install.py`](../../tools/azure/install.py); see [`docs/azure-install.md`](../../docs/azure-install.md). The older opt-in acceptance foundation in [`infra/azure/network`](../../infra/azure/network) ([`docs/azure-deployment.md`](../../docs/azure-deployment.md)) is not used by it. No live deployment or acceptance has been recorded for either.
 
-| Area | Present | Missing for the MVP |
+| Area | Present (offline tested) | Missing for the gates |
 |---|---|---|
-| Network and data | VNet, private PostgreSQL 17 (Entra only, 35-day backups), private Key Vault, ACR, Blob, private DNS, internal Container Apps environment | Subnets for gateway, mail VM and VPN; NSGs; committed provider lock |
-| State and execution | Gates documented ([`azure-terraform-state.md`](../../docs/azure-terraform-state.md)) | State bootstrap, private runner, deployment command; no way to push to the private registry |
-| Database setup | Identity per capability; review-only principal SQL that refuses existing roles; manual grants in [`database-runtime.md`](../../docs/database-runtime.md) | Database creation exists but no migration job, owner or administrator identity, grant automation or repeatable reconciliation |
-| Secrets | Version-pinned loading of three slots; scoped readers | Secret and key generation and seeding; key-creation permission; relay credential key slot; initial password delivery |
-| Portal and admin API | Acceptance workloads: `Administration` profile and portal, one replica, environment or VNet only | DKIM key management is not enabled in the admin app; private access path and name resolution for operators |
-| Public API | Isolated `EmailApi` and email edge, internal TCP only | Any public entry; client address behind proxies (all callers would share one 30/minute source bucket, [ADR 0040](../../adr/0040-api-key-ingress.md), [ADR 0209](../../adr/0209-dedicated-email-edge-image.md)); gateway health path |
-| Workers | Dispatch (relay), DNS refresh and retention, disabled until `activate` | Operational activation after verified provisioning |
-| Delivery | Single platform relay | `delivery` role (feature 002), mail VM, static egress, reverse DNS, bounce reception |
-| DNS resolver | Workloads require a private validating resolver | Terraform does not create one |
-| Telemetry | Disconnected monitoring, optional private collector, no log export | Alerts and usable redacted logs |
-| Recovery | Offline evidence and rollback review tools | Drill, runbook, mail-egress block on restore |
-| Images | `application` image; portal and edge contexts prepared by tools from a CI export | Committed frontend lockfile; build on the runner; `mailhost` image |
+| Network and data | VNet, private PostgreSQL 17 (Entra only, 35-day backups), private Key Vault and Blob, Basic registry, private DNS, public Container Apps environment | Live verification |
+| Installation | One command; image builds; seed, prepare, migrate and grant jobs; secrets pinned by version | Run in a real subscription; protected remote state |
+| Portal and API | External ingress, operator allow list, NGINX sidecars, managed certificate binding for a custom API name | Live exposure and client-address checks |
+| Workers | Dispatch (relay configured in the portal), DNS refresh with resolver sidecar, retention | Live relay send |
+| Certificates | Platform and managed certificates | Served-expiry view of 006 |
+| Delivery | Relay | `delivery` role (feature 002), mail VM, static egress, reverse DNS, bounce reception |
+| Telemetry | Container logs to Log Analytics with a daily cap | Alerts |
+| Recovery | Point-in-time restore, soft delete, purge protection, offline review tools | Drill, upgrade and rollback runbook, mail-egress block on restore |
 
-The App Service health, key-ring and proxy acceptance modes ([ADR 0236](../../adr/0236-private-app-service-health-foundation.md)–[0249](../../adr/0249-app-service-proxy-inventory-binding.md)) are not used by the MVP. Locally, [`deploy/compose.yml`](../../deploy/compose.yml) is a private reference without database or automation.
+The App Service health, key-ring and proxy acceptance modes ([ADR 0236](../../adr/0236-private-app-service-health-foundation.md)–[0249](../../adr/0249-app-service-proxy-inventory-binding.md)) are not used by the MVP.
 
 ## Verification
 
 See [implementation plan](plan.md), [tasks](tasks.md) and [evidence matrix](../evidenze.md). Static and contract tests are observed failing before implementation. Mocked Terraform plans do not establish Azure behavior, deliverability or production readiness.
 
-Related open questions: OQ-009, OQ-011, OQ-012, OQ-013 in [`questioni-aperte.md`](../questioni-aperte.md).
+Related open questions: OQ-009, OQ-012, OQ-015, OQ-016, OQ-023 in [`questioni-aperte.md`](../questioni-aperte.md).

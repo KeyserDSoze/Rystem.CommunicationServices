@@ -6,14 +6,20 @@ on:
 permissions:
   contents: read
 jobs:
-  network:
+  terraform:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [install, network]
     defaults:
       run:
-        working-directory: infra/azure/network
+        working-directory: infra/azure/${{ matrix.root }}
     steps:
       - uses: actions/checkout@v4
+      - name: Certificate library of the seed job
+        run: python3 -m pip install --user --break-system-packages cryptography==46.0.5
       - name: Azure offline tool tests
         run: python3 -m unittest discover -s ../../../tools/azure -v
       - uses: hashicorp/setup-terraform@v3
@@ -36,7 +42,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: terraform-network-provider-lock-candidate
-          path: infra/azure/network/.terraform.lock.hcl
+          name: terraform-${{ matrix.root }}-provider-lock-candidate
+          path: infra/azure/${{ matrix.root }}/.terraform.lock.hcl
           include-hidden-files: true
           if-no-files-found: warn

@@ -1,5 +1,7 @@
 # Azure deployment foundation
 
+To install the platform, follow [install on Azure](azure-install.md) (root `infra/azure/install`). This page describes the separate acceptance foundation in `infra/azure/network`, which is not installable as a product.
+
 Issue #199, ADR 0170. The first Terraform root is `infra/azure/network`. It defines only the resource group, VNet, delegated workload subnets, reserved private endpoint subnet and linked private PostgreSQL DNS zone. No workload, secret, public IP, ingress, egress control, database or live infrastructure has been provisioned.
 
 Inputs: explicit subscription ID, region, short deployment prefix, and unused canonical 10/8 /20 chosen by the network operator. The /24 subnets at offsets 0, 1 and 2 are reserved for Container Apps workload profiles, PostgreSQL flexible server VNet integration and private endpoints. Confirm no conflict with peered networks or on-prem routes. The separate public email and private administrative ingress architecture must be enforced by future workload/network resources; a VNet alone is not isolation.

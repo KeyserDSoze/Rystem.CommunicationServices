@@ -12,8 +12,6 @@ Where a spec says "Proposed default (review)", development uses that value until
 | OQ-018 | Will the MVP send bulk or marketing mail? | Unsubscribe headers only when the sender requests them. | 002 |
 | OQ-019 | Is 30 API requests per minute per source address, status polls included, enough? | Make limits configurable. | 001, 012 |
 | OQ-020 | Is 32 KiB enough for each of the HTML and text bodies? | 32 KiB. | 001, 011 |
-| OQ-021 | Portal reachable through VPN, or public with an address allow list? | VPN. | 007 |
-| OQ-022 | Certificates: Key Vault certificates (which certificate authority) or a design using free managed certificates? | Key Vault certificates. | 006, 007 |
 | OQ-023 | Monthly Azure budget, expected volume and availability target. | No sizing commitment. | 007 |
 | OQ-024 | Who handles reverse DNS, the abuse mailbox and blocklist removal, and who may enable direct delivery for a tenant? | Platform administrator. | 002 |
 | OQ-029 | Is mandatory MFA acceptable, including enrolment of existing administrators at their next sign-in? | Mandatory. | 012 |
@@ -55,3 +53,6 @@ OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storag
 | Malware scanning | ClamAV; tenant policy `off` or `required`; unavailable scanner refuses as retryable. |
 | Mail servers | Written in-house in .NET (ADR 0252). |
 | MVP | Portal, send API with several senders and templates, relay and direct-MX, on Azure. |
+| Azure access (OQ-021, 2026-12-24) | Economy: public API and admin portal on Azure Container Apps ingress; portal restricted to an operator IP allow list plus mandatory MFA; no Application Gateway, no VPN. |
+| Azure certificates (OQ-022, 2026-12-24) | Free managed certificates (custom API name) and platform certificates; no operator-bought certificates. The portal keeps the platform host name because managed certificates do not work behind IP restrictions. |
+| Azure first release (2026-12-24) | After the DNS work, the Azure installation with relay delivery; no direct-MX yet. |

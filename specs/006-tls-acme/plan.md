@@ -8,15 +8,15 @@ Introduce the certificate source contract with a file adapter, then shared encry
 
 ## Delivery order
 
-1. **MVP, relay**: Key Vault certificates on the 007 topology, gateway rotation, served-certificate expiry view. No new database table, private key handling in the application or package.
+1. **MVP, relay**: platform and managed certificates on the 007 Container Apps ingress, served-certificate expiry view. No new database table, private key handling in the application or package.
 2. **MVP, direct delivery**: certificate source contract and file adapter for the bounce listener.
 3. **Later**: shared custody → ACME HTTP-01 → renewal and rollback → DNS-01 → mail and tenant hosts, edge export.
 
 ### MVP design (Azure)
 
-Feature 007 owns the gateway, private portal, vault and alerts. This feature adds the certificate rules to them: an `azurerm_key_vault_certificate` (or import procedure) per web host, a version-less secret reference on the gateway with read access to that secret only (**Proposed default (review)**; it is an exception to 007-FR-008 pinning that 007 must accept), and the existing pinned secret volume and rotation review for the portal and backends. TLS between gateway, edge and application stays verified, so the application needs no forwarded-scheme trust.
+Feature 007 owns the ingress, allow list, vault and alerts. Public certificates are managed by Azure: the installer binds a free managed certificate to a custom API name (CNAME validation) and otherwise uses the platform host names; the allow-listed portal always uses the platform name. The installer's seed job creates an internal CA and backend certificate in Key Vault; the edge sidecar verifies it over loopback, so the application needs no forwarded-scheme trust. Owner decision 2026-12-24: no Application Gateway, no VPN.
 
-`Certificates:Monitor:HostNames` lists operator-configured names. `TlsCertificateProbe` (Infrastructures) connects to port 443 with SNI, validates chain and name, and returns validity only; bounded timeout, cached five minutes. `GET /api/admin/platform/certificates` and aggregate metrics expose it. The portal's own private CA or certificate trust must be configurable for the probe.
+`Certificates:Monitor:HostNames` lists operator-configured names. `TlsCertificateProbe` (Infrastructures) connects to port 443 with SNI, validates chain and name, and returns validity only; bounded timeout, cached five minutes. `GET /api/admin/platform/certificates` and aggregate metrics expose it. The probe runs in the portal, which reaches the public names; the portal's own name answers it only if the environment's outbound address is allowed, so it is monitored from outside or omitted.
 
 For the bounce host, 007 delivers chain and key files from Key Vault to the mail VM and `FileCertificateSource` serves them to 004's `mx` role.
 

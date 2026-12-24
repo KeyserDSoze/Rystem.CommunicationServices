@@ -387,3 +387,15 @@ The first full backend run after both phases had 2 failures: the runtime role gu
 One contract expectation is weaker for Cloudflare, by design (ADR 0263): its API has no conditional write, so a value added by somebody else between the read and the write is kept beside the platform's instead of reported as a conflict.
 
 Limits of this evidence: CI not run (nothing pushed). **No adapter has reached its real provider**: the stand-ins were written from the API references, so sign-in, the least-privilege permissions and policies shown in the portal, error codes and answer shapes are unverified (T042, T057–T059). Drift timing was not observed over real hours. T051: drift and operations are audited and shown; no events are published because 003 has no outbox yet. Chromium only.
+
+## Azure relay installation (007 GM-A), offline, 2026-12-24
+
+| Item | Value |
+|---|---|
+| Revision | `12dcfe4` plus the installation files, committed afterwards. |
+| Red phase | Mocked `terraform test` for `infra/azure/install` failed on undeclared resources; `test_seed_secrets` and `test_install` failed before their modules existed; the modified-checkout test failed before the check. |
+| Green | Terraform 1.12.2: 11/11. `python3 -m unittest discover -s tools/azure`: 48/48. |
+| Local rehearsal | Committed application sources, fake identity and vault endpoints, PostgreSQL 17 with TLS: seed, prepare, migrate and grant jobs passed and reran; a role bound to another identity was refused; five workloads started; portal sign-in and public OpenAPI worked and unauthenticated send returned 401; rate limiting followed the real client despite a forged `X-Forwarded-For`; the resolver refused `dnssec-failed.org`. |
+| Not exercised | Azure Data Protection, ingress restrictions, certificates, Entra roles, private endpoints. No Azure access; no gate passed. |
+
+CI for `12dcfe4` on tag `test-20261224-azuredns`: `CI` 51662915298, `Frontend CI` 51662915422 and `Azure Terraform validation` 51662915504 passed.

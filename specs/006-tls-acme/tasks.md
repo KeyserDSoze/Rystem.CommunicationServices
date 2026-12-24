@@ -21,8 +21,8 @@
 
 ## Phase 1 — Azure web certificates (MVP, relay)
 
-- [ ] T003 [006-US-01] Write the Azure MVP TLS ADR in `adr/` (next free number): Key Vault custody, gateway rotation, managed-certificate limits.
-- [ ] T004 [006-US-01] Add failing `infra/azure/network/tests/web-certificates.tftest.hcl` (version-less gateway reference, single-secret access, renewal policy, disabled by default), then `web-certificates.tf` and `variables.tf` (with 007's `gateway.tf`).
+- [ ] T003 [006-US-01] Write the Azure MVP TLS ADR in `adr/` (next free number): platform and managed certificates, IP restriction limit, internal backend certificate.
+- [ ] T004 [006-US-01] Add failing tests in `infra/azure/install/tests/install.tftest.hcl` and `tools/azure` (custom name records and binding, backend certificate creation and renewal), then implement them with 007.
 
 ## Phase 2 — Served certificate visibility (MVP)
 
@@ -32,7 +32,7 @@
 - [ ] T008 [006-US-01] Add failing platform and tenant-denial tests in `tests/backend/Applications.Tests/CertificateHttpTests.cs`, then GET in `src/backend/Applications/Email/CertificateEndpoints.cs`; admit the route in `deploy/nginx/admin-nginx.conf`.
 - [ ] T009 [006-US-01] Add failing `src/frontend/tests/certificates.spec.ts`, then `CertificatePanel.tsx`, `PortalNavigation.tsx`, `App.tsx`, `api.ts`, `i18n.ts`; update `tests/navigation.spec.ts`.
 - [ ] T010 [006-US-01] Add the aggregate expiry metric in `src/backend/Applications/Email/AggregateMetricsExporter.cs` with tests.
-- [ ] T011 [006-US-01] Write `docs/tls-certificates.md` (Key Vault issuance or import, gateway and portal rotation, DNS and CAA records) and record the rotation runbook.
+- [ ] T011 [006-US-01] Write `docs/tls-certificates.md` (managed certificate conditions, DNS and CAA records, internal certificate renewal); the installation steps are in `docs/azure-install.md`.
 
 ## Phase 3 — Certificate source for the bounce listener (MVP, direct delivery)
 
@@ -46,7 +46,7 @@
 ## External acceptance (MVP, real Azure)
 
 - [ ] T018 Check API and portal with an independent TLS client; confirm TLS 1.2+, trusted chain and matching portal expiry (006-AC-01, 03).
-- [ ] T019 Rotate the gateway certificate in Key Vault and confirm it is served without redeployment (006-AC-02).
+- [ ] T019 Bind a real custom API name and record the managed certificate, its issuer and renewal state (006-AC-02).
 - [ ] T020 Verify STARTTLS on the bounce host from the Internet with and without SNI (after 004 and 007 deploy it).
 
 # Later

@@ -4,12 +4,12 @@
 
 ## Summary
 
-Turn the existing Azure acceptance foundation into an installable MVP: private runner, one deployment command, migration and provisioning jobs, Key Vault seeding, a public API gateway, a private portal and a mail VM for delivery. Deliver relay sending first (current code), then direct-MX when features 002 and bounce reception exist. Docker Compose stays as the development and test environment. Kubernetes, AWS and Google Cloud follow.
+GM-A, the relay MVP, is one command from an operator workstation: Terraform builds a small private data tier and a public Container Apps environment, images are built by the registry, and jobs inside the virtual network create secrets, map identities, migrate and grant. Access follows the owner's economy decision of 2026-12-24 (managed certificates, operator IP allow list, no Application Gateway, no VPN). Direct-MX (GM-B) adds a mail VM when features 002 and bounce reception exist. Docker Compose stays as the development and test environment. Kubernetes, AWS and Google Cloud follow.
 
 ## Technical Context
 
-**Language/Version**: .NET 11; SDK selected by `global.json`; Python 3 for tools and tests; Bash for jobs
-**Primary Dependencies**: Terraform (CI pins 1.12.2, AzureRM 4.x), Azure Container Apps, PostgreSQL Flexible Server, Key Vault, ACR, Application Gateway, VPN Gateway, Linux VM, Unbound, NGINX
+**Language/Version**: .NET 11; SDK selected by `global.json`; Python 3 for tools and tests; POSIX shell for jobs
+**Primary Dependencies**: Terraform (CI pins 1.12.2, AzureRM 4.x), Azure CLI, Azure Container Apps and jobs, PostgreSQL Flexible Server, Key Vault, ACR, Unbound, NGINX; a Linux VM only for GM-B
 **Storage**: PostgreSQL; Blob for the key ring (message content storage only when attachments arrive)
 **Testing**: `terraform test` with mocked providers, Python `unittest`, xUnit with real PostgreSQL, Compose end-to-end, dedicated-subscription acceptance
 **Target Platform**: Azure; Docker for development; later Kubernetes, AWS, Google Cloud
@@ -21,98 +21,96 @@ Turn the existing Azure acceptance foundation into an installable MVP: private r
 
 - [x] Domain boundaries are preserved: host configuration, infrastructure adapters and deployment code only.
 - [x] Test-first static, integration and acceptance coverage is planned.
-- [x] Least privilege, deny-by-default network and private administration are covered.
+- [x] Least privilege, deny-by-default network and allow-listed administration are covered.
 - [x] Secret custody, payload privacy and recovery are addressed.
 - [x] Uncertain handoffs, upgrade, rollback and per-gate evidence are explicit.
 - [x] ADRs and operations documentation are tasks.
 
 ## Design and Research
 
-### Azure MVP topology
+### Azure MVP topology (GM-A)
 
 ```text
-Internet ─TLS─> Application Gateway (WAF) ─TLS─> API app [NGINX sidecar + application]
-Operator ─VPN─> VNet ─TLS─> portal app ─TLS─> administration app
-Container Apps: administration, portal, API, dns-refresh, retention, dispatch (until retired)
-Mail VM: resolver, delivery ──587/465──> relay
-                            └─25──> recipient MX        (static public IP + PTR)
-  (not eligible for port 25: direct delivery runs on an external host over VPN)
-Private: PostgreSQL, Key Vault, Blob (key ring), ACR
-Runner VM: terraform, image build, secret seeding, job control
+Applications ─TLS─> Container Apps ingress ─> api    [edge NGINX ─TLS(loopback)─ application]
+Operator IPs ─TLS─> Container Apps ingress ─> portal [edge NGINX ─TLS(loopback)─ application + resolver]
+No ingress:  dispatch ──587/465──> relay    dns [application + resolver]    retention
+Jobs:        seed, db-prepare, db-migrate, db-grant
+Private:     PostgreSQL (delegated subnet), Key Vault and Blob (private endpoints)
+Registry:    Basic, Entra ID only (public code images)
+Workstation: Terraform, Azure CLI, git ──> Azure management API only
 ```
 
-Existing Container Apps resources are promoted to operational settings at their current Terraform addresses where possible, instead of adding parallel apps. An example `mvp.tfvars` selects exactly the MVP set; other options stay off.
+The installation is its own Terraform root, `infra/azure/install`, so that the acceptance foundation in `infra/azure/network` (internal environment, review gates) keeps its contract. It reuses the same grant files, runtime profiles and role names.
 
 ### Subscription decision
 
 The operator declares the subscription type; the declaration is confirmed by a connectivity test from the mail VM. No reliable offline test is assumed.
 
 - **Eligible (Enterprise Agreement, MCA-E, or approved Dev/Test exemption)**: the mail VM has a Standard static public IP on its network interface (no NAT gateway on that subnet) with `reverse_fqdn`. The forward A record must exist before the reverse FQDN is set, so this is a second reviewed apply.
-- **Not eligible**: relay works unchanged. For direct-MX, the same `mailhost` image runs as `delivery`, claiming only `direct` work, on an operator-supplied host outside Azure with static IP and PTR (002-FR-049, 007-PD-03). It reaches PostgreSQL and private endpoints through a site-to-site VPN with `sslmode=verify-full`, holds DKIM and credential keys as protected files and runs its own validating resolver. Password authentication stays disabled: the host is onboarded to Azure Arc and its system-assigned identity is mapped to `PostgresDelivery`, which needs an explicit system-assigned mode in the database authentication code. Relay dispatch and the bounce listener stay on Azure.
+- **Not eligible**: relay works unchanged. For direct-MX, the same `mailhost` image runs as `delivery`, claiming only `direct` work, on an operator-supplied host outside Azure with static IP and PTR (002-FR-049, 007-PD-03). It reaches PostgreSQL and private endpoints through a site-to-site VPN (to be revisited: it adds the gateway cost that the economy decision removed) with `sslmode=verify-full`, holds DKIM and credential keys as protected files and runs its own validating resolver. Password authentication stays disabled: the host is onboarded to Azure Arc and its system-assigned identity is mapped to `PostgresDelivery`, which needs an explicit system-assigned mode in the database authentication code. Relay dispatch and the bounce listener stay on Azure.
 
 Container Apps cannot host direct delivery (port 25 unsupported for that platform, no controllable PTR).
 
 ### Access
 
-- **Certificates** (007-PD-09, consistent with 006): Application Gateway and Container Apps with Key Vault certificates; no Microsoft free managed certificates. The gateway uses a user-assigned identity with read access to its one certificate secret and an unversioned secret reference; it checks for new versions every four hours ([documentation](https://learn.microsoft.com/en-us/azure/application-gateway/key-vault-certs)). The private vault needs the `privatelink.vaultcore.azure.net` zone linked to the VNet. Portal, backend and bounce listener keep pinned versions and reviewed rotation. Feature 006 adds `web-certificates.tf` and the served-expiry view.
-- **Public API**: Application Gateway WAF v2 in a new subnet; public certificate from Key Vault; only the API hostname; backend HTTPS to the API app with the private CA as trusted root and the API hostname as host header; a local health location added to the edge configuration.
-- **Client address**: today every caller behind a proxy shares one source bucket. The gateway rewrites `X-Forwarded-For` to the client address without port; the sidecar takes only the last hop, only from the gateway path, and overwrites the header; the application trusts the loopback peer (`EmailPublicApi__TrustedProxyAddress`). NSGs restrict who can reach the API app. This reuses the existing single trusted proxy contract. Tests cover spoofed headers.
-- **Portal**: VNet-only ingress (`private_edge_access = ["admin"]`), reached through point-to-site VPN. Private name resolution for VPN clients is a documented hosts entry until a private resolver endpoint is justified. An operator IP allow list on a public listener is the alternative if the VPN is refused.
+- **Certificates** (007-PD-09): the platform certificate for `*.<environment>.azurecontainerapps.io`, and a free managed certificate for an optional custom API name, bound by the installer after the CNAME and `asuid` TXT records exist. A managed certificate needs the app to be reachable from the certificate authority, so it cannot be combined with IP restrictions ([documentation](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates), [platform issue](https://github.com/microsoft/azure-container-apps/issues/1542)); therefore the portal keeps the platform name.
+- **Portal**: external ingress with [IP restrictions](https://learn.microsoft.com/en-us/azure/container-apps/ip-restrictions) (all `Allow` rules, so everything else is refused), mandatory MFA in the application.
+- **API**: external ingress without restrictions; rate limits and route admission in the NGINX sidecar; API keys in the application.
+- **Client address**: the platform [appends the client address](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview) as the last `X-Forwarded-For` entry. The sidecar takes only that entry and overwrites the header; the application trusts the loopback peer only (`Administration__TrustedProxyAddress`, `EmailPublicApi__TrustedProxyAddress`). This reuses the single trusted proxy contract and needs no application change.
+- **Edge configuration**: Terraform renders `deploy/nginx/*.conf` (TLS listener replaced by the plain ingress port, host names, loopback backend, probe port), so route admission has one source.
+- **Transport**: the application listens with TLS on 8443 using an internal certificate; the sidecar verifies it. The hop from the managed ingress to the sidecar stays inside the environment and is not encrypted (**Proposed default (review)**; peer encryption of the environment is not enabled).
 
 ### Identities and secrets
 
 | Identity | Attached to | Rights |
 |---|---|---|
-| database capability (existing, plus `PostgresDelivery`) | its workload | one SQL role |
-| `db-owner` (new) | migration job | schema owner, not superuser |
-| `db-admin` (new) | provisioning job | Entra administrator of the server |
-| secret readers (existing pattern) | one workload each | named secrets only |
-| gateway (new) | Application Gateway | its certificate secret only |
-| bounce certificate reader (new) | mail VM | listener chain and key secrets only |
-| pull (existing) | all workloads and mail VM | `AcrPull` |
+| one per database capability | the workloads that use it | one SQL role |
+| `owner` | prepare, migrate and grant jobs | database schema owner; reads the initial password secret |
+| `admin` | prepare job | Entra administrator of the server |
+| `seed` | seed job | Key Vault Secrets Officer |
+| `portal`, `api`, `dispatch` secret readers | one workload each | named secrets only |
+| `keyring` | portal | the key ring container and wrapping key only |
+| `dns-apply` | portal, only when zones are listed | DNS Zone Contributor on those zones |
+| `pull` | all workloads and jobs | `AcrPull` |
 
-The seeding tool runs on the runner: it creates missing secrets only (DKIM wrapping key, relay credential key, internal CA and backend/edge certificates, initial administrator password) with expiry dates, imports operator certificates and relay password from protected files, and creates the Data Protection RSA key (needs a key-creation role that the current secrets officer role does not give). Values never pass through Terraform or command arguments. The operator reads the initial password from the vault.
-
-Code needed: a `RelayCredentialKey` slot (feature 002) and a DKIM-only reader for the administration app; key slots and managed-identity database authentication must be usable by MailHost, so they move to a shared location.
+The seed job creates what is missing: three encryption keys, the internal CA and backend certificate. It never replaces an encryption key. The operator chooses the initial password; the installer writes it once through the management API. The Data Protection RSA key is created by an ARM deployment (idempotent, no data-plane access). No value passes through Terraform or a command line.
 
 ### Deployment sequence
 
 ```text
-python3 tools/azure/deploy.py <environment.json>
+python3 tools/azure/install.py my-installation.tfvars.json
 ```
 
-Bootstrap, once per environment: `infra/azure/bootstrap` creates the state account and runner VM (no public IP); its own state handling is documented.
+1. Check the settings, the signed-in subscription and register resource providers.
+2. Terraform foundation, keeping the release that already runs.
+3. Write the initial administrator password if absent.
+4. Build the images of the checked-out commit in the registry (or with local Docker); pin digests.
+5. Terraform jobs; run `seed`, `db-prepare`, `db-migrate`, `db-grant`. A failure stops before any application changes.
+6. Terraform applications with the digests and the pinned secret versions.
+7. Bind the custom API name with a managed certificate; check that the public API answers; print URLs.
 
-1. Validate configuration, subscription, quotas and provider registrations.
-2. Terraform foundation (plan shown; apply needs confirmation).
-3. Build and push images from the checked-out revision; record digests. The portal is built from a committed lockfile and passed through the existing manifest and context tools.
-4. Seed missing secrets.
-5. Run the migration job, then the provisioning job, then verification.
-6. Terraform workloads with the recorded digests and secret versions.
-7. Probe private readiness and public negative routes; print a redacted report with DNS records still to publish and direct-MX availability.
-
-Every step checks its own result and can be rerun. The existing release inventory and rollback review tools are fed from the recorded release.
+Every step can be rerun. An update replaces the database schema while the old revision still runs, so it needs a maintenance window (007-PD-11).
 
 ### Migration and provisioning
 
-Same grant files everywhere: `deploy/database/roles/*.sql`, applied by `deploy/database/provision.sh`.
+Same grant files everywhere: `deploy/database/roles/*.sql`, applied by `deploy/database/provision.sh` locally and by the `db-grant` job on Azure with the same statements.
 
-1. Terraform creates the database. The provisioning job creates missing Entra principal mappings (`pgaadauth_create_principal_with_oid` in `postgres`), checks that existing ones have the same object ID, and ensures schema `rystem` owned by the owner role.
+1. Terraform creates the database. The `db-prepare` job creates missing Entra principal mappings (`pgaadauth_create_principal_with_oid` in `postgres`), checks that existing ones have the same object ID, and ensures schema `rystem` owned by the owner role.
 2. The migration job runs the application with `Administration__InitializeOnly=true` as the owner; the initial password comes from a vault secret on first installation only.
-3. Provisioning applies exact grants in one transaction for enabled capabilities and revokes unknown ones.
-4. Verification runs `--verify-restored-database` and the MailHost equivalent.
+3. The `db-grant` job applies the exact grants in one transaction, run by the schema owner, after revoking previous ones.
+4. Every workload verifies its privileges at startup with the existing guards.
 
 Because provisioning both precedes (schema ownership) and follows (grants) migration, the job has two explicit modes. Local Compose uses password mode with SCRAM verifiers. `tools/azure/prepare_sql_principals.py` keeps the role-name mapping as the single source.
 
-### Mail VM
+### Mail VM (GM-B only)
 
-Ubuntu LTS defined in Terraform, no inbound public access until bounce reception is enabled, patching enabled. Cloud-init installs Docker and systemd units without secrets. Runs Unbound (private address, reachable from workload subnets on port 53) and, from GM-B, the `mailhost` image as `delivery` with the delivery identities, pinned vault secrets and a stop timeout longer than the drain deadline. A single VM is a single point of failure for delivery and resolution: queued mail waits, nothing is lost; recovery is redeploy.
+Ubuntu LTS defined in Terraform, no inbound public access until bounce reception is enabled, patching enabled. Cloud-init installs Docker and systemd units without secrets. Runs Unbound and the `mailhost` image as `delivery` with the delivery identities, pinned vault secrets and a stop timeout longer than the drain deadline. A single VM is a single point of failure for delivery: queued mail waits, nothing is lost; recovery is redeploy.
 
 **Bounce-only listener (GM-B)**: the `mx` role of feature 004 (phases 1, 2 and 6) for the return-path domain only, on the mail VM, with a static public IP and inbound TCP 25, also when `delivery` runs outside Azure. It has no mailboxes, object storage or ClamAV. Chain and key are delivered from Key Vault as protected files and served by 006's `FileCertificateSource` (`Certificates:Hosts` with usage `Mx`); replacing the files needs no restart. The installation report lists the bounce host MX and address records. 004 must support this mode in production without a mailbox read path.
 
 ### Observability, backup, upgrade
 
-- Alerts from platform metrics (gateway, database, Container Apps restarts, VM), plus queue age and failures; redacted platform logs to the existing private workspace after review. Current configuration exports no logs.
+- Alerts from platform metrics (ingress, database, Container Apps restarts and job failures), plus queue age and failures. The installation keeps container logs 30 days with a daily cap; the application logs no secrets or payloads.
 - Backup: database point-in-time restore (35 days), vault soft delete and purge protection, key-ring blob versioning. No geo-redundancy in the MVP.
 - Restore into an isolated environment with workers disabled and outbound mail blocked by NSG; reconcile uncertain handoffs before enabling.
 - Upgrade: record restore point, scale workers and API to zero, stop delivery, migrate, provision, verify, start. Image-only rollback through `tools/azure/release_rollback.py`; a database restore after accepting messages loses them and needs explicit approval.
@@ -157,39 +155,34 @@ Referenced by features 004 and 009; applies to every target.
 
 | Stage | Needs |
 |---|---|
-| GM-A relay | Current code, this plan and 006-US-01 |
+| GM-A relay | Current code, this plan and 006-US-01 (only the served-expiry view needs application work) |
 | GM-B direct-MX | 002 (`MailHost` and `mailhost` image stage, delivery, pools, preflight), 003 event outbox, 004 bounce-only listener, 006-US-02 operator certificate files |
 | Later roles | 001 content store and scanner, 004, 008, 009, 006 |
 
 ## Project Structure
 
 ```text
-infra/azure/bootstrap/{*.tf,tests/}
-infra/azure/network/{gateway.tf,web-certificates.tf,vpn.tf,mail-vm.tf,resolver.tf,database-jobs.tf,alerts.tf,mvp.tfvars.example,tests/*.tftest.hcl}
-tools/azure/{deploy.py,seed_secrets.py,prepare_sql_principals.py,release_rollback.py,test_*.py}
-deploy/{Dockerfile,portal.Dockerfile,compose.stack.yml}
-deploy/database/{Dockerfile,provision.sh,roles/*.sql}
-deploy/nginx/{email-proxy.conf,nginx.conf}
-deploy/mail-vm/{cloud-init.yaml,*.service}
-deploy/external-delivery/{compose.yml,README.md}
-deploy/helm/rystem-mail/        (after MVP)
-infra/{aws,gcp}/                (after MVP)
-tests/backend/Applications.Tests/DeploymentRoleProvisioningTests.cs
-docs/{azure-installation,azure-operations}.md
+infra/azure/install/{*.tf,tests/install.tftest.hcl}
+infra/azure/images/{portal,api-edge,resolver,database,seed}.Dockerfile and their scripts
+tools/azure/{install.py,seed_secrets.py,test_*.py}
+deploy/{Dockerfile,nginx/*.conf,database/roles/*.sql}   (shared with the local stack)
+deploy/mail-vm/, deploy/external-delivery/              (GM-B)
+deploy/helm/rystem-mail/, infra/{aws,gcp}/              (after MVP)
+docs/{azure-install,azure-operations}.md
 ```
 
-**Structure Decision**: The existing single Azure root stays; bootstrap is separate because it must exist before remote state.
+**Structure Decision**: A second Azure root for the installation, so the reviewed acceptance root keeps its internal topology and tests.
 
 ## Risks and Rollback
 
-- The subscription type decides the direct-MX design; a later subscription change can block port 25.
-- An external delivery host holds DKIM and credential keys outside the vault and depends on the VPN.
-- Azure address ranges may have poor reputation; warm-up and blocklist work is operational, and relay stays available.
-- Fixed monthly cost (gateway, VPN, Premium registry, general-purpose database, VMs) may exceed MVP expectations.
+- The portal is on a public address: the allow list, MFA and rate limits are the barriers. A dynamic operator address locks the operator out until the list is applied again.
+- No web application firewall in front of the API.
+- One replica per workload and one Burstable database: a restart or platform update interrupts service briefly.
+- Local Terraform state: losing it means importing resources by hand.
+- The portal host name is the platform name; a custom portal name would need a certificate other than a managed one.
 - Exact schema-version guards make each schema upgrade an outage.
 - A missing grant stops a role at startup; provisioning tests run for every schema change.
-- Single mail VM and resolver: delivery and domain verification stop if it fails.
-- The gateway disables its HTTPS listener if it cannot read its certificate; alert on it. A bad renewed version is picked up automatically.
+- The subscription type decides the direct-MX design (GM-B).
 - A wrong proxy trust rule lets callers evade or poison rate limits.
 - Changing resource names or addresses can replace protected resources; review every plan.
 - Rollback never removes destruction guards, widens public access or replays uncertain handoffs.
@@ -198,6 +191,6 @@ docs/{azure-installation,azure-operations}.md
 
 | Exception | Reason | Simpler alternative rejected because |
 |---|---|---|
-| Mail VM beside Container Apps | Direct-MX needs port 25, a static address and PTR. | Container Apps provides none of these. |
-| Private runner VM | Registry, vault, database and state have no public data plane. | Opening them to deploy from a workstation weakens the foundation. |
-| Application Gateway plus NGINX sidecar | Public entry, WAF and strict route admission with trustworthy client address. | Exposing the app directly loses both. |
+| NGINX sidecar behind the managed ingress | Strict route admission, rate limits and a trustworthy client address. | Exposing the application directly loses them. |
+| Jobs inside the network | Vault and database have no public data plane. | Opening them to install from a workstation weakens the data tier. |
+| Mail VM beside Container Apps (GM-B) | Direct-MX needs port 25, a static address and PTR. | Container Apps provides none of these. |

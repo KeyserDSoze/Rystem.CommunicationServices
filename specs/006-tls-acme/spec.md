@@ -3,17 +3,17 @@
 **Feature Directory**: `specs/006-tls-acme`
 **Created**: 2026-12-24
 **Status**: Draft — no implementation of the lifecycle; existing staging helpers only
-**Input**: User-approved scope (ADR 0250, ADR 0252): operator-provided certificates or automated ACME, for the web edge and mail hosts; DKIM stays separate. Product owner decision 2026-12-24: the MVP runs on Azure
+**Input**: User-approved scope (ADR 0250, ADR 0252): operator-provided certificates or automated ACME, for the web edge and mail hosts; DKIM stays separate. Product owner decision 2026-12-24: the MVP runs on Azure. Product owner decision 2026-12-24 (access): Azure Container Apps ingress with free managed certificates, portal behind an operator IP allow list, no Application Gateway and no VPN
 
 Items marked **Proposed default (review)** are chosen so work can proceed; see [Open decisions](#open-decisions-oq-011).
 
 ## Release scope
 
-The product owner's MVP runs on Azure and is: an admin portal to configure domains, DNS and everything else; REST sending from several sender addresses, through a relay or directly; and mail that recipients see as legitimate and secure. It has no submission or IMAP listener. Feature [007](../007-deployment/spec.md) places the public API behind Application Gateway, keeps the portal private, and, for direct delivery, runs a bounce listener (`mx` role, return-path domain only).
+The product owner's MVP runs on Azure and is: an admin portal to configure domains, DNS and everything else; REST sending from several sender addresses, through a relay or directly; and mail that recipients see as legitimate and secure. It has no submission or IMAP listener. Feature [007](../007-deployment/spec.md) publishes the API through Azure Container Apps ingress, restricts the portal to operator addresses, and, for direct delivery, runs a bounce listener (`mx` role, return-path domain only).
 
 | Scope | Stories | Content |
 |---|---|---|
-| **MVP, relay** | 006-US-01 | Certificates in Key Vault for the public API and private portal, renewal by Azure where it applies, expiry visibility |
+| **MVP, relay** | 006-US-01 | Certificates issued and renewed by Azure for the public API and the allow-listed portal, expiry visibility |
 | **MVP, direct delivery** | 006-US-02 | The certificate source with operator files, used by the bounce listener for STARTTLS |
 | **Later** | 006-US-03–06 | In-house ACME, automated renewal and rollback, DNS-01, tenant host names, submission and IMAP host certificates |
 
@@ -21,16 +21,16 @@ The product owner's MVP runs on Azure and is: an admin portal to configure domai
 
 ### User Story 1 — Trusted HTTPS for the Azure MVP (MVP, Priority: P1) [006-US-01]
 
-As a platform operator, I want the API and portal certificates held in Key Vault, renewed with as little manual work as Azure allows and visible before they expire.
+As a platform operator, I want trusted API and portal certificates that Azure issues and renews, visible before they expire.
 
-**Why this priority**: Needed by the MVP and the least to operate within the chosen Azure topology.
+**Why this priority**: Needed by the MVP and the least to operate within the chosen Azure access architecture.
 
-**Independent Test**: Offline Terraform and probe tests; on a live deployment check both host names with an independent TLS client and rotate the gateway certificate.
+**Independent Test**: Offline Terraform and probe tests; on a live deployment check both host names with an independent TLS client and bind a custom API name.
 
 **Acceptance Scenarios**
 
-1. **006-AC-01** **Given** a deployment, **when** the API is called publicly or the portal is opened on the private path, **then** each presents a trusted certificate held in Key Vault, TLS 1.2 or newer, traffic to backends is verified TLS and no plaintext API is offered.
-2. **006-AC-02** **Given** a new certificate version in Key Vault, **when** it is the gateway certificate, **then** the gateway serves it without redeployment; portal and backend certificates change through the reviewed rotation procedure.
+1. **006-AC-01** **Given** a deployment, **when** the API is called publicly or the portal is opened from an allowed address, **then** each presents a trusted certificate, TLS 1.2 or newer, the edge verifies the application's TLS and no plaintext is offered outside the environment.
+2. **006-AC-02** **Given** a custom API name whose DNS records are published, **when** the installation completes, **then** the name is served with a free managed certificate that Azure renews without redeployment; the internal backend certificate is renewed by the installer before expiry.
 3. **006-AC-03** **Given** a configured host name whose served certificate is near expiry, invalid or unreachable, **when** a platform administrator opens Certificates, **then** host, expiry and level are shown and an aggregate metric reflects it.
 
 ### User Story 2 — Use operator-provided certificates on mail listeners (MVP with direct delivery, Priority: P1) [006-US-02]
@@ -118,8 +118,8 @@ MVP (relay): FR-005, 023 (monitored hosts only), 025 and 027–030; FR-021 limit
 
 **MVP on Azure**
 
-- **006-FR-027**: Public and private web certificates MUST be held in Key Vault. No private key appears in Terraform state inputs, images or logs. **Proposed default (review)**: the gateway references its certificate without a version so renewals are picked up; other consumers keep pinned versions.
-- **006-FR-028**: Where the operator's Key Vault has an integrated certificate authority, renewal MUST be configured as automatic; otherwise the certificate is imported manually and alerted at least 30 days before expiry.
+- **006-FR-027**: Public web certificates MUST be issued and renewed by Azure: the platform certificate for platform host names and a free managed certificate for a custom API name. The internal edge-to-application certificate MUST be generated inside the network, held in Key Vault and referenced by pinned version. No private key appears in Terraform state inputs, images or logs.
+- **006-FR-028**: A custom API name MUST keep the conditions of managed renewal (public ingress without IP restriction, CNAME directly to the app, `asuid` TXT record, CAA allowing `digicert.com`); apps with an IP allow list MUST NOT depend on a managed certificate. A rerun of the installation MUST renew the internal certificate within one year of expiry.
 - **006-FR-029**: System MUST report validity and alert level of the certificate actually served on operator-configured host names, to platform administrators only. Probe targets MUST NOT come from tenant or request input.
 - **006-FR-030**: Documentation MUST give certificate issuance, import, rotation, DNS and CAA steps for the Azure MVP and the bounce host.
 
@@ -174,7 +174,7 @@ MVP (relay): FR-005, 023 (monitored hosts only), 025 and 027–030; FR-021 limit
 
 ## Success Criteria
 
-- **006-SC-000**: (MVP) Portal and API on Azure pass an independent TLS check, a gateway certificate renewal needs no redeployment, served expiry is visible in the portal, and (direct delivery) the bounce host offers STARTTLS with a valid certificate.
+- **006-SC-000**: (MVP) Portal and API on Azure pass an independent TLS check, public certificate renewal needs no redeployment, served expiry is visible in the portal, and (direct delivery) the bounce host offers STARTTLS with a valid certificate.
 - **006-SC-001**: A listener changes certificate with no restart and no dropped established connection.
 - **006-SC-002**: Issuance and renewal pass against Pebble for HTTP-01 and DNS-01, including injected errors.
 - **006-SC-003**: Two replicas never activate conflicting generations or both order the same host.
@@ -183,28 +183,29 @@ MVP (relay): FR-005, 023 (monitored hosts only), 025 and 027–030; FR-021 limit
 
 ## Assumptions and Boundaries
 
-- Gateway and portal certificates of the Azure MVP are consumed by Azure resources, not through the certificate source. The gateway and vault infrastructure belong to feature 007.
+- Public web certificates of the Azure MVP are managed by Azure and used by its ingress, not through the certificate source. That infrastructure belongs to feature 007.
 - Private backend TLS (`BackendTls:*`, [ADR 0196](../../adr/0196-explicit-backend-tls.md)) and collector mTLS are unchanged.
 - No client certificates, DANE/TLSA, TLS-ALPN-01, OCSP stapling or tenant-uploaded private keys (**Proposed default (review)**).
 - `MailHost` listeners are built by features 004 and 009; this feature delivers the source they consume.
-- The private administrative host must not be exposed for HTTP-01; it uses DNS-01 or files.
+- The allow list of the administrative host must not be widened for certificate issuance; a custom portal name uses DNS-01 or files.
 - DNS record publication and verification belong to feature 005.
 
 ## Azure MVP TLS path
 
-Platform-managed certificates would be simplest but do not fit the topology of 007:
+Decided by the owner on 2026-12-24 (access through Container Apps ingress):
 
-| Azure option | Managed certificate | Fit |
+| Host | Certificate | Why |
 |---|---|---|
-| Application Gateway (007, public API) | No free managed certificate; [Key Vault references with rotation](https://learn.microsoft.com/en-us/azure/application-gateway/key-vault-certs) | Used |
-| Internal Container Apps (007, portal) | [Managed certificates need public HTTP ingress](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates) | Not available |
-| Front Door, or public Container Apps ingress, instead of the gateway | Managed certificates | Alternative that would change 007 |
+| Public API, custom name | [Free managed certificate](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates), validated by CNAME | Public ingress without restrictions |
+| Public API and portal, platform names | Platform certificate of `*.<environment>.azurecontainerapps.io` | Nothing to issue or renew |
+| Portal, custom name | Not offered in GM-A | A managed certificate is neither issued nor renewed behind [IP restrictions](https://github.com/microsoft/azure-container-apps/issues/1542) |
+| Edge to application | Internal CA and certificate created by the installer, in Key Vault | Loopback hop inside a replica |
 
-Key Vault automatic renewal works only with its [integrated certificate authorities](https://learn.microsoft.com/en-us/azure/key-vault/certificates/certificate-scenarios). Platform behavior must be re-checked at implementation time.
+Platform behavior must be re-checked at external acceptance.
 
 ## Existing Behavior and Gap
 
-- The existing Azure edges are internal, with pinned Key Vault certificate secrets ([ADR 0201](../../adr/0201-private-azure-admin-portal.md), [ADR 0214](../../adr/0214-native-azure-edge-secret-volumes.md)); there is no public gateway or expiry view yet.
+- The GM-A installation (`infra/azure/install`) uses platform and managed certificates and an internal backend certificate; the acceptance edges of `infra/azure/network` stay internal with pinned Key Vault certificate secrets ([ADR 0201](../../adr/0201-private-azure-admin-portal.md), [ADR 0214](../../adr/0214-native-azure-edge-secret-volumes.md)). There is no expiry view yet.
 - Explicit private PFX listener with strict validation: `src/backend/Applications/Administration/PrivateBackendTls.cs` (loaded once, no reload).
 - Edge NGINX references use static `/tls/edge.crt` and `edge.key`: `deploy/nginx/nginx.conf`, `deploy/nginx/admin-nginx.conf`.
 - Offline staging, Certbot hook and rotation review: `tools/containers/stage_tls_generation.py`, `certbot_stage_hook.py`, `review_edge_rotation.py`, `check_admin_tls.py`; [`docs/admin-tls-renewal.md`](../../docs/admin-tls-renewal.md), [ADR 0213](../../adr/0213-offline-renewal-generation-staging.md), [ADR 0230](../../adr/0230-certbot-renewal-staging-hook.md), [ADR 0235](../../adr/0235-certbot-archive-and-publication-lock.md).
@@ -214,8 +215,8 @@ Key Vault automatic renewal works only with its [integrated certificate authorit
 
 | Topic | Proposed default (review) |
 |---|---|
-| MVP TLS path | Key Vault certificates on the topology of 007; gateway auto-rotation; no application TLS changes |
-| Azure platform-managed (free) certificates | Not used: they do not apply to Application Gateway or an internal Container Apps environment |
+| MVP TLS path | **Decided (owner, 2026-12-24)**: platform and free managed certificates on Container Apps ingress; no application TLS changes |
+| Azure platform-managed (free) certificates | **Decided**: used for a custom API name; not for the allow-listed portal |
 | Bounce host certificate | Operator-provided file delivered from Key Vault to the mail VM |
 | MVP expiry view | Probe of the served certificate, plus 007 Azure alerts; in-house ACME after MVP |
 | Public CA | Operator-configured; documentation uses Let's Encrypt, staging first |
@@ -232,7 +233,7 @@ Key Vault automatic renewal works only with its [integrated certificate authorit
 
 | Scenarios | Evidence |
 |---|---|
-| 006-AC-01–03 (MVP) | Offline Terraform tests, loopback probe tests, admin HTTP tests, Playwright, external acceptance |
+| 006-AC-01–03 (MVP) | Offline Terraform and installer tests, loopback probe tests, admin HTTP tests, Playwright, external acceptance |
 | 006-AC-04–06 (MVP, direct) | Loopback `SslStream` tests with synthetic CA |
 | 006-AC-07–09 | Fake ACME server tests, PostgreSQL concurrency tests, Pebble lab |
 | 006-AC-10–12 | Controlled-clock scheduler and two-instance tests |
