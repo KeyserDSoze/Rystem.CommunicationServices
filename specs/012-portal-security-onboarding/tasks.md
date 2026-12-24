@@ -70,26 +70,26 @@
 
 ## Phase 7 — Second factor [012-US-01]
 
-- [ ] T038 [P] [012-US-01] Add `tests/backend/Domains.Tests/TotpTests.cs` (RFC 6238 vectors, drift, replay step) and `RecoveryCodesTests.cs`.
-- [ ] T039 [012-US-01] Add `tests/backend/Applications.Tests/MfaHttpTests.cs`: restricted session on every route group, enrolment, login with code and recovery code, concurrent replay, throttling, no disclosure before the password, unreadable secret fails closed, production refuses `RequireMfa=false` (012-AC-04–07).
-- [ ] T040 [012-US-01] Extend the recovery and reset tests for factor removal and the reset confirmation code.
-- [ ] T041 [012-US-01] Add `Domains/Administration/{Totp,RecoveryCodes}.cs` and `Business/Administration/{MfaService,IMfaStore,IMfaSecretProtector}.cs`.
-- [ ] T042 [012-US-01] Add the migration (`admin_mfa`, `admin_recovery_codes`, session enrolment flag, audit actions), `PostgresMfaStore.cs` and `DataProtectionMfaSecretProtector.cs`; migration duties.
-- [ ] T043 [012-US-01] Add `MfaEndpoints.cs`; extend `AdminEndpoints.cs` login, `AdminAuthentication.cs` claim and both policies; set `RequireMfa=false` explicitly in existing test hosts; add `admin-nginx.conf` routes.
-- [ ] T044 [012-US-01] Add `src/frontend/tests/mfa.spec.ts`: code step, enrolment with QR and text key, recovery codes once, nothing in storage, cleared when hidden, EN/IT.
-- [ ] T045 [012-US-01] Add `MfaEnrollment.tsx`; update `App.tsx`, `AccountPanel.tsx`, `api.ts`, `i18n.ts`, `package.json` (pinned QR library); re-run the header test.
-- [ ] T046 [012-US-01] Enable MFA in the end-to-end test (computing codes in the test); update `docs/frontend.md`, `docs/admin-api.md` and the sign-in ADR.
+- [x] T038 [P] [012-US-01] Add `tests/backend/Domains.Tests/TotpTests.cs` (RFC 6238 vectors, drift, replay step) and `RecoveryCodesTests.cs`.
+- [x] T039 [012-US-01] Add `tests/backend/Applications.Tests/MfaHttpTests.cs`: restricted session on every route group, enrolment, login with code and recovery code, concurrent replay, throttling, no disclosure before the password, unreadable secret fails closed, production refuses `RequireMfa=false` (012-AC-04–07).
+- [x] T040 [012-US-01] Extend the recovery and reset tests for factor removal and the reset confirmation code.
+- [x] T041 [012-US-01] Add `Domains/Administration/{Totp,RecoveryCodes}.cs` and `Business/Administration/{MfaService,IMfaStore,IMfaSecretProtector}.cs`.
+- [x] T042 [012-US-01] Add the migration (`admin_mfa`, `admin_recovery_codes`, session enrolment flag, audit actions), `PostgresMfaStore.cs` and `DataProtectionMfaSecretProtector.cs`; migration duties.
+- [x] T043 [012-US-01] Add `MfaEndpoints.cs`; extend `AdminEndpoints.cs` login, `AdminAuthentication.cs` claim and both policies; set `RequireMfa=false` explicitly in existing test hosts; add `admin-nginx.conf` routes.
+- [x] T044 [012-US-01] Add `src/frontend/tests/mfa.spec.ts`: code step, enrolment with QR and text key, recovery codes once, nothing in storage, cleared when hidden, EN/IT.
+- [x] T045 [012-US-01] Add `MfaPanels.tsx`; update `App.tsx`, `AccountPanel.tsx`, `api.ts`, `i18n.ts`, `package.json` (pinned QR library); re-run the header test.
+- [ ] T046 [012-US-01] Enable MFA in the end-to-end test (computing codes in the test); update `docs/frontend.md`, `docs/admin-api.md` and the sign-in ADR. Documents and ADR 0258 done; the end-to-end test of Phase 2 does not exist yet.
 
 ## Phase 8 — Platform sections, readiness and first-run guide [012-US-05]
 
-- [ ] T047 [P] [012-US-05] Add `tests/backend/Applications.Tests/PlatformOwnOrganizationTests.cs`: domain, DKIM, sender, group, key and membership as platform administrator; foreign IDs denied (012-AC-19). A test that already passes is baseline, not Red.
-- [ ] T048 [012-US-05] Update `src/frontend/tests/navigation.spec.ts`, then `PortalNavigation.tsx` and `App.tsx` so the platform administrator has all tenant sections.
-- [ ] T049 [012-US-05] Add `tests/backend/Applications.Tests/SendReadinessTests.cs`: each check and state in the plan table, isolation, role grants (012-AC-21).
-- [ ] T050 [012-US-05] Add `Business/Email/{SendReadinessService,ISendReadinessStore}.cs`, `PostgresSendReadinessStore.cs` and the migration with the function; migration duties.
-- [ ] T051 [012-US-05] Add `Applications/Email/ReadinessEndpoints.cs`, `Portal:PublicApiBaseUrl` and the `admin-nginx.conf` route.
-- [ ] T052 [012-US-05] Add `src/frontend/tests/onboarding.spec.ts`: step states, resume, links, three readiness states, example request, narrow screen, IT (012-AC-20, 012-AC-22).
-- [ ] T053 [012-US-05] Add `GettingStartedPanel.tsx` on the overview; link 005 and 002 panels where present; replace the stale `foundation` text key.
-- [ ] T054 [012-US-05] Write `docs/getting-started.md`; extend the end-to-end test to reach `ready` without leaving the platform session.
+- [x] T047 [P] [012-US-05] Add `tests/backend/Applications.Tests/PlatformOwnOrganizationTests.cs`: domain, DKIM, sender, group, key and membership as platform administrator; foreign IDs denied (012-AC-19). A test that already passes is baseline, not Red.
+- [x] T048 [012-US-05] Update `src/frontend/tests/navigation.spec.ts`, then `PortalNavigation.tsx` and `App.tsx` so the platform administrator has all tenant sections.
+- [x] T049 [012-US-05] Add `tests/backend/Applications.Tests/SendReadinessTests.cs`: each check and state in the plan table, isolation, role grants (012-AC-21).
+- [x] T050 [012-US-05] Add `Business/Email/{SendReadinessService,ISendReadinessStore}.cs`, `PostgresSendReadinessStore.cs` and the migration with the function; migration duties.
+- [x] T051 [012-US-05] Add `Applications/Email/ReadinessEndpoints.cs`, `Portal:PublicApiBaseUrl` and the `admin-nginx.conf` route.
+- [x] T052 [012-US-05] Add `src/frontend/tests/onboarding.spec.ts`: step states, resume, links, three readiness states, example request, narrow screen, IT (012-AC-20, 012-AC-22).
+- [x] T053 [012-US-05] Add `GettingStartedPanel.tsx` on the overview; link 005 and 002 panels where present; replace the stale `foundation` text key.
+- [ ] T054 [012-US-05] Write `docs/getting-started.md`; extend the end-to-end test to reach `ready` without leaving the platform session. Guide written; the end-to-end test of Phase 2 does not exist yet.
 - [ ] T055 [012-US-05] When 002 T025 and T034–T036 are delivered, add the `transport`, `sender_dns` and test-send step with tests.
 
 ## Phase 9 — Configurable public limits [012-US-07]

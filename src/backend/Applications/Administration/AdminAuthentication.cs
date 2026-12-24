@@ -34,6 +34,9 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
     public const string ChangedClaim = "password_changed";
     public const string PlatformClaim = "platform_admin";
     public const string VersionClaim = "credential_version";
+    /// <summary>"true" when nothing is missing: a code was proved, or no second factor is required here.</summary>
+    public const string SecondFactorClaim = "second_factor";
+    public const string VerifiedClaim = "second_factor_verified";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -45,8 +48,11 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
             return AuthenticateResult.NoResult();
         if (!Context.RequestServices.GetRequiredService<IConfiguration>().GetValue("Administration:Enabled", true))
             return AuthenticateResult.NoResult();
-        var admin = await Context.RequestServices.GetRequiredService<AdminSessionService>().FindAsync(token, Context.RequestAborted);
-        if (admin is null) return AuthenticateResult.NoResult();
+        var session = await Context.RequestServices.GetRequiredService<AdminSessionService>().FindAsync(token, Context.RequestAborted);
+        if (session is null) return AuthenticateResult.NoResult();
+        var admin = session.Administrator;
+        var complete = session.SecondFactorVerified ||
+            !Context.RequestServices.GetRequiredService<SecondFactorPolicy>().Required;
         var identity = new ClaimsIdentity(new[]
         {
             new Claim(ClaimTypes.NameIdentifier, admin.Id.ToString()),
@@ -54,11 +60,10 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
             new Claim(TenantClaim, admin.TenantId.ToString()),
             new Claim(ChangedClaim, admin.MustChangePassword ? "false" : "true"),
             new Claim(PlatformClaim, admin.IsBootstrap ? "true" : "false"),
+            new Claim(SecondFactorClaim, complete ? "true" : "false"),
+            new Claim(VerifiedClaim, session.SecondFactorVerified ? "true" : "false"),
             new Claim(VersionClaim, admin.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
         }, SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
-
-    public static object PublicState(Administrator admin) =>
-        new { admin.TenantId, admin.Id, admin.Username, admin.MustChangePassword, isPlatformAdministrator = admin.IsBootstrap };
 }

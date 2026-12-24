@@ -6,6 +6,8 @@ import * as api from "./api";
 import { PortalNavigation, Section, sectionsFor } from "./PortalNavigation";
 import { AuditPanel } from "./AuditPanel";
 import { AccountPanel } from "./AccountPanel";
+import { RecoveryCodes, SecondFactorSetup } from "./MfaPanels";
+import { AdminField } from "./AdminField";
 import { MembershipPanel } from "./MembershipPanel";
 import { OrganizationPanel } from "./OrganizationPanel";
 import { DomainPanel } from "./DomainPanel";
@@ -16,6 +18,7 @@ import { KeyPanel } from "./KeyPanel";
 import { Language, TextKey, translate } from "./i18n";
 import { errorKey } from "./errors";
 import { CopyField } from "./CopyField";
+import { GettingStartedPanel } from "./GettingStartedPanel";
 
 const config = createTamagui(defaultConfig);
 
@@ -51,11 +54,15 @@ export default function App() {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  // Held in memory only, between the password and the code, and only while the page is visible.
+  const [pending, setPending] = useState<{ username: string; tenant: string; password: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState<string[] | null>(null);
   const t = (key: TextKey) => translate(language, key);
   const dark = theme === "dark";
 
   function clearPasswords() {
-    setPassword(""); setOldPassword(""); setNewPassword(""); setConfirmation("");
+    setPassword(""); setOldPassword(""); setNewPassword(""); setConfirmation(""); setCode("");
   }
   async function perform(action: () => Promise<void>, authenticated = false) {
     if (running.current) return;
@@ -83,7 +90,7 @@ export default function App() {
     void refresh();
     if(typeof document==="undefined" || typeof window==="undefined") return;
     const onVisibility=()=>{
-      if(document.visibilityState==="hidden") { clearPasswords(); setLoaded(false); }
+      if(document.visibilityState==="hidden") { clearPasswords(); setPending(null); setRecovery(null); setLoaded(false); }
       else if(document.visibilityState==="visible" && !logoutPendingRef.current) void refresh();
     };
     const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted && !logoutPendingRef.current) void refresh();};
@@ -94,14 +101,34 @@ export default function App() {
   useEffect(() => { setSection("overview"); }, [session?.id, session?.tenantId, session?.isPlatformAdministrator, session?.mustChangePassword]);
   const activeSection = session && sectionsFor(session.isPlatformAdministrator).includes(section) ? section : "overview";
   const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator).includes(next)) return; setSection(next); setError(null); setNotice(null); };
-  const signIn = () => {
-    const user = username.trim(), selected = tenant.trim(), secret = password;
-    clearPasswords();
+  const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
+  const attempt = (step: { username: string; tenant: string; password: string }, factor?: string) => {
     void perform(async () => {
-      setSession(await api.login(user, secret, selected));
-      setUsername(""); setTenant("");
+      try {
+        setSession(await api.login(step.username, step.password, step.tenant, factor));
+        setPending(null); setUsername(""); setTenant("");
+      } catch (failure) {
+        const refusal = failure instanceof api.ApiFailure ? failure.code : undefined;
+        if (refusal === "mfa_required") { if (visible()) setPending(step); return; }
+        if (refusal === "invalid_credentials") setPending(null);
+        throw failure;
+      }
     });
   };
+  const signIn = () => {
+    const step = { username: username.trim(), tenant: tenant.trim(), password };
+    clearPasswords();
+    attempt(step);
+  };
+  const verifyCode = () => {
+    const factor = code.trim();
+    if (!pending || !factor) return;
+    setCode("");
+    attempt(pending, factor);
+  };
+  const cancelCode = () => { setPending(null); clearPasswords(); setError(null); };
+  // Confirming a second factor ends the session, so the codes are shown signed out.
+  const factorConfirmed = (codes: string[]) => { setSession(null); if (visible()) setRecovery(codes); };
   const replacePassword = () => {
     if (newPassword.length < 15 || newPassword !== confirmation || newPassword === oldPassword) {
       setError("mismatch"); clearPasswords(); return;
@@ -116,7 +143,7 @@ export default function App() {
   const signOut = () => {
     if(running.current) return;
     logoutPendingRef.current=true; setLogoutPending(true); refreshPending.current=false;
-    setSession(null); setSection("overview"); clearPasswords();
+    setSession(null); setSection("overview"); clearPasswords(); setPending(null); setRecovery(null);
     void perform(async () => {
       try { await api.logout(); }
       catch(failure) { if(!(failure instanceof api.ApiFailure && failure.status===401)) throw failure; }
@@ -132,7 +159,7 @@ export default function App() {
           <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" color={dark ? "#fca5a5" : "#991b1b"}>{t(error)}</Paragraph>
         </YStack>}
         <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 20 }}>
-          <YStack width="100%" maxWidth={session && !session.mustChangePassword ? 1024 : 640} alignSelf="center" gap="$5" paddingVertical="$5">
+          <YStack width="100%" maxWidth={session && !session.mustChangePassword && !session.mfaEnrollmentRequired ? 1024 : 640} alignSelf="center" gap="$5" paddingVertical="$5">
             <XStack justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="$2">
               <YStack gap="$1">
                 <H2 size="$7">{t("title")}</H2>
@@ -148,10 +175,17 @@ export default function App() {
               {logoutPending ? <>
                 <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>
                 <Button disabled={busy} onPress={signOut}>{t("retryLogout")}</Button>
-              </> : !loaded ? <>
+              </> : recovery ? <RecoveryCodes language={language} codes={recovery} onSaved={()=>{setRecovery(null);setNotice("mfaEnabled");}}/>
+              : !loaded ? <>
                 <Paragraph>{t("checking")}</Paragraph>
                 {!busy && <Button onPress={() => void refresh()}>{t("retry")}</Button>}
-              </> : !session ? <>
+              </> : !session ? pending ? <>
+                <H2 size="$6">{t("secondFactorTitle")}</H2>
+                <Paragraph>{t("mfaCodeHelp")}</Paragraph>
+                <AdminField label={t("mfaCodeLabel")} value={code} onChange={setCode} dark={dark} busy={busy} maxLength={40} onSubmit={verifyCode}/>
+                <Button disabled={busy || !code.trim()} onPress={verifyCode}>{t("verifyCode")}</Button>
+                <Button disabled={busy} onPress={cancelCode}>{t("cancel")}</Button>
+              </> : <>
                 <H2 size="$6">{t("signIn")}</H2>
                 <Field label={t("username")} value={username} onChange={setUsername} dark={dark} />
                 <Field label={t("tenant")} value={tenant} onChange={setTenant} dark={dark} />
@@ -166,6 +200,11 @@ export default function App() {
                 <Field label={t("confirmPassword")} value={confirmation} onChange={setConfirmation} secret dark={dark} />
                 <Button disabled={busy || !oldPassword || !newPassword || !confirmation} onPress={replacePassword}>{t("change")}</Button>
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
+              </> : session.mfaEnrollmentRequired ? <>
+                <H2 size="$6">{t("enrolTitle")}</H2>
+                <Paragraph>{t("enrolHelp")}</Paragraph>
+                <SecondFactorSetup key={session.id} language={language} dark={dark} busy={busy} perform={perform} onConfirmed={factorConfirmed}/>
+                <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </> : <>
                 <H2 size="$6">{t("dashboard")}</H2>
                 <Paragraph>{t("signedIn")} {session.username}</Paragraph>
@@ -173,11 +212,12 @@ export default function App() {
                 <Paragraph>{t("ready")}</Paragraph>
                 <Button disabled={busy} onPress={()=>void refresh()}>{t("refreshSession")}</Button>
                 <PortalNavigation platform={session.isPlatformAdministrator} section={activeSection} onSelect={navigate} language={language} busy={busy}/>
-                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><CopyField language={language} label={t("currentTenantId")} value={session.tenantId}/></YStack>}
+                {activeSection==="overview"&&<YStack gap="$2"><Paragraph>{t("overviewHelp")}</Paragraph><CopyField language={language} label={t("currentTenantId")} value={session.tenantId}/>
+                  <GettingStartedPanel key={"start-"+session.id} language={language} dark={dark} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/></YStack>}
                 {session.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform}/>}
-                {!session.isPlatformAdministrator && <>{activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}</>}
+                {activeSection==="membership"&&<MembershipPanel key={"membership-"+session.id} session={session} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}{activeSection==="domains"&&<DomainPanel key={"domains-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="senders"&&<SenderPanel key={"senders-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="groups"&&<GroupPanel key={"groups-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="keys"&&<KeyPanel key={"keys-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}{activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+session.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
                 {activeSection==="audit"&&<AuditPanel key={"audit-"+session.id} session={session} language={language} busy={busy} perform={perform}/>}
-                {activeSection==="account"&&<AccountPanel key={"account-"+session.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}}/>}
+                {activeSection==="account"&&<AccountPanel key={"account-"+session.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
                 <Button disabled={busy} onPress={signOut}>{t("signOut")}</Button>
               </>}
             </YStack>

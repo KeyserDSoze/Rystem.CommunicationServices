@@ -3,7 +3,7 @@ using Rystem.CommunicationServices.Domains.Administration;
 namespace Rystem.CommunicationServices.Business.Administration;
 
 public sealed record MembershipActor(Guid TenantId, Guid AdministratorId, long Version);
-public enum MembershipStatus { Success, Invalid, Forbidden, NotFound, Conflict, PasswordRejected }
+public enum MembershipStatus { Success, Invalid, Forbidden, NotFound, Conflict, PasswordRejected, CodeRejected, Throttled }
 public sealed record MembershipResult(MembershipStatus Status, AdministratorMembership? Member = null);
 
 public interface IMembershipStore
@@ -14,7 +14,7 @@ public interface IMembershipStore
     Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string newHash, CancellationToken ct);
 }
 
-public sealed class MembershipService(IMembershipStore store, IAdministratorPasswordHasher hasher)
+public sealed class MembershipService(IMembershipStore store, IAdministratorPasswordHasher hasher, MfaService mfa)
 {
     public Task<IReadOnlyList<AdministratorMembership>> ListAsync(Guid tenantId, CancellationToken ct) =>
         store.ListAsync(tenantId, ct);
@@ -34,8 +34,17 @@ public sealed class MembershipService(IMembershipStore store, IAdministratorPass
     public Task<MembershipStatus> SetEnabledAsync(MembershipActor actor, Guid targetId, bool enabled, CancellationToken ct) =>
         store.SetEnabledAsync(actor, targetId, enabled, ct);
 
-    public Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string? temporaryPassword,
-        CancellationToken ct) => Administrator.IsAcceptableTemporary(temporaryPassword)
-        ? store.ResetPasswordAsync(actor, targetId, hasher.Hash(temporaryPassword!), ct)
-        : Task.FromResult(MembershipStatus.PasswordRejected);
+    /// <summary>The actor confirms with their own code; the target loses its sessions and second factor.</summary>
+    public async Task<MembershipStatus> ResetPasswordAsync(MembershipActor actor, Guid targetId, string? temporaryPassword,
+        string? code, CancellationToken ct)
+    {
+        if (!Administrator.IsAcceptableTemporary(temporaryPassword)) return MembershipStatus.PasswordRejected;
+        return await mfa.ConfirmActorAsync(actor.TenantId, actor.AdministratorId, code, ct) switch
+        {
+            MfaStatus.Success => await store.ResetPasswordAsync(actor, targetId, hasher.Hash(temporaryPassword!), ct),
+            MfaStatus.CodeRejected => MembershipStatus.CodeRejected,
+            MfaStatus.Throttled => MembershipStatus.Throttled,
+            _ => MembershipStatus.Forbidden
+        };
+    }
 }

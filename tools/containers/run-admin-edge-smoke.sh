@@ -162,6 +162,16 @@ test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/organizations/cur
 reset="$url/api/admin/organizations/current/administrators/00000000-0000-0000-0000-000000000001/reset"
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$reset")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$reset")" = 404
+# Second factor: the status is read only, the three changes are POST only.
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/mfa")" = 200
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/auth/mfa")" = 404
+for action in enrollment confirm recovery-codes; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/auth/mfa/$action")" = 200
+  test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/mfa/$action")" = 404
+done
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness")" = 200
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/readiness")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness?tenant=synthetic")" = 400
 # A fixed synthetic burst: rejections carry the same headers.
 for i in $(seq 1 60); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &

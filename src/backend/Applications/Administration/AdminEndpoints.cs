@@ -8,6 +8,8 @@ namespace Rystem.CommunicationServices.Applications.Administration;
 public static class AdminEndpoints
 {
     public const string ReadyPolicy = "AdministratorPasswordChanged";
+    /// <summary>Password replaced; the second factor may still be missing.</summary>
+    public const string EnrollmentPolicy = "AdministratorEnrolment";
     public const string PlatformPolicy = "PlatformAdministrator";
 
     public static void MapAdminEndpoints(this WebApplication app)
@@ -23,7 +25,9 @@ public static class AdminEndpoints
             .RequireAuthorization(ReadyPolicy);
         app.MapGet("/api/admin/organizations/current", CurrentOrganization).RequireAuthorization(ReadyPolicy);
         app.MapPost("/api/admin/organizations", CreateOrganization).RequireAuthorization(PlatformPolicy).AddEndpointFilter(ValidateCsrf);
+        app.MapMfaEndpoints();
         app.MapMembershipEndpoints();
+        app.MapReadinessEndpoints();
         app.MapOrganizationAdministrationEndpoints();
         app.MapOrganizationLifecycleEndpoints();
         app.MapDomainEndpoints();
@@ -42,19 +46,27 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> Login(LoginRequest request, HttpContext http, AdminSessionService sessions,
-        AdminClientAddress address, AdminHttpOptions settings, CancellationToken ct)
+        AdminClientAddress address, AdminHttpOptions settings, SecondFactorPolicy policy, CancellationToken ct)
     {
         if (!address.TryResolve(http, out var client))
             return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
         var result = await sessions.LoginAsync(request.Username, request.Password, ct, request.TenantId,
-            client, http.Request.Cookies[settings.DeviceCookieName]);
+            client, http.Request.Cookies[settings.DeviceCookieName], request.Code);
         if (result.Status == LoginStatus.Throttled) return AdminError.TooManyRequests(http);
         if (result.Status != LoginStatus.Success)
-            return AdminError.Result(StatusCodes.Status401Unauthorized, AdminError.InvalidCredentials);
+            return AdminError.Result(StatusCodes.Status401Unauthorized, result.Status switch
+            {
+                LoginStatus.MfaRequired => AdminError.MfaRequired,
+                LoginStatus.MfaInvalid => AdminError.MfaInvalid,
+                _ => AdminError.InvalidCredentials
+            });
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
         http.Response.Cookies.Append(settings.CookieName, result.Token!, settings.Cookie());
         RememberBrowser(http, settings, result.KnownBrowser);
-        return Results.Ok(AdminAuthentication.PublicState(result.Administrator!));
+        var admin = result.Administrator!;
+        return Results.Ok(new SessionState(admin.TenantId.ToString(), admin.Id.ToString(), admin.Username,
+            admin.MustChangePassword, admin.IsBootstrap,
+            policy.Required && !result.SecondFactorVerified, result.SecondFactorVerified));
     }
 
     private static async Task<IResult> ChangePassword(PasswordRequest request, HttpContext http,
@@ -67,7 +79,8 @@ public static class AdminEndpoints
         if (!await administrators.ChangePasswordAsync(tenant, id, request.OldPassword ?? "", request.NewPassword ?? "", ct))
             return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected);
         // The change forgot every browser; the one that knew both passwords stays known.
-        if (await accounts.FindAsync(tenant, id, ct) is { } changed)
+        if (http.User.HasClaim(AdminAuthentication.SecondFactorClaim, "true") &&
+            await accounts.FindAsync(tenant, id, ct) is { } changed)
             RememberBrowser(http, settings,
                 await sessions.RememberBrowserAsync(changed, http.Request.Cookies[settings.DeviceCookieName], ct));
         await sessions.RevokeAsync(http.Request.Cookies[settings.CookieName], ct);
@@ -110,20 +123,23 @@ public static class AdminEndpoints
         };
     }
 
-    private static object State(ClaimsPrincipal user) => new
-    {
-        tenantId = user.FindFirstValue(AdminAuthentication.TenantClaim),
-        id = user.FindFirstValue(ClaimTypes.NameIdentifier),
-        username = user.Identity!.Name,
-        mustChangePassword = user.FindFirstValue(AdminAuthentication.ChangedClaim) != "true",
-        isPlatformAdministrator = user.FindFirstValue(AdminAuthentication.PlatformClaim) == "true"
-    };
+    private static SessionState State(ClaimsPrincipal user) => new(
+        user.FindFirstValue(AdminAuthentication.TenantClaim)!,
+        user.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        user.Identity!.Name!,
+        user.FindFirstValue(AdminAuthentication.ChangedClaim) != "true",
+        user.FindFirstValue(AdminAuthentication.PlatformClaim) == "true",
+        user.FindFirstValue(AdminAuthentication.SecondFactorClaim) != "true",
+        user.FindFirstValue(AdminAuthentication.VerifiedClaim) == "true");
+
+    private sealed record SessionState(string TenantId, string Id, string Username, bool MustChangePassword,
+        bool IsPlatformAdministrator, bool MfaEnrollmentRequired, bool MfaVerified);
 
     public sealed record CreateOrganizationRequest(string? Name, string? Username, string? InitialPassword)
     {
         public override string ToString() => "CreateOrganizationRequest";
     }
-    public sealed record LoginRequest(string? Username, string? Password, Guid? TenantId = null)
+    public sealed record LoginRequest(string? Username, string? Password, Guid? TenantId = null, string? Code = null)
     {
         public override string ToString() => "LoginRequest";
     }

@@ -1,6 +1,6 @@
 # Tenant administrator membership (#16)
 
-These endpoints require an authenticated administrator whose first-access password replacement is complete. Tenant scope is always derived from the session, not a header, query parameter or JSON body. All writes require a fresh valid X-CSRF-TOKEN header.
+These endpoints require an authenticated administrator whose first-access password replacement is complete and who signed in with a second factor. Tenant scope is always derived from the session, not a header, query parameter or JSON body. All writes require a fresh valid X-CSRF-TOKEN header.
 
 Base route: /api/admin/organizations/current/administrators
 
@@ -25,9 +25,9 @@ Set status with JSON `{"enabled":false}` or `{"enabled":true}`. Disabling revoke
 
 ## Passwords
 
-Every signed-in administrator can change their own password on the portal's account page. All their sessions end, known browsers other than the one used are forgotten, and they sign in again.
+Every signed-in administrator can change their own password on the portal's account page. All their sessions end, known browsers other than the one used are forgotten, and they sign in again. The same page replaces the authenticator and creates new recovery codes; both need the current password and a code.
 
-Reset a colleague with JSON `{"temporaryPassword":"REPLACE_WITH_A_UNIQUE_GENERATED_SECRET"}` (20–128 characters). The colleague's sessions end, their known browsers are forgotten and they must replace the password at next sign-in. A disabled account stays disabled. The answer is 403 for your own account and for the platform administrator, and 404 for an account outside your organization. The event `administrator.password_reset` is audited. There is no e-mail self-service reset.
+Reset a colleague with JSON `{"temporaryPassword":"REPLACE_WITH_A_UNIQUE_GENERATED_SECRET","code":"YOUR_OWN_CODE"}` (temporary password 20–128 characters, code from your authenticator or one of your recovery codes). The colleague's sessions end, their known browsers and second factor are removed, and they must replace the password and enrol again at next sign-in. This is the way back for a colleague who lost the authenticator and the recovery codes. A disabled account stays disabled. The answer is 403 for your own account and for the platform administrator, and 404 for an account outside your organization. The event `administrator.password_reset` is audited. There is no e-mail self-service reset.
 
 If nobody can sign in, an operator uses [offline recovery](administrator-recovery.md).
 

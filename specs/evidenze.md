@@ -162,3 +162,35 @@ One full run failed `Refresh_between_signing_and_handoff_does_not_deny` (`RetryR
 Limits of this evidence: no 002 task is marked, because none is fully covered (recipient units and attempts are still open). The second factor (012 Phase 7) is not implemented, so 012-AC-09 and 012-AC-11 are met only for password, sessions and known browsers, and a reset needs no confirmation code yet. Not run: CI, Postfix and Mailpit laboratories, the Azure recovery job (packaging belongs to 007), any real relay, DNS provider or production deployment. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
 
 CI for `6a19d32` (portal hardening) on tag `test-20261224-portal`: `CI` 51566624158, `Frontend CI` 51566624258 and `Azure Terraform validation` 51566624234 passed.
+
+## Second factor, platform sections, send readiness and first-run guide verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Scope | Specification 012 Phase 7 (T038–T045, ADR 0258, schema 45) and Phase 8 (T047–T053, ADR 0259, schema 46, `docs/getting-started.md`), issue #283. |
+| Revision | Uncommitted working tree on `main`, based on `77e205a`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; Node 22.23.5; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing; Docker NGINX for the edge smokes; Chromium. |
+| Full backend | `dotnet test Rystem.CommunicationServices.slnx -c Release` — Domains.Tests 208 passed; Applications.Tests 579 passed, 2 skipped; total 787 passed, 2 skipped, 0 failed. |
+| Frontend | In `src/frontend`: `npm run typecheck` and `npm run build` succeeded; `npm test` 73 passed (synthetic HTTP responses, served with the admin edge headers). |
+| Edge and tooling | `run-smoke.sh`, `run-edge-smoke.sh` and `run-admin-edge-smoke.sh` passed; `python3 -m unittest discover -s tools/containers` 62 tests OK, 10 skipped. |
+
+Red runs, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| TOTP (RFC 6238 vectors) and recovery codes (T038) | 30 domain tests failed against stubs. |
+| Second factor over HTTP, reset and recovery (T039, T040) | 13 new backend tests failed. |
+| Second factor routes at the edge (T043) | 4 admin route contract failures until `admin-nginx.conf` admitted them. |
+| Second factor in the portal (T044) | 7 failed (6 in `tests/mfa.spec.ts`, 1 updated reset test). |
+| Platform administrator sections (T048) | The new `navigation.spec.ts` test failed on the missing section buttons. |
+| Send readiness (T049) | 10 of 10 `SendReadinessTests` failed (no route, unusable public addresses accepted). |
+| Example sender address | 5 `SendReadinessTests` failed on the missing `exampleFrom`. |
+| First-run guide (T052) | 9 of 9 `tests/onboarding.spec.ts` failed. A later assertion that a waiting test message is not listed for action failed once before the fix. |
+
+Not red first: `PlatformOwnOrganizationTests` (T047) passed at once, the API already allowed it (baseline). The CSP check of the second-factor views passed at once. The three cases for split profiles and the readiness edge route were added with their code; removing the profile condition, and then the NGINX entry, made the matching test fail.
+
+Existing tests changed: the recovery function guard excludes exactly the route `auth/mfa/recovery-codes`; tenant role fixtures grant `rystem_readiness`; the platform navigation test expects the readiness request; the refusal message test answers it apart from the actions. The shared HTTP fixture now releases its connection pool on dispose: a full run peaked at 92 of PostgreSQL's 100 connections and once failed with `53300`, and peaked at 46 afterwards.
+
+Limits of this evidence: T046 and T054 stay open because the end-to-end test of Phase 2 does not exist, and T055 waits for specification 002. So 012-AC-20 to 012-AC-22 are covered by backend tests and intercepted browser tests, not by a browser against the real backend. No authenticator app was used. Not run: CI, Postfix and Mailpit laboratories, any real relay, DNS provider, browser other than Chromium or production deployment. The `npm install` lockfile was not kept. `tools/containers/check-compose.sh` still fails on this host with `KeyError: 'create_host_path'`.
+
+CI for `77e205a` (sign-in protection, password recovery) on tag `test-20261224-signin`: `CI` 51579026773, `Frontend CI` 51579026875 and `Azure Terraform validation` 51579026924 passed.

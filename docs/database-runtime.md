@@ -22,7 +22,7 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_find_administrator(uuid, uuid),
     rystem.rystem_replace_password(uuid, uuid, bigint, text),
     rystem.rystem_reserve_attempt(text),
-    rystem.rystem_create_session(bytea, uuid, uuid, bigint),
+    rystem.rystem_create_session(bytea, uuid, uuid, bigint, boolean),
     rystem.rystem_find_session(bytea),
     rystem.rystem_revoke_session(bytea),
     rystem.rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text),
@@ -30,7 +30,14 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_schema_version(),
     rystem.rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean),
     rystem.rystem_find_device(uuid, uuid, bytea[]),
     rystem.rystem_remember_device(bytea, uuid, uuid, bigint, bytea),
-    rystem.rystem_reset_password(uuid, uuid, bigint, uuid, text)
+    rystem.rystem_reset_password(uuid, uuid, bigint, uuid, text),
+    rystem.rystem_mfa_read(uuid, uuid),
+    rystem.rystem_mfa_start(uuid, uuid, bigint, bytea),
+    rystem.rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]),
+    rystem.rystem_mfa_use_step(uuid, uuid, bytea, bigint),
+    rystem.rystem_mfa_use_recovery(uuid, uuid, bytea),
+    rystem.rystem_mfa_failed(uuid, uuid),
+    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[])
 TO rystem_auth;
 
 GRANT SELECT, UPDATE(name) ON rystem.tenants TO rystem_tenant;
@@ -42,9 +49,10 @@ GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enab
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_domain_query_windows TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_dns_reserve_manual() TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_tenant;
 ```
 
-Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13). Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
+Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13), rystem_readiness (schema 46) and the API-key and suppression functions of the sections below. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
 ## 3. Start the HTTP host
 
@@ -481,6 +489,39 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_reset_password(uuid, uuid, bigint, uuid,
 ```
 
 Grant `rystem_recover_administrator` to **no** role: it belongs to the schema owner and [offline recovery](administrator-recovery.md), and startup refuses an auth role that can execute it. The migration also allows the audit actions `administrator.password_reset` and `administrator.recovered`.
+
+### Schema 45: second factor (ADR 0258)
+
+Upgrade offline as above. `rystem_create_session` changed its signature, so its old grant is gone with it. Grant to the auth role only, then start the processes:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_create_session(bytea, uuid, uuid, bigint, boolean),
+    rystem.rystem_find_session(bytea),
+    rystem.rystem_mfa_read(uuid, uuid),
+    rystem.rystem_mfa_start(uuid, uuid, bigint, bytea),
+    rystem.rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]),
+    rystem.rystem_mfa_use_step(uuid, uuid, bytea, bigint),
+    rystem.rystem_mfa_use_recovery(uuid, uuid, bytea),
+    rystem.rystem_mfa_failed(uuid, uuid),
+    rystem.rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[])
+TO rystem_auth;
+```
+
+`rystem_find_session` also gained a result column and must be granted again. Startup refuses an auth role without these grants. Neither runtime role receives a grant on `admin_mfa` or `admin_recovery_codes`.
+
+Before starting: keep the Data Protection key ring persistent ([security](security.md#administrator-sign-in-specification-012)), copy the updated `admin-nginx.conf`, and tell administrators that each one enrols an authenticator app at the next sign-in. Sessions open before the upgrade become restricted.
+
+### Schema 46: send readiness (ADR 0259)
+
+Upgrade offline as above, then grant the readiness function to the tenant role only:
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_readiness(uuid, uuid, bigint) TO rystem_tenant;
+```
+
+Startup refuses a tenant role without it, and an auth role with it. The function answers [send readiness](admin-api.md#send-readiness): flags, times, a queue count and one sender address of the current organization, for a current administrator of it only. It returns no recipient, subject or body.
+
+Optionally set `Portal__PublicApiBaseUrl` to the public HTTPS base URL of the sending API, and copy the updated `admin-nginx.conf`.
 
 ### Capability pool composition (#206)
 

@@ -1830,6 +1830,12 @@ public sealed class AdminHttpTests : PostgresHostFixture
     private static async Task<HttpResponseMessage> TenantLogin(HttpClient client, Guid tenantId, string password) =>
         await Post(client, "login", new { tenantId, username = "admin", password }, await Csrf(client));
 
+    private static async Task SignInWithCode(HttpClient client, Guid? tenantId, string password, string code)
+    {
+        using var response = await Post(client, "login", new { tenantId, username = "admin", password, code }, await Csrf(client));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     private static async Task CompleteFirstAccess(HttpClient client, string initial, string replacement)
     {
         using var change = await Post(client, "password", new { oldPassword = initial, newPassword = replacement }, await Csrf(client));
@@ -2101,6 +2107,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT, INSERT ON administrator_audit TO {role};
                 GRANT SELECT ON organization_audit TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
                 CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
@@ -2207,7 +2214,8 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 CREATE ROLE {runtime} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
-                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean), rystem_find_device(uuid, uuid, bytea[]), rystem_remember_device(bytea, uuid, uuid, bigint, bytea), rystem_reset_password(uuid, uuid, bigint, uuid, text) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint, boolean), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean), rystem_find_device(uuid, uuid, bytea[]), rystem_remember_device(bytea, uuid, uuid, bigint, bytea), rystem_reset_password(uuid, uuid, bigint, uuid, text) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_mfa_read(uuid, uuid), rystem_mfa_start(uuid, uuid, bigint, bytea), rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]), rystem_mfa_use_step(uuid, uuid, bytea, bigint), rystem_mfa_use_recovery(uuid, uuid, bytea), rystem_mfa_failed(uuid, uuid), rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]) TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
@@ -2217,6 +2225,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT, INSERT ON email_domain_audit TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
                 GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {scoped};
@@ -2267,12 +2276,19 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     (await Assert.ThrowsAsync<PostgresException>(() => workerCall.ExecuteScalarAsync())).SqlState);
             }
             var dns = new TestDns();
+            var clock = new TestClock();
             await using var production = MakeFactory(null).WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Production");
-                builder.ConfigureServices(services => services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns));
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton<Rystem.CommunicationServices.Business.Email.IDomainDns>(dns);
+                    services.AddSingleton<TimeProvider>(clock);
+                });
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    // Production keeps the default: a second factor is required.
+                    ["Administration:RequireMfa"] = null,
                     ["ConnectionStrings:Postgres"] = RoleConnection(runtime),
                     ["ConnectionStrings:PostgresTenant"] = RoleConnection(scoped),
                     ["EmailDkim:Enabled"] = "true",
@@ -2356,15 +2372,25 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
             await CompleteFirstAccess(platform, Initial, Replacement);
             Assert.Equal(HttpStatusCode.OK, (await Login(platform, Replacement)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await platform.GetAsync("/api/admin/organizations")).StatusCode);
+            var platformFactor = await Enrolment.CreateAsync(platform, clock);
+            await SignInWithCode(platform, null, Replacement, clock.Code(platformFactor.Secret));
             var tenantId = await Provision(platform);
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantInitial)).StatusCode);
             await CompleteFirstAccess(tenant, TenantInitial, TenantReplacement);
             Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
+            var tenantFactor = await Enrolment.CreateAsync(tenant, clock);
+            await SignInWithCode(tenant, tenantId, TenantReplacement, tenantFactor.RecoveryCodes[0]);
             Assert.Equal(HttpStatusCode.OK, (await tenant.GetAsync("/api/admin/organizations/current")).StatusCode);
+            using (var regenerated = await SenderPost(tenant, "/api/admin/auth/mfa/recovery-codes",
+                new { password = TenantReplacement, code = clock.Code(tenantFactor.Secret) }, await Csrf(tenant)))
+                Assert.Equal(HttpStatusCode.OK, regenerated.StatusCode);
+            clock.NextStep();
             var member = await AddMember(tenant);
             // A colleague reset works through the authentication role; offline recovery is open to neither runtime role.
             Assert.Equal(HttpStatusCode.NoContent, (await SenderPost(tenant, "/api/admin/organizations/current/administrators/" + member + "/reset",
-                new { temporaryPassword = "reset-temporary-password-1" }, await Csrf(tenant))).StatusCode);
+                new { temporaryPassword = "reset-temporary-password-1", code = clock.Code(tenantFactor.Secret) }, await Csrf(tenant))).StatusCode);
+            clock.NextStep();
             foreach (var role in new[] { runtime, scoped })
             {
                 await using var db = new NpgsqlConnection(RoleConnection(role));
@@ -2388,7 +2414,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, false, await Csrf(platform))).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, tenantId, true, await Csrf(platform))).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await TenantLogin(tenant, tenantId, TenantReplacement)).StatusCode);
+            await SignInWithCode(tenant, tenantId, TenantReplacement, clock.Code(tenantFactor.Secret));
             var organizations = await platform.GetFromJsonAsync<JsonElement>("/api/admin/organizations");
             Assert.Contains(organizations.EnumerateArray(), e => e.GetProperty("id").GetGuid() == tenantId && e.GetProperty("active").GetBoolean());
             var registered = await RegisterDomain(tenant, "production.rystem.com");
@@ -2607,7 +2633,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
         Assert.Equal(HttpStatusCode.NoContent, (await SetOrganizationActive(platform, id, true, await Csrf(platform))).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/admin/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await second.GetAsync("/api/admin/auth/me")).StatusCode);
-        await using var stale = new NpgsqlCommand("SELECT rystem_create_session(@digest, @tenant, @id, @version)", db);
+        await using var stale = new NpgsqlCommand("SELECT rystem_create_session(@digest, @tenant, @id, @version, true)", db);
         stale.Parameters.AddWithValue("digest", new byte[32]);
         stale.Parameters.AddWithValue("tenant", id);
         stale.Parameters.AddWithValue("id", memberId);

@@ -60,6 +60,33 @@ public sealed class AdministratorRecoveryCommandTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task Recovery_removes_the_second_factor_so_it_can_be_enrolled_again()
+    {
+        var clock = new TestClock();
+        await using var host = MfaHost(clock);
+        using var browser = new TestBrowser(host, "198.51.100.10");
+        Assert.Equal(HttpStatusCode.OK, await browser.SignInAsync(Initial));
+        Assert.Equal(HttpStatusCode.NoContent, await browser.PostAsync("/api/admin/auth/password",
+            new { oldPassword = Initial, newPassword = Replacement }));
+        Assert.Equal(HttpStatusCode.OK, await browser.SignInAsync(Replacement));
+        await Enrolment.CreateAsync(browser, clock);
+        var id = (Guid)(await ScalarAsync("SELECT id FROM administrators WHERE is_bootstrap"))!;
+        await ExecuteAsync($"""
+            INSERT INTO admin_attempt_windows(bucket,started_at,attempts) VALUES ('code:{id:N}',now(),5)
+            ON CONFLICT (bucket) DO UPDATE SET attempts=excluded.attempts
+            """);
+
+        var run = await RunAsync("admin", null, Temporary);
+
+        Assert.Equal((0, ""), (run.Exit, run.Error));
+        Assert.Equal(0L, await ScalarAsync("SELECT (SELECT count(*) FROM admin_mfa) + (SELECT count(*) FROM admin_recovery_codes)"));
+        Assert.Equal(0L, await ScalarAsync($"SELECT count(*) FROM admin_attempt_windows WHERE bucket LIKE '%{id:N}%'"));
+        using var recovered = await browser.PostSignInAsync(Temporary);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.True((await recovered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("mfaEnrollmentRequired").GetBoolean());
+    }
+
+    [Fact]
     public async Task A_disabled_tenant_administrator_is_enabled_and_recovered()
     {
         var (tenant, id) = await OrganizationAsync();
@@ -120,7 +147,9 @@ public sealed class AdministratorRecoveryCommandTests : PostgresHostFixture
     {
         using var client = Client();
         Assert.DoesNotContain(factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>(),
-            x => x.RoutePattern.RawText!.Contains("recover", StringComparison.OrdinalIgnoreCase));
+            // New single-use codes for one's own account are not account recovery.
+            x => x.RoutePattern.RawText!.Contains("recover", StringComparison.OrdinalIgnoreCase) &&
+                x.RoutePattern.RawText != "/api/admin/auth/mfa/recovery-codes");
         Assert.Equal(1L, await ScalarAsync($"""
             SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
             WHERE n.nspname='{schema}' AND p.proname='rystem_recover_administrator'

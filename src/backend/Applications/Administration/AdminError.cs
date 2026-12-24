@@ -19,6 +19,8 @@ public static class AdminError
     public const string LastAdministrator="last_administrator";
     public const string LimitReached="limit_reached";
     public const string MethodNotAllowed="method_not_allowed";
+    public const string MfaInvalid="mfa_invalid";
+    public const string MfaRequired="mfa_required";
     public const string NotFound="not_found";
     public const string PasswordRejected="password_rejected";
     public const string RequestTooLarge="request_too_large";

@@ -11,6 +11,7 @@ using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var verifyRestoredDatabase = args.Length == 1 && args[0] == "--verify-restored-database";
 if (!verifyRestoredDatabase && args.Contains("--verify-restored-database",StringComparer.Ordinal))
@@ -117,6 +118,12 @@ builder.Services.AddSingleton<IAdministratorStore>(sp => sp.GetRequiredService<P
 builder.Services.AddSingleton<IAdministratorPasswordHasher, IdentityPasswordHasher>();
 builder.Services.AddSingleton<IAdminSessionStore, PostgresAdminSessionStore>();
 builder.Services.AddSingleton<AdminClientAddress>();
+builder.Services.AddSingleton<IMfaStore, PostgresMfaStore>();
+builder.Services.AddSingleton<IMfaSecretProtector, DataProtectionMfaSecretProtector>();
+builder.Services.AddSingleton(sp => new SecondFactorPolicy(
+    sp.GetRequiredService<IConfiguration>().GetValue("Administration:RequireMfa", true)));
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<MfaService>();
 builder.Services.AddSingleton<AdministratorService>();
 builder.Services.AddSingleton<AdminSessionService>();
 builder.Services.AddSingleton<IOrganizationStore, PostgresOrganizationStore>();
@@ -155,6 +162,9 @@ builder.Services.AddSingleton<ISenderStore, PostgresSenderStore>();
 builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
 builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppressionStore>();
+builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();
+builder.Services.AddSingleton(sp => ReadinessConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<SendReadinessService>();
 builder.Services.AddSingleton<IDkimKeyStore, PostgresDkimKeyStore>();
 builder.Services.AddSingleton<IDkimKeyGenerator>(sp =>
     Rystem.CommunicationServices.Applications.Email.DkimConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
@@ -173,10 +183,14 @@ builder.Services.AddAuthentication(AdminAuthentication.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, AdminAuthentication>(AdminAuthentication.SchemeName, _ => { });
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
+    options.AddPolicy(AdminEndpoints.EnrollmentPolicy, policy =>
         policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true"));
+    options.AddPolicy(AdminEndpoints.ReadyPolicy, policy =>
+        policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")
+            .RequireClaim(AdminAuthentication.SecondFactorClaim, "true"));
     options.AddPolicy(AdminEndpoints.PlatformPolicy, policy =>
         policy.RequireAuthenticatedUser().RequireClaim(AdminAuthentication.ChangedClaim, "true")
+            .RequireClaim(AdminAuthentication.SecondFactorClaim, "true")
             .RequireClaim(AdminAuthentication.PlatformClaim, "true"));
 });
 // The top-level using keeps the independent wrapping certificate alive until host exit.
@@ -257,6 +271,9 @@ if(RuntimeProfiles.MapsAdministration(runtimeProfile))
     KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
 
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
+if (enabled && !app.Services.GetRequiredService<SecondFactorPolicy>().Required &&
+    !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
+    throw new InvalidOperationException("Administration:RequireMfa can be false only in Development or Testing.");
 var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
 if (publicEmailEnabled && !enabled)
     throw new InvalidOperationException("Public email API requires initialized administration and tenant security.");
@@ -292,6 +309,16 @@ if (enabled)
         if (await app.Services.GetRequiredService<IAdministratorStore>().FindBootstrapAsync() is null)
             throw new InvalidOperationException("Database not initialized. Run offline initialization.");
     }
+
+    // Lost keys make every second factor unreadable, and only offline recovery brings the accounts back.
+    if (app.Environment.IsProduction() && RuntimeProfiles.MapsAdministration(runtimeProfile) &&
+        app.Configuration["DataProtection:Mode"] is null or "Default")
+        app.Logger.LogWarning("Second factor secrets use the default Data Protection key ring. Keep it on persistent storage, " +
+            "or set DataProtection:Mode; if it is lost, administrators need offline recovery.");
+
+    // An unusable Portal:PublicApiBaseUrl stops the host here, not at the first request.
+    if (RuntimeProfiles.MapsAdministration(runtimeProfile))
+        app.Services.GetRequiredService<SendReadinessSettings>();
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();

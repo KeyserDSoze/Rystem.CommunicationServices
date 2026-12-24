@@ -101,6 +101,26 @@ for(const scheme of ["light","dark"] as const){
  });
 }
 
+test("second factor setup and its codes run under the policy",async({page})=>{
+ const problems=await watch(page);
+ const secret="GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+ await page.route("**/api/admin/**",async route=>{
+   const path=new URL(route.request().url()).pathname,json=(value:unknown)=>route.fulfill({json:value});
+   if(path.endsWith("/auth/me"))return json({id:adminId,tenantId,username:"synthetic",mustChangePassword:false,isPlatformAdministrator:false,mfaEnrollmentRequired:true,mfaVerified:false});
+   if(path.endsWith("/auth/csrf"))return json({token:"synthetic-csrf"});
+   if(path.endsWith("/mfa/enrollment"))return json({secret,uri:"otpauth://totp/Rystem:synthetic?secret="+secret+"&issuer=Rystem"});
+   if(path.endsWith("/mfa/confirm"))return json({recoveryCodes:Array.from({length:10},(_,i)=>"AAAA-BBBB-CCCC-DDD"+"ABCDEFGHIJ"[i])});
+   return route.fulfill({status:404});
+ });
+ await page.goto("/");
+ await page.getByRole("button",{name:"Show setup key",exact:true}).click();
+ await expect(page.getByRole("img",{name:"QR code for the authenticator app",exact:true})).toBeVisible();
+ await page.getByLabel("Code from the app",{exact:true}).fill("123456");
+ await page.getByRole("button",{name:"Confirm code",exact:true}).click();
+ await expect(page.getByText("Save your recovery codes",{exact:true})).toBeVisible();
+ expect(problems).toEqual([]);
+});
+
 test("the browser enforces the policy",async({page})=>{
  const problems=await watch(page);
  await mock(page,false);

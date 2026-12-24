@@ -108,7 +108,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 {
                     ["ConnectionStrings:Postgres"] = ScopedConnection,
                     ["Administration:InitialPassword"] = "test-initial-secret-123456",
-                    ["Administration:AllowDevelopmentDefaults"] = "false"
+                    ["Administration:AllowDevelopmentDefaults"] = "false",
+                    ["Administration:RequireMfa"] = "false"
                 });
                 config.AddInMemoryCollection(values);
             });

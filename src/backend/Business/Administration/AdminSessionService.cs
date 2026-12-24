@@ -7,30 +7,36 @@ namespace Rystem.CommunicationServices.Business.Administration;
 public interface IAdminSessionStore
 {
     Task<bool> ReserveAttemptAsync(string bucket, CancellationToken ct);
-    Task<bool> CreateAsync(byte[] digest, Administrator admin, CancellationToken ct);
-    Task<Administrator?> FindAsync(byte[] digest, CancellationToken ct);
+    /// <summary>secondFactor records that this sign-in proved a code.</summary>
+    Task<bool> CreateAsync(byte[] digest, Administrator admin, bool secondFactor, CancellationToken ct);
+    Task<AdminSession?> FindAsync(byte[] digest, CancellationToken ct);
     Task RevokeAsync(byte[] digest, CancellationToken ct);
     /// <summary>The one digest of the list that names a current known browser of this account.</summary>
     Task<byte[]?> FindDeviceAsync(Guid tenantId, Guid administratorId, byte[][] digests, CancellationToken ct);
     Task<bool> RememberDeviceAsync(byte[] digest, byte[]? replaced, Administrator admin, CancellationToken ct);
 }
 
-public enum LoginStatus { Success, Invalid, Throttled }
+public sealed record AdminSession(Administrator Administrator, bool SecondFactorVerified)
+{
+    public override string ToString() => "AdminSession";
+}
+
+public enum LoginStatus { Success, Invalid, Throttled, MfaRequired, MfaInvalid }
 public sealed record AdminLoginResult(LoginStatus Status, Administrator? Administrator = null, string? Token = null,
-    string? KnownBrowser = null)
+    string? KnownBrowser = null, bool SecondFactorVerified = false)
 {
     public override string ToString() => Status.ToString();
 }
 
 public sealed class AdminSessionService(IAdministratorStore administrators, IAdminSessionStore sessions,
-    IAdministratorPasswordHasher hasher)
+    IAdministratorPasswordHasher hasher, MfaService mfa, SecondFactorPolicy policy)
 {
     // A browser holds one token for each account that signed in from it, newest first.
     private const int MaxAccountsPerBrowser = 5;
     private readonly Lazy<string> dummyHash = new(() => hasher.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
 
     public async Task<AdminLoginResult> LoginAsync(string? username, string? password, CancellationToken ct, Guid? tenantId = null,
-        IPAddress? client = null, string? knownBrowser = null)
+        IPAddress? client = null, string? knownBrowser = null, string? code = null)
     {
         // Without a tenant ID only the bootstrap account can be meant; any other name is unknown.
         var admin = tenantId is null ? await administrators.FindBootstrapAsync(ct) :
@@ -52,11 +58,25 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
         if (!hasher.Verify(admin.PasswordHash, password))
             return new(LoginStatus.Invalid);
 
+        // Only now, with the password proved, may the answer depend on the second factor.
+        var factor = await mfa.FindAsync(admin.TenantId, admin.Id, ct);
+        var verified = false;
+        if (factor?.Secret is not null)
+        {
+            if (string.IsNullOrEmpty(code)) return new(LoginStatus.MfaRequired);
+            // Guesses from unknown browsers share a limit per account; a known browser keeps its own.
+            if (known is null && (factor.Blocked || !await sessions.ReserveAttemptAsync("code:" + admin.Id.ToString("N"), ct)))
+                return new(LoginStatus.Throttled);
+            if (!await mfa.VerifyAsync(admin, factor, code, ct)) return new(LoginStatus.MfaInvalid);
+            verified = true;
+        }
+
         var random = RandomNumberGenerator.GetBytes(32);
-        if (!await sessions.CreateAsync(SHA256.HashData(random), admin, ct))
+        if (!await sessions.CreateAsync(SHA256.HashData(random), admin, verified, ct))
             return new(LoginStatus.Invalid);
+        // A password alone does not make a browser known while a second factor is still missing.
         return new(LoginStatus.Success, admin, Convert.ToHexString(random),
-            await RememberAsync(admin, tokens, known, ct));
+            verified || !policy.Required ? await RememberAsync(admin, tokens, known, ct) : null, verified);
     }
 
     /// <summary>Makes this browser known for an account that has just proved its password.
@@ -67,8 +87,8 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
         return await RememberAsync(admin, tokens, known, ct);
     }
 
-    public Task<Administrator?> FindAsync(string? token, CancellationToken ct) =>
-        Digest(token) is { } digest ? sessions.FindAsync(digest, ct) : Task.FromResult<Administrator?>(null);
+    public Task<AdminSession?> FindAsync(string? token, CancellationToken ct) =>
+        Digest(token) is { } digest ? sessions.FindAsync(digest, ct) : Task.FromResult<AdminSession?>(null);
 
     public Task RevokeAsync(string? token, CancellationToken ct) =>
         Digest(token) is { } digest ? sessions.RevokeAsync(digest, ct) : Task.CompletedTask;

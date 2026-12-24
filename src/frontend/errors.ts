@@ -7,7 +7,7 @@ const messages: Record<ErrorCode, TextKey> = {
   domain_not_allowed: "domainNotAllowed", domain_not_verified: "domainNotVerified", domain_unavailable: "domainUnavailable",
   feature_disabled: "featureDisabled", forbidden: "forbidden", invalid_credentials: "invalidCredentials",
   invalid_request: "invalid", last_administrator: "lastAdministrator", limit_reached: "limitReached",
-  method_not_allowed: "invalid", not_found: "notFound", password_rejected: "passwordRejected",
+  method_not_allowed: "invalid", mfa_invalid: "mfaInvalid", mfa_required: "mfaRequired", not_found: "notFound", password_rejected: "passwordRejected",
   request_too_large: "requestTooLarge", sender_address_invalid: "senderAddressInvalid", throttled: "throttled",
   unauthorized: "sessionEnded", unexpected: "unavailable", version_conflict: "versionConflict"
 };

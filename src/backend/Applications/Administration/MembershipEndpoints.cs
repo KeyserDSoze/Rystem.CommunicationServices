@@ -44,8 +44,11 @@ public static class MembershipEndpoints
     }
 
     private static async Task<IResult> Reset(Guid id, ResetRequest request, HttpContext http,
-        MembershipService service, CancellationToken ct) =>
-        Status(await service.ResetPasswordAsync(Actor(http), id, request.TemporaryPassword, ct));
+        MembershipService service, CancellationToken ct)
+    {
+        var status = await service.ResetPasswordAsync(Actor(http), id, request.TemporaryPassword, request.Code, ct);
+        return status == MembershipStatus.Throttled ? AdminError.TooManyRequests(http) : Status(status);
+    }
 
     private static IResult Status(MembershipStatus status) => status switch
     {
@@ -54,6 +57,8 @@ public static class MembershipEndpoints
         MembershipStatus.NotFound => Results.NotFound(),
         MembershipStatus.Forbidden => Results.Forbid(),
         MembershipStatus.PasswordRejected => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.PasswordRejected),
+        // 400, not 401: the session is still good, only the confirmation was wrong.
+        MembershipStatus.CodeRejected => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.MfaInvalid),
         _ => Results.BadRequest()
     };
 
@@ -62,7 +67,7 @@ public static class MembershipEndpoints
         public override string ToString() => "CreateRequest";
     }
     public sealed record EnabledRequest(bool? Enabled);
-    public sealed record ResetRequest(string? TemporaryPassword)
+    public sealed record ResetRequest(string? TemporaryPassword, string? Code = null)
     {
         public override string ToString() => "ResetRequest";
     }

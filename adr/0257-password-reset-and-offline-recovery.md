@@ -16,4 +16,4 @@ A lost password had no way back without editing the database. Bootstrap never re
 - An administrator can take over a colleague of the same organization. That is the existing trust level (they can already disable each other) and is audited.
 - The platform administrator cannot reset administrators of other organizations over HTTP; the operator uses the command.
 - Anyone holding the owner connection could already change the database; the command makes the supported change complete and audited.
-- A second factor, and the confirmation code for a reset, arrive with 012 Phase 7, which must extend both functions.
+- Schema 45 extends both functions to remove the second factor, and a reset now needs the actor's code ([ADR 0258](0258-administrator-second-factor.md)).

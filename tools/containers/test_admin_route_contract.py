@@ -60,7 +60,9 @@ class AdminRouteContract(unittest.TestCase):
                       "POST:/api/admin/auth/me","GET:/api/admin/organizations/current/AUDIT",
                       "GET:/api/admin/unknown","DELETE:/api/admin/email/domains/"+ID,
                       "GET:/api/admin/email/domains/"+ID+"/release",
-                      "POST:/api/admin/email/domains/not-a-guid/release"):
+                      "POST:/api/admin/email/domains/not-a-guid/release",
+                      "POST:/api/admin/auth/mfa","GET:/api/admin/auth/mfa/confirm",
+                      "POST:/api/admin/auth/mfa/disable"):
             with self.subTest(route=route):
                 self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
 

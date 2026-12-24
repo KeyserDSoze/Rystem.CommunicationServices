@@ -63,6 +63,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_revoke(uuid,uuid,bigint,uuid) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
             """);
         scoped.Username = role;
         scoped.Password = password;

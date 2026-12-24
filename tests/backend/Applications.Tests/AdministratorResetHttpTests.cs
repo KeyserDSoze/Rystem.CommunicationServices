@@ -103,13 +103,13 @@ public sealed class AdministratorResetHttpTests : PostgresHostFixture
         var before = await HashesAsync();
 
         Assert.Equal(MembershipStatus.Forbidden, await service.ResetPasswordAsync(
-            new MembershipActor(admin.TenantId, colleague.Id, version - 1), admin.Id, Temporary, default));
+            new MembershipActor(admin.TenantId, colleague.Id, version - 1), admin.Id, Temporary, null, default));
         var target = await CreateAsync(admin.Client, "target");
         Assert.Equal(MembershipStatus.Forbidden, await service.ResetPasswordAsync(
-            new MembershipActor(admin.TenantId, colleague.Id, version - 1), target, Temporary, default));
+            new MembershipActor(admin.TenantId, colleague.Id, version - 1), target, Temporary, null, default));
         await ExecuteAsync($"UPDATE administrators SET enabled=false WHERE id='{colleague.Id}'");
         Assert.Equal(MembershipStatus.Forbidden, await service.ResetPasswordAsync(
-            new MembershipActor(admin.TenantId, colleague.Id, version), target, Temporary, default));
+            new MembershipActor(admin.TenantId, colleague.Id, version), target, Temporary, null, default));
 
         Assert.Equal(before, (await HashesAsync()).Where(x => !x.StartsWith(target.ToString(), StringComparison.Ordinal)));
         Assert.Equal(0L, await ScalarAsync("SELECT count(*) FROM administrator_audit WHERE action='administrator.password_reset'"));
@@ -126,6 +126,60 @@ public sealed class AdministratorResetHttpTests : PostgresHostFixture
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn(client, admin.TenantId, "second", Temporary)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await Send(admin.Client, $"{Administrators}/{target}/enabled", new { enabled = true })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await SignIn(client, admin.TenantId, "second", Temporary)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reset_needs_the_actors_code_and_removes_the_targets_second_factor()
+    {
+        var clock = new TestClock();
+        await using var host = MfaHost(clock);
+        using var admin = new TestBrowser(host, "198.51.100.10");
+        var own = await EnrolledAsync(admin, clock, "admin", Initial, Replacement, null);
+        var tenant = (Guid)(await ScalarAsync("SELECT tenant_id FROM administrators WHERE is_bootstrap"))!;
+        using var created = await admin.SendAsync(HttpMethod.Post, Administrators, new { username = "second", initialPassword = MemberInitial });
+        var target = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var colleague = new TestBrowser(host, "198.51.100.20");
+        var theirs = await EnrolledAsync(colleague, clock, "second", MemberInitial, MemberPassword, tenant);
+        var before = await HashesAsync();
+        var reset = $"{Administrators}/{target}/reset";
+
+        foreach (var code in new string?[] { null, "", "123", theirs.RecoveryCodes[1], own.RecoveryCodes[0].Replace('-', '.') })
+        {
+            await ExecuteAsync("DELETE FROM admin_attempt_windows");
+            await Refused(await admin.SendAsync(HttpMethod.Post, reset, new { temporaryPassword = Temporary, code }),
+                HttpStatusCode.BadRequest, "mfa_invalid");
+        }
+        Assert.Equal(before, await HashesAsync());
+        Assert.Equal(1L, await ScalarAsync($"SELECT count(*) FROM admin_mfa WHERE administrator_id='{target}' AND secret IS NOT NULL"));
+
+        await ExecuteAsync("DELETE FROM admin_attempt_windows");
+        clock.NextStep();
+        using (var done = await admin.SendAsync(HttpMethod.Post, reset, new { temporaryPassword = Temporary, code = clock.Code(own.Secret) }))
+            Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        foreach (var table in new[] { "admin_mfa", "admin_recovery_codes", "admin_devices", "admin_sessions" })
+            Assert.Equal(0L, await ScalarAsync($"SELECT count(*) FROM {table} WHERE administrator_id='{target}'"));
+        using var again = await colleague.PostSignInAsync(Temporary, "second", tenant);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        var state = await again.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(state.GetProperty("mustChangePassword").GetBoolean());
+        Assert.True(state.GetProperty("mfaEnrollmentRequired").GetBoolean());
+        // The actor keeps its own factor.
+        Assert.Equal(1L, await ScalarAsync("SELECT count(*) FROM admin_mfa WHERE secret IS NOT NULL"));
+    }
+
+    /// <summary>Replaces the temporary password, enrols and signs in with a code.</summary>
+    private async Task<Enrolment> EnrolledAsync(TestBrowser browser, TestClock clock, string username, string initial,
+        string password, Guid? tenantId)
+    {
+        await ExecuteAsync("DELETE FROM admin_attempt_windows");
+        Assert.Equal(HttpStatusCode.OK, await browser.SignInAsync(initial, username, tenantId));
+        Assert.Equal(HttpStatusCode.NoContent, await browser.PostAsync("/api/admin/auth/password",
+            new { oldPassword = initial, newPassword = password }));
+        Assert.Equal(HttpStatusCode.OK, await browser.SignInAsync(password, username, tenantId));
+        var enrolment = await Enrolment.CreateAsync(browser, clock);
+        Assert.Equal(HttpStatusCode.OK, (await browser.SignInWithCodeAsync(password, clock.Code(enrolment.Secret), username, tenantId)).Status);
+        clock.NextStep();
+        return enrolment;
     }
 
     private async Task<Account> PlatformAsync()

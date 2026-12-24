@@ -16,12 +16,15 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
  const [reset,setReset]=useState<api.Administrator|null>(null);
  const [temporary,setTemporary]=useState("");
  const [repeated,setRepeated]=useState("");
+ const [actorCode,setActorCode]=useState("");
  const [resetDone,setResetDone]=useState<string|null>(null);
  const [uncertain,setUncertain]=useState(false);
  const [created,setCreated]=useState<string|null>(null);
  const [visible,setVisible]=useState(50);
  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
- const clearPasswords=()=>{setPassword("");setConfirmation("");setTemporary("");setRepeated("");};
+ const clearPasswords=()=>{setPassword("");setConfirmation("");setTemporary("");setRepeated("");setActorCode("");};
+ // Only a server that requires no second factor signs in without one.
+ const needsCode=session.mfaVerified!==false;
  useEffect(()=>{
    const hide=()=>{if(typeof document!=="undefined"&&document.visibilityState!=="visible")clearPasswords();};
    if(typeof document!=="undefined")document.addEventListener("visibilitychange",hide);
@@ -38,9 +41,9 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
    },true);
  };
  const confirmReset=(target:api.Administrator)=>{
-   const temporaryPassword=temporary;clearPasswords();
+   const temporaryPassword=temporary,code=actorCode.trim();clearPasswords();
    void perform(async()=>{setReset(null);setMembers(null);
-     await api.resetAdministratorPassword(target.id,temporaryPassword);
+     await api.resetAdministratorPassword(target.id,temporaryPassword,code||undefined);
      setResetDone(target.username);
      await loadMembers();
    },true);
@@ -80,7 +83,8 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
        <Paragraph>{t("resetWarning")}</Paragraph>
        <AdminField label={t("newTemporaryPassword")} value={temporary} onChange={setTemporary} dark={dark} busy={busy} maxLength={128} secret/>
        <AdminField label={t("confirmNewTemporaryPassword")} value={repeated} onChange={setRepeated} dark={dark} busy={busy} maxLength={128} secret/>
-       <XStack flexWrap="wrap" gap="$2"><Button disabled={busy||!api.validTemporaryPassword(temporary)||temporary!==repeated} onPress={()=>confirmReset(x)}>{t("confirmPasswordReset")}</Button><Button disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Button></XStack></>:
+       {needsCode&&<AdminField label={t("actorCode")} value={actorCode} onChange={setActorCode} dark={dark} busy={busy} maxLength={40}/>}
+       <XStack flexWrap="wrap" gap="$2"><Button disabled={busy||!api.validTemporaryPassword(temporary)||temporary!==repeated||needsCode&&!actorCode.trim()} onPress={()=>confirmReset(x)}>{t("confirmPasswordReset")}</Button><Button disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Button></XStack></>:
        <Button disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setResetDone(null);setReset(x);}}>{t("resetPassword")}</Button>)}
    </YStack>)}
    {members&&members.length>visible&&<Button disabled={busy||!!review||!!reset} onPress={()=>setVisible(v=>v+50)}>{t("nextPage")}</Button>}

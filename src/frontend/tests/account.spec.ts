@@ -49,8 +49,8 @@ test("an administrator resets a colleague after confirmation and the fields are 
    if(req.method()==="POST"){
      expect(path).toBe("/api/admin/organizations/current/administrators/"+other+"/reset");
      expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");
-     expect(req.postDataJSON()).toEqual({temporaryPassword:temporary});
-     if(refuse){refuse=false;return route.fulfill({status:403,json:{code:"forbidden"}});}
+     expect(req.postDataJSON()).toEqual({temporaryPassword:temporary,code:"123456"});
+     if(refuse){refuse=false;return route.fulfill({status:400,json:{code:"mfa_invalid"}});}
      resets++;return route.fulfill({status:204});
    }
    if(path.endsWith("/administrators"))return route.fulfill({json:[me,member(resets>0),platformAdmin]});
@@ -63,18 +63,21 @@ test("an administrator resets a colleague after confirmation and the fields are 
  await expect(page.getByRole("button",{name:"Reset password",exact:true})).toHaveCount(1);
  const row=page.getByText("second-admin",{exact:true}).locator("..");
  const password=page.getByLabel("New temporary password",{exact:true}),confirmation=page.getByLabel("Confirm new temporary password",{exact:true}),
-   submit=page.getByRole("button",{name:"Confirm password reset",exact:true}),open=row.getByRole("button",{name:"Reset password",exact:true});
+   submit=page.getByRole("button",{name:"Confirm password reset",exact:true}),code=page.getByLabel("Your authenticator or recovery code",{exact:true}),open=row.getByRole("button",{name:"Reset password",exact:true});
  await open.click();
  await expect(page.getByText("This ends the administrator's sessions",{exact:false})).toBeVisible();
  await expect(submit).toBeDisabled();
  await password.fill(temporary);await confirmation.fill(temporary+"x");await expect(submit).toBeDisabled();
  await row.getByRole("button",{name:"Cancel",exact:true}).click();
  await open.click();await expect(password).toHaveValue("");await expect(confirmation).toHaveValue("");
- await password.fill(temporary);await confirmation.fill(temporary);await submit.click();
- await expect(page.getByText("You do not have permission for this action.")).toBeVisible();
+ // The reset is confirmed with the actor's own code.
+ await password.fill(temporary);await confirmation.fill(temporary);await expect(submit).toBeDisabled();
+ await code.fill("123456");await submit.click();
+ await expect(page.getByText("Code not accepted.",{exact:false})).toBeVisible();
  await page.getByRole("button",{name:"Load administrators",exact:true}).click();
  await open.click();await expect(password).toHaveValue("");
- await password.fill(temporary);await confirmation.fill(temporary);await submit.click();
+ await password.fill(temporary);await confirmation.fill(temporary);
+ await expect(code).toHaveValue("");await code.fill("123456");await submit.click();
  await expect(page.getByText("Password reset for: second-admin")).toBeVisible();
  await expect(password).toHaveCount(0);
  await expect(row.getByText("Enabled · First access pending",{exact:true})).toBeVisible();

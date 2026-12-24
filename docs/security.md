@@ -217,7 +217,9 @@ Attempts from other browsers cannot block a browser that has signed in before: i
 
 Set `Administration__TrustedProxyAddress` on the administration host to the one address of the admin NGINX. It overwrites `X-Forwarded-For` with its own peer; no other forwarded header is read. Without the setting all portal users share one client limit. Keep the backend reachable only through that proxy, and do not put another address-hiding hop in front of it unless a shared client limit is acceptable.
 
-Passwords (ADR 0257): an administrator can reset another of the same organization with a temporary password, never their own account or the platform administrator over HTTP. Recovery of any account is an offline command that needs the schema owner connection; runtime roles cannot execute it. Both end sessions, forget known browsers and are audited without the password. A second factor is not implemented yet.
+Passwords (ADR 0257): an administrator can reset another of the same organization with a temporary password, never their own account or the platform administrator over HTTP. Recovery of any account is an offline command that needs the schema owner connection; runtime roles cannot execute it. Both end sessions, forget known browsers, remove the second factor and are audited without the password.
+
+Second factor (ADR 0258): every administrator signs in with a TOTP or single-use recovery code. A session without one reaches only its own state, password change, enrolment and sign-out. Secrets are encrypted with the Data Protection key ring kept outside the database and bound to the account; recovery codes are stored as digests; secrets and codes are shown once and are never logged or audited. **Keep the key ring persistent and backed up**: without it every factor is unreadable and accounts need offline recovery. Multiple replicas must share the ring. TOTP does not protect against a phishing site that relays the code; restrict the administrative origin to the operator network.
 
 ## Edge response headers (specification 012)
 

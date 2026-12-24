@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -37,18 +38,38 @@ public abstract class PostgresHostFixture : IAsyncLifetime
             {
                 ["ConnectionStrings:Postgres"] = ScopedConnection,
                 ["Administration:InitialPassword"] = secret,
-                ["Administration:AllowDevelopmentDefaults"] = "false"
+                ["Administration:AllowDevelopmentDefaults"] = "false",
+                ["Administration:RequireMfa"] = "false"
             }));
         });
 
     public async Task DisposeAsync()
     {
         if (factory is not null) await factory.DisposeAsync();
+        // Every schema has its own pool; idle ones would use up the server's connections during a full run.
+        await using (var scoped = new NpgsqlConnection(ScopedConnection))
+            NpgsqlConnection.ClearPool(scoped);
         await using var db = new NpgsqlConnection(connection);
         await db.OpenAsync();
         await using var command = new NpgsqlCommand($"DROP SCHEMA IF EXISTS {schema} CASCADE", db);
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>A host that requires the second factor, with a test clock and browsers at named addresses.</summary>
+    private protected WebApplicationFactory<Program> MfaHost(TestClock clock) =>
+        MakeFactory(Initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // The default is true; the fixture switches it off for suites about other things.
+                ["Administration:RequireMfa"] = null
+            }));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IStartupFilter, PeerFilter>();
+            });
+        });
 
     protected HttpClient Client(WebApplicationFactory<Program>? host = null) =>
         (host ?? factory).CreateClient(new WebApplicationFactoryClientOptions

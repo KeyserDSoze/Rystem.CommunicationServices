@@ -25,17 +25,17 @@ public static class RuntimeDatabaseGuard
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND (
-                    SELECT count(*) = 34 AND COALESCE(bool_and(
+                    SELECT count(*) = 36 AND COALESCE(bool_and(
                         NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                         AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                         AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
                         AND c.relname IN ('tenants','administrators','admin_sessions','administrator_audit',
-                            'organization_audit','admin_attempt_windows','rystem_schema_migrations','email_domains','email_domain_audit','email_domain_query_windows','email_dns_global_budget','email_dkim_keys','email_dkim_audit','email_dkim_creation_windows','email_senders','email_sender_audit','email_sender_groups','email_sender_group_members','email_sender_group_audit','email_api_keys','email_api_key_grants','email_api_key_audit','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox','email_recipient_suppressions','email_recipient_bounces','email_bounce_holds','email_suppression_release_audit','email_bounce_overflow','email_bounce_hold_audit','admin_devices')
+                            'organization_audit','admin_attempt_windows','rystem_schema_migrations','email_domains','email_domain_audit','email_domain_query_windows','email_dns_global_budget','email_dkim_keys','email_dkim_audit','email_dkim_creation_windows','email_senders','email_sender_audit','email_sender_groups','email_sender_group_members','email_sender_group_audit','email_api_keys','email_api_key_grants','email_api_key_audit','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox','email_recipient_suppressions','email_recipient_bounces','email_bounce_holds','email_suppression_release_audit','email_bounce_overflow','email_bounce_hold_audit','admin_devices','admin_mfa','admin_recovery_codes')
                 )
                 AND (
-                    SELECT count(*) = 15 AND COALESCE(bool_and(p.prosecdef
+                    SELECT count(*) = 22 AND COALESCE(bool_and(p.prosecdef
                         AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -43,11 +43,12 @@ public static class RuntimeDatabaseGuard
                         'rystem_schema_version','rystem_find_bootstrap','rystem_find_username','rystem_find_administrator',
                         'rystem_replace_password','rystem_reserve_attempt','rystem_create_session','rystem_find_session',
                         'rystem_revoke_session','rystem_provision','rystem_list_organizations','rystem_set_organization_active',
-                        'rystem_find_device','rystem_remember_device','rystem_reset_password')
+                        'rystem_find_device','rystem_remember_device','rystem_reset_password','rystem_mfa_read','rystem_mfa_start',
+                        'rystem_mfa_confirm','rystem_mfa_use_step','rystem_mfa_use_recovery','rystem_mfa_failed','rystem_mfa_recovery_codes')
                 )
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND (p.proname LIKE 'rystem_dns_%' OR p.proname LIKE 'rystem_dkim_%' OR p.proname LIKE 'rystem_api_key_%'
-                            OR p.proname = 'rystem_recover_administrator')
+                            OR p.proname IN ('rystem_recover_administrator','rystem_readiness'))
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
             FROM pg_roles r WHERE r.rolname = current_user
             """, connection);

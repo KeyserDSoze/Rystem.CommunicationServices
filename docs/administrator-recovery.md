@@ -1,8 +1,8 @@
 # Offline administrator recovery (specification 012)
 
-Use this when nobody can reset the account from the portal, for example when the platform administrator's password is lost. It needs operator access to the configuration and the **schema owner** database connection. No mail is sent, no HTTP route and no runtime database role can do it (ADR 0257).
+Use this when nobody can reset the account from the portal, for example when the platform administrator's password, or authenticator and recovery codes, are lost, or when the Data Protection key ring is lost. It needs operator access to the configuration and the **schema owner** database connection. No mail is sent, no HTTP route and no runtime database role can do it (ADR 0257).
 
-It changes one account: sets the temporary password, forces its replacement at next sign-in, enables the account, ends its sessions, forgets its known browsers, clears its sign-in throttling and records `administrator.recovered` in the audit feed of its organization. A suspended organization is refused; reactivate it first.
+It changes one account: sets the temporary password, forces its replacement at next sign-in, enables the account, ends its sessions, forgets its known browsers, removes its second factor and recovery codes, clears its sign-in throttling and records `administrator.recovered` in the audit feed of its organization. A suspended organization is refused; reactivate it first.
 
 ## Settings
 
@@ -26,7 +26,7 @@ docker run --rm --network <database network> --env-file /private/recovery.env \
   <reviewed application image> --reset-administrator
 ```
 
-Then delete the file. Deliver the temporary password securely; the administrator signs in and replaces it. If it was the platform administrator, keep the organization ID field of the sign-in form empty.
+Then delete the file. Deliver the temporary password securely; the administrator signs in, replaces it and enrols a second factor. Do this promptly: until then the temporary password is the only proof. If it was the platform administrator, keep the organization ID field of the sign-in form empty.
 
 ## Azure
 

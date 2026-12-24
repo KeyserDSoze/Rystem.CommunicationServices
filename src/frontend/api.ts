@@ -4,11 +4,13 @@ export interface Session {
   username: string;
   mustChangePassword: boolean;
   isPlatformAdministrator: boolean;
+  mfaEnrollmentRequired: boolean;
+  mfaVerified?: boolean;
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
 export const errorCodes = ["already_exists","conflict","csrf_invalid","dns_record_missing","dns_unavailable",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
-  "invalid_request","last_administrator","limit_reached","method_not_allowed","not_found","password_rejected",
+  "invalid_request","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
   "request_too_large","sender_address_invalid","throttled","unauthorized","unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
 export class ApiFailure extends Error {
@@ -52,9 +54,12 @@ function session(value: unknown): Session {
   if (typeof x.id !== "string" || !uuid.test(x.id) ||
       typeof x.tenantId !== "string" || !uuid.test(x.tenantId) ||
       typeof x.username !== "string" || typeof x.mustChangePassword !== "boolean" ||
-      typeof x.isPlatformAdministrator !== "boolean") throw new ApiFailure(0);
+      typeof x.isPlatformAdministrator !== "boolean" ||
+      !["boolean", "undefined"].includes(typeof x.mfaEnrollmentRequired) ||
+      !["boolean", "undefined"].includes(typeof x.mfaVerified)) throw new ApiFailure(0);
   return { id: x.id, tenantId: x.tenantId, username: x.username,
-    mustChangePassword: x.mustChangePassword, isPlatformAdministrator: x.isPlatformAdministrator };
+    mustChangePassword: x.mustChangePassword, isPlatformAdministrator: x.isPlatformAdministrator,
+    mfaEnrollmentRequired: x.mfaEnrollmentRequired === true, mfaVerified: x.mfaVerified };
 }
 async function token(): Promise<string> {
   const value = await request(auth + "/csrf", "GET") as { token?: unknown } | null;
@@ -69,10 +74,37 @@ export async function currentSession(): Promise<Session | null> {
     throw error;
   }
 }
-export async function login(username: string, password: string, tenantId: string): Promise<Session> {
+export async function login(username: string, password: string, tenantId: string, code?: string): Promise<Session> {
   if (tenantId && !uuid.test(tenantId)) throw new ApiFailure(400);
   return session(await request(auth + "/login", "POST",
-    { username, password, ...(tenantId ? { tenantId } : {}) }, await token()));
+    { username, password, ...(tenantId ? { tenantId } : {}), ...(code ? { code } : {}) }, await token()));
+}
+export interface SecondFactorKey { secret: string; uri: string }
+const mfa = auth + "/mfa";
+function recoveryCodes(value: unknown): string[] {
+  const codes = (value as { recoveryCodes?: unknown } | null)?.recoveryCodes;
+  if (!Array.isArray(codes) || codes.length !== 10 ||
+      !codes.every(x => typeof x === "string" && /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/.test(x))) throw new ApiFailure(0);
+  return codes as string[];
+}
+export async function secondFactorStatus(): Promise<{ enrolled: boolean; recoveryCodesRemaining: number }> {
+  const x = await request(mfa, "GET") as { enrolled?: unknown; recoveryCodesRemaining?: unknown } | null;
+  if (!x || typeof x.enrolled !== "boolean" || typeof x.recoveryCodesRemaining !== "number" ||
+      !Number.isSafeInteger(x.recoveryCodesRemaining) || x.recoveryCodesRemaining < 0) throw new ApiFailure(0);
+  return { enrolled: x.enrolled, recoveryCodesRemaining: x.recoveryCodesRemaining };
+}
+// The password and code are needed only to replace a factor already in use.
+export async function startSecondFactor(password?: string, code?: string): Promise<SecondFactorKey> {
+  const x = await request(mfa + "/enrollment", "POST", { password, code }, await token()) as { secret?: unknown; uri?: unknown } | null;
+  if (!x || typeof x.secret !== "string" || !/^[A-Z2-7]{16,128}$/.test(x.secret) ||
+      typeof x.uri !== "string" || !x.uri.startsWith("otpauth://totp/") || x.uri.length > 512) throw new ApiFailure(0);
+  return { secret: x.secret, uri: x.uri };
+}
+export async function confirmSecondFactor(code: string): Promise<string[]> {
+  return recoveryCodes(await request(mfa + "/confirm", "POST", { code }, await token()));
+}
+export async function newRecoveryCodes(password: string, code: string): Promise<string[]> {
+  return recoveryCodes(await request(mfa + "/recovery-codes", "POST", { password, code }, await token()));
 }
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
   await request(auth + "/password", "POST", { oldPassword, newPassword }, await token());
@@ -366,9 +398,9 @@ export async function setAdministratorEnabled(id:string,enabled:boolean):Promise
  await request(administrators+"/"+id+"/enabled","POST",{enabled},await token());
 }
 
-export async function resetAdministratorPassword(id:string,temporaryPassword:string):Promise<void>{
+export async function resetAdministratorPassword(id:string,temporaryPassword:string,code?:string):Promise<void>{
  if(!nonemptyId(id)||!validTemporaryPassword(temporaryPassword))throw new ApiFailure(400);
- await request(administrators+"/"+id+"/reset","POST",{temporaryPassword},await token());
+ await request(administrators+"/"+id+"/reset","POST",{temporaryPassword,...(code?{code}:{})},await token());
 }
 
 export interface AuditEvent {id:string;tenantId:string;actorTenantId:string;actorAdministratorId:string;targetAdministratorId:string|null;action:string;occurredAt:string}
@@ -456,4 +488,32 @@ export async function activateDkimKey(domain:Domain,key:DkimKey,expectedActiveKe
 export async function revokeDkimKey(domain:Domain,key:DkimKey):Promise<void>{
  if(key.status==="revoked")throw new ApiFailure(400);
  await request(dkimKeyPath(domain,key)+"/revoke","POST",{},await token());
+}
+
+// The codes, states and reasons of SendReadinessService.cs.
+export const readinessCodes=["domain_verified","dns_proof","dkim_active","sender_enabled","api_key","queue","retention","public_api","test_message"] as const;
+const readinessReasons=["no_domain","not_verified","waiting","expired","expiring","refresh_disabled","disabled","no_key","no_sender",
+  "full","bounce_hold","delayed","overdue","no_url","none_recent"] as const;
+export type ReadinessCode=typeof readinessCodes[number];
+export interface ReadinessCheck {code:ReadinessCode;state:"ok"|"attention"|"blocked";reason:typeof readinessReasons[number]|null;until:string|null}
+export interface Readiness {state:"ready"|"attention"|"blocked";publicApiBaseUrl:string|null;exampleSenderId:string|null;exampleFrom:string|null;checks:ReadinessCheck[]}
+function readinessCheck(value:unknown):ReadinessCheck{
+ if(!value||typeof value!=="object")throw new ApiFailure(0);
+ const x=value as Partial<ReadinessCheck>;
+ if(!oneOf(x.code,readinessCodes)||!oneOf(x.state,["ok","attention","blocked"] as const)||
+   !(x.reason===null||oneOf(x.reason,readinessReasons))||(x.reason===null)!==(x.state==="ok")||
+   !(x.until===null||validDate(x.until)))throw new ApiFailure(0);
+ return {code:x.code,state:x.state,reason:x.reason,until:x.until};
+}
+export async function readReadiness():Promise<Readiness>{
+ const v=await request("/api/admin/email/readiness","GET");
+ if(!v||typeof v!=="object")throw new ApiFailure(0);
+ const x=v as Partial<Readiness>;
+ if(!oneOf(x.state,["ready","attention","blocked"] as const)||
+   !(x.publicApiBaseUrl===null||typeof x.publicApiBaseUrl==="string"&&x.publicApiBaseUrl.length<=2048&&/^https:\/\/\S+$/.test(x.publicApiBaseUrl))||
+   !(x.exampleSenderId===null&&x.exampleFrom===null||nonemptyId(x.exampleSenderId)&&validAddress(x.exampleFrom))||
+   !Array.isArray(x.checks)||x.checks.length!==readinessCodes.length)throw new ApiFailure(0);
+ const checks=x.checks.map(readinessCheck);
+ if(new Set(checks.map(c=>c.code)).size!==checks.length)throw new ApiFailure(0);
+ return {state:x.state,publicApiBaseUrl:x.publicApiBaseUrl,exampleSenderId:x.exampleSenderId,exampleFrom:x.exampleFrom,checks};
 }

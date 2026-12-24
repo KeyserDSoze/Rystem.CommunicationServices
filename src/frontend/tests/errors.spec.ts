@@ -38,6 +38,8 @@ async function portal(page:Page,answer:()=>Answer,domains=1,signedIn=true){
    const path=new URL(route.request().url()).pathname,json=(value:unknown)=>route.fulfill({json:value});
    if(path.endsWith("/auth/me"))return signedIn?json(identity):route.fulfill({status:401});
    if(path.endsWith("/auth/csrf"))return json({token:"synthetic-csrf"});
+   // The overview's own read; these tests are about actions.
+   if(path.endsWith("/email/readiness"))return route.fulfill({status:404});
    if(path.endsWith("/domains")&&route.request().method()==="GET")
      return json(Array.from({length:domains},(_,n)=>domain(n+1)));
    const {status,body}=answer();
