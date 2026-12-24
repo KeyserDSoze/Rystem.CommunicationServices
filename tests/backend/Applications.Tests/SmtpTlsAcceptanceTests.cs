@@ -21,6 +21,7 @@ public sealed class SmtpTlsAcceptanceTests
     [InlineData(SmtpRelayTls.StartTls,"smtp-dsn-denied",true,false,"text")]
     [InlineData(SmtpRelayTls.StartTls,"smtp-html",false,true,"html")]
     [InlineData(SmtpRelayTls.StartTls,"smtp-alternative",false,true,"both")]
+    [InlineData(SmtpRelayTls.StartTls,"smtp-roles",true,true,"roles")]
     public async Task Trusted_tls_relay_receives_exact_signed_wire(SmtpRelayTls mode,string fixture,bool dsn,bool advertiseDsn,string content)
     {
         // The isolated lab installs an ephemeral trusted loopback certificate.
@@ -34,10 +35,13 @@ public sealed class SmtpTlsAcceptanceTests
         var sender=Guid.NewGuid();
         var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
             "mail.test",0,0,0,null,null);
+        var roles=content=="roles";
         var submission=EmailSubmission.TryCreate(sender,fence.Address,["first@example.org","second@example.net"],
             "Synthetic SMTP acceptance",
             content=="html"?null:"Synthetic body\n.Second line è",
-            content=="text"?null:"<p>Synthetic body</p>\n<p>.Second line è</p>","smtp-test")!;
+            content=="text"?null:"<p>Synthetic body</p>\n<p>.Second line è</p>","smtp-test",
+            roles?["copy@example.org"]:null,roles?["hidden@example.net","secret@example.org"]:null,
+            roles?["replies@example.net"]:null)!;
         var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow);
         Assert.NotNull(unsigned);
@@ -66,14 +70,25 @@ public sealed class SmtpTlsAcceptanceTests
         }
         Assert.Equal(EmailTransportOutcome.Accepted,await send);
         Assert.Equal(signed.CopyMime(),received);
-        Assert.DoesNotContain(token.ToString("N"),Encoding.ASCII.GetString(received),StringComparison.OrdinalIgnoreCase);
+        var wire=Encoding.ASCII.GetString(received);
+        Assert.DoesNotContain(token.ToString("N"),wire,StringComparison.OrdinalIgnoreCase);
+        if(roles)
+        {
+            // ReceiveAsync required one RCPT TO per envelope recipient before DATA.
+            Assert.Equal(new[]{"first@example.org","second@example.net","copy@example.org","hidden@example.net","secret@example.org"},
+                signed.Envelope.Recipients);
+            Assert.Contains("\r\nCc: copy@example.org\r\n",wire,StringComparison.Ordinal);
+            Assert.Contains("\r\nReply-To: replies@example.net\r\n",wire,StringComparison.Ordinal);
+            foreach(var hidden in new[]{"Bcc","hidden@","secret@"})
+                Assert.DoesNotContain(hidden,wire,StringComparison.OrdinalIgnoreCase);
+        }
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory,fixture+".eml"),received,timeout.Token);
         await File.WriteAllTextAsync(Path.Combine(directory,fixture+".owner"),identity.TxtName,timeout.Token);
         await File.WriteAllTextAsync(Path.Combine(directory,fixture+".txt"),key.PublicKey.TxtValue,timeout.Token);
     }
 
-    private static async Task<byte[]> ReceiveAsync(TcpListener listener,X509Certificate2 certificate,SmtpRelayTls mode,
+    internal static async Task<byte[]> ReceiveAsync(TcpListener listener,X509Certificate2 certificate,SmtpRelayTls mode,
         OutboundEnvelope envelope,bool dsn,bool advertiseDsn,Guid token,CancellationToken ct)
     {
         using var peer=await listener.AcceptTcpClientAsync(ct);

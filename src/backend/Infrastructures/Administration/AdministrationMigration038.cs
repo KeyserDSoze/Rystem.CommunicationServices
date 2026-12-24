@@ -7,7 +7,8 @@ internal static class AdministrationMigration038
             ADD COLUMN IF NOT EXISTS html_body text COLLATE "C",
             ALTER COLUMN text_body DROP NOT NULL,
             DROP CONSTRAINT IF EXISTS email_outbox_fingerprint_version_check,
-            ADD CONSTRAINT email_outbox_fingerprint_version_check CHECK (fingerprint_version IN (1,2)),
+            -- 3 is accepted so that replaying this migration cannot fail on rows written under schema 39.
+            ADD CONSTRAINT email_outbox_fingerprint_version_check CHECK (fingerprint_version IN (1,2,3)),
             DROP CONSTRAINT IF EXISTS outbox_payload_retention,
             DROP CONSTRAINT IF EXISTS email_outbox_html_body_length,
             DROP CONSTRAINT IF EXISTS email_outbox_fingerprint_content_version,
@@ -21,7 +22,8 @@ internal static class AdministrationMigration038
             ADD CONSTRAINT email_outbox_fingerprint_content_version CHECK (
                 payload_purged_at IS NOT NULL OR
                 (fingerprint_version=1 AND html_body IS NULL) OR
-                (fingerprint_version=2 AND html_body IS NOT NULL));
+                (fingerprint_version=2 AND html_body IS NOT NULL) OR
+                fingerprint_version=3);
 
         DROP FUNCTION IF EXISTS __SCHEMA__.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text);
         DROP FUNCTION IF EXISTS __SCHEMA__.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer);

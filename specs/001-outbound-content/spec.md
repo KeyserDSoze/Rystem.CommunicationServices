@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/001-outbound-content`
 **Created**: 2026-12-23 · **Updated**: 2026-12-24
-**Status**: Partial implementation. The HTML content slice is implemented under ADR 0251 (schema 38), with its SMTP dispatch defect fixed in `c3c3442` (local evidence only; CI pending, no real relay tested). Everything else here is specified and not implemented.
+**Status**: Partial implementation. The HTML content slice is implemented under ADR 0251 (schema 38), with its SMTP dispatch defect fixed in `c3c3442` (local evidence only; CI pending, no real relay tested). Cc, Bcc, Reply-To and fingerprint v3 (US-001-03) are implemented under [ADR 0253](../../adr/0253-address-roles-fingerprint-v3-and-mvp-send-contract.md) (schema 39), with local evidence only; CI is pending and no real relay was tested. Everything else here is specified and not implemented.
 **Input**: User-approved scope to support HTML and attachments in the Rystem email API; product owner decisions of 2026-12-24 recorded in [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md); product owner MVP priority of 2026-12-24
 
 Items marked **Proposed default (review)** are chosen to keep work unblocked. They are implementable as written and can be changed by the product owner; they are collected under [Proposed Defaults](#proposed-defaults-review).

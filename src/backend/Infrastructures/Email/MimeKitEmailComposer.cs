@@ -14,8 +14,13 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         var submission=lease.Submission;
         using var message=new MimeMessage();
         message.From.Add(new MailboxAddress(string.Empty,envelope.From));
-        foreach(var recipient in envelope.Recipients)
+        // Bcc recipients exist only in the transport envelope, never in a header.
+        foreach(var recipient in envelope.To)
             message.To.Add(new MailboxAddress(string.Empty,recipient));
+        foreach(var recipient in envelope.Cc)
+            message.Cc.Add(new MailboxAddress(string.Empty,recipient));
+        foreach(var address in envelope.ReplyTo)
+            message.ReplyTo.Add(new MailboxAddress(string.Empty,address));
         message.Subject=submission.Subject;
         message.Date=serverDate.ToUniversalTime();
         message.MessageId=envelope.InternetMessageId;

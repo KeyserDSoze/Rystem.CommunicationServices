@@ -93,13 +93,99 @@ public sealed class MailKitEmailTransportTests
         }
     }
 
-    private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage(string? text="Synthetic body",string? html=null)
+    [Theory]
+    [InlineData(true,true,true)]
+    [InlineData(true,false,false)]
+    [InlineData(false,true,false)]
+    [InlineData(false,false,true)]
+    [InlineData(false,false,false,"bücher.example")]
+    [InlineData(true,true,true,"bücher.example")]
+    public async Task Composed_address_roles_reach_the_relay(bool cc,bool bcc,bool replyTo,string domain="example.org")
+    {
+        var (_,signed)=CreateMessage(cc:cc?["copy@"+domain]:null,bcc:bcc?["hidden@"+domain]:null,
+            replyTo:replyTo?["replies@"+domain]:null,to:"recipient@"+domain);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var send=transport.SendAsync(signed,timeout.Token);
+        var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+        Assert.Same(accept,await Task.WhenAny(accept,send));
+        (await accept).Dispose();
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+    }
+
+    [Fact]
+    public async Task Long_address_lists_reach_the_relay()
+    {
+        var local=new string('a',64);
+        var domain=string.Join('.',Enumerable.Repeat(new string('b',60),3))+".example";
+        string[] Many(string prefix,int count)=>Enumerable.Range(0,count).Select(i=>$"{prefix}{i}{local[3..]}@{domain}").ToArray();
+        var (_,signed)=CreateMessage(cc:Many("c",10),bcc:Many("b",9),replyTo:Many("r",5));
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var send=transport.SendAsync(signed,timeout.Token);
+        var accept=listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+        Assert.Same(accept,await Task.WhenAny(accept,send));
+        (await accept).Dispose();
+        Assert.Equal(EmailTransportOutcome.Uncertain,await send);
+    }
+
+    [Fact]
+    public async Task Altered_address_headers_are_rejected_before_connection()
+    {
+        var (_,signed)=CreateMessage(cc:["copy@example.org"],bcc:["hidden@example.net"],replyTo:["replies@example.net"]);
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var transport=new MailKitEmailTransport(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,SmtpRelayTls.StartTls));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        static MailboxAddress Address(string value,string name="")=>new(name,value);
+        Action<MimeMessage>[] changes=
+        [
+            message=>message.Bcc.Add(Address("hidden@example.net")),
+            message=>message.Cc.Add(Address("hidden@example.net")),
+            message=>message.To.Add(Address("hidden@example.net")),
+            message=>message.ReplyTo.Add(Address("hidden@example.net")),
+            message=>message.Cc.Clear(),
+            message=>message.ReplyTo.Clear(),
+            message=>{ message.To.Add(message.Cc[0]); message.Cc.Clear(); },
+            message=>{ message.Cc.Clear(); message.Cc.Add(Address("other@example.org")); },
+            message=>{ message.Cc.Clear(); message.Cc.Add(Address("copy@example.org","hidden@example.net")); },
+            message=>{ message.To.Clear(); message.To.Add(Address("recipient@example.org","hidden@example.net")); },
+            message=>{ message.ReplyTo.Clear(); message.ReplyTo.Add(Address("replies@example.net","hidden@example.net")); },
+            message=>message.Headers.Add("Cc","copy@example.org"),
+            message=>message.Headers.Add("Resent-Bcc","hidden@example.net")
+        ];
+        var format=FormatOptions.Default.Clone();
+        format.NewLineFormat=NewLineFormat.Dos;
+        format.EnsureNewLine=true;
+        foreach(var change in changes)
+        {
+            using var message=MimeMessage.Load(new MemoryStream(signed.CopyMime()));
+            change(message);
+            using var output=new MemoryStream();
+            message.WriteTo(format,output);
+            Assert.Equal(EmailTransportOutcome.Uncertain,
+                await transport.SendAsync(signed.WithSignedMime(output.ToArray()),timeout.Token));
+            Assert.False(listener.Pending());
+        }
+        // MailKit omits Bcc fields when it rewrites a message; inject the header as bytes too.
+        var wire=Encoding.ASCII.GetString(signed.CopyMime());
+        Assert.Equal(EmailTransportOutcome.Uncertain,await transport.SendAsync(
+            signed.WithSignedMime(Encoding.ASCII.GetBytes("Bcc: hidden@example.net\r\n"+wire)),timeout.Token));
+        Assert.False(listener.Pending());
+    }
+
+    private static (OutboundEmail Unsigned,OutboundEmail Signed) CreateMessage(string? text="Synthetic body",string? html=null,
+        string[]? cc=null,string[]? bcc=null,string[]? replyTo=null,string to="recipient@example.org")
     {
         var tenant=Guid.NewGuid();
         var sender=Guid.NewGuid();
         var fence=new ApiKeySendFence(tenant,Guid.NewGuid(),sender,Guid.NewGuid(),"sender@mail.test",
             "mail.test",0,0,0,null,null);
-        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Synthetic test",text,html,"test")!;
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,[to],"Synthetic test",text,html,"test",cc,bcc,replyTo)!;
         var lease=new OutboxLease(new(tenant,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
         var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,DateTimeOffset.UtcNow)!;
         using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));

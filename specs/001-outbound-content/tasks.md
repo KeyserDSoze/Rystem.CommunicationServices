@@ -44,20 +44,22 @@ Committed and pushed as `c3c3442` (2026-12-24). Feature 002 and 011 dependencies
 
 ## Phase 4 — MVP: Cc, Bcc, Reply-To and fingerprint v3 [US3]
 
+Implemented and verified locally on 2026-12-24 (ADR 0253, schema 39); red and green runs are in `specs/evidenze.md`. CI is pending, so issue #282 stays open.
+
 Fingerprint numbers follow the [single version sequence](spec.md#idempotency-fingerprint-versions): v3 here, v4 reserved for feature 002 unsubscribe.
 
 ### Tests first
 
-- [ ] T027 [US3] In `tests/backend/Domains.Tests/EmailSubmissionTests.cs`: role lists, total 20 and Reply-To 5 bounds, cross-list duplicates, pinned v1/v2 vectors unchanged, pinned v3 vectors with an empty attachment list, role changes change the digest (001-FR-006, 001-FR-012).
-- [ ] T028 [US3] In `tests/backend/Applications.Tests/MimeKitEmailComposerTests.cs`, `DkimMimeSignerTests.cs` and `MailKitEmailTransportTests.cs`: Cc/Reply-To headers, no Bcc anywhere in bytes, envelope includes all recipients.
-- [ ] T029 [US3] In `tests/backend/Applications.Tests/AdminHttpTests.cs`: strict parsing of the new members, replay/conflict, suppression of a Cc and of a Bcc address at enqueue and before handoff, bounce on a Bcc recipient, replay of a pre-upgrade row, payload purge of `reply_to`, upgrade from schema 38.
+- [x] T027 [US3] In `tests/backend/Domains.Tests/EmailSubmissionTests.cs`: role lists, total 20 and Reply-To 5 bounds, cross-list duplicates, pinned v1/v2 vectors unchanged, pinned v3 vectors with an empty attachment list, role changes change the digest (001-FR-006, 001-FR-012).
+- [x] T028 [US3] In `tests/backend/Applications.Tests/MimeKitEmailComposerTests.cs`, `DkimMimeSignerTests.cs` and `MailKitEmailTransportTests.cs`: Cc/Reply-To headers, no Bcc anywhere in bytes, envelope includes all recipients.
+- [x] T029 [US3] In `tests/backend/Applications.Tests/AdminHttpTests.cs`: strict parsing of the new members, replay/conflict, suppression of a Cc and of a Bcc address at enqueue and before handoff, bounce on a Bcc recipient, replay of a pre-upgrade row, payload purge of `reply_to`, upgrade from schema 38.
 
 ### Implementation
 
-- [ ] T030 [US3] Write the MVP ADR (next free number in `adr/`) for address roles, fingerprint v3, sender display name and the OpenAPI description; implement address roles and v3 in `src/backend/Domains/Email/EmailSubmission.cs`.
-- [ ] T031 [US3] Add `src/backend/Infrastructures/Administration/AdministrationMigration<next>.cs` (`to_count`, `cc_count`, `reply_to`, fingerprint version 3 constraints, enqueue/claim/retention functions) and update `PostgresAdministratorStore.cs`, `PostgresEmailOutboxStore.cs` and `PostgresOutboxWorkerStore.cs` including their grant guards.
-- [ ] T032 [US3] Update parsing in `src/backend/Applications/Email/PublicEmailEndpoints.cs`, envelope in `src/backend/Business/Email/EmailTransport.cs`, composer and transport validation in `src/backend/Infrastructures/Email/`.
-- [ ] T033 [US3] Update `docs/public-email-api.md`, `docs/email-submission.md` and `docs/database-runtime.md`; record evidence.
+- [x] T030 [US3] Write the MVP ADR (next free number in `adr/`) for address roles, fingerprint v3, sender display name and the OpenAPI description; implement address roles and v3 in `src/backend/Domains/Email/EmailSubmission.cs`.
+- [x] T031 [US3] Add `src/backend/Infrastructures/Administration/AdministrationMigration<next>.cs` (`to_count`, `cc_count`, `reply_to`, fingerprint version 3 constraints, enqueue/claim/retention functions) and update `PostgresAdministratorStore.cs`, `PostgresEmailOutboxStore.cs` and `PostgresOutboxWorkerStore.cs` including their grant guards.
+- [x] T032 [US3] Update parsing in `src/backend/Applications/Email/PublicEmailEndpoints.cs`, envelope in `src/backend/Business/Email/EmailTransport.cs`, composer and transport validation in `src/backend/Infrastructures/Email/`.
+- [x] T033 [US3] Update `docs/public-email-api.md`, `docs/email-submission.md` and `docs/database-runtime.md`; record evidence.
 
 ## Phase 5 — MVP: sender display name [US5]
 

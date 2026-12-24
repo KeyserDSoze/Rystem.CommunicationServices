@@ -105,18 +105,28 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions options) : IEmailTran
     {
         // A signature header is required, not independently verified here.
         // The trusted current-key signer and authorization/lease gate are separate prerequisites.
-        string[] required=["From","To","Subject","Date","Message-Id","MIME-Version","DKIM-Signature"];
+        List<string> required=["From","To","Subject","Date","Message-Id","MIME-Version","DKIM-Signature"];
+        if(envelope.Cc.Count>0) required.Add("Cc");
+        if(envelope.ReplyTo.Count>0) required.Add("Reply-To");
+        // The closed header list also excludes Bcc; Bcc recipients are only in the envelope.
         if(required.Any(name=>message.Headers.Count(h=>h.Field.Equals(name,StringComparison.OrdinalIgnoreCase))!=1) ||
             message.Headers.Any(h=>!required.Contains(h.Field,StringComparer.OrdinalIgnoreCase)) ||
             message.From.Count!=1 || message.From[0] is not MailboxAddress from ||
             !string.Equals(from.Address,envelope.From,StringComparison.Ordinal) ||
             !string.Equals(message.MessageId,envelope.InternetMessageId,StringComparison.Ordinal) ||
-            message.To.Count!=envelope.Recipients.Count ||
-            message.To.Any(address=>address is not MailboxAddress) ||
-            !message.To.Mailboxes.Select(x=>x.Address).SequenceEqual(envelope.Recipients,StringComparer.Ordinal))
+            !IsAddressList(message.To,envelope.To) ||
+            !IsAddressList(message.Cc,envelope.Cc) ||
+            !IsAddressList(message.ReplyTo,envelope.ReplyTo))
             return false;
         return IsComposedBody(message.Body);
     }
+
+    // Bare mailboxes only, so no display name or group can carry another address.
+    // Parsing turns punycode domains back into Unicode; compare the encoded form.
+    private static bool IsAddressList(InternetAddressList header,IReadOnlyList<string> expected) =>
+        header.Count==expected.Count &&
+        header.All(address=>address is MailboxAddress mailbox && string.IsNullOrEmpty(mailbox.Name)) &&
+        header.Mailboxes.Select(x=>x.GetAddress(true)).SequenceEqual(expected,StringComparer.Ordinal);
 
     // Only the composer's shapes: one text part, or plain then HTML alternatives.
     private static bool IsComposedBody(MimeEntity? body)

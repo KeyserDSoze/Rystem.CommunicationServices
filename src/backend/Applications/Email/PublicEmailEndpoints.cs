@@ -107,7 +107,7 @@ public static class PublicEmailEndpoints
         if(root.ValueKind!=JsonValueKind.Object) return null;
         Guid sender=Guid.Empty;
         string? from=null,subject=null,textBody=null,htmlBody=null;
-        List<string?>? recipients=null;
+        List<string?>? recipients=null,cc=null,bcc=null,replyTo=null;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
         {
@@ -130,18 +130,35 @@ public static class PublicEmailEndpoints
                 case "htmlBody" when value.ValueKind==JsonValueKind.Null:
                     htmlBody=null; break;
                 case "recipients" when value.ValueKind==JsonValueKind.Array:
-                    if(value.GetArrayLength() is <1 or >EmailSubmission.MaximumRecipients) return null;
-                    recipients=[];
-                    foreach(var item in value.EnumerateArray())
-                    {
-                        if(item.ValueKind!=JsonValueKind.String) return null;
-                        recipients.Add(item.GetString());
-                    }
+                    if((recipients=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    break;
+                case "cc" when value.ValueKind==JsonValueKind.Array:
+                    if((cc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    break;
+                case "bcc" when value.ValueKind==JsonValueKind.Array:
+                    if((bcc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    break;
+                case "replyTo" when value.ValueKind==JsonValueKind.Array:
+                    if((replyTo=Addresses(value,EmailSubmission.MaximumReplyTo)) is null) return null;
+                    break;
+                case "cc" or "bcc" or "replyTo" when value.ValueKind==JsonValueKind.Null:
                     break;
                 default: return null;
             }
         }
-        return EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key);
+        return EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo);
+    }
+
+    private static List<string?>? Addresses(JsonElement value,int maximum)
+    {
+        if(value.GetArrayLength()>maximum) return null;
+        var addresses=new List<string?>();
+        foreach(var item in value.EnumerateArray())
+        {
+            if(item.ValueKind!=JsonValueKind.String) return null;
+            addresses.Add(item.GetString());
+        }
+        return addresses;
     }
 
     private static Task<IResult> StatusAsync(Guid id,HttpContext http,ApiKeyIngress ingress,

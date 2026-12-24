@@ -635,7 +635,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await Execute($"""
             CREATE ROLE {outboxRole} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {outboxRole};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO {outboxRole};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {outboxRole};
             """);
         try
         {
@@ -703,7 +703,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await using var cmd=source.CreateCommand("""
                 SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                     0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
-                    ARRAY['b@example.net'],'Subject',NULL::text,'<p>HTML worker content</p>',2)
+                    ARRAY['b@example.net'],'Subject',NULL::text,'<p>HTML worker content</p>',2,NULL,NULL,NULL)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -862,7 +862,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                     0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
-                    @recipients,'Subject','Body',NULL::text,1)
+                    @recipients,'Subject','Body',NULL::text,1,NULL,NULL,NULL)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -923,7 +923,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await using (var command=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                 0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'private-idempotency',@fingerprint,
-                ARRAY['private@example.net'],'Private subject','Private body',NULL::text,1)
+                ARRAY['private@example.net'],'Private subject','Private body',NULL::text,1,NULL,NULL,NULL)
             """))
         {
             command.Parameters.AddWithValue("tenant",tenant);
@@ -1028,7 +1028,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                     0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
-                    @recipients,'Subject','Body',NULL::text,1)
+                    @recipients,'Subject','Body',NULL::text,1,NULL,NULL,NULL)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -1090,7 +1090,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
                 await Execute($"""
                     ALTER TABLE email_recipient_suppressions DROP CONSTRAINT suppression_hard_not_releasable;
                     UPDATE email_recipient_suppressions SET release_allowed=true WHERE tenant_id='{tenant}' AND address='person@example.net';
-                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38);
+                    DELETE FROM rystem_schema_migrations WHERE version IN (37,38,39);
                     """);
                 await new PostgresAdministratorStore(source).MigrateAsync(Ct);
                 await using var repaired=source.CreateCommand($"SELECT NOT release_allowed AND revision='{revision}' FROM email_recipient_suppressions WHERE tenant_id='{tenant}' AND address='person@example.net'");
@@ -1136,7 +1136,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             await using var cmd=source.CreateCommand("""
                 SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                     0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,@idempotency,@fingerprint,
-                    ARRAY['b@example.net'],'Subject',@body,@html,@fingerprint_version)
+                    ARRAY['b@example.net'],'Subject',@body,@html,@fingerprint_version,NULL,NULL,NULL)
                 """);
             cmd.Parameters.AddWithValue("tenant",tenant);
             cmd.Parameters.AddWithValue("key",key.Id);
@@ -1228,7 +1228,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await using (var cmd=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                 0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'hard',@fingerprint,
-                ARRAY['hard@example.net'],'Subject','Body',NULL::text,1)
+                ARRAY['hard@example.net'],'Subject','Body',NULL::text,1,NULL,NULL,NULL)
             """))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);
@@ -1296,7 +1296,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
         await using (var cmd=source.CreateCommand("""
             SELECT message_id FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,'a@mail.test','mail.test',
                 0::bigint,0::bigint,0::bigint,NULL::uuid,NULL::bigint,'overflow',@fingerprint,
-                ARRAY['overflow@example.net'],'Subject','Body',NULL::text,1)
+                ARRAY['overflow@example.net'],'Subject','Body',NULL::text,1,NULL,NULL,NULL)
             """))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);

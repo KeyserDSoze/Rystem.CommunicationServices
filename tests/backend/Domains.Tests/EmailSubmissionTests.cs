@@ -98,6 +98,103 @@ public sealed class EmailSubmissionTests
     }
 
     [Fact]
+    public void Html_fingerprints_stay_byte_for_byte_pinned()
+    {
+        var html = EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello",
+            textBody:null,htmlBody:"<p>First\nSecond</p>",idempotencyKey:"pin")!;
+        Assert.Equal(2,html.FingerprintVersionNumber);
+        Assert.Equal("88096b420ca5ede45978668078db3b855a834f1793028609275cb968ab07a0d5",
+            Convert.ToHexStringLower(html.CopyFingerprint()));
+        var both = EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello",
+            textBody:"Fallback",htmlBody:"<p>First\nSecond</p>",idempotencyKey:"pin")!;
+        Assert.Equal("af671ac3caae41df3968f0c0534aa894594b49c86962f83efe51ab932154b788",
+            Convert.ToHexStringLower(both.CopyFingerprint()));
+    }
+
+    private static EmailSubmission? Addressed(string[]? to=null,string[]? cc=null,string[]? bcc=null,string[]? replyTo=null,
+        string? text="One\nTwo",string? html="<p>One</p>")
+        => EmailSubmission.TryCreate(Sender,"Sales@example.com",to??["a@example.net"],"Hello",text,html,"addressed",cc,bcc,replyTo);
+
+    [Fact]
+    public void Keeps_address_roles_in_envelope_order_with_pinned_v3_fingerprints()
+    {
+        var message=Addressed(cc:["c@EXAMPLE.ORG"],bcc:["b@example.net"],replyTo:["r@EXAMPLE.COM"])!;
+        Assert.Equal(new[]{"a@example.net"},message.Recipients);
+        Assert.Equal(new[]{"c@example.org"},message.Cc);
+        Assert.Equal(new[]{"b@example.net"},message.Bcc);
+        Assert.Equal(new[]{"r@example.com"},message.ReplyTo);
+        Assert.Equal(new[]{"a@example.net","c@example.org","b@example.net"},message.EnvelopeRecipients);
+        Assert.Equal(3,message.FingerprintVersionNumber);
+        Assert.Equal("887126f5d62097a1eab230b9f86889a6d727a25d354e189652cf6bf4aa6f2993",
+            Convert.ToHexStringLower(message.CopyFingerprint()));
+        var text=Addressed(cc:["c@example.org"],text:"One",html:null)!;
+        Assert.Equal(3,text.FingerprintVersionNumber);
+        Assert.Equal("4de4919b1882478bb93aa5acf4b7acbe783ba7d1cb9ebd08d3619cb6e5bd0ecb",
+            Convert.ToHexStringLower(text.CopyFingerprint()));
+        var html=Addressed(replyTo:["r@example.com"],text:null)!;
+        Assert.Equal(3,html.FingerprintVersionNumber);
+        Assert.Equal("7b76b39eeb87ec98b45b490425a75560cba44cf0b66153f1ac48873382896c09",
+            Convert.ToHexStringLower(html.CopyFingerprint()));
+        var serialized=JsonSerializer.Serialize(message);
+        foreach(var address in new[]{"c@example.org","b@example.net","r@example.com"})
+            Assert.DoesNotContain(address,serialized,StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Empty_address_lists_keep_the_earlier_fingerprint()
+    {
+        var plain=EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello","One","addressed")!;
+        var empty=Addressed(cc:[],bcc:[],replyTo:[],text:"One",html:null)!;
+        Assert.Equal(1,empty.FingerprintVersionNumber);
+        Assert.Equal(plain.CopyFingerprint(),empty.CopyFingerprint());
+        Assert.Equal(2,Addressed(cc:[],bcc:[],replyTo:[])!.FingerprintVersionNumber);
+    }
+
+    [Fact]
+    public void Address_roles_and_reply_to_change_the_fingerprint()
+    {
+        var values=new[]
+        {
+            Addressed(to:["a@example.net","x@example.net"]),
+            Addressed(cc:["x@example.net"]),
+            Addressed(bcc:["x@example.net"]),
+            Addressed(replyTo:["x@example.net"]),
+            Addressed(cc:["x@example.net","y@example.net"]),
+            Addressed(cc:["y@example.net","x@example.net"]),
+            Addressed(bcc:["x@example.net","y@example.net"]),
+            Addressed(cc:["x@example.net"],bcc:["y@example.net"]),
+            Addressed()
+        };
+        Assert.Equal(values.Length,values.Select(x=>Convert.ToHexString(x!.CopyFingerprint())).Distinct().Count());
+    }
+
+    [Fact]
+    public void Bounds_addresses_across_roles_and_rejects_cross_list_duplicates()
+    {
+        static string[] Many(string prefix,int count)=>Enumerable.Range(0,count).Select(i=>$"{prefix}{i}@example.net").ToArray();
+        var full=Addressed(to:Many("t",10),cc:Many("c",5),bcc:Many("b",5),replyTo:Many("r",5));
+        Assert.NotNull(full);
+        Assert.Equal(20,full.EnvelopeRecipients.Count);
+        Assert.Null(Addressed(to:Many("t",10),cc:Many("c",5),bcc:Many("b",6)));
+        Assert.Null(Addressed(to:Many("t",20),bcc:Many("b",1)));
+        Assert.Null(Addressed(replyTo:Many("r",6)));
+        Assert.Null(Addressed(to:[],bcc:["b@example.net"]));
+        Assert.Null(Addressed(cc:["a@EXAMPLE.NET"]));
+        Assert.Null(Addressed(bcc:["a@example.net"]));
+        Assert.Null(Addressed(cc:["x@example.net"],bcc:["x@EXAMPLE.net"]));
+        Assert.Null(Addressed(cc:["x@example.net","x@example.net"]));
+        Assert.Null(Addressed(replyTo:["r@example.net","r@EXAMPLE.NET"]));
+        foreach(var invalid in new[]{"","Name <x@example.net>","x@example.net\r\nBcc: y@example.net","x@localhost"})
+        {
+            Assert.Null(Addressed(cc:[invalid]));
+            Assert.Null(Addressed(bcc:[invalid]));
+            Assert.Null(Addressed(replyTo:[invalid]));
+        }
+        // Reply-To is not a recipient, so it may repeat one.
+        Assert.NotNull(Addressed(replyTo:["a@example.net"]));
+    }
+
+    [Fact]
     public void Payload_is_immutable_and_default_serialization_and_logging_are_redacted()
     {
         var input = new[] {"private@example.net"};

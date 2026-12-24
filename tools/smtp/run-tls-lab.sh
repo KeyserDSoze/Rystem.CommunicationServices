@@ -25,5 +25,5 @@ sudo update-ca-certificates >/dev/null
 export SMTP_TLS_PFX="$work/relay.pfx"
 export DKIM_FIXTURE_DIR="$work/fixtures"
 dotnet test tests/backend/Applications.Tests/Applications.Tests.csproj --no-build --configuration Release \
-  --filter FullyQualifiedName~SmtpTlsAcceptanceTests --logger trx
+  --filter 'FullyQualifiedName~SmtpTlsAcceptanceTests|FullyQualifiedName~Hosted_address_roles' --logger trx
 /usr/bin/python3 tools/dkim/verify-fixtures.py "$DKIM_FIXTURE_DIR" --smtp

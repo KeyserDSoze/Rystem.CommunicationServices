@@ -9,20 +9,26 @@ namespace Rystem.CommunicationServices.Domains.Email;
 public sealed class EmailSubmission
 {
     public const int MaximumRecipients = 20;
+    public const int MaximumReplyTo = 5;
     public const int MaximumSubjectBytes = 200;
     public const int MaximumBodyBytes = 32 * 1024;
     public const int MaximumIdempotencyKeyLength = 128;
     public const string FingerprintVersion = "rystem.email.submission.v1";
     public const string HtmlFingerprintVersion = "rystem.email.submission.v2";
+    public const string AddressedFingerprintVersion = "rystem.email.submission.v3";
     private static readonly UTF8Encoding StrictUtf8 = new(false,true);
     private readonly byte[] fingerprint;
 
-    private EmailSubmission(Guid senderId,string from,string[] recipients,string subject,string? textBody,string? htmlBody,
-        string idempotencyKey)
+    private EmailSubmission(Guid senderId,string from,string[] recipients,string[] cc,string[] bcc,string[] replyTo,
+        string subject,string? textBody,string? htmlBody,string idempotencyKey)
     {
         SenderId=senderId;
         From=from;
         Recipients=Array.AsReadOnly(recipients);
+        Cc=Array.AsReadOnly(cc);
+        Bcc=Array.AsReadOnly(bcc);
+        ReplyTo=Array.AsReadOnly(replyTo);
+        EnvelopeRecipients=Array.AsReadOnly<string>([..recipients,..cc,..bcc]);
         Subject=subject;
         TextBody=textBody;
         HtmlBody=htmlBody;
@@ -33,10 +39,15 @@ public sealed class EmailSubmission
     public Guid SenderId { get; }
     [JsonIgnore] public string From { get; }
     [JsonIgnore] public IReadOnlyList<string> Recipients { get; }
+    [JsonIgnore] public IReadOnlyList<string> Cc { get; }
+    [JsonIgnore] public IReadOnlyList<string> Bcc { get; }
+    [JsonIgnore] public IReadOnlyList<string> ReplyTo { get; }
+    /// <summary>Every transport recipient, in To, Cc, Bcc order.</summary>
+    [JsonIgnore] public IReadOnlyList<string> EnvelopeRecipients { get; }
     [JsonIgnore] public string Subject { get; }
     [JsonIgnore] public string? TextBody { get; }
     [JsonIgnore] public string? HtmlBody { get; }
-    [JsonIgnore] public int FingerprintVersionNumber => HtmlBody is null?1:2;
+    [JsonIgnore] public int FingerprintVersionNumber => Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
@@ -46,7 +57,8 @@ public sealed class EmailSubmission
         => TryCreate(senderId,from,recipients,subject,textBody,null,idempotencyKey);
 
     public static EmailSubmission? TryCreate(Guid senderId,string? from,IReadOnlyCollection<string?>? recipients,
-        string? subject,string? textBody,string? htmlBody,string? idempotencyKey)
+        string? subject,string? textBody,string? htmlBody,string? idempotencyKey,
+        IReadOnlyCollection<string?>? cc=null,IReadOnlyCollection<string?>? bcc=null,IReadOnlyCollection<string?>? replyTo=null)
     {
         if (senderId==Guid.Empty || SenderAddress.Normalize(from) is not { } normalizedFrom ||
             recipients is null || recipients.Count is < 1 or > MaximumRecipients ||
@@ -60,40 +72,77 @@ public sealed class EmailSubmission
         catch (EncoderFallbackException) { return null; }
 
         var seen=new HashSet<string>(StringComparer.Ordinal);
-        var normalizedRecipients=new List<string>(recipients.Count);
-        foreach (var recipient in recipients)
+        if (!TryNormalizeAddresses(recipients,seen,MaximumRecipients,out var to) ||
+            !TryNormalizeAddresses(cc,seen,MaximumRecipients,out var normalizedCc) ||
+            !TryNormalizeAddresses(bcc,seen,MaximumRecipients,out var normalizedBcc) ||
+            !TryNormalizeAddresses(replyTo,new(StringComparer.Ordinal),MaximumReplyTo,out var normalizedReplyTo) ||
+            to.Length==0 || seen.Count>MaximumRecipients) return null;
+        return new(senderId,normalizedFrom,to,normalizedCc,normalizedBcc,normalizedReplyTo,subject,normalizedText,
+            normalizedHtml,idempotencyKey!);
+    }
+
+    private static bool TryNormalizeAddresses(IReadOnlyCollection<string?>? values,HashSet<string> seen,int maximum,
+        out string[] normalized)
+    {
+        normalized=[];
+        if (values is null) return true;
+        if (values.Count>maximum) return false;
+        var result=new List<string>(values.Count);
+        foreach (var value in values)
         {
-            var normalized=SenderAddress.Normalize(recipient);
-            if (normalized is null || !seen.Add(normalized) || seen.Count>MaximumRecipients) return null;
-            normalizedRecipients.Add(normalized);
+            var address=SenderAddress.Normalize(value);
+            if (address is null || !seen.Add(address)) return false;
+            result.Add(address);
         }
-        if (normalizedRecipients.Count!=recipients.Count || normalizedRecipients.Count==0) return null;
-        return new(senderId,normalizedFrom,normalizedRecipients.ToArray(),subject,normalizedText,normalizedHtml,idempotencyKey!);
+        normalized=result.ToArray();
+        return true;
     }
 
     public static bool IsValidIdempotencyKey(string? value) =>
         value is { Length: >=1 and <=MaximumIdempotencyKeyLength } &&
         value.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    // Version + length-prefixed UTF-8 fields, and recipient count as unsigned big-endian uint32.
+    // Version + length-prefixed UTF-8 fields, and address counts as unsigned big-endian uint32.
+    // v3 adds the role lists, a presence byte before each body and an attachment count (always zero so far).
     // Idempotency key and authenticated tenant/key scope belong to the persistent uniqueness constraint.
     private byte[] ComputeFingerprint()
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendString(hash,HtmlBody is null?FingerprintVersion:HtmlFingerprintVersion);
+        var version=FingerprintVersionNumber;
+        AppendString(hash,version switch {1=>FingerprintVersion,2=>HtmlFingerprintVersion,_=>AddressedFingerprintVersion});
         AppendString(hash,SenderId.ToString("N"));
         AppendString(hash,From);
-        AppendLength(hash,Recipients.Count);
-        foreach (var recipient in Recipients) AppendString(hash,recipient);
+        AppendAddresses(hash,Recipients);
+        if (version==3)
+        {
+            AppendAddresses(hash,Cc);
+            AppendAddresses(hash,Bcc);
+            AppendAddresses(hash,ReplyTo);
+        }
         AppendString(hash,Subject);
-        if (HtmlBody is null)
+        if (version==1)
             AppendString(hash,TextBody!);
-        else
+        else if (version==2)
         {
             AppendString(hash,TextBody ?? string.Empty);
-            AppendString(hash,HtmlBody);
+            AppendString(hash,HtmlBody!);
+        }
+        else
+        {
+            foreach (var body in new[] {TextBody,HtmlBody})
+            {
+                hash.AppendData([body is null?(byte)0:(byte)1]);
+                AppendString(hash,body ?? string.Empty);
+            }
+            AppendLength(hash,0);
         }
         return hash.GetHashAndReset();
+    }
+
+    private static void AppendAddresses(IncrementalHash hash,IReadOnlyList<string> addresses)
+    {
+        AppendLength(hash,addresses.Count);
+        foreach (var address in addresses) AppendString(hash,address);
     }
 
     private static bool TryNormalizeBody(string? body,out string? normalized)

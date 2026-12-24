@@ -148,6 +148,8 @@ descriptorDigest = SHA-256( lp("rystem.email.attachment.v1") lp(fileName) lp(med
                             uint64be(length) contentSha256[32] )
 ```
 
+`count` is a big-endian uint32 and `flag` is one byte, `0` for an absent body and `1` for a present one.
+
 Upload IDs are not fingerprinted: re-uploading identical files and replaying the same key returns the original message. The descriptor digest stays on the upload row after file names are scrubbed, so replay works for the whole idempotency horizon. The database compares version and fingerprint for every replay and, while payload exists, the stored fields and attachment digests.
 
 ### Enqueue checks (Later)

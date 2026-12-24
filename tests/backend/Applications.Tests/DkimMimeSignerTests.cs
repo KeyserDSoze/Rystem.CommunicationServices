@@ -90,6 +90,29 @@ public sealed class DkimMimeSignerTests
     }
 
     [Fact]
+    public void Composed_cc_and_reply_to_are_covered_by_the_signature_without_bcc()
+    {
+        using var protector=new DkimKeyProtector("test-kek",RandomNumberGenerator.GetBytes(32));
+        var identity=Identity() with {DomainName="mail.test"};
+        var sender=Guid.NewGuid();
+        var fence=new ApiKeySendFence(identity.TenantId,Guid.NewGuid(),sender,identity.DomainId,"sender@mail.test",
+            identity.DomainName,0,0,0,null,null);
+        var submission=EmailSubmission.TryCreate(sender,fence.Address,["recipient@example.org"],"Subject","Body",null,"sign",
+            ["copy@example.org"],["hidden@example.net"],["replies@example.net"])!;
+        var lease=new OutboxLease(new(identity.TenantId,Guid.NewGuid(),Guid.NewGuid()),DateTimeOffset.UtcNow.AddMinutes(2),1,fence,submission);
+        var unsigned=new MimeKitEmailComposer(new DomainAdmissionPolicy(true)).Compose(lease,DateTimeOffset.UtcNow)!;
+        var signed=new DkimMimeSigner(protector).Sign(unsigned.CopyMime(),protector.Generate(identity),identity,fence.Address);
+        using var message=MimeKit.MimeMessage.Load(new MemoryStream(signed));
+        var covered=message.Headers["DKIM-Signature"]!.Split(';').Select(x=>x.Trim()).Single(x=>x.StartsWith("h=",StringComparison.Ordinal));
+        var names=covered[2..].Split(':').Select(x=>x.Trim().ToLowerInvariant()).ToArray();
+        Assert.Contains("cc",names);
+        Assert.Contains("reply-to",names);
+        Assert.Equal("copy@example.org",Assert.Single(message.Cc.Mailboxes).Address);
+        Assert.Equal("replies@example.net",Assert.Single(message.ReplyTo.Mailboxes).Address);
+        Assert.DoesNotContain("hidden",Encoding.ASCII.GetString(signed),StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Signature_is_discarded_when_snapshot_changes_and_policy_is_rechecked()
     {
         using var protector = new DkimKeyProtector("test-kek", RandomNumberGenerator.GetBytes(32));

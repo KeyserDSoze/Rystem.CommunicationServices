@@ -232,18 +232,18 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_ingress_reserve(integer) TO ryst
 
 No direct privileges on email_api_key_ingress_budget. 30 attempts/minute per hashed peer bucket (4096 buckets plus unknown); authentication retains its global budget. The helper requires HTTPS and reads only the server-established remote peer, never forwarding headers itself. No public registration. Deployment must configure trusted ingress, TLS, peer propagation and upstream resource limits before public exposure. See ADR 0040.
 
-### Schema 27+: atomic outbox enqueue (#76, updated by schema 38)
+### Schema 27+: atomic outbox enqueue (#76, updated by schema 39)
 
 Apply offline migration. The separate enqueue role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
 
 ```sql
 GRANT USAGE ON SCHEMA rystem TO rystem_outbox_enqueue;
-GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer) TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO rystem_outbox_enqueue;
 ```
 
 No direct privileges on email_outbox, no separate quota function grant to enqueue role. Do not separately reserve quota before enqueue. Message payload is stored as plaintext in PostgreSQL; secure storage, backups, logs, retention and worker access are release gates. No public registration. See ADR 0042.
 
-### Schema 28+: outbox worker lifecycle (#77, updated by schema 38)
+### Schema 28+: outbox worker lifecycle (#77, updated by schema 39)
 
 Apply offline migration. The dedicated worker role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
 
@@ -413,7 +413,20 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(
 GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_outbox_worker;
 ```
 
-Do not grant direct table access. Existing text-only clients and the retention horizon remain unchanged. HTML is opaque content and must not be rendered as trusted administrative UI. Attachments are not implemented by this migration.
+Do not grant direct table access. Existing text-only clients and the retention horizon remain unchanged. HTML is opaque content and must not be rendered as trusted administrative UI. Attachments are not implemented by this migration. Schema 39 replaces the enqueue signature shown here.
+
+### Schema 39: Cc, Bcc and Reply-To (ADR 0253)
+
+Upgrade offline: stop every application and worker process (mixed old and new processes are not supported), run the initialization of section 1, grant the two recreated functions again, then start the processes together. Until the grants are applied, startup role validation fails.
+
+```sql
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(
+    uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])
+    TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_worker_claim() TO rystem_outbox_worker;
+```
+
+The migration adds `to_count`, `cc_count` and `reply_to` to `email_outbox`, accepts fingerprint version 3 and keeps every envelope recipient in `recipients`. Existing rows are not rewritten. The retention function is replaced in place, keeps its grant and now also clears `reply_to`. Existing begin, complete, status, bounce, suppression and feedback grants are unchanged, and no table privileges are added. Reply-To and recipient addresses are personal data.
 
 ### Capability pool composition (#206)
 

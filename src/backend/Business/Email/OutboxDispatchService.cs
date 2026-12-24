@@ -39,12 +39,12 @@ public sealed class OutboxDispatchService(OutboxWorkerLifecycle lifecycle,IEmail
                 preparation.Token.ThrowIfCancellationRequested();
                 var expected=OutboundEnvelope.TryCreate(lease,policy);
                 var unsigned=expected is null?null:composer.Compose(lease,clock.GetUtcNow());
-                if (expected is null || unsigned is null || !Matches(expected,unsigned.Envelope))
+                if (expected is null || unsigned is null || !expected.Matches(unsigned.Envelope))
                     return await FinishAsync(lease,OutboxCompletion.PermanentFailure,DispatchCycleResult.PermanentFailureRecorded);
                 signed=await signer.SignAsync(lease,unsigned,preparation.Token);
                 preparation.Token.ThrowIfCancellationRequested();
                 if (signed is not null && (!signed.Revision.Matches(lease.Fence) ||
-                    !Matches(expected,signed.Email.Envelope))) signed=null;
+                    !expected.Matches(signed.Email.Envelope))) signed=null;
             }
             catch (Exception) { signed=null; }
         }
@@ -96,10 +96,4 @@ public sealed class OutboxDispatchService(OutboxWorkerLifecycle lifecycle,IEmail
         try { return await lifecycle.CompleteAsync(lease,completion,deadline.Token)?success:rejected; }
         catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
     }
-
-    private static bool Matches(OutboundEnvelope expected,OutboundEnvelope actual) =>
-        expected.MessageId==actual.MessageId &&
-        string.Equals(expected.From,actual.From,StringComparison.Ordinal) &&
-        string.Equals(expected.InternetMessageId,actual.InternetMessageId,StringComparison.Ordinal) &&
-        expected.Recipients.SequenceEqual(actual.Recipients,StringComparer.Ordinal);
 }

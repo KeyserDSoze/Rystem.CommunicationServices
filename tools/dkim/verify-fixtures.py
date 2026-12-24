@@ -39,7 +39,7 @@ def check(directory):
 
 
 def check_smtp(directory):
-    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn", "smtp-html", "smtp-alternative"):
+    for name in ("smtp-starttls", "smtp-implicit", "smtp-dsn", "smtp-html", "smtp-alternative", "smtp-roles", "smtp-hosted-roles"):
         wire = (directory / (name + ".eml")).read_bytes()
         owner = (directory / (name + ".owner")).read_text().strip().encode("ascii") + b"."
         txt = (directory / (name + ".txt")).read_text().strip().encode("ascii")
@@ -61,6 +61,13 @@ def check_smtp(directory):
             raise AssertionError(name + ": body tamper control failed")
         if dkim.verify(wire, dnsfunc=lambda *a, **k: None, minkey=2048):
             raise AssertionError(name + ": missing DNS key accepted")
+        if name.endswith("-roles"):
+            headers = wire.split(b"\r\n\r\n", 1)[0].lower()
+            if b"\r\nbcc:" in headers or b"hidden@" in wire or b"secret@" in wire:
+                raise AssertionError(name + ": Bcc recipient disclosed")
+            for before, after in ((b"copy@example.org", b"othr@example.org"), (b"replies@example.net", b"tampers@example.net")):
+                if before not in wire or verify(wire.replace(before, after, 1)):
+                    raise AssertionError(name + ": address header tamper control failed")
         print(name + ": received wire independently verified; tamper controls passed")
 
 

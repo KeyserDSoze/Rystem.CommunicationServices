@@ -95,6 +95,50 @@ public sealed class MimeKitEmailComposerTests
         Assert.Contains("HTML only",htmlOnlyMessage.HtmlBody,StringComparison.Ordinal);
     }
 
+    private static OutboxLease Addressed(string[]? cc=null,string[]? bcc=null,string[]? replyTo=null)
+    {
+        var lease=Lease();
+        var submission=EmailSubmission.TryCreate(lease.Fence.SenderId,lease.Fence.Address,lease.Submission.Recipients,"Caffè",
+            "Synthetic body","<p>Synthetic body</p>","private-key",cc,bcc,replyTo)!;
+        return lease with {Submission=submission};
+    }
+
+    [Fact]
+    public void Composes_cc_and_reply_to_headers_and_never_writes_bcc()
+    {
+        var lease=Addressed(["c@example.org","d@example.net"],["hidden@example.net","secret@example.org"],["replies@example.net"]);
+        var composed=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true)).Compose(lease,ServerDate)!;
+        Assert.Equal(lease.Submission.Recipients,composed.Envelope.To);
+        Assert.Equal(lease.Submission.Cc,composed.Envelope.Cc);
+        Assert.Equal(lease.Submission.ReplyTo,composed.Envelope.ReplyTo);
+        Assert.Equal(new[]{"A@example.org","b@example.net","c@example.org","d@example.net","hidden@example.net","secret@example.org"},
+            composed.Envelope.Recipients);
+        var bytes=composed.CopyMime();
+        using var message=MimeMessage.Load(new MemoryStream(bytes));
+        Assert.Equal(lease.Submission.Recipients,message.To.Mailboxes.Select(x=>x.Address).ToArray());
+        Assert.Equal(lease.Submission.Cc,message.Cc.Mailboxes.Select(x=>x.Address).ToArray());
+        Assert.Equal(lease.Submission.ReplyTo,message.ReplyTo.Mailboxes.Select(x=>x.Address).ToArray());
+        Assert.Empty(message.Bcc);
+        var wire=Encoding.ASCII.GetString(bytes);
+        foreach(var hidden in new[]{"Bcc","hidden","secret"})
+            Assert.DoesNotContain(hidden,wire,StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Envelopes_match_only_with_identical_address_roles()
+    {
+        var composer=new MimeKitEmailComposer(new DomainAdmissionPolicy(allowTestDomains:true));
+        var lease=Addressed(cc:["x@example.net"],bcc:["y@example.net"]);
+        var envelope=composer.Compose(lease,ServerDate)!.Envelope;
+        Assert.True(envelope.Matches(composer.Compose(lease,ServerDate)!.Envelope));
+        OutboundEnvelope Other(string[]? cc,string[]? bcc,string[]? replyTo=null)
+            => composer.Compose(lease with {Submission=EmailSubmission.TryCreate(lease.Fence.SenderId,lease.Fence.Address,
+                lease.Submission.Recipients,"Caffè","Synthetic body",null,"private-key",cc,bcc,replyTo)!},ServerDate)!.Envelope;
+        Assert.False(envelope.Matches(Other(["x@example.net","y@example.net"],null)));
+        Assert.False(envelope.Matches(Other(null,["x@example.net","y@example.net"])));
+        Assert.False(envelope.Matches(Other(["x@example.net"],["y@example.net"],["r@example.net"])));
+    }
+
     [Fact]
     public void Bounded_payload_is_immutable_redacted_and_compatible_with_dkim_signer()
     {

@@ -16,7 +16,7 @@ Record only checks that actually ran. A task may be marked complete only when it
 
 | Feature | Evidence present | Residual evidence required |
 |---|---|---|
-| 001 · Outbound HTML and attachments | Domain, public API, PostgreSQL outbox/worker, and independently parsed MIME tests cover HTML-only and combined content; exact HTML idempotency replay/conflict; v1 text compatibility; HTML retention; and upgrade/restart behavior. | Strict observed-red evidence remains incomplete for endpoint/MIME tests; attachment storage, scanning, lifecycle and actual hosted attachment transport acceptance remain blocked. |
+| 001 · Outbound HTML and attachments | Domain, public API, PostgreSQL outbox/worker, and independently parsed MIME tests cover HTML-only and combined content; exact HTML idempotency replay/conflict; v1 text compatibility; HTML retention; and upgrade/restart behavior. Cc, Bcc, Reply-To and fingerprint v3 are covered through the hosted dispatcher and synthetic TLS relay (see 2026-12-24 entry). | Strict observed-red evidence remains incomplete for endpoint/MIME tests; attachment storage, scanning, lifecycle and actual hosted attachment transport acceptance remain blocked. |
 | 002 · Tenant-selected delivery | Existing relay/Postfix labs and configuration tests. | Tenant-specific selection, direct-MX live acceptance, network/reputation/IP readiness and no-duplicate uncertainty behavior. |
 | 003 · Delivery webhooks | Existing status and DSN tests. | Signature/replay, retry/deduplication, isolation, destination safety and hosted delivery acceptance. |
 | 004 · Inbound mailboxes | No general inbound mailbox implementation. | SMTP edge, anti-abuse, persistence/recovery, IMAP/API and both authentication paths in an isolated live deployment. |
@@ -49,3 +49,29 @@ No product or deployment capability is declared production-ready by this baselin
 | Local result | Domains.Tests: 116 passed; Applications.Tests: 429 passed, 2 skipped, 0 failed. SMTP TLS laboratory: 6 cases, including `smtp-html` and `smtp-alternative`, with independent DKIM verification of the received bytes. |
 | CI result | `CI` workflow (run 51540846293, includes TLS, Postfix and Mailpit laboratories) and `Frontend CI` passed. `Azure Terraform validation` failed for defects that predate this change. |
 | Not tested | Delivery to a real relay or mailbox provider. |
+
+## Cc, Bcc, Reply-To and fingerprint v3 verified 2026-12-24
+
+| Item | Value |
+|---|---|
+| Scope | Specification 001 Phase 4 (T027–T033), ADR 0253, schema 39, issue #282. |
+| Revision | Uncommitted working tree on `main`, based on `fd9c3e5`. |
+| Environment | Linux development workspace; .NET SDK 11.0.101; ephemeral PostgreSQL 17 Alpine on tmpfs at `127.0.0.1:5432`, stopped after testing. |
+| Full test command | `dotnet test Rystem.CommunicationServices.slnx -c Release` |
+| Full result | Domains.Tests: 121 passed; Applications.Tests: 443 passed, 2 skipped; total 564 passed, 2 skipped, 0 failed. Environment-gated lab tests return early in this run. |
+| SMTP TLS laboratory | `SmtpTlsAcceptanceTests` and `AdminHttpTests.Hosted_address_roles_*`, 8 passed, with a temporary self-signed certificate added to a private CA bundle through `SSL_CERT_FILE` (system trust store not changed). `tools/dkim/verify-fixtures.py --smtp` (dkimpy) verified all 7 captures, including `smtp-roles` (composed message, DSN) and `smtp-hosted-roles` (public API, PostgreSQL, hosted dispatcher): every recipient received `RCPT TO`, `Cc` and `Reply-To` present, no `Bcc` header or Bcc address. The non-SMTP fixtures also verified. |
+
+Red runs, each with signature-only stubs or the unchanged component, followed by green:
+
+| Behaviour | Observed failure |
+|---|---|
+| Role lists, bounds, cross-list duplicates, v3 vectors (computed independently in Python) | 3 `EmailSubmissionTests` assertion failures. The v1/v2 pinned vectors and empty-list equivalence passed before the change as compatibility guards. |
+| Cc/Reply-To headers, no Bcc, DKIM coverage, envelope role comparison | 3 failures in `MimeKitEmailComposerTests` and `DkimMimeSignerTests`. |
+| Relay adapter accepts the composed message | With the new composer and the old validator, 5 `MailKitEmailTransportTests` cases ended before connecting; `smtp-roles` failed in the TLS laboratory against the previous adapter. |
+| Altered address headers refused | Passed against the old validator (it refused every Cc); removing the new bare-mailbox rule made it fail, then restored. |
+| Recipient on an internationalized domain (also To only, an existing defect) | 2 cases refused before connection until the comparison used the encoded address. |
+| Public API parsing, replay, suppression, delivery, bounce, purge; upgrade from a schema built by migrations 1–38 | 400 instead of 409/202 before parsing; then 403 instead of 409/202 with a schema 39 stub whose enqueue denied everything. |
+| Upgrade repair replaying migrations 38 and 39 over v3 rows | `23514` check violation in migration 038, then green. |
+
+Not run: Postfix and Mailpit laboratories (they change the system trust store), CI, any real relay or mailbox provider. The Postfix hosted test was only updated for the new grant signature. Phase 4 local evidence does not establish production readiness.
+

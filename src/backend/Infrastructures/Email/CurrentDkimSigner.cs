@@ -15,10 +15,7 @@ public sealed class CurrentDkimSigner(IDkimSigningSnapshotStore store, DkimMimeS
     public async Task<SignedOutboundEmail?> SignAsync(OutboxLease lease,OutboundEmail unsignedEmail,CancellationToken ct)
     {
         if (lease is null || unsignedEmail is null || OutboundEnvelope.TryCreate(lease,policy) is not { } expected ||
-            expected.MessageId!=unsignedEmail.Envelope.MessageId ||
-            !string.Equals(expected.From,unsignedEmail.Envelope.From,StringComparison.Ordinal) ||
-            !string.Equals(expected.InternetMessageId,unsignedEmail.Envelope.InternetMessageId,StringComparison.Ordinal) ||
-            !expected.Recipients.SequenceEqual(unsignedEmail.Envelope.Recipients,StringComparer.Ordinal)) return null;
+            !expected.Matches(unsignedEmail.Envelope)) return null;
         var mime=unsignedEmail.CopyMime();
         try
         {
