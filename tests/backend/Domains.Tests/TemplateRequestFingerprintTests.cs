@@ -1,4 +1,5 @@
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Templates;
 using Xunit;
 
@@ -22,6 +23,20 @@ public sealed class TemplateRequestFingerprintTests
 
     private static string Digest(EmailSubmission envelope, Guid template, int? version, TemplateVariables variables) =>
         Convert.ToHexStringLower(TemplateRequestFingerprint.Compute(envelope, template, version, variables));
+
+    [Fact]
+    public void A_request_with_unsubscribe_uses_version_2_with_the_option()
+    {
+        var envelope = EmailSubmission.TryCreate(Sender, "news@mail.example.test", ["ada@example.org"], "s", "t", null, "k",
+            unsubscribe: UnsubscribeRequest.TryCreate("custom", "https://lists.example.com/u", null))!;
+        Assert.Equal("d4e9ea6cd4305e6ac4e260e6d9f2a8897d3637d9bef75ffb4dda98e748ec940d",
+            Digest(envelope, Template, null, TemplateVariables.Empty));
+        // The link a hosted option is given later changes nothing.
+        var hosted = EmailSubmission.TryCreate(Sender, "news@mail.example.test", ["ada@example.org"], "s", "t", null, "k",
+            unsubscribe: UnsubscribeRequest.TryCreate("hosted", null, null))!;
+        Assert.Equal(Digest(hosted, Template, null, TemplateVariables.Empty),
+            Digest(hosted.WithUnsubscribeLink("https://mail.example.test/x"), Template, null, TemplateVariables.Empty));
+    }
 
     [Fact]
     public void The_smallest_request_has_the_pinned_digest() =>

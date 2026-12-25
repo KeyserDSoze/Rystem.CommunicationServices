@@ -16,6 +16,8 @@ async function portal(page:Page,platform=false){
     if(path.endsWith("/api-keys"))return json([{id,name:"Integration",createdAt:at,expiresAt:"2099-01-01T00:00:00Z",revokedAt:null,replacedBy:null,grants:[{action:"email.send",target:"sender",targetId:id}]}]);
     if(path.endsWith("/suppressions/list"))return json({entries:[],nextAfter:null});
     if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
+    if(path.endsWith("/unsubscribes/list"))return json({entries:[],nextAfter:null});
+    if(path.endsWith("/delivery/unsubscribe"))return json({publicBaseUrl:null});
     if(path.endsWith("/email/transport"))return json({selected:"platform_relay",status:"selected",allowed:["platform_relay"],relay:null,returnPathMode:"sender",retryWindowHours:24,revision:1});
     if(path.endsWith("/platform-relay"))return json({relay:null,returnPathMode:"sender",revision:0,source:"deployment"});
     if(path.endsWith("/delivery/settings"))return json({enabled:false,bounceHost:null,spfInclude:null,returnPathLabel:"bounce",probeDomains:[],blocklists:["zen.spamhaus.org"],
@@ -36,7 +38,7 @@ const sections:[string,string,string,string[]][]=[
   ["Senders","sales@example.test","Refresh senders",["GET email/senders","GET email/domains"]],
   ["Sender groups","Operations","Refresh sender groups",["GET email/sender-groups","GET email/senders"]],
   ["API keys","Integration","Refresh API keys",["GET email/api-keys"]],
-  ["Suppressions","No suppressions on this page.","Refresh suppressions and hold",["POST email/suppressions/list","GET email/suppressions/hold"]],
+  ["Suppressions","No suppressions on this page.","Refresh suppressions and hold",["POST email/suppressions/list","GET email/suppressions/hold","POST email/unsubscribes/list"]],
   ["Delivery","Delivery option in use: Platform relay","Refresh delivery settings",["GET email/transport"]],
   ["Membership","Password changed","Refresh administrators",["GET organizations/current/administrators","GET organizations/current"]],
   ["Audit","No recent audit events.","Latest 50 events",["GET organizations/current/audit"]],
@@ -71,7 +73,7 @@ test("platform sections load when opened",async({page})=>{
   await expect(page.getByText("No relay is saved here",{exact:false})).toBeVisible();
   await expect(button(page,"Delivery options")).toBeVisible();
   await page.waitForTimeout(300);
-  expect([...calls].sort()).toEqual(["GET email/delivery/platform-relay","GET email/delivery/settings","GET organizations"]);
+  expect([...calls].sort()).toEqual(["GET email/delivery/platform-relay","GET email/delivery/settings","GET email/delivery/unsubscribe","GET organizations"]);
 });
 
 test("a failed automatic load is not retried by itself",async({page})=>{

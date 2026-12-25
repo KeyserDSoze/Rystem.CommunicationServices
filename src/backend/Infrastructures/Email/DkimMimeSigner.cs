@@ -13,7 +13,7 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
     private const int MaximumMimeBytes = 10 * 1024 * 1024;
     private static readonly string[] SignedHeaders =
         ["From", "To", "Cc", "Subject", "Date", "Message-Id", "Reply-To", "MIME-Version",
-         "Content-Type", "Content-Transfer-Encoding", "Content-Disposition"];
+         "Content-Type", "Content-Transfer-Encoding", "Content-Disposition", "List-Unsubscribe", "List-Unsubscribe-Post"];
 
     public byte[] Sign(byte[] mime, DkimProtectedKey key, DkimKeyIdentity expectedIdentity, string expectedFrom)
     {

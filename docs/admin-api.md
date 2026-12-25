@@ -158,9 +158,15 @@ Provider calls are limited to 30 a minute per organization (`429`).
 
 Specification 002 ([ADR 0261](../adr/0261-relay-delivery-units.md)). An organization selects `platform_relay` or `tenant_relay`; `direct` is refused until it exists. A new organization has selected nothing, and the public API answers `409 transport_not_configured` until it does. Organizations that existed before schema 47 have the platform relay selected.
 
-`GET email/transport` returns `selected`, `status` (`selected`, `not_configured`, `not_allowed`, `unavailable`), `allowed`, `relay` (`host`, `port`, `tls` as `starttls` or `implicit`, `username`, `passwordSet`; never the password), `returnPathMode`, `retryWindowHours` and `revision`. `POST email/transport` takes `selected`, `relay` (`host`, `port`, `tls`, `username`, `password`), `retryWindowHours` (1–120), `returnPathMode` (`sender`) and `expectedRevision`. Without a `password` the stored one is kept only if host, port, security and username are unchanged. An own relay must resolve to public addresses and use port 465, 587 or 2525.
+`GET email/transport` returns `selected`, `status` (`selected`, `not_configured`, `not_allowed`, `unavailable`), `allowed`, `relay` (`host`, `port`, `tls` as `starttls` or `implicit`, `username`, `passwordSet`; never the password), `returnPathMode`, `retryWindowHours` and `revision`. `POST email/transport` takes `selected`, `relay` (`host`, `port`, `tls`, `username`, `password`), `retryWindowHours` (1–120), `returnPathMode` (`sender`, or `aligned` when the platform has a bounce host; used when the own relay is selected, the platform relay has its own) and `expectedRevision`. Without a `password` the stored one is kept only if host, port, security and username are unchanged. An own relay must resolve to public addresses and use port 465, 587 or 2525.
 
 The platform relay saved in the portal replaces the deployment's `EmailSmtp` settings, with no fallback to them.
+
+## Unsubscribes
+
+Specification 002. `POST email/unsubscribes/list` takes `limit` (1–100, default 50) and `after` (`senderAddress` and `address`, as returned in `nextAfter`) and returns `entries` (`senderAddress`, `address`, `createdAt`) in that order. `POST email/unsubscribes/remove` takes `senderAddress` and `address`: `204`, or `404 not_found`. Both need CSRF; the removal is audited without the address.
+
+Platform administrator only: `GET` and `POST email/delivery/unsubscribe` read and set `publicBaseUrl`, where hosted links point: `https://host` or `https://host:port`, or null to remove it.
 
 ## Messages
 
@@ -174,7 +180,7 @@ Specification 002 ([ADR 0265](../adr/0265-portal-messages-and-test-send.md)). Fo
 
 The list takes `limit` (1–100, default 25), `after`, `state`, `sender` (sender ID), `from` (inclusive) and `to` (exclusive), both as `yyyy-MM-ddTHH:mm:ssZ`. The edge proxy admits these parameters only in that order.
 
-A message has `id`, `createdAt`, `completedAt`, `origin` (`api_key` or `portal_test`), `state`, `failure`, `senderId`, `from`, `subject`, `retained`, `recipients` and `deliveries`. A recipient has `address`, `kind` (`to`, `cc`, `bcc`), `state` (`pending`, `deferred`, `accepted`, `rejected`, `expired`, `failed`, `uncertain`), `replyCode`, `enhancedStatus`, `updatedAt` and `bounce` (`bounced`, `delayed` or null). A delivery has `transport`, `state`, `attempts`, `nextAttemptAt`, `expiresAt`, `reason`, `replyCode`, `enhancedStatus` and `completedAt`. `subject` and addresses are null once the content is removed, 30 days after the message finished. There is no event timeline yet (it needs the specification 003 event outbox).
+A message has `id`, `createdAt`, `completedAt`, `origin` (`api_key` or `portal_test`), `state`, `failure`, `senderId`, `from`, `subject`, `retained`, `recipients` and `deliveries`. A recipient has `address`, `kind` (`to`, `cc`, `bcc`), `state` (`pending`, `deferred`, `accepted`, `rejected`, `expired`, `failed`, `uncertain`), `replyCode`, `enhancedStatus`, `updatedAt` and `bounce` (`bounced`, `delayed` or null). A delivery has `transport`, `state`, `attempts`, `nextAttemptAt`, `expiresAt`, `reason`, `replyCode`, `enhancedStatus` and `completedAt`. `subject` and addresses are null once the content is removed, 30 days after the message finished. The detail of one message (`GET /api/admin/email/messages/{id}`) also has `events`, oldest first, kept for 30 days: `sequence`, `type`, `occurredAt`, `recipientIndex` (null for the message itself), `transport`, `attempt`, `smtpCode`, `enhancedStatus` and `reason`, with the values of the [public events](public-email-api.md#events). The list has no `events`.
 
 | State | Meaning |
 |---|---|
@@ -235,7 +241,7 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `relay_host_invalid` | 400 | Not a host name or IP address |
 | `relay_address_not_allowed` | 400 | The relay resolves to an address that is not allowed |
 | `relay_port_not_allowed` | 400 | An own relay uses port 465, 587 or 2525 |
-| `return_path_unavailable` | 400 | This return path mode is not available yet |
+| `return_path_unavailable` | 400 | The aligned return path needs the platform bounce host |
 | `direct_unavailable` | 400 | Direct delivery does not exist yet |
 | `transport_not_allowed` | 403 | The platform administrator does not allow this option |
 | `invalid_template` | 400 | A [template](email-templates.md) draft breaks a rule; the body also has `part`, `line`, `column` and `reason` |

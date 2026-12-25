@@ -20,10 +20,13 @@ internal sealed class DeliveryLab : IAsyncDisposable
     public const string WorkerFunctions = "rystem_delivery_claim(integer[]), rystem_delivery_route(uuid,uuid,uuid,uuid), "
         + "rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint), "
         + "rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision), "
-        + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision), rystem_delivery_content(uuid,uuid,uuid,uuid)";
+        + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision), rystem_delivery_content(uuid,uuid,uuid,uuid), "
+        + "rystem_delivery_return_path(uuid,uuid,uuid,uuid), rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid)";
     public const string HostFunctions = WorkerFunctions + ", rystem_delivery_reserve(uuid,uuid,uuid,uuid,text,text[]), "
         + "rystem_delivery_finish(uuid,uuid,uuid,uuid,text,boolean), rystem_delivery_heartbeat(text,text[],integer[]), "
         + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb)";
+    public const string EnqueueFunctions = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), "
+        + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea)";
     public const string RelayPassword = "synthetic-relay-password";
     private readonly List<string> roles = [];
     private readonly List<IAsyncDisposable> stores = [];
@@ -45,6 +48,8 @@ internal sealed class DeliveryLab : IAsyncDisposable
     public Guid DomainId { get; } = Guid.NewGuid();
     public Guid DkimKeyId { get; } = Guid.NewGuid();
     public MembershipActor Actor => new(TenantId, AdminId, 0);
+    /// <summary>The public one-click side, over the enqueue capability.</summary>
+    public UnsubscribeService Unsubscribe { get; private set; } = null!;
     public byte[] WrappingKey { get; } = RandomNumberGenerator.GetBytes(32);
     public TransportCredentialProtector Credentials { get; } =
         new("relay-test-v1", Enumerable.Range(64, 32).Select(x => (byte)x).ToArray());
@@ -100,7 +105,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         apiKey = (await Keys.IssueAsync(Actor, "Delivery", 30, [new("email.send", GrantTarget.Sender, SenderId)], Ct)).Key!.Id;
 
         var sendRole = await RoleAsync("rystem_api_key_send_snapshot(uuid,uuid,uuid), rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint)");
-        var enqueueRole = await RoleAsync("rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])");
+        var enqueueRole = await RoleAsync(EnqueueFunctions);
         WorkerConnection = await RoleAsync(WorkerFunctions);
         var signingRole = await RoleAsync("rystem_dkim_signing_snapshot(uuid,uuid), rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint)");
 
@@ -115,7 +120,8 @@ internal sealed class DeliveryLab : IAsyncDisposable
         await Store.ValidateAsync(source, database, Ct);
         await SecondStore.ValidateAsync(source, database, Ct);
         await signing.ValidateAsync(source, database, Ct);
-        outbox = new EmailOutboxService(enqueue, policy);
+        outbox = new EmailOutboxService(enqueue, policy, enqueue);
+        Unsubscribe = new UnsubscribeService(enqueue);
         signer = new CurrentDkimSigner(signing, new DkimMimeSigner(dkim), policy);
     }
 
@@ -192,12 +198,16 @@ internal sealed class DeliveryLab : IAsyncDisposable
         await command.ExecuteNonQueryAsync();
     }
 
-    public async Task<OutboxEnqueueResult> SubmitAsync(string idempotency, params string[] recipients)
+    public Task<OutboxEnqueueResult> SubmitAsync(string idempotency, params string[] recipients) =>
+        SubmitAsync(idempotency, (UnsubscribeRequest?)null, recipients);
+
+    public async Task<OutboxEnqueueResult> SubmitAsync(string idempotency, UnsubscribeRequest? unsubscribe, params string[] recipients)
     {
         var fence = (await new ApiKeySendAuthorizationService(authorization, policy).AuthorizeAsync(
             new AuthenticatedApiKey(TenantId, apiKey, DateTimeOffset.UtcNow.AddDays(1)), SenderId, "sender@mail.test", Ct))!;
         return await outbox.EnqueueAsync(fence, EmailSubmission.TryCreate(SenderId, fence.Address,
-            recipients.Length == 0 ? ["first@example.org"] : recipients, "Subject", "Body", idempotency)!, Ct);
+            recipients.Length == 0 ? ["first@example.org"] : recipients, "Subject", "Body", null, idempotency,
+            unsubscribe: unsubscribe)!, Ct);
     }
 
     public async Task<Guid> EnqueueAsync(string idempotency, params string[] recipients)

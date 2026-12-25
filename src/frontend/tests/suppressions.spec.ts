@@ -10,6 +10,7 @@ test("manual release requires reason and hold reconciliation is explicit",async(
    if(path.endsWith("/auth/csrf"))return route.fulfill({json:{token:"synthetic-csrf"}});
    if(req.method()==="POST"){
      expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");expect(url.search).toBe("");
+     if(path.endsWith("/unsubscribes/list"))return route.fulfill({json:{entries:[],nextAfter:null}});
      if(path.endsWith("/suppressions/list")){expect(req.postDataJSON()).toEqual({after:null,limit:50});return route.fulfill({json:{entries,nextAfter:null}});}
      if(path.endsWith("/suppressions/release")){expect(req.postDataJSON()).toEqual({address:manual.address,revision:rev,reason:"confirmed_error"});releases++;entries=[hard];return route.fulfill({status:204});}
      if(path.endsWith("/hold/reconcile")){expect(req.postDataJSON()).toEqual({revision:holdRev});reconciles++;held=false;return route.fulfill({json:{released:true,moved:1,remaining:0}});}
@@ -33,4 +34,36 @@ test("manual release requires reason and hold reconciliation is explicit",async(
  await expect(page.getByText("Bounce hold: Not held",{exact:true})).toBeVisible();
  expect(releases).toBe(1);expect(reconciles).toBe(1);
  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("example.test");
+});
+
+test("the organization sees unsubscribed recipients and removes one after a warning",async({page})=>{
+ const entry={senderAddress:"news@example.test",address:"gone@example.org",createdAt:"2026-01-01T00:00:00Z"};
+ let entries=[entry];const removed:unknown[]=[];
+ await page.route("**/api/admin/**",async route=>{
+   const req=route.request(),url=new URL(req.url()),path=url.pathname;
+   if(path.endsWith("/auth/me"))return route.fulfill({json:{id:"11111111-1111-4111-8111-111111111111",tenantId,username:"tenant",mustChangePassword:false,isPlatformAdministrator:false}});
+   if(path.endsWith("/auth/csrf"))return route.fulfill({json:{token:"synthetic-csrf"}});
+   if(req.method()==="POST"){
+     expect(req.headers()["x-csrf-token"]).toBe("synthetic-csrf");expect(url.search).toBe("");
+     if(path.endsWith("/suppressions/list"))return route.fulfill({json:{entries:[],nextAfter:null}});
+     if(path.endsWith("/unsubscribes/list")){expect(req.postDataJSON()).toEqual({after:null,limit:50});return route.fulfill({json:{entries,nextAfter:null}});}
+     if(path.endsWith("/unsubscribes/remove")){removed.push(req.postDataJSON());entries=[];return route.fulfill({status:204});}
+   }
+   if(path.endsWith("/hold"))return route.fulfill({json:{held:false,hold:null}});
+   return route.fulfill({status:404});
+ });
+ await page.goto("/");
+ const button=(name:string)=>page.getByRole("button",{name,exact:true});
+ await button("Suppressions section").click();
+ await expect(page.getByText("Unsubscribed recipients",{exact:true})).toBeVisible();
+ await expect(page.getByText("gone@example.org",{exact:true})).toBeVisible();
+ await expect(page.getByText(/^Sender: news@example.test/)).toBeVisible();
+ await button("Remove from the list").click();
+ await expect(page.getByText("Remove only if the recipient asked to receive these messages again.",{exact:true})).toBeVisible();
+ expect(removed).toEqual([]);
+ await button("Confirm removal").click();
+ await expect(page.getByText("No unsubscribed recipients.",{exact:true})).toBeVisible();
+ expect(removed).toEqual([{senderAddress:entry.senderAddress,address:entry.address}]);
+ await button("Italiano").click();
+ await expect(page.getByText("Destinatari disiscritti",{exact:true})).toBeVisible();
 });

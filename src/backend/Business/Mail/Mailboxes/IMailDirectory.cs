@@ -10,7 +10,8 @@ namespace Rystem.CommunicationServices.Business.Mail.Mailboxes;
 public enum MailOutcome
 {
     Success, Forbidden, NotFound, Invalid, AddressInvalid, AlreadyExists, AddressReserved, VersionConflict,
-    LimitReached, DomainUnavailable, PostmasterRequired, MailboxInUse, Held, MxNotReady, Unavailable
+    LimitReached, DomainUnavailable, PostmasterRequired, MailboxInUse, Held, MxNotReady, Unavailable,
+    UserWithoutMailbox, NoticeUnavailable
 }
 
 public enum InboundState { Disabled, PendingMx, Active }

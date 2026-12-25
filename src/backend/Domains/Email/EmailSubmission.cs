@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Domains.Email;
 
@@ -16,12 +17,15 @@ public sealed class EmailSubmission
     public const string FingerprintVersion = "rystem.email.submission.v1";
     public const string HtmlFingerprintVersion = "rystem.email.submission.v2";
     public const string AddressedFingerprintVersion = "rystem.email.submission.v3";
+    public const string UnsubscribeFingerprintVersion = "rystem.email.submission.v5";
     private static readonly UTF8Encoding StrictUtf8 = new(false,true);
     private readonly byte[] fingerprint;
 
     private EmailSubmission(Guid senderId,string from,string[] recipients,string[] cc,string[] bcc,string[] replyTo,
-        string subject,string? textBody,string? htmlBody,string idempotencyKey)
+        string subject,string? textBody,string? htmlBody,string idempotencyKey,UnsubscribeRequest? unsubscribe)
     {
+        Unsubscribe=unsubscribe;
+        UnsubscribeUrl=unsubscribe?.Url;
         SenderId=senderId;
         From=from;
         Recipients=Array.AsReadOnly(recipients);
@@ -34,6 +38,14 @@ public sealed class EmailSubmission
         HtmlBody=htmlBody;
         IdempotencyKey=idempotencyKey;
         fingerprint=ComputeFingerprint();
+    }
+
+    private EmailSubmission(EmailSubmission source,string link)
+    {
+        (SenderId,From,Recipients,Cc,Bcc,ReplyTo,EnvelopeRecipients,Subject,TextBody,HtmlBody,IdempotencyKey,Unsubscribe,fingerprint)=
+            (source.SenderId,source.From,source.Recipients,source.Cc,source.Bcc,source.ReplyTo,source.EnvelopeRecipients,
+                source.Subject,source.TextBody,source.HtmlBody,source.IdempotencyKey,source.Unsubscribe,source.fingerprint);
+        UnsubscribeUrl=link;
     }
 
     private EmailSubmission(Guid senderId,string from,string[] to,string[] cc,string[] bcc,string idempotencyKey,byte[] content)
@@ -65,10 +77,19 @@ public sealed class EmailSubmission
     [JsonIgnore] public string Subject { get; }
     [JsonIgnore] public string? TextBody { get; }
     [JsonIgnore] public string? HtmlBody { get; }
-    [JsonIgnore] public int FingerprintVersionNumber => IsStored?4:Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
+    /// <summary>The unsubscribe option of the request, or null when it has none.</summary>
+    [JsonIgnore] public UnsubscribeRequest? Unsubscribe { get; }
+    /// <summary>The HTTPS URL of the headers: the caller's, or the hosted link once it is issued.</summary>
+    [JsonIgnore] public string? UnsubscribeUrl { get; }
+    [JsonIgnore] public int FingerprintVersionNumber => IsStored?4:Unsubscribe is not null?5
+        :Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
+
+    /// <summary>The server-issued link of a hosted option. It is not part of what the caller sent, so not of the fingerprint.</summary>
+    public EmailSubmission WithUnsubscribeLink(string url) =>
+        Unsubscribe?.Mode==UnsubscribeMode.Hosted?new(this,url):this;
 
     public static EmailSubmission? TryCreate(Guid senderId,string? from,IReadOnlyCollection<string?>? recipients,
         string? subject,string? textBody,string? idempotencyKey)
@@ -76,7 +97,8 @@ public sealed class EmailSubmission
 
     public static EmailSubmission? TryCreate(Guid senderId,string? from,IReadOnlyCollection<string?>? recipients,
         string? subject,string? textBody,string? htmlBody,string? idempotencyKey,
-        IReadOnlyCollection<string?>? cc=null,IReadOnlyCollection<string?>? bcc=null,IReadOnlyCollection<string?>? replyTo=null)
+        IReadOnlyCollection<string?>? cc=null,IReadOnlyCollection<string?>? bcc=null,IReadOnlyCollection<string?>? replyTo=null,
+        UnsubscribeRequest? unsubscribe=null)
     {
         if (senderId==Guid.Empty || SenderAddress.Normalize(from) is not { } normalizedFrom ||
             recipients is null || recipients.Count is < 1 or > MaximumRecipients ||
@@ -95,8 +117,10 @@ public sealed class EmailSubmission
             !TryNormalizeAddresses(bcc,seen,MaximumRecipients,out var normalizedBcc) ||
             !TryNormalizeAddresses(replyTo,new(StringComparer.Ordinal),MaximumReplyTo,out var normalizedReplyTo) ||
             to.Length==0 || seen.Count>MaximumRecipients) return null;
+        // A hosted link identifies the one recipient who may use it.
+        if (unsubscribe?.Mode==UnsubscribeMode.Hosted && seen.Count!=1) return null;
         return new(senderId,normalizedFrom,to,normalizedCc,normalizedBcc,normalizedReplyTo,subject,normalizedText,
-            normalizedHtml,idempotencyKey!);
+            normalizedHtml,idempotencyKey!,unsubscribe);
     }
 
     /// <summary>Unlike a composed message, a stored one may name nobody: every recipient is then a blind copy.</summary>
@@ -141,11 +165,12 @@ public sealed class EmailSubmission
     {
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var version=FingerprintVersionNumber;
-        AppendString(hash,version switch {1=>FingerprintVersion,2=>HtmlFingerprintVersion,_=>AddressedFingerprintVersion});
+        AppendString(hash,version switch {1=>FingerprintVersion,2=>HtmlFingerprintVersion,
+            5=>UnsubscribeFingerprintVersion,_=>AddressedFingerprintVersion});
         AppendString(hash,SenderId.ToString("N"));
         AppendString(hash,From);
         AppendAddresses(hash,Recipients);
-        if (version==3)
+        if (version is 3 or 5)
         {
             AppendAddresses(hash,Cc);
             AppendAddresses(hash,Bcc);
@@ -167,6 +192,12 @@ public sealed class EmailSubmission
                 AppendString(hash,body ?? string.Empty);
             }
             AppendLength(hash,0);
+        }
+        if (Unsubscribe is { } unsubscribe)
+        {
+            AppendString(hash,unsubscribe.ModeName);
+            AppendString(hash,unsubscribe.Url ?? string.Empty);
+            AppendString(hash,unsubscribe.Mailto ?? string.Empty);
         }
         return hash.GetHashAndReset();
     }

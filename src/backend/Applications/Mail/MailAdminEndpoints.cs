@@ -222,6 +222,8 @@ public static class MailAdminEndpoints
             MailOutcome.MailboxInUse => Refused(409, AdminError.MailMailboxInUse),
             MailOutcome.Held => Refused(409, AdminError.MailMailboxHeld),
             MailOutcome.MxNotReady => Refused(409, AdminError.MailMxNotReady),
+            MailOutcome.UserWithoutMailbox => Refused(409, AdminError.MailUserWithoutMailbox),
+            MailOutcome.NoticeUnavailable => Refused(409, AdminError.MailNoticeUnavailable),
             MailOutcome.Unavailable => Refused(503, AdminError.DnsUnavailable),
             _ => Refused(400, AdminError.InvalidRequest)
         };

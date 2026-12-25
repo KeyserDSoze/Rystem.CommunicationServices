@@ -86,6 +86,25 @@ public sealed class TemplateTestSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task Preview_and_test_send_show_an_inert_unsubscribe_link_and_send_no_header()
+    {
+        await using var lab = await LabAsync();
+        var template = await TemplateAsync(lab, html: "<p>Hello {{name}} <a href=\"{{@unsubscribeUrl}}\">Leave</a></p>");
+        const string inert = "href=\"https://unsubscribe.invalid/preview\"";
+
+        var preview = await Templates(lab.Database).PreviewAsync(lab.Actor, template, 1, Named("Ada"), Ct);
+        Assert.Contains(inert, preview.Rendering?.Html);
+        Assert.Equal(TemplateTestStatus.Enqueued, (await SendAsync(lab, template)).Status);
+
+        await using var peer = new FakeSmtpPeer();
+        Assert.Equal(DispatchCycleResult.AcceptedRecorded, await lab.Deployment(peer).RunOnceAsync(Ct));
+        using var delivered = MimeKit.MimeMessage.Load(new MemoryStream(Assert.Single(peer.Messages)));
+        Assert.Contains(inert, delivered.HtmlBody);
+        Assert.DoesNotContain(delivered.Headers, x => x.Field.StartsWith("List-", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0L, await lab.ScalarAsync<long>("SELECT count(*) FROM email_unsubscribe_tokens"));
+    }
+
+    [Fact]
     public async Task A_direct_test_waits_for_the_records_of_the_sender_domain()
     {
         await using var lab = await LabAsync();

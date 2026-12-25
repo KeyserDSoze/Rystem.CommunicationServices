@@ -104,10 +104,17 @@ public sealed class DnsRecordsService(IDomainDnsStore store, IDkimKeyStore keys,
             if (listed.Keys is null) return new(listed.Status);
             current = listed.Keys.Where(x => x.Status != "revoked").ToArray();
         }
+        RelayReturnPath? returnPath = null;
+        if (kind is TransportKind.PlatformRelay or TransportKind.TenantRelay)
+        {
+            returnPath = await transports.ReadReturnPathAsync(actor, ct);
+            if (returnPath is null) return new(DomainStatus.Forbidden);
+        }
         var records = DesiredDnsRecords.Compose(domain,
             current.Select(x => new DkimDnsKey(x.Id, x.TxtName, x.TxtValue, x.Status)).ToArray(),
-            direct is null ? SenderDnsRequirements.ForRelay(domain.Name, include)
-                : SenderDnsRequirements.ForDirect(domain.Name, direct.ReturnPathLabel, direct.BounceHost, direct.SpfInclude),
+            direct is not null ? SenderDnsRequirements.ForDirect(domain.Name, direct.ReturnPathLabel, direct.BounceHost, direct.SpfInclude)
+                : returnPath is { Aligned: true } ? SenderDnsRequirements.ForAlignedRelay(domain.Name, returnPath.Label, returnPath.BounceHost, include)
+                : SenderDnsRequirements.ForRelay(domain.Name, include),
             await capabilities.ReadAsync(actor.TenantId, domainId, ct));
         var zone = policy.RegistrableDomain(domain.Name);
         var views = records.Select(record => new DnsRecordView(record, DesiredDnsRecords.RelativeName(record.Name, zone),

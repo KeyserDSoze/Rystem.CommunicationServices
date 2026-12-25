@@ -17,6 +17,7 @@ using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
@@ -82,8 +83,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
             GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                 rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea) TO {enqueue};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid),
+                rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
             """);
         await Execute($"""
             DO $$
@@ -215,6 +217,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         ["subject"] = "Synthetic subject", ["textBody"] = "Synthetic body"
     };
 
+    private static JsonObject Custom() => new() { ["mode"] = "custom", ["mailto"] = "leave@example.com" };
+
     private JsonObject TemplateRequest() => new()
     {
         ["senderId"] = sender, ["from"] = "sender@mail.test", ["recipients"] = new JsonArray("first@example.org"),
@@ -267,6 +271,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         complete["templateVersion"] = 1;
         foreach (var name in new[] { "cc", "bcc", "replyTo" })
             complete[name] = new JsonArray(name + "@example.org");
+        complete["unsubscribe"] = Custom();
         // The inline members are listed only as null.
         string[] inlineOnly = ["subject", "textBody", "htmlBody"];
         Assert.Equal(templateProperties.Keys.Except(inlineOnly).Order(), complete.Select(x => x.Key).Order());
@@ -289,6 +294,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.BadRequest, await Probe(mixed));
         }
         Assert.False(body["additionalProperties"]!.GetValue<bool>());
+        Assert.Equal(UnsubscribeRequest.MaximumUrlLength, properties["unsubscribe"]["properties"]!["url"]!["maxLength"]!.GetValue<int>());
         int Value(JsonNode node, string name) => node[name]!.GetValue<int>();
         Assert.Equal(PublicEmailEndpoints.MaximumRequestBytes, Value(requestBody, "x-maxBytes"));
         Assert.Equal(EmailSubmission.MaximumRecipients, Value(body, "x-maxCombinedRecipients"));
@@ -320,6 +326,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         full["cc"] = new JsonArray("copy@example.org");
         full["bcc"] = new JsonArray("hidden@example.org");
         full["replyTo"] = new JsonArray("replies@example.org");
+        full["unsubscribe"] = Custom();
         Assert.Equal(properties.Keys.Order(), full.Select(x => x.Key).Order());
         Assert.Equal(HttpStatusCode.Accepted, await Probe(full));
         foreach (var (name, property) in properties)
@@ -396,6 +403,11 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                     or HttpStatusCode.Forbidden)
                 {
                     Assert.Empty(text);
+                    return null;
+                }
+                if (content["text/html"] is not null)
+                {
+                    Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
                     return null;
                 }
                 var value = JsonNode.Parse(text)!;
@@ -515,6 +527,65 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             await Get(await Send(slow, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.ServiceUnavailable);
             await Post(await Send(slow, HttpMethod.Post, Messages, secret, "slow", Json(Request())), HttpStatusCode.ServiceUnavailable);
         }
+
+        var invalid = Request();
+        invalid["unsubscribe"] = new JsonObject { ["mode"] = "other" };
+        await Post(await Submit(invalid, "unsubscribe-invalid"), HttpStatusCode.BadRequest);
+        var hosted = Request();
+        hosted["unsubscribe"] = new JsonObject { ["mode"] = "hosted" };
+        await Post(await Submit(hosted, "unsubscribe-unavailable"), HttpStatusCode.Conflict);
+        await Execute("INSERT INTO email_unsubscribes(tenant_id,sender_address,address) SELECT tenant_id,'sender@mail.test','first@example.org' FROM administrators WHERE username='contract'");
+        var left = Request();
+        left["unsubscribe"] = Custom();
+        await Post(await Submit(left, "unsubscribed"), HttpStatusCode.Conflict);
+
+        const string events = status + "/events";
+        var listed = Messages + "/" + id + "/events";
+        await Execute("DELETE FROM email_api_key_ingress_budget");
+        Task<JsonNode?> Events(HttpResponseMessage response, HttpStatusCode expected) => Observe("get", events, response, expected);
+        var page = await Events(await Send(client, HttpMethod.Get, listed + "?limit=1", secret), HttpStatusCode.OK);
+        await Events(await Send(client, HttpMethod.Get, listed + "?limit=0", secret), HttpStatusCode.BadRequest);
+        await Events(await Send(client, HttpMethod.Get, listed, null), HttpStatusCode.Unauthorized);
+        await Events(await Send(client, HttpMethod.Get, Messages + "/" + Guid.NewGuid() + "/events", secret), HttpStatusCode.NotFound);
+        await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp(),attempts=30");
+        await Events(await Send(client, HttpMethod.Get, listed, secret), HttpStatusCode.TooManyRequests);
+        await Execute("DELETE FROM email_api_key_ingress_budget");
+        await using (var expired = PublicHost(services => services.AddSingleton(new PublicEmailRequestBudget(1, TimeSpan.FromTicks(1)))))
+        {
+            using var slow = Client(expired);
+            await Events(await Send(slow, HttpMethod.Get, listed, secret), HttpStatusCode.ServiceUnavailable);
+        }
+
+        // An event is what a webhook would carry: the described members, for a message and for a recipient.
+        await Execute($"UPDATE email_outbox_recipients SET state='rejected', reply_code=550, enhanced_status='5.1.1' WHERE message_id='{id}'");
+        var all = await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.OK);
+        var schemas = document["components"]!["schemas"]!;
+        Assert.Equal(Strings(schemas["RecipientStatus"]!["required"]!), all!["recipients"]![0]!.AsObject().Select(x => x.Key).Order());
+        Assert.Equal(page!["events"]![0]!.AsObject().Select(x => x.Key).Order(), Strings(schemas["MailEvent"]!["required"]!));
+        var full = await Events(await Send(client, HttpMethod.Get, listed, secret), HttpStatusCode.OK);
+        foreach (var item in full!["events"]!.AsArray())
+        {
+            var schema = item!["data"]!.AsObject().ContainsKey("recipientIndex") ? "RecipientEventData" : "MessageEventData";
+            Assert.Equal(Strings(schemas[schema]!["required"]!), item["data"]!.AsObject().Select(x => x.Key).Order());
+            Assert.Contains(item["type"]!.GetValue<string>(), Strings(schemas["MailEvent"]!["properties"]!["type"]!["enum"]!));
+        }
+        Assert.Equal(Enum.GetValues<MailEventType>().Select(MailEventTypes.Name).Order(),
+            Strings(schemas["MailEvent"]!["properties"]!["type"]!["enum"]!));
+        Assert.Equal(MailEventTypes.Reasons.Order(),
+            Strings(schemas["RecipientEventData"]!["properties"]!["reason"]!["enum"]!));
+        await Events(await Send(insecure, HttpMethod.Get, listed, secret), HttpStatusCode.BadRequest);
+
+        const string unsubscribe = "/api/email/unsubscribe/{token}";
+        var link = "/api/email/unsubscribe/" + new string('A', 43);
+        Task<HttpResponseMessage> Click(HttpClient target, string value) => target.PostAsync(link,
+            new FormUrlEncodedContent([new("List-Unsubscribe", value)]));
+        await Observe("get", unsubscribe, await client.GetAsync(link), HttpStatusCode.OK);
+        await Observe("get", unsubscribe, await insecure.GetAsync(link), HttpStatusCode.BadRequest);
+        await Observe("post", unsubscribe, await Click(client, "One-Click"), HttpStatusCode.OK);
+        await Observe("post", unsubscribe, await Click(client, "Other"), HttpStatusCode.BadRequest);
+        await Observe("post", unsubscribe, await Click(client, new string('a', 5000)), HttpStatusCode.RequestEntityTooLarge);
+        await Execute($"ALTER FUNCTION {schema}.rystem_api_key_unsubscribe(bytea) RENAME TO unavailable_unsubscribe");
+        await Observe("post", unsubscribe, await Click(client, "One-Click"), HttpStatusCode.ServiceUnavailable);
 
         await Observe("get", DocumentRoute, await client.GetAsync(DocumentRoute), HttpStatusCode.OK);
         await Observe("get", DocumentRoute, await insecure.GetAsync(DocumentRoute), HttpStatusCode.BadRequest);

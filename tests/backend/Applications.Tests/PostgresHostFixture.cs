@@ -111,6 +111,9 @@ public abstract class PostgresHostFixture : IAsyncLifetime
         {
             var sql=(string)assembly.GetType($"Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration{version:000}",true)!
                 .GetField("Sql",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
+            // Version 64 is two scripts applied as one.
+            if(version==64) sql+=(string)assembly.GetType("Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration064Submission",true)!
+                .GetField("Sql",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
             await Execute(sql.Replace("__SCHEMA__",schema,StringComparison.Ordinal));
             await Execute($"INSERT INTO rystem_schema_migrations(version) VALUES ({version})");
         }

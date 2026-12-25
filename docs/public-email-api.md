@@ -10,6 +10,33 @@ Capacity is 10,000 unfinished messages per tenant; finished messages do not coun
 
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
 
+## Unsubscribe
+
+The optional `unsubscribe` member adds the `List-Unsubscribe` header, signed with DKIM. It works with inline content and with templates, is part of idempotency, and `null` or omission means none.
+
+```json
+"unsubscribe": { "mode": "hosted" }
+"unsubscribe": { "mode": "custom", "url": "https://lists.example.com/u/8f2c", "mailto": "leave@example.com" }
+```
+
+- `hosted`: the platform issues a link of its own and adds `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058). Exactly one recipient, no `cc` or `bcc`. The platform administrator must first set the public address (**Platform delivery → Unsubscribe links**); without it the answer is `409 unsubscribe_unavailable`.
+- `custom`: your own `url` (https, at most 900 characters), `mailto` (a bare address) or both. With a `url` the one-click header is added too, so your endpoint must accept that `POST`.
+
+An invalid value is `400 invalid_unsubscribe`. A recipient who used a hosted link is refused with `409 recipient_unsubscribed` for later messages **of that sender address** that carry `unsubscribe`, hosted or custom; messages without it, such as receipts, are still sent. The organization sees the list and can remove entries under **Suppressions**. Links work for one year.
+
+The link is anonymous and served by the public API host:
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/email/unsubscribe/{token}` | A confirmation page (English and Italian). Changes nothing, because mail scanners follow links. |
+| `POST /api/email/unsubscribe/{token}` with the form field `List-Unsubscribe=One-Click` | `200`, whether or not the token is known. |
+
+```bash
+curl -X POST -d 'List-Unsubscribe=One-Click' https://mail.example.com/api/email/unsubscribe/<token>
+```
+
+At most 16 such requests run at once per process, separately from sending, and they count against no send limit. The application writes no request lines and the edge no access log, because the path is the credential.
+
 ## Templates
 
 With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `templateVersion` and `variables` instead of `subject`, `textBody` and `htmlBody`; `202` then also returns `templateVersion`. Rendering happens once, before the message is stored. See [email templates](email-templates.md) for the request, codes, limits and idempotency. `PostgresEmailOutbox` then also holds three template functions ([database runtime](database-runtime.md#schema-57-to-59-email-templates-adr-0266)). Requests without `templateId` behave as before.
@@ -20,7 +47,43 @@ With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `t
 
 ## Status
 
-`GET /api/email/messages/{id}`: same HTTPS and bearer admission. 200 with messageId, state, attemptCount, createdAt, completedAt, failure, temporaryBounces, hardBounces. State accepted_by_transport is not final delivery: the relay accepted at least one recipient. A relay that cannot be reached or answers temporarily leaves the message pending and it is tried again after about 1, 5, 15, 30, 60, 120 and then every 240 minutes, until the organization's retry window (default 120 hours) ends it as `failed` with failure `expired`; attemptCount has no fixed maximum. A message is `uncertain`, and never sent again, only when the connection was lost after the message data started and before a final reply ([ADR 0261](../adr/0261-relay-delivery-units.md)). Missing, foreign or inaccessible messages all 404. Responses are no-store. No body, recipients, sender, credential or tenant data in status. Bounce counts cover To, Cc and Bcc recipients. API remains disabled by default; deployment, trusted network ingress and end-to-end acceptance required.
+`GET /api/email/messages/{id}`: same HTTPS and bearer admission. 200 with messageId, state, attemptCount, createdAt, completedAt, failure, temporaryBounces, hardBounces, transport and recipients. State accepted_by_transport is not final delivery: the relay accepted at least one recipient. A relay that cannot be reached or answers temporarily leaves the message pending and it is tried again after about 1, 5, 15, 30, 60, 120 and then every 240 minutes, until the organization's retry window (default 120 hours) ends it as `failed` with failure `expired`; attemptCount has no fixed maximum. A message is `uncertain`, and never sent again, only when the connection was lost after the message data started and before a final reply ([ADR 0261](../adr/0261-relay-delivery-units.md)). Missing, foreign or inaccessible messages all 404. Responses are no-store. No body, address, sender, credential or tenant data in status: recipients are identified by their position. Bounce counts cover To, Cc and Bcc recipients. API remains disabled by default; deployment, trusted network ingress and end-to-end acceptance required.
+
+### Recipients
+
+`transport` is `platform_relay`, `tenant_relay` or `direct`. `recipients` has one entry per envelope address: `index` (position in `recipients`, then `cc`, then `bcc`, from 0), `state`, `attemptCount`, `smtpCode`, `enhancedStatus`, `reason` and `updatedAt`.
+
+| `state` | Meaning |
+|---|---|
+| `pending` | Not handed over yet. |
+| `relayed` | A relay accepted it. What happens after is known only from a later report. |
+| `delivered` | The recipient's server accepted it (direct delivery). Not proof of inbox placement. |
+| `deferred` | Temporary failure; the service or the remote server retries. |
+| `bounced` | Permanent failure, at sending time or by a later report. |
+| `failed` | Not delivered for another final reason: retries ended, permission withdrawn, address suppressed, delivery option unusable. |
+| `uncertain` | The connection was lost during the handoff; it is not sent again. |
+
+`smtpCode` and `enhancedStatus` are those of the sending session and are null for an outcome learned from a later report. `reason` is null or one of `mailbox_unknown`, `rejected`, `domain_invalid`, `null_mx`, `message_too_large`, `temporary`, `throttled`, `dns_unavailable`, `connection_failed`, `tls_policy`, `expired`, `authorization_denied`, `recipient_suppressed`, `transport_unavailable`, `handoff_unknown` or `complaint`.
+
+```json
+{"index":1,"state":"bounced","attemptCount":1,"smtpCode":550,"enhancedStatus":"5.1.1","reason":"mailbox_unknown","updatedAt":"2026-12-25T10:00:00+00:00"}
+```
+
+## Events
+
+`GET /api/email/messages/{id}/events?after=<sequence>&limit=<1..100>` returns what happened to one message, oldest first, with the same key scope and admission as status. Both parameters are optional (`after=0`, `limit=100`).
+
+```json
+{"events":[{"specVersion":"1","id":"evt_0192f0c47a3e4c1a9b0e5d2f4a6b8c10","type":"email.bounced",
+  "occurredAt":"2026-12-25T10:00:00.123Z","tenantId":"22222222-2222-4222-8222-222222222222",
+  "data":{"messageId":"33333333-3333-4333-8333-333333333333","sequence":3,"recipientIndex":0,"transport":"direct",
+    "attempt":1,"smtpCode":550,"enhancedStatus":"5.1.1","reason":"mailbox_unknown","final":true}}],
+ "nextAfter":null}
+```
+
+Types: `email.accepted` (message), `email.relayed`, `email.delivered`, `email.deferred`, `email.bounced`, `email.failed`, `email.uncertain` (recipient). `email.complained` is reserved: complaint reports are not processed yet. `sequence` increases strictly within a message and may be used as cursor: pass the last one seen as `after`. `nextAfter` is not null when more events already exist. `final: false` means a later event may still follow, for example `email.bounced` after `email.relayed`. Message events have no `recipientIndex`, `attempt`, `smtpCode`, `enhancedStatus` or `reason`. Ignore unknown members.
+
+An event is written in the same transaction as the change it reports, so it exists exactly when the change does. Events are kept for 30 days; messages accepted before the upgrade to schema 68 have none for what happened earlier. Webhooks are not available yet: poll. An unknown message, one of another key and one the key may no longer read all answer 404. Behind the public NGINX edge these two parameters are the only ones admitted anywhere ([ADR 0272](../adr/0272-mail-event-outbox.md)).
 
 Acceptance (#146, ADR 0118): hosted HTTPS API exercises real five-role PostgreSQL deployment, strict malformed/duplicate JSON and body bounds, invalid/foreign/revoked key, current sender authorization, suppression, exact idempotency, scoped metadata-only status, rate limit and disabled/misconfigured startup. Tests use synthetic data and do not send SMTP. UTF-8 and deferred JSON string decoding failures return 400.
 

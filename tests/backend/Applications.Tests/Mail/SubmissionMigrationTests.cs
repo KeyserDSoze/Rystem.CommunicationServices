@@ -42,7 +42,7 @@ public sealed class SubmissionMigrationTests : PostgresHostFixture
 
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
-        Assert.Equal(64, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(PostgresAdministratorStore.SchemaVersion, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.Equal("portal_test|Kept|pending", await Scalar("SELECT concat_ws('|',origin,subject,state,content_id) FROM email_outbox"));
         // Repeated on a database that already has it.
         var sql = (string)typeof(PostgresAdministratorStore).Assembly

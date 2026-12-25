@@ -14,7 +14,7 @@ public sealed record RelayEndpoint(string Host, int Port, RelayTlsMode Tls, stri
 /// <param name="Relay">Null for the deployment's own relay, and for direct delivery.</param>
 /// <param name="Recipients">Envelope recipients still waiting for a result; the headers keep all of them.</param>
 public sealed record DeliveryRequest([property: JsonIgnore] OutboundEmail Email, RelayEndpoint? Relay,
-    [property: JsonIgnore] IReadOnlyList<string> Recipients, DirectRoute? Direct = null)
+    [property: JsonIgnore] IReadOnlyList<string> Recipients, DirectRoute? Direct = null, string? ReturnPathLabel = null)
 {
     public override string ToString() => "DeliveryRequest [redacted]";
 }

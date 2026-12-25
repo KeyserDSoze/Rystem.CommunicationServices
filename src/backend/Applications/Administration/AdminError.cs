@@ -41,6 +41,8 @@ public static class AdminError
     public const string MailMailboxHeld="mail_mailbox_held";
     public const string MailMailboxInUse="mail_mailbox_in_use";
     public const string MailMxNotReady="mail_mx_not_ready";
+    public const string MailUserWithoutMailbox="mail_user_without_mailbox";
+    public const string MailNoticeUnavailable="mail_notice_unavailable";
     public const string MailPostmasterRequired="mail_postmaster_required";
     public const string MethodNotAllowed="method_not_allowed";
     public const string MfaInvalid="mfa_invalid";

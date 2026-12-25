@@ -79,6 +79,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     {
         DeliveryRoute route;
         RelayEndpoint? relay;
+        string? returnPath = null;
         SignedOutboundEmail? signed = null;
         using (var preparation = Linked(PreparationBudget, stoppingToken))
         {
@@ -107,6 +108,12 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
             // The kind recorded on the message is never replaced, and a saved relay has no fallback.
             if (!TryOpen(lease, route, out relay))
                 return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "credential_unavailable");
+            // Direct delivery has its own return path.
+            if (sending is null)
+            {
+                try { returnPath = await store.ReturnPathLabelAsync(lease.Reference, preparation.Token); }
+                catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+            }
             // Read after the route, which ends a message that may no longer be sent.
             if (expected.Stored)
             {
@@ -175,7 +182,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         try
         {
             result = await transport.DeliverAsync(new(signed.Email, relay,
-                lease.Ordinals.Select(x => recipients[x - 1]).ToArray(), sending), BeginAsync, handoff.Token);
+                lease.Ordinals.Select(x => recipients[x - 1]).ToArray(), sending, returnPath), BeginAsync, handoff.Token);
         }
         catch (Exception) { }
         if (session is not null && result is not null)

@@ -32,6 +32,8 @@ public interface IDeliveryStore
     Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct);
     /// <returns>Null when the lease no longer holds.</returns>
     Task<DeliveryRoute?> RouteAsync(DeliveryReference reference, CancellationToken ct);
+    /// <returns>The return-path label when the unit's relay sends an aligned envelope sender, otherwise null.</returns>
+    Task<string?> ReturnPathLabelAsync(DeliveryReference reference, CancellationToken ct);
     /// <returns>Null when nothing may be handed off; the store may already have finished the unit.</returns>
     Task<BegunHandoff?> BeginAsync(DeliveryReference reference, DkimHandoffRevision revision, long routeRevision,
         CancellationToken ct);

@@ -59,4 +59,18 @@ public sealed class SenderDnsRequirementsTests
         Assert.Equal(DnsRecordState.Published, Check("dmarc", "v=DMARC1; p=none").State);
         Assert.Equal(DnsRecordState.Different, Check("spf", "v=spf1 ip4:192.0.2.1 -all").State);
     }
+
+    [Fact]
+    public void An_aligned_relay_needs_the_return_path_to_receive_bounces_and_recommends_spf_there()
+    {
+        var records = SenderDnsRequirements.ForAlignedRelay("example.test", "bounce", "mx.platform.test", null)
+            .Select(DesiredDnsRecords.ForSending).ToArray();
+
+        Assert.Equal([("return_mx", "bounce.example.test", DnsRequirement.Required),
+                ("spf", "bounce.example.test", DnsRequirement.Recommended), ("dmarc", "_dmarc.example.test", DnsRequirement.Recommended)],
+            records.Select(x => (x.Id, x.Name, x.Requirement)));
+        Assert.Equal("10 mx.platform.test", records[0].Value);
+        // The relay provider's include is not known.
+        Assert.Null(records[1].Value);
+    }
 }

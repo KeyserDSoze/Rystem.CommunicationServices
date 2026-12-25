@@ -44,3 +44,13 @@ export function RelayFields({form,language,dark,busy}:{form:ReturnType<typeof us
    {form.saved?.passwordSet&&<Paragraph fontSize={13}>{t("passwordSaved")}</Paragraph>}
  </YStack>;
 }
+
+/** Which envelope sender the relay is given (002-FR-039). */
+export function ReturnPathChoice({value,onChange,language,busy}:{value:api.ReturnPathMode;onChange:(value:api.ReturnPathMode)=>void;language:Language;busy:boolean}){
+ const t=(key:TextKey)=>translate(language,key);
+ return <YStack gap="$2">
+   <Paragraph fontWeight="600">{t("returnPath")}</Paragraph>
+   <XStack flexWrap="wrap" gap="$2">{(["sender","aligned"] as const).map(mode=><Action key={mode} disabled={busy} pressed={value===mode} onPress={()=>onChange(mode)}>{t(mode==="sender"?"returnPathSender":"returnPathAligned")}</Action>)}</XStack>
+   {value==="aligned"&&<Paragraph testID="return-path-help" fontSize={13}>{t("returnPathAlignedHelp")}</Paragraph>}
+ </YStack>;
+}

@@ -16,12 +16,13 @@ public sealed record TemplateRenderResult(TemplateRenderStatus Status, string? O
 public static class TemplateRenderer
 {
     public static TemplateRenderResult Render(TemplateDocument document, IReadOnlyList<TemplateEscape> escapes,
-        TemplateVariables variables, int maximumBytes)
+        TemplateVariables variables, int maximumBytes, string? unsubscribeUrl = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(variables);
         if (escapes.Count != document.Outputs) throw new ArgumentException("One escape per output.", nameof(escapes));
-        var writer = new Writer(escapes, variables.Root, maximumBytes);
+        var writer = new Writer(escapes, variables.Root, maximumBytes,
+            unsubscribeUrl is null ? null : TemplateValue.String(unsubscribeUrl));
         return writer.Write(document.Nodes, variables.Root, null)
             ? new(TemplateRenderStatus.Rendered, writer.Output.ToString())
             : new(writer.Status, Variable: writer.Variable);
@@ -31,7 +32,8 @@ public static class TemplateRenderer
     public static bool IsBidirectionalControl(char c) =>
         c is '\u061c' or '\u200e' or '\u200f' or (>= '\u202a' and <= '\u202e') or (>= '\u2066' and <= '\u2069');
 
-    private sealed class Writer(IReadOnlyList<TemplateEscape> escapes, TemplateValue root, int maximumBytes)
+    private sealed class Writer(IReadOnlyList<TemplateEscape> escapes, TemplateValue root, int maximumBytes,
+        TemplateValue? unsubscribe)
     {
         private int bytes, iterations;
         public StringBuilder Output { get; } = new();
@@ -90,6 +92,7 @@ public static class TemplateRenderer
         /// <summary>A missing value is null; a path through something that is not an object is wrong.</summary>
         private (TemplateValue? Value, bool WrongPath) Resolve(TemplatePath path, TemplateValue item)
         {
+            if (path.IsSystem) return (unsubscribe, false);
             var value = path.FromItem ? item : root;
             foreach (var segment in path.Segments)
             {

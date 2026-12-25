@@ -16,12 +16,15 @@ export function SuppressionPanel({language,dark,busy,perform}:{
  const [release,setRelease]=useState<api.Suppression|null>(null);
  const [reason,setReason]=useState<api.ReleaseReason|null>(null);
  const [confirmHold,setConfirmHold]=useState(false);
+ const [left,setLeft]=useState<api.UnsubscribePage|null>(null);
+ const [removal,setRemoval]=useState<api.Unsubscription|null>(null);
  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
- const clearReview=()=>{setRelease(null);setReason(null);setConfirmHold(false);};
- const reload=async()=>{clearReview();setPage(null);setHold(null);setLoaded(false);
-   const p=await api.listSuppressions();const h=await api.readHold();setPage(p);setHold(h);setLoaded(true);};
+ const clearReview=()=>{setRelease(null);setReason(null);setConfirmHold(false);setRemoval(null);};
+ const reload=async()=>{clearReview();setPage(null);setHold(null);setLeft(null);setLoaded(false);
+   const p=await api.listSuppressions();const h=await api.readHold();setPage(p);setHold(h);
+   setLeft(await api.listUnsubscribes());setLoaded(true);};
  useAutoLoad(busy,perform,reload);
- const mutate=(action:()=>Promise<void>)=>void perform(async()=>{clearReview();setPage(null);setHold(null);setLoaded(false);await action();await reload();},true);
+ const mutate=(action:()=>Promise<void>)=>void perform(async()=>{clearReview();setPage(null);setHold(null);setLeft(null);setLoaded(false);await action();await reload();},true);
  return <YStack gap="$3">
    <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadSuppressions")}</Action>
    {loaded&&<>
@@ -51,6 +54,20 @@ export function SuppressionPanel({language,dark,busy,perform}:{
        </>:<Action disabled={busy||!!release||confirmHold} onPress={()=>{clearReview();setRelease(x);}}>{t("releaseSuppression")}</Action>):<Paragraph>{t("protectedSuppression")}</Paragraph>}
      </Card>)}
      {page?.nextAfter&&<Action disabled={busy||!!release||confirmHold} onPress={()=>void perform(async()=>{clearReview();setPage(await api.listSuppressions(page.nextAfter));},true)}>{t("nextPage")}</Action>}
+     <YStack gap="$3" testID="unsubscribed">
+       <Subtitle>{t("unsubscribedTitle")}</Subtitle>
+       <Paragraph>{t("unsubscribedHelp")}</Paragraph>
+       {left?.entries.length===0&&<Paragraph>{t("noUnsubscribes")}</Paragraph>}
+       {left?.entries.map(x=><Card key={x.senderAddress+" "+x.address}>
+         <Paragraph>{x.address}</Paragraph>
+         <Paragraph>{t("unsubscribedSender")}: {x.senderAddress} · {new Date(x.createdAt).toLocaleDateString(language)}</Paragraph>
+         {removal===x?<><Paragraph>{t("removeUnsubscribeWarning")}</Paragraph>
+           <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy} onPress={()=>mutate(()=>api.removeUnsubscribe(x))}>{t("confirmRemoveUnsubscribe")}</Action>
+           <Action kind="quiet" disabled={busy} onPress={clearReview}>{t("cancel")}</Action></XStack>
+         </>:<Action disabled={busy||!!removal||!!release||confirmHold} onPress={()=>{clearReview();setRemoval(x);}}>{t("removeUnsubscribe")}</Action>}
+       </Card>)}
+       {left?.nextAfter&&<Action disabled={busy||!!removal} onPress={()=>void perform(async()=>{clearReview();setLeft(await api.listUnsubscribes(left.nextAfter));},true)}>{t("moreUnsubscribes")}</Action>}
+     </YStack>
    </>}
  </YStack>;
 }

@@ -530,6 +530,11 @@ public sealed class TemplateAdminHttpTests : PostgresHostFixture
             .GetType("Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration058", true)!
             .GetField("Sql", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
         await Execute(db, sql.Replace("__SCHEMA__", schema, StringComparison.Ordinal));
+        // Replayed alone it brings back its own signature; the later migration that replaced it replays after it.
+        var later = (string)typeof(PostgresAdministratorStore).Assembly
+            .GetType("Rystem.CommunicationServices.Infrastructures.Administration.AdministrationMigration067", true)!
+            .GetField("Sql", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
+        await Execute(db, later.Replace("__SCHEMA__", schema, StringComparison.Ordinal));
         Assert.Equal("2:" + accepted[2..], await Scalar(db, submit));
     }
 

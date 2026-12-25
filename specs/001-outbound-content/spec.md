@@ -211,11 +211,12 @@ This table is the single version sequence of the content fingerprint (`email_out
 | 1 | `textBody` only, no member below | ADR 0041 | Implemented |
 | 2 | `htmlBody`, no member below | ADR 0251 | Implemented |
 | 3 | `cc`, `bcc`, `replyTo` or `attachments`, without `unsubscribe` | this feature ([layout](plan.md#fingerprint-v3)) | MVP; attachments Later |
-| 4 | `unsubscribe` | [feature 002](../002-tenant-delivery/plan.md) | When 002 adds the option |
-| 5 | — | next free | — |
+| 4 | a message submitted by a mail client (no REST request) | [feature 009](../009-imap-submission-auth/spec.md), schema 64 | Implemented |
+| 5 | `unsubscribe` | [feature 002](../002-tenant-delivery/plan.md#fingerprint-v5) | Implemented (schema 67) |
+| 6 | — | next free | — |
 
 - A request always takes the lowest version that can express it. A published layout never changes, so earlier replays keep matching.
-- v4 is the v3 layout under the v4 tag, followed by `lp(mode) lp(url|"") lp(mailto|"")`. Feature 002 defines how these values are normalized. A server-generated hosted unsubscribe token is not included.
+- v5 is the v3 layout under the v5 tag, followed by `lp(mode) lp(url|"") lp(mailto|"")`. Feature 002 defines how these values are normalized. A server-generated hosted unsubscribe token is not included.
 - Separate namespaces, not part of this sequence: the attachment descriptor digest (`rystem.email.attachment.v1`) and the templated request fingerprint of feature 011 (`rystem.email.template-request.v1`, stored in `request_fingerprint`, used only for replay). The stored content fingerprint of a templated message follows the table above, applied to the rendered content.
 - A templated request with `unsubscribe` uses `rystem.email.template-request.v2`: the v1 layout under the v2 tag followed by the same three fields. v1 stays unchanged for requests without it.
 - The display name is sender configuration and is in no fingerprint.

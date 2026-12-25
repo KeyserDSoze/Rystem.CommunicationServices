@@ -24,6 +24,8 @@ public static class DeliveryPlatformEndpoints
         group.MapPost("/settings/enabled", EnableDirect).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/addresses", SaveAddress).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/preflight", RequestPreflight).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/unsubscribe", ReadUnsubscribe);
+        group.MapPost("/unsubscribe", SaveUnsubscribe).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static async Task<IResult> ReadPolicy(Guid id, HttpContext http, TransportConfigurationService service,
@@ -102,6 +104,23 @@ public static class DeliveryPlatformEndpoints
         return outcome == DirectOutcome.Success ? await ReadDirect(http, direct, ct) : Failure(outcome);
     }
 
+    private static async Task<IResult> ReadUnsubscribe(HttpContext http, IUnsubscribeSettingsStore store, CancellationToken ct)
+    {
+        var (allowed, address) = await store.ReadAsync(TransportEndpoints.Actor(http), ct);
+        return allowed ? Results.Ok(new { publicBaseUrl = address }) : Results.Forbid();
+    }
+
+    private static async Task<IResult> SaveUnsubscribe(UnsubscribeSettingsRequest request, HttpContext http,
+        IUnsubscribeSettingsStore store, CancellationToken ct)
+    {
+        string? address = null;
+        if (!string.IsNullOrWhiteSpace(request.PublicBaseUrl) &&
+            (address = UnsubscribeRequest.NormalizeBaseUrl(request.PublicBaseUrl)) is null)
+            return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
+        return await store.SaveAsync(TransportEndpoints.Actor(http), address, ct)
+            ? await ReadUnsubscribe(http, store, ct) : Results.Forbid();
+    }
+
     private static IResult Failure(DirectOutcome outcome) => outcome switch
     {
         DirectOutcome.Forbidden => Results.Forbid(),
@@ -110,6 +129,9 @@ public static class DeliveryPlatformEndpoints
         DirectOutcome.PreflightRequired => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DirectPreflightRequired),
         _ => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest)
     };
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record UnsubscribeSettingsRequest(string? PublicBaseUrl);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record PauseRequest(bool? Paused);

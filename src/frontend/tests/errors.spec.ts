@@ -34,7 +34,7 @@ const codes:Record<string,[number,string,string]>={
  relay_port_not_allowed:[400,"The relay port is not allowed. Use 465, 587 or 2525.","La porta del relay non è consentita. Usa 465, 587 o 2525."],
  relay_required:[400,"Enter the settings of your relay before selecting it.","Inserisci le impostazioni del tuo relay prima di selezionarlo."],
  request_too_large:[413,"The request is too large. Shorten it and try again.","La richiesta è troppo grande. Accorciala e riprova."],
- return_path_unavailable:[400,"This return path option is not available yet.","Questa opzione per l’indirizzo di ritorno non è ancora disponibile."],
+ return_path_unavailable:[400,"The aligned return path needs the platform's bounce host: the platform administrator sets it under direct delivery.","Il return path allineato richiede l’host di bounce della piattaforma: lo imposta l’amministratore di piattaforma nella consegna diretta."],
  sender_address_invalid:[409,"The sender address is not valid for this domain. Use an address at the selected domain.","L’indirizzo mittente non è valido per questo dominio. Usa un indirizzo del dominio selezionato."],
  throttled:[429,"Too many attempts. Try again later.","Troppi tentativi. Riprova più tardi."],
  transport_not_allowed:[403,"The platform operator does not allow this delivery option.","L’operatore della piattaforma non consente questa opzione di consegna."],

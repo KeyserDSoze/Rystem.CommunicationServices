@@ -176,6 +176,34 @@ public sealed class MessageAdminHttpTests : TransportFixture
     }
 
     [Fact]
+    public async Task The_detail_shows_the_events_in_order_and_the_list_none()
+    {
+        await using var host = Host();
+        using var platform = await PlatformAsync(host);
+        var organization = await OrganizationAsync(host, platform, "Tenant one", "mail.test");
+        using var _ = organization.Browser;
+        var message = await SeedAsync(organization, 5, recipients: ["to@example.org", "cc@example.org"], to: 1, cc: 1);
+        await ExecuteAsync($"""
+            UPDATE email_outbox_deliveries SET attempts=1 WHERE message_id='{message}';
+            UPDATE email_outbox_recipients SET state='deferred', reply_code=451, enhanced_status='4.3.0' WHERE message_id='{message}' AND ordinal=1;
+            UPDATE email_outbox_recipients SET state='rejected', reply_code=550, enhanced_status='5.1.1' WHERE message_id='{message}' AND ordinal=2;
+            """);
+
+        var detail = await ReadAsync(organization.Browser, $"{Messages}/{message}");
+
+        var events = detail.GetProperty("events");
+        Assert.Equal(["1", "2", "3"], Texts(events, "sequence"));
+        Assert.Equal(["email.accepted", "email.deferred", "email.bounced"], Texts(events, "type"));
+        Assert.Equal(["", "0", "1"], Texts(events, "recipientIndex"));
+        Assert.Equal(["", "451", "550"], Texts(events, "smtpCode"));
+        Assert.Equal(["", "temporary", "mailbox_unknown"], Texts(events, "reason"));
+        Assert.Equal(["platform_relay", "platform_relay", "platform_relay"], Texts(events, "transport"));
+        Assert.True(events[0].GetProperty("occurredAt").GetDateTimeOffset() > DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.DoesNotContain("example.org", events.GetRawText(), StringComparison.Ordinal);
+        Assert.False((await ReadAsync(organization.Browser, Messages)).GetProperty("items")[0].TryGetProperty("events", out var _));
+    }
+
+    [Fact]
     public async Task Another_organization_sees_and_sends_nothing_of_this_one()
     {
         await using var host = Host();

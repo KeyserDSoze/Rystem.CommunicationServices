@@ -132,10 +132,17 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
                 return Result(RecipientState.Deferred,null,null,"invalid_correlation");
             client.EnvelopeId=grant.FeedbackToken;
         }
+        var sender=deployment?.DsnReturnPath??request.Email.Envelope.From;
+        // Aligned mode (002-FR-031): the token in the envelope brings reports back to the platform.
+        if(request.ReturnPathLabel is { } label)
+        {
+            if(grant.FeedbackToken==Guid.Empty) return Result(RecipientState.Deferred,null,null,"invalid_correlation");
+            var from=request.Email.Envelope.From;
+            sender=ReturnPathAddress.Format(grant.FeedbackToken,label,from[(from.LastIndexOf('@')+1)..]);
+        }
         try
         {
-            var response=await client.SendAsync(format,message,
-                new MailboxAddress(string.Empty,deployment?.DsnReturnPath??request.Email.Envelope.From),mailboxes,ct);
+            var response=await client.SendAsync(format,message,new MailboxAddress(string.Empty,sender),mailboxes,ct);
             return Result(RecipientState.Accepted,250,SmtpReplyClassifier.EnhancedStatus(response),
                 client.Refused.Count>0?"relay_reply":null);
         }
@@ -297,6 +304,8 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
         List<string> required=["From","To","Subject","Date","Message-Id","MIME-Version","DKIM-Signature"];
         if(envelope.Cc.Count>0) required.Add("Cc");
         if(envelope.ReplyTo.Count>0) required.Add("Reply-To");
+        if(envelope.ListUnsubscribe is not null) required.Add("List-Unsubscribe");
+        if(envelope.OneClick) required.Add("List-Unsubscribe-Post");
         // The closed header list also excludes Bcc; Bcc recipients are only in the envelope.
         if(required.Any(name=>message.Headers.Count(h=>h.Field.Equals(name,StringComparison.OrdinalIgnoreCase))!=1) ||
             message.Headers.Any(h=>!required.Contains(h.Field,StringComparer.OrdinalIgnoreCase)) ||
@@ -307,7 +316,11 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
             !string.Equals(message.MessageId,envelope.InternetMessageId,StringComparison.Ordinal) ||
             !IsAddressList(message.To,envelope.To) ||
             !IsAddressList(message.Cc,envelope.Cc) ||
-            !IsAddressList(message.ReplyTo,envelope.ReplyTo))
+            !IsAddressList(message.ReplyTo,envelope.ReplyTo) ||
+            envelope.ListUnsubscribe is { } unsubscribe &&
+                !string.Equals(message.Headers[HeaderId.ListUnsubscribe]?.Trim(),unsubscribe,StringComparison.Ordinal) ||
+            envelope.OneClick && !string.Equals(message.Headers[HeaderId.ListUnsubscribePost]?.Trim(),
+                UnsubscribeHeaders.OneClick,StringComparison.Ordinal))
             return false;
         return IsComposedBody(message.Body);
     }

@@ -40,6 +40,7 @@ async function platformPortal(page:Page){
     }
     if(path===base+"/settings")return route.fulfill({json:server.view});
     if(path===base+"/platform-relay")return route.fulfill({json:{relay:null,returnPathMode:"sender",revision:0,source:"deployment"}});
+    if(path===base+"/unsubscribe")return route.fulfill({json:{publicBaseUrl:null}});
     if(path===base+"/organizations/"+tenantId)return route.fulfill({json:policy()});
     if(path==="/api/admin/organizations")return route.fulfill({json:[{id:tenantId,name:"Acme",createdAt:"2026-01-01T00:00:00Z",active:true}]});
     return route.fulfill({status:404});

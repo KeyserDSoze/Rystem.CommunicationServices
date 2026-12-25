@@ -273,14 +273,17 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_ingress_reserve(integer) TO ryst
 
 No direct privileges on email_api_key_ingress_budget. 30 attempts/minute per hashed peer bucket (4096 buckets plus unknown); authentication retains its global budget. The helper requires HTTPS and reads only the server-established remote peer, never forwarding headers itself. No public registration. Deployment must configure trusted ingress, TLS, peer propagation and upstream resource limits before public exposure. See ADR 0040.
 
-### Schema 27+: atomic outbox enqueue (#76, updated by schema 39)
+### Schema 27+: atomic outbox enqueue (#76, updated by schemas 39 and 67)
 
 Apply offline migration. The separate enqueue role has no direct table/column grants, memberships, elevated rights or schema CREATE. Grant only:
 
 ```sql
 GRANT USAGE ON SCHEMA rystem TO rystem_outbox_enqueue;
-GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO rystem_outbox_enqueue;
+GRANT EXECUTE ON FUNCTION rystem.rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea),
+    rystem.rystem_api_key_unsubscribe_base(), rystem.rystem_api_key_unsubscribe(bytea) TO rystem_outbox_enqueue;
 ```
+
+The last two functions serve hosted unsubscribe links: the public address they point to, and the one-click click.
 
 No direct privileges on email_outbox, no separate quota function grant to enqueue role. Do not separately reserve quota before enqueue. Message payload is stored as plaintext in PostgreSQL; secure storage, backups, logs, retention and worker access are release gates. No public registration. See ADR 0042.
 
@@ -713,3 +716,11 @@ By hand: `rystem_mail_auth` gets exactly `roles/rystem_mail_auth.sql` and `ryste
 
 The same migration marks four direct-delivery helper functions `STABLE`, so that the reads of the transport and readiness screens see one moment.
 
+
+### Schema 65 to 68: app password notice, unsubscribe headers and mail events (ADR 0271, 0272)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` (no new login), copy the updated `nginx.conf`, `email-proxy.conf` and `admin-nginx.conf` and start every process together: delivery workers of an older version do not add the unsubscribe headers, and startup refuses a role without its new functions.
+
+By hand: apply every file under `deploy/database/roles/` again, and `deploy/database/optional/email_templates.sql` where templates are on. `rystem_outbox_status` now executes three functions (status, recipients and events). No role can write or read the event tables directly: events are appended by triggers inside the transaction of the change.
+
+Mail accepted before schema 68 keeps its state and recipient outcomes and has no events; events exist for what happens from the upgrade on and are removed after 30 days by the outbox retention worker. For app passwords the web application needs the same `ContentStorage__*` settings as the mail hosts, because it writes the notice into the mailbox.

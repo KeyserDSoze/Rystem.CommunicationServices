@@ -46,14 +46,6 @@ public sealed class TransportConfigurationTests
         bool direct, bool relaySaved, TransportSelectionStatus expected) =>
         Assert.Equal(expected, TransportRules.Evaluate(kind, new(platform, tenant, direct), relaySaved));
 
-    [Fact]
-    public void Only_the_sender_return_path_exists_today()
-    {
-        Assert.True(TransportRules.IsAvailable(ReturnPathMode.Sender));
-        Assert.False(TransportRules.IsAvailable(ReturnPathMode.Aligned));
-        Assert.False(TransportRules.IsAvailable((ReturnPathMode)0));
-    }
-
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]

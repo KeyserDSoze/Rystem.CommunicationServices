@@ -38,5 +38,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_platform_direct_enable(uuid, uuid, bigint, bigint, boolean),
     rystem.rystem_platform_direct_address_save(uuid, uuid, bigint, uuid, text, text, text, boolean, boolean, boolean, boolean, bigint),
     rystem.rystem_platform_direct_preflight_request(uuid, uuid, bigint),
-    rystem.rystem_platform_direct_pause(uuid, uuid, bigint, uuid, boolean)
+    rystem.rystem_platform_direct_pause(uuid, uuid, bigint, uuid, boolean),
+    rystem.rystem_platform_unsubscribe_read(uuid, uuid, bigint),
+    rystem.rystem_platform_unsubscribe_save(uuid, uuid, bigint, text)
 TO rystem_auth;

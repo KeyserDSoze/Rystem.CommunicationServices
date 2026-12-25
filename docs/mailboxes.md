@@ -44,7 +44,7 @@ Portal and administration API (the `Applications` host):
 | `MailPlatform__MxHostName` | The name of the receiving server, shown in the `MX` record. | — |
 | `Mail__MaintenanceEnabled` | Runs retention and content removal in this process. Needs the two settings below. | `false` |
 | `ConnectionStrings__PostgresMailMaintenance` | Login `rystem_mail_maintenance`. | — |
-| `ContentStorage__*` | The same values as the receiving server. | — |
+| `ContentStorage__*` | The same values as the receiving server. Needed for maintenance and to create [app passwords](mail-authentication.md), whose user is told by a message in their mailbox. With `Local` storage the folder is mounted as in `deploy/compose.content.yml`. | — |
 
 `ConnectionStrings:PostgresMailAccess` (login `rystem_mail_access`) is used by the [IMAP host](imap.md). Mail settings are accepted only by the administration profile; other runtime profiles refuse them.
 

@@ -1,20 +1,23 @@
 using Npgsql;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Business.Mail;
 using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource, bool templates = false) : IEmailOutboxStore, IAsyncDisposable
+public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource, bool templates = false)
+    : IEmailOutboxStore, IHostedUnsubscribeLinks, IUnsubscribeStore, IAsyncDisposable
 {
     // Ownership transfers to the store; callers must not share this pool.
     private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
     // With templates enabled the same login also holds the three template functions, and never otherwise.
     private readonly string[] functions = templates
-        ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read",
-            "rystem_api_key_outbox_template_enqueue"]
-        : ["rystem_api_key_outbox_enqueue"];
+        ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
+            "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
+        : ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe"];
 
     public PostgresEmailOutboxStore(string connectionString, bool templates = false)
         : this(NpgsqlDataSource.Create(connectionString), templates) { }
@@ -46,8 +49,9 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
                 AND (SELECT count(*)=cardinality(@functions) AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
-                    AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_enqueue' THEN 21
-                        WHEN 'rystem_api_key_outbox_template_enqueue' THEN 24 ELSE 13 END),false)
+                    AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_enqueue' THEN 25
+                        WHEN 'rystem_api_key_outbox_template_enqueue' THEN 28 WHEN 'rystem_api_key_unsubscribe_base' THEN 0
+                        WHEN 'rystem_api_key_unsubscribe' THEN 1 ELSE 13 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname=ANY(@functions))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -69,7 +73,7 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
         await using var command = source.CreateCommand("""
             SELECT * FROM rystem_api_key_outbox_enqueue(@tenant,@key,@sender,@domain,@address,@name,@tv,@sv,@dv,@group,@gv,
                 @idempotency,@fingerprint,@recipients,@subject,@body,@html,@fingerprint_version,
-                @to_count,@cc_count,@reply_to)
+                @to_count,@cc_count,@reply_to,@unsubscribe_mode,@unsubscribe_url,@unsubscribe_mailto,@unsubscribe_hash)
             """);
         Bind(command,fence,submission);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -84,6 +88,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             6 => new(OutboxEnqueueStatus.RecipientSuppressed),
             7 => new(OutboxEnqueueStatus.TransportNotConfigured),
             10 => new(OutboxEnqueueStatus.SenderDomainNotReady),
+            11 => new(OutboxEnqueueStatus.RecipientUnsubscribed),
+            12 => new(OutboxEnqueueStatus.UnsubscribeUnavailable),
             _ => new(OutboxEnqueueStatus.Denied)
         };
     }
@@ -114,11 +120,41 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
         command.Parameters.AddWithValue("html",NpgsqlDbType.Text,(object?)submission.HtmlBody ?? DBNull.Value);
         command.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
         // Address roles are stored only for v3; null means that every recipient is To.
-        var addressed=submission.FingerprintVersionNumber==3;
+        var addressed=submission.FingerprintVersionNumber is 3 or 5;
         command.Parameters.AddWithValue("to_count",NpgsqlDbType.Integer,addressed?submission.Recipients.Count:DBNull.Value);
         command.Parameters.AddWithValue("cc_count",NpgsqlDbType.Integer,addressed?submission.Cc.Count:DBNull.Value);
         command.Parameters.AddWithValue("reply_to",NpgsqlDbType.Array | NpgsqlDbType.Text,
             submission.ReplyTo.Count>0?submission.ReplyTo.ToArray():DBNull.Value);
+        BindUnsubscribe(command,submission);
+    }
+
+    private static void BindUnsubscribe(NpgsqlCommand command,EmailSubmission submission)
+    {
+        var option=submission.Unsubscribe;
+        command.Parameters.AddWithValue("unsubscribe_mode",NpgsqlDbType.Smallint,
+            option is null?DBNull.Value:(object)(short)option.Mode);
+        command.Parameters.AddWithValue("unsubscribe_url",NpgsqlDbType.Text,(object?)submission.UnsubscribeUrl ?? DBNull.Value);
+        command.Parameters.AddWithValue("unsubscribe_mailto",NpgsqlDbType.Text,(object?)option?.Mailto ?? DBNull.Value);
+        // Only the hash of the hosted token is kept for the click.
+        var link=option?.Mode==UnsubscribeMode.Hosted?submission.UnsubscribeUrl:null;
+        command.Parameters.AddWithValue("unsubscribe_hash",NpgsqlDbType.Bytea,
+            link is null?DBNull.Value:(object)UnsubscribeService.Hash(link[(link.LastIndexOf('/')+1)..]));
+    }
+
+    public async Task<string?> CreateAsync(CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand("SELECT rystem_api_key_unsubscribe_base()");
+        return await command.ExecuteScalarAsync(ct) is string address
+            ? address + UnsubscribeService.Route + UnsubscribeService.NewToken() : null;
+    }
+
+    public async Task ConfirmAsync(byte[] tokenHash,CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand("SELECT rystem_api_key_unsubscribe(@hash)");
+        command.Parameters.AddWithValue("hash",tokenHash);
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public ValueTask DisposeAsync() => source.DisposeAsync();

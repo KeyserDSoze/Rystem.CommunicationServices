@@ -56,9 +56,6 @@ public static class TransportRules
             _ => TransportSelectionStatus.Selected
         };
 
-    // The aligned envelope sender needs the return-path host and tokens of feature 002 phase 7.
-    public static bool IsAvailable(ReturnPathMode mode) => mode == ReturnPathMode.Sender;
-
     public static bool IsValidRetryWindowHours(int hours) => hours >= 1 && hours <= (int)MaximumRetryWindow.TotalHours;
 }
 

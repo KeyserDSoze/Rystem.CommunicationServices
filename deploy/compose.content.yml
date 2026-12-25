@@ -1,6 +1,7 @@
 # Added to compose.yml when mail programs send through the platform with ContentStorage__Mode=Local
 # (docs/mail-authentication.md): the application sends what they submitted, so it reads the same folder as the
-# mail hosts. docker compose --env-file <private paths file> -f deploy/compose.yml -f deploy/compose.content.yml up -d
+# mail hosts, and writes there the notices about app passwords (content settings are then needed even without
+# submission). docker compose --env-file <private paths file> -f deploy/compose.yml -f deploy/compose.content.yml up -d
 services:
   application:
     volumes:

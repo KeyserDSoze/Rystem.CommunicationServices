@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Rystem.CommunicationServices.Business.Administration;
 
 namespace Rystem.CommunicationServices.Business.Mail;
@@ -24,8 +25,15 @@ public sealed record MessageView(Guid Id, DateTimeOffset CreatedAt, DateTimeOffs
     string? Failure, Guid SenderId, string From, string? Subject, bool Retained,
     IReadOnlyList<MessageRecipient> Recipients, IReadOnlyList<MessageDelivery> Deliveries)
 {
+    /// <summary>Only in the detail of one message: oldest first, kept for 30 days.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<MessageEvent>? Events { get; init; }
+
     public override string ToString() => "MessageView [redacted]";
 }
+
+public sealed record MessageEvent(int Sequence, string Type, DateTimeOffset OccurredAt, int? RecipientIndex,
+    string? Transport, int? Attempt, int? SmtpCode, string? EnhancedStatus, string? Reason);
 
 /// <param name="Next">The message to continue after, or null on the last page.</param>
 public sealed record MessagePage(IReadOnlyList<MessageView> Items, Guid? Next);

@@ -13,7 +13,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","idempotency_conflict","invalid_credentials",
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
   "mail_address_invalid","mail_address_reserved","mail_domain_in_use","mail_host_missing","mail_mailbox_held","mail_mailbox_in_use",
-  "mail_mx_not_ready","mail_postmaster_required",
+  "mail_mx_not_ready","mail_notice_unavailable","mail_postmaster_required","mail_user_without_mailbox",
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
@@ -351,6 +351,44 @@ export async function reconcileHold(revision:string):Promise<void>{
     (x.released&&x.remaining!==0))throw new ApiFailure(0);
 }
 
+const unsubscribes="/api/admin/email/unsubscribes";
+export interface UnsubscribeKey {senderAddress:string;address:string}
+export interface Unsubscription extends UnsubscribeKey {createdAt:string}
+export interface UnsubscribePage {entries:Unsubscription[];nextAfter:UnsubscribeKey|null}
+function unsubscribeKey(value:unknown):UnsubscribeKey {
+ const x=value as Partial<UnsubscribeKey>|null;
+ if(!x||!validAddress(x.senderAddress)||!validAddress(x.address))throw new ApiFailure(0);
+ return {senderAddress:x.senderAddress,address:x.address};
+}
+export async function listUnsubscribes(after:UnsubscribeKey|null=null):Promise<UnsubscribePage>{
+ const v=await request(unsubscribes+"/list","POST",{after,limit:50},await token());
+ const x=v as {entries?:unknown;nextAfter?:unknown}|null;
+ if(!x||!Array.isArray(x.entries)||x.entries.length>50)throw new ApiFailure(0);
+ const entries=x.entries.map((entry:Partial<Unsubscription>|null)=>{
+   const key=unsubscribeKey(entry);
+   if(!validDate(entry!.createdAt))throw new ApiFailure(0);
+   return {...key,createdAt:entry!.createdAt};
+ });
+ const nextAfter=x.nextAfter===null?null:unsubscribeKey(x.nextAfter);
+ if(nextAfter&&entries.length!==50)throw new ApiFailure(0);
+ return {entries,nextAfter};
+}
+export async function removeUnsubscribe(entry:UnsubscribeKey):Promise<void>{
+ await request(unsubscribes+"/remove","POST",{senderAddress:entry.senderAddress,address:entry.address},await token());
+}
+const unsubscribeSettings="/api/admin/email/delivery/unsubscribe";
+function publicAddress(value:unknown):string|null {
+ const x=value as {publicBaseUrl?:unknown}|null;
+ if(!x||!(x.publicBaseUrl===null||(typeof x.publicBaseUrl==="string"&&x.publicBaseUrl.startsWith("https://"))))throw new ApiFailure(0);
+ return x.publicBaseUrl;
+}
+export async function readPublicAddress():Promise<string|null>{
+ return publicAddress(await request(unsubscribeSettings,"GET"));
+}
+export async function savePublicAddress(address:string|null):Promise<string|null>{
+ return publicAddress(await request(unsubscribeSettings,"POST",{publicBaseUrl:address},await token()));
+}
+
 const organizations="/api/admin/organizations";
 export interface Organization {id:string;name:string;createdAt:string}
 export interface OrganizationStatus extends Organization {active:boolean}
@@ -562,7 +600,8 @@ export const relayTestResults=["ok","not_configured","dns_failed","address_not_a
   "authentication_failed","timeout","failed"] as const;
 export type RelayTestResult=typeof relayTestResults[number];
 export interface DeliveryPolicy {organizationId:string;allowed:TransportKind[];selected:TransportKind|null;revision:number;directPaused:boolean}
-export interface PlatformRelay {relay:Relay|null;returnPathMode:"sender"|"aligned";revision:number;source:"portal"|"deployment"}
+export type ReturnPathMode="sender"|"aligned";
+export interface PlatformRelay {relay:Relay|null;returnPathMode:ReturnPathMode;revision:number;source:"portal"|"deployment"}
 
 function record(value:unknown):Record<string,unknown>{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
@@ -894,7 +933,16 @@ export type Encryption=typeof encryptions[number];
 export interface MessageDelivery {transport:TransportKind;state:typeof unitStates[number];attempts:number;nextAttemptAt:string|null;
   expiresAt:string;reason:string|null;tls:Encryption|null}
 export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test"|"mailbox";state:MessageState;failure:string|null;
-  from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[]}
+  from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[];
+  /** Only in the detail of one message, oldest first. */
+  events:MessageEvent[]}
+export const eventTypes=["email.accepted","email.relayed","email.delivered","email.deferred","email.bounced","email.failed",
+  "email.uncertain","email.complained"] as const;
+export const eventReasons=["mailbox_unknown","rejected","domain_invalid","null_mx","message_too_large","temporary","throttled",
+  "dns_unavailable","connection_failed","tls_policy","expired","authorization_denied","recipient_suppressed","transport_unavailable",
+  "handoff_unknown","complaint"] as const;
+export interface MessageEvent {sequence:number;type:typeof eventTypes[number];occurredAt:string;recipientIndex:number|null;
+  smtpCode:number|null;enhancedStatus:string|null;reason:typeof eventReasons[number]|null}
 export interface MessagePage {items:Message[];next:string|null}
 export interface MessageFilter {state:MessageState|"";sender:string;from:string;after:string}
 
@@ -918,15 +966,28 @@ function messageDelivery(value:unknown):MessageDelivery{
   return {transport:x.transport,state:x.state,attempts:x.attempts,nextAttemptAt:x.nextAttemptAt,expiresAt:x.expiresAt,reason:x.reason,
     tls:x.tls??null};
 }
+function messageEvent(value:unknown):MessageEvent{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<MessageEvent>;
+  if(typeof x.sequence!=="number"||!Number.isSafeInteger(x.sequence)||x.sequence<1||!oneOf(x.type,eventTypes)||!validDate(x.occurredAt)||
+    !(x.recipientIndex===null||typeof x.recipientIndex==="number"&&Number.isInteger(x.recipientIndex)&&x.recipientIndex>=0&&x.recipientIndex<20)||
+    !(x.smtpCode===null||typeof x.smtpCode==="number"&&Number.isInteger(x.smtpCode)&&x.smtpCode>=200&&x.smtpCode<600)||
+    !(x.enhancedStatus===null||typeof x.enhancedStatus==="string"&&/^[245]\.\d{1,3}\.\d{1,3}$/.test(x.enhancedStatus))||
+    !(x.reason===null||oneOf(x.reason,eventReasons)))throw new ApiFailure(0);
+  return {sequence:x.sequence,type:x.type,occurredAt:x.occurredAt,recipientIndex:x.recipientIndex,smtpCode:x.smtpCode,
+    enhancedStatus:x.enhancedStatus,reason:x.reason};
+}
 function message(value:unknown):Message{
   if(!value||typeof value!=="object")throw new ApiFailure(0);
   const x=value as Partial<Message>;
   if(!nonemptyId(x.id)||!validDate(x.createdAt)||!oneOf(x.origin,["api_key","portal_test","mailbox"] as const)||!oneOf(x.state,messageStates)||
     !(x.failure===null||code(x.failure))||!validAddress(x.from)||!(x.subject===null||typeof x.subject==="string"&&x.subject.length<=200)||
     typeof x.retained!=="boolean"||!Array.isArray(x.recipients)||x.recipients.length>20||
-    !Array.isArray(x.deliveries)||x.deliveries.length>20)throw new ApiFailure(0);
+    !Array.isArray(x.deliveries)||x.deliveries.length>20||
+    !(x.events===undefined||Array.isArray(x.events)&&x.events.length<=1000))throw new ApiFailure(0);
   return {id:x.id,createdAt:x.createdAt,origin:x.origin,state:x.state,failure:x.failure,from:x.from,subject:x.subject,
-    retained:x.retained,recipients:x.recipients.map(messageRecipient),deliveries:x.deliveries.map(messageDelivery)};
+    retained:x.retained,recipients:x.recipients.map(messageRecipient),deliveries:x.deliveries.map(messageDelivery),
+    events:(x.events??[]).map(messageEvent)};
 }
 const messages="/api/admin/email/messages";
 export const messagePageSize=25;

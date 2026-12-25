@@ -83,3 +83,16 @@ test("an answer that is not the contract is not shown",async({page})=>{
  await expect(page.getByRole("alert")).toHaveText("Service unavailable. Try again.");
  await expect(page.getByTestId("delivery-status")).toHaveCount(0);
 });
+
+test("the return path of an own relay is chosen, and the aligned one is explained",async({page})=>{
+ const writes:{path:string;body:unknown}[]=[];
+ await portal(page,{...empty,selected:"tenant_relay",status:"selected",relay,revision:2},writes,"return_path_unavailable");
+ await expect(button(page,"Sender address")).toHaveAttribute("aria-pressed","true");
+ await button(page,"Aligned return path").click();
+ await expect(page.getByTestId("return-path-help")).toContainText("return-path MX and SPF records");
+ await button(page,"Save delivery settings").click();
+ await expect(page.getByRole("alert")).toHaveText("The aligned return path needs the platform's bounce host: the platform administrator sets it under direct delivery.");
+ expect(writes[0].body).toMatchObject({returnPathMode:"aligned",expectedRevision:2});
+ await button(page,"Platform relay").click();
+ await expect(button(page,"Aligned return path")).toHaveCount(0);
+});

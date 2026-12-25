@@ -28,7 +28,6 @@ public sealed class TransportConfigurationService(ITransportConfigurationStore s
             input.RetryWindowHours is not { } hours || !TransportRules.IsValidRetryWindowHours(hours) ||
             ParseReturnPath(input.ReturnPathMode) is not { } returnPath)
             return TransportOutcome.Invalid;
-        if (!TransportRules.IsAvailable(returnPath)) return TransportOutcome.ReturnPathUnavailable;
 
         RelaySettings? settings = null;
         if (input.Relay is not null)
@@ -78,7 +77,6 @@ public sealed class TransportConfigurationService(ITransportConfigurationStore s
     {
         if (expectedRevision is not (>= 0 and < long.MaxValue) || ParseReturnPath(returnPathMode) is not { } returnPath)
             return TransportOutcome.Invalid;
-        if (!TransportRules.IsAvailable(returnPath)) return TransportOutcome.ReturnPathUnavailable;
         var (outcome, settings) = await ValidateRelayAsync(RelayOwner.Platform, relay, destinations.AllowPrivatePlatformRelay, ct);
         if (outcome != TransportOutcome.Success) return outcome;
         if (await platform.ReadRelayAsync(actor, ct) is not { } current) return TransportOutcome.Forbidden;

@@ -25,6 +25,25 @@ public sealed class TemplateCompilerTests
         return result.Error!;
     }
 
+    [Fact]
+    public void The_unsubscribe_link_takes_link_and_text_positions_and_is_kept_in_the_derived_text()
+    {
+        const string html = "<p><a href=\"{{@unsubscribeUrl}}\">Leave</a> {{#if @unsubscribeUrl}}{{@unsubscribeUrl}}{{/if}} {{name}}</p>";
+        var template = Compiled(html);
+        Assert.Equal(["name"], template.Variables);
+        Assert.Empty(template.Flags);
+        Assert.Equal([TemplateEscape.UrlStart, TemplateEscape.Html, TemplateEscape.Html], template.Html!.Escapes);
+        var derived = Compiler.DeriveText(html);
+        Assert.Null(derived.Error);
+        Assert.Contains("{{@unsubscribeUrl}}", derived.Text);
+        Assert.DoesNotContain("@root", derived.Text);
+        var rendered = TemplateRendering.Render(Compiled(html, "s", derived.Text),
+            TemplateVariables.TryCreate(TemplateValue.Object([KeyValuePair.Create("name", TemplateValue.String("Ada"))]))!,
+            "https://mail.test/u");
+        Assert.Contains("href=\"https://mail.test/u\"", rendered.Html);
+        Assert.Contains("https://mail.test/u", rendered.Text);
+    }
+
     [Theory]
     [InlineData("<p>{{a}}</p>", "Html")]
     [InlineData("a < b {{a}} > c", "Html")]

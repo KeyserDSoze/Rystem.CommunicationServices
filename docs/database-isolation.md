@@ -28,3 +28,5 @@ CI tests use a genuine non-owner login and verify cross-tenant isolation, transa
 Update (#20): the dedicated role is now mandatory outside Development/Testing; authentication/provisioning uses an EXECUTE-only role and migrations run offline. Follow the current [restricted runtime guide](database-runtime.md) rather than the transitional startup procedure above.
 
 Direct delivery (schema 61) adds no table privilege: its tables are reached only through functions, and the delivery host has a login of its own ([database runtime](database-runtime.md#schema-61-direct-delivery-adr-0268)).
+
+Mail events (schema 68) live in `email_events` and `email_event_sequences`, scoped by organization with row security and granted to no runtime role. Triggers of the outbox append them; reading goes through two functions scoped by the sending API key (status login) and one scoped by the current administrator (tenant login) ([ADR 0272](../adr/0272-mail-event-outbox.md)).

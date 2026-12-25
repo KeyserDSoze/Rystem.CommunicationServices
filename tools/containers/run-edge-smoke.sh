@@ -117,6 +117,24 @@ x=json.load(open(sys.argv[1]))
 assert x["path"] == "/api/email/openapi.json" and x["method"] == "GET" and x["cookie"] is None
 PY
 test "$(request -o /dev/null -w '%{http_code}' -X POST "$url/api/email/openapi.json")" = 405
+# Event polling is the one path with parameters: a sequence and a page size.
+events="$url/api/email/messages/00000000-0000-0000-0000-000000000001/events"
+require_headers 200 "$events"
+require_headers 200 "$events?after=12&limit=100"
+require_headers 405 -X POST "$events"
+for query in 'unused=1' 'after=1&unused=1' 'after=x' 'limit=1;x' 'after=%31'; do
+  require_headers 400 "$events?$query"
+done
+test "$(request -o /dev/null -w '%{http_code}' "$events/")" = 404
+# Hosted unsubscribe links: the confirmation page and the one-click POST, nothing else.
+unsubscribe="$url/api/email/unsubscribe/$(printf 'A%.0s' $(seq 1 43))"
+require_headers 200 "$unsubscribe"
+require_headers 200 -d 'List-Unsubscribe=One-Click' "$unsubscribe"
+require_headers 405 -X DELETE "$unsubscribe"
+require_headers 400 "$unsubscribe?unused=1"
+for path in '/api/email/unsubscribe' '/api/email/unsubscribe/' '/api/email/unsubscribe/a/b' '/api/email/unsubscribe/a.b'; do
+  test "$(request -o /dev/null -w '%{http_code}' "$url$path")" = 404
+done
 head -c 65537 /dev/zero > "$work/oversize"
 require_headers 413 --data-binary @"$work/oversize" "$url/api/email/messages"
 # Fixed synthetic burst from the same runner. At least one request must be
@@ -134,6 +152,30 @@ PY
 for i in $(seq 1 24); do
   if [ "$(cat "$work/burst-$i")" = 429 ]; then check_headers "$work/burst-headers-$i" "429 burst"; break; fi
 done
+# Mail providers post for many recipients from few addresses: the send limits do not apply to unsubscribing,
+# and its own limits leave sending alone.
+# One after the other, faster than the send limits allow.
+for i in $(seq 1 30); do
+  request -o /dev/null -w '%{http_code}' -d 'List-Unsubscribe=One-Click' "$unsubscribe" > "$work/clicks-$i"
+done
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+results = [p.read_text() for p in Path(sys.argv[1]).glob("clicks-[0-9]*")]
+assert results == ["200"] * 30, sorted(results)
+PY
+sleep 3
+for i in $(seq 1 150); do
+  (request -o /dev/null -w '%{http_code}' "$unsubscribe" > "$work/flood-$i") &
+done
+wait
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+results = [p.read_text() for p in Path(sys.argv[1]).glob("flood-[0-9]*")]
+assert len(results) == 150 and "429" in results, sorted(set(results))
+PY
+require_headers 200 "$url/api/email/messages/00000000-0000-0000-0000-000000000001"
 docker rm -f "$edge" >/dev/null
 # Present a different CA. Backend verification must fail, never silently downgrade.
 cp "$work/edge.crt" "$work/upstream-ca.crt"

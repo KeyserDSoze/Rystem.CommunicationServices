@@ -7,25 +7,47 @@ using Xunit;
 namespace Rystem.CommunicationServices.Tests.Mail;
 
 /// <summary>App passwords and client connection settings in the administration API (009-FR-002, FR-003).</summary>
-public sealed class MailCredentialHttpTests : TransportFixture
+public sealed class MailCredentialHttpTests : TransportFixture, IDisposable
 {
     private const string Mail = "/api/admin/mail", Users = Mail + "/users", Connection = Mail + "/connection";
 
+    // An app password is issued only when its user can be told (OQ-031): content storage and a mailbox of their own.
+    private readonly string content = Directory.CreateTempSubdirectory("notices").FullName;
+
     private WebApplicationFactory<Program> MailHost(Dictionary<string, string?>? extra = null)
     {
-        var settings = new Dictionary<string, string?> { ["Mail:Enabled"] = "true", ["MailPlatform:MxHostName"] = "mx.platform.test" };
+        var settings = new Dictionary<string, string?>
+        {
+            ["Mail:Enabled"] = "true", ["MailPlatform:MxHostName"] = "mx.platform.test", ["ContentStorage:Mode"] = "Local",
+            ["ContentStorage:Local:Path"] = content, ["ContentStorage:Encryption:ActiveKeyId"] = "k1",
+            ["ContentStorage:Encryption:Keys:k1"] = Convert.ToBase64String(new byte[32])
+        };
         foreach (var (key, value) in extra ?? []) settings[key] = value;
         return Host(settings);
     }
 
     private static string Passwords(Guid user) => $"{Users}/{user}/app-passwords";
 
-    private static async Task<Guid> UserAsync(TestBrowser browser, string login = "anna")
+    private async Task<Guid> UserAsync(TestBrowser browser, string login = "anna")
     {
         var (status, result) = await SendAsync(browser, Users, new { login, displayName = login });
         Assert.Equal(HttpStatusCode.Created, status);
-        return result.GetProperty("id").GetGuid();
+        var user = result.GetProperty("id").GetGuid();
+        var tenant = (Guid)(await ScalarAsync($"SELECT tenant_id FROM mail_principals WHERE id='{user}'"))!;
+        var (domain, mailbox) = (Guid.NewGuid(), Guid.NewGuid());
+        await ExecuteAsync($"""
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{tenant}','{domain}','{login}.test',repeat('x',84),true,clock_timestamp()+interval '1 hour')
+            """);
+        await ExecuteAsync($"""
+            INSERT INTO mail_mailboxes(tenant_id,id,kind,display_name,owner_principal_id,quota_bytes,quota_messages)
+                VALUES ('{tenant}','{mailbox}',1,'{login}','{user}',1000000,100)
+            """);
+        await ExecuteAsync($"INSERT INTO mail_addresses(address,tenant_id,domain_id,mailbox_id) VALUES ('{login}@{login}.test','{tenant}','{domain}','{mailbox}')");
+        return user;
     }
+
+    public void Dispose() => Directory.Delete(content, true);
 
     [Fact]
     public async Task An_app_password_is_shown_once_and_only_its_slow_digest_is_stored()

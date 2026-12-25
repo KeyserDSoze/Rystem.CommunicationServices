@@ -95,11 +95,11 @@ Needs feature 002 T023–T025 (portal test send and message detail).
 
 Needs feature 002 T037–T040. The link step in the send flow and `template-request.v2` are feature 002's T038a–T039a (`TemplatedUnsubscribeTests.cs`, 011-AC-25); run them after T046 and before T047.
 
-- [ ] T043 [US2] Add failing tests: `@unsubscribeUrl` in `TemplateParserTests.cs` and `TemplateRendererTests.cs` (absent, `if`, inside `each`, refused in subject, not suppliable by variables) and positions in `TemplateCompilerTests.cs` (011-AC-26).
-- [ ] T044 [US2] Add failing tests: inert link with no token and no headers in preview (`TemplateAdminHttpTests.cs`) and test send (`TemplateTestSendTests.cs`).
-- [ ] T045 [US2] Add the system value in `TemplateParser.cs`, `TemplateRenderer.cs` and `TemplateCompiler.cs`.
-- [ ] T046 [US2] Supply the inert link in `TemplateService.cs` and `TemplateTestSendService.cs`.
-- [ ] T047 [US2] After 002 T039a: confirm `unsubscribe` with `templateId` in `openapi/email-v1.json`, update `docs/email-templates.md` and `docs/public-email-api.md`; record evidence.
+- [x] T043 [US2] Add failing tests: `@unsubscribeUrl` in `TemplateParserTests.cs` and `TemplateRendererTests.cs` (absent, `if`, inside `each`, refused in subject, not suppliable by variables) and positions in `TemplateCompilerTests.cs` (011-AC-26).
+- [x] T044 [US2] Add failing tests: inert link with no token and no headers in preview (`TemplateAdminHttpTests.cs`) and test send (`TemplateTestSendTests.cs`). Both are covered by one test in `Mail/TemplateTestSendTests.cs`, which previews through the same service.
+- [x] T045 [US2] Add the system value in `TemplateParser.cs`, `TemplateRenderer.cs` and `TemplateCompiler.cs`.
+- [x] T046 [US2] Supply the inert link in `TemplateService.cs` and `TemplateTestSendService.cs`.
+- [x] T047 [US2] After 002 T039a: confirm `unsubscribe` with `templateId` in `openapi/email-v1.json`, update `docs/email-templates.md` and `docs/public-email-api.md`; record evidence.
 
 ## Phase 9 — MVP: Azure and packaging
 

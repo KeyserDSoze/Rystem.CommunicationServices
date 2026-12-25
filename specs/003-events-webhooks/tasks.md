@@ -2,7 +2,7 @@
 
 [Specification](spec.md) · [Plan](plan.md)
 
-Each phase is committed only when green. Write the tests of a phase first, observe the expected failure and record it in `specs/evidenze.md`. Migrations take the next free number.
+Phases 1–3 are done (schema 68); 4–9 are open. Each phase is committed only when green. Write the tests of a phase first, observe the expected failure and record it in `specs/evidenze.md`. Migrations take the next free number.
 
 **Release**: phases 1–3 are the MVP; phases 4–9 (webhooks) are later.
 
@@ -12,29 +12,29 @@ Each phase is committed only when green. Write the tests of a phase first, obser
 
 ## Phase 1 — Baseline and event contract
 
-- [ ] T001 Record the existing test baseline in `specs/evidenze.md`.
-- [ ] T002 [P] [003-US-01] Add catalog, payload shape, size bound and redaction tests in `tests/backend/Domains.Tests/Mail/MailEventTests.cs`.
-- [ ] T003 [003-US-01] Implement `src/backend/Domains/Mail/MailEventType.cs` and `MailEventPayload.cs`.
+- [x] T001 Record the existing test baseline in `specs/evidenze.md`.
+- [x] T002 [P] [003-US-01] Add catalog, payload shape, size bound and redaction tests in `tests/backend/Domains.Tests/Mail/MailEventTests.cs`.
+- [x] T003 [003-US-01] Implement `src/backend/Domains/Mail/MailEventType.cs` and `MailEventPayload.cs`.
 
 ## Phase 2 — Transactional event outbox (003-US-01)
 
 ### Tests first
 
-- [ ] T004 [P] Add PostgreSQL tests for atomicity, rollback, deduplication, sequence under concurrency, isolation and no runtime execute right in `tests/backend/Applications.Tests/Mail/MailEventOutboxTests.cs` (003-AC-01, 003-AC-02).
-- [ ] T005 [P] Add producer tests for enqueue, completion, recovery, denial and bounce mapping in `tests/backend/Applications.Tests/Mail/MailEventProducerTests.cs` (003-AC-03).
+- [x] T004 [P] Add PostgreSQL tests for atomicity, rollback, deduplication, sequence under concurrency, isolation and no runtime execute right in `tests/backend/Applications.Tests/Mail/MailEventOutboxTests.cs` (003-AC-01, 003-AC-02).
+- [x] T005 [P] Add producer tests for enqueue, completion, recovery, denial and bounce mapping in `tests/backend/Applications.Tests/Mail/MailEventProducerTests.cs` (003-AC-03).
 
 ### Implementation
 
-- [ ] T006 Add the event tables and `rystem_mail_event_append` in `src/backend/Infrastructures/Administration/AdministrationMigration*.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs` and `RuntimeDatabaseGuard.cs`.
-- [ ] T007 Append events from the existing enqueue, claim/recovery, begin, complete and bounce functions in a further migration, keeping function signatures.
-- [ ] T008 Add 30-day event retention to the retention function used by `OutboxRetentionService`, with tests in `tests/backend/Applications.Tests/Mail/MailEventRetentionTests.cs`.
+- [x] T006 Add the event tables and `rystem_mail_event_append` in `src/backend/Infrastructures/Administration/AdministrationMigration*.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs` and `RuntimeDatabaseGuard.cs`.
+- [x] T007 Append events from the existing enqueue, claim/recovery, begin, complete and bounce functions in a further migration, keeping function signatures. Done with deferred triggers in the same migration 068 ([ADR 0272](../../adr/0272-mail-event-outbox.md)).
+- [x] T008 Add 30-day event retention to the retention function used by `OutboxRetentionService`, with tests in `tests/backend/Applications.Tests/Mail/MailEventRetentionTests.cs`.
 
 ## Phase 3 — Polling extension and MVP verification (003-US-04)
 
-- [ ] T009 [P] Add HTTP tests for recipient states, events paging, key scoping, no addresses and unchanged existing fields in `tests/backend/Applications.Tests/Mail/MessageEventsHttpTests.cs` (003-AC-12, 003-AC-13).
-- [ ] T010 Add the key-scoped and tenant-administrator read functions and implement `Business/Mail/IMailEventReader.cs`, `Infrastructures/Mail/PostgresMailEventReader.cs`, with isolation tests in `tests/backend/Applications.Tests/Mail/MailEventReaderTests.cs`.
-- [ ] T011 Extend `src/backend/Applications/Email/PublicEmailEndpoints.cs` and its request budget; update `deploy/nginx/` rules if the route needs them.
-- [ ] T012 Verify event tenant isolation and absence of payload and addresses in logs; document events and polling in `docs/public-email-api.md` and `docs/database-isolation.md`, and add the event outbox ADR.
+- [x] T009 [P] Add HTTP tests for recipient states, events paging, key scoping, no addresses and unchanged existing fields in `tests/backend/Applications.Tests/Mail/MessageEventsHttpTests.cs` (003-AC-12, 003-AC-13).
+- [x] T010 Add the key-scoped and tenant-administrator read functions and implement `Business/Mail/IMailEventReader.cs`, `Infrastructures/Mail/PostgresMailEventReader.cs`, with isolation tests in `tests/backend/Applications.Tests/Mail/MailEventReaderTests.cs`.
+- [x] T011 Extend `src/backend/Applications/Email/PublicEmailEndpoints.cs` and its request budget; update `deploy/nginx/` rules if the route needs them.
+- [x] T012 Verify event tenant isolation and absence of payload and addresses in logs; document events and polling in `docs/public-email-api.md` and `docs/database-isolation.md`, and add the event outbox ADR.
 
 # Later (webhooks)
 

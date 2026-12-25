@@ -24,6 +24,10 @@ public sealed class FeedbackReportTests : PostgresHostFixture
             await Lab.DisposeAsync();
         }
 
+        /// <summary>What the events say, in order: "type" or "type:reason".</summary>
+        public Task<string> EventsAsync() => Lab.Lab.ScalarAsync<string>(
+            "SELECT string_agg(concat_ws(':',type,reason),' ' ORDER BY sequence) FROM email_events");
+
         public Task<FeedbackResult> HandleAsync(string address, byte[] message) =>
             Service.HandleAsync(address, new MemoryStream(message), Ct);
 
@@ -102,6 +106,7 @@ public sealed class FeedbackReportTests : PostgresHostFixture
         Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(address.ToUpperInvariant(), report));
         Assert.Equal("1=2 first@example.org:false", await box.StateAsync());
         Assert.Equal(message, await box.Lab.Lab.ScalarAsync<Guid>("SELECT source_message_id FROM email_recipient_suppressions"));
+        Assert.Equal("email.accepted email.delivered email.bounced:mailbox_unknown", await box.EventsAsync());
         // Trusted feedback, not a new delivery: the message keeps its record.
         Assert.Equal("sent", (await box.Lab.Lab.MessageAsync(message)).State);
     }
@@ -129,6 +134,8 @@ public sealed class FeedbackReportTests : PostgresHostFixture
         Assert.Equal("1=2 first@example.org:false", await box.StateAsync());
         foreach (var (action, status) in new[] { ("delivered", "2.0.0"), ("relayed", "2.0.0"), ("delayed", "5.1.1") })
             Assert.Equal(FeedbackResult.Ignored, await Report(action, status));
+        Assert.Equal("email.accepted email.delivered email.deferred:temporary email.bounced:rejected",
+            await box.EventsAsync());
     }
 
     [Fact]

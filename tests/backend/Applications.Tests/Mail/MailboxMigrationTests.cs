@@ -32,7 +32,7 @@ public sealed class MailboxMigrationTests : PostgresHostFixture
 
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
-        Assert.Equal(64, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(PostgresAdministratorStore.SchemaVersion, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         // The proof the domain already had counts for inbound mail: 24 hours before it expires.
         Assert.Equal(true, await Scalar(
             "SELECT last_verified_at BETWEEN clock_timestamp()-interval '24 hours' AND clock_timestamp()-interval '22 hours' FROM email_domains"));

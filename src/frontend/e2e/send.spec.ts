@@ -167,6 +167,53 @@ test("the platform organization reaches ready by sending the portal's example re
   }
   await button(page,"Messages section").click();
   await expect(page.getByTestId("message-"+templated.messageId)).toContainText("Accepted by the mail relay");
+
+  // 002-US-05 and 003-US-04: a message with a hosted unsubscribe link, the one click of a mail provider, and
+  // what the events say about the message, through the public edge and in the portal.
+  await button(page,"Platform delivery section").click();
+  await field(page,"Public address of this platform").fill(`https://${info.host}:${info.apiPort}`);
+  await button(page,"Save public address").click();
+  await expect(page.getByText("Public address saved.",{exact:true})).toBeVisible();
+
+  const submit=(idempotency:string)=>shell(`curl --silent --show-error --write-out '\\n%{http_code}' -H "Authorization: Bearer $RYSTEM_KEY" `+
+    `-H 'Idempotency-Key: ${idempotency}' -H 'Content-Type: application/json' -d '${JSON.stringify({senderId,from:sender,
+      recipients:["leaver@example.org"],subject:"Newsletter",textBody:"News",unsubscribe:{mode:"hosted"}})}' `+
+    `https://${info.host}:${info.apiPort}/api/email/messages`,key).split("\n");
+  const [accepted,acceptedStatus]=submit("unsubscribe-1");
+  expect(acceptedStatus).toBe("202");
+  const news=(JSON.parse(accepted) as {messageId:string}).messageId;
+  const toLeaver=async()=>(await fromHere()).messages.filter(x=>x.To[0].Address==="leaver@example.org");
+  await expect.poll(async()=>(await toLeaver()).length,{timeout:60000}).toBe(1);
+  const wire2=(await (await request.get(mailbox+"message/"+(await toLeaver())[0].ID+"/raw",{headers:authorization})).text())
+    .replace(/\r?\n[ \t]+/g," ");
+  expect(wire2).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click\s*$/m);
+  const link=/^List-Unsubscribe: <([^>]+)>/m.exec(wire2)![1];
+  expect(link.startsWith(`https://${info.host}:${info.apiPort}/api/email/unsubscribe/`)).toBe(true);
+  expect(wire2.toLowerCase()).toMatch(/dkim-signature:[^\n]*list-unsubscribe-post/);
+
+  const curl="curl --silent --show-error --output /dev/null --write-out '%{http_code}' ";
+  expect(shell(curl+`'${link}'`,key)).toBe("200");
+  expect(shell(curl+`--data 'List-Unsubscribe=One-Click' '${link}'`,key)).toBe("200");
+  const [refusal,refusedStatus]=submit("unsubscribe-2");
+  expect([refusedStatus,JSON.parse(refusal)]).toEqual(["409",{code:"recipient_unsubscribed"}]);
+
+  const events=()=>{
+    const [answer,code]=shell(`curl --silent --show-error --write-out '\\n%{http_code}' -H "Authorization: Bearer $RYSTEM_KEY" `+
+      `'https://${info.host}:${info.apiPort}/api/email/messages/${news}/events?after=0&limit=10'`,key).split("\n");
+    expect(code).toBe("200");
+    return (JSON.parse(answer) as {events:{type:string}[]}).events.map(x=>x.type);
+  };
+  await expect.poll(events,{timeout:30000,intervals:[2000,3000,5000]}).toEqual(["email.accepted","email.relayed"]);
+
+  await button(page,"Suppressions section").click();
+  await expect(page.getByTestId("unsubscribed")).toContainText("leaver@example.org");
+  await button(page,"Messages section").click();
+  const newsletter=page.getByTestId("message-"+news);
+  await newsletter.getByRole("button",{name:"Details",exact:true}).click();
+  const timeline=newsletter.getByTestId("timeline").getByRole("listitem");
+  await expect(timeline).toHaveCount(2);
+  await expect(timeline.first()).toContainText("Taken in charge");
+  await expect(timeline.last()).toContainText("Accepted by the relay — leaver@example.org");
   expect(seen.problems).toEqual([]);
   expect(seen.refused.map(x=>x.replace(/domains\/[0-9a-f-]{36}/,"domains/{id}")))
     .toEqual(["422 POST /api/admin/email/domains/{id}/verify","400 POST /api/admin/email/transport"]);

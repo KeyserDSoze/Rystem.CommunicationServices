@@ -27,7 +27,6 @@ Where a spec says "Proposed default (review)", development uses that value until
 | OQ-026 | May extracted message text be stored for search without field-level encryption? | 008 |
 | OQ-027 | Is a built-in spam score enough, or may an external engine be used? Which blocklists, and who reviews quarantine? | 004 |
 | OQ-028 | Publish the client SDK to NuGet, and under which license? | 010 |
-| OQ-031 | A tenant administrator can create an app password for any mail user and then read and send as that user from a mail program. 009-FR-003 allows it, 008-FR-025 says administrators must not read mail content. Tell the user, or restrict issuance until self-service exists? Default: allowed and audited. | 008, 009 |
 
 ## Settled by a spec default or a decision
 
@@ -57,3 +56,4 @@ OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storag
 | Azure access (OQ-021, 2026-12-24) | Economy: public API and admin portal on Azure Container Apps ingress; portal restricted to an operator IP allow list plus mandatory MFA; no Application Gateway, no VPN. |
 | Azure certificates (OQ-022, 2026-12-24) | Free managed certificates (custom API name) and platform certificates; no operator-bought certificates. The portal keeps the platform host name because managed certificates do not work behind IP restrictions. |
 | Azure first release (2026-12-24) | After the DNS work, the Azure installation with relay delivery; no direct-MX yet. |
+| Administrators and app passwords (OQ-031, 2026-12-25) | A tenant administrator may create an app password for a mail user; the user is told by a message in their mailbox, and the portal says so before creating (009-FR-032). |

@@ -67,9 +67,9 @@ public interface ITransportSelector
 - The normalized mode, URL and `mailto` are stored as payload fields, compared on replay, used by the worker to rebuild the submission, and purged with the payload. URLs may identify recipients and are never logged.
 - Public `GET/POST /api/email/unsubscribe/{token}`: anonymous, budgeted, no cookies, identical answer for unknown or expired tokens. `GET` renders a static confirmation form. The public edge in `deploy/nginx/` needs the route. Tables `email_unsubscribe_tokens` (hash, tenant, sender address, recipient, expiry) and `email_unsubscribes` are separate from suppressions because their effect is narrower.
 
-### Fingerprint v4
+### Fingerprint v5
 
-Used whenever `unsubscribe` is present; an omitted or `null` member means absent and leaves v1–v3 unchanged. The layout is [001's v3](../001-outbound-content/plan.md#fingerprint-v3) with the tag `rystem.email.submission.v4`, followed by:
+Used whenever `unsubscribe` is present; an omitted or `null` member means absent and leaves v1–v3 unchanged. Planned as v4; schema 64 gave that number to submitted mail, so this is v5. The layout is [001's v3](../001-outbound-content/plan.md#fingerprint-v3) with the tag `rystem.email.submission.v5`, followed by:
 
 ```text
 lp(mode) lp(url|"") lp(mailto|"")

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Business.Email;
 
@@ -30,6 +31,8 @@ public sealed class OutboundEnvelope
         To=Array.AsReadOnly(submission.Recipients.ToArray());
         Cc=Array.AsReadOnly(submission.Cc.ToArray());
         ReplyTo=Array.AsReadOnly(submission.ReplyTo.ToArray());
+        ListUnsubscribe=UnsubscribeHeaders.Value(submission.UnsubscribeUrl,submission.Unsubscribe?.Mailto);
+        OneClick=submission.UnsubscribeUrl is not null;
     }
 
     public Guid MessageId { get; }
@@ -44,6 +47,10 @@ public sealed class OutboundEnvelope
     [JsonIgnore] public IReadOnlyList<string> To { get; }
     [JsonIgnore] public IReadOnlyList<string> Cc { get; }
     [JsonIgnore] public IReadOnlyList<string> ReplyTo { get; }
+    /// <summary>The List-Unsubscribe value, or null when the message has none.</summary>
+    [JsonIgnore] public string? ListUnsubscribe { get; }
+    /// <summary>The header has an HTTPS URL, so it announces the one-click POST of RFC 8058.</summary>
+    public bool OneClick { get; }
     public bool Matches(OutboundEnvelope other) =>
         MessageId==other.MessageId && Stored==other.Stored &&
         string.Equals(From,other.From,StringComparison.Ordinal) &&
@@ -52,7 +59,8 @@ public sealed class OutboundEnvelope
         Recipients.SequenceEqual(other.Recipients,StringComparer.Ordinal) &&
         To.SequenceEqual(other.To,StringComparer.Ordinal) &&
         Cc.SequenceEqual(other.Cc,StringComparer.Ordinal) &&
-        ReplyTo.SequenceEqual(other.ReplyTo,StringComparer.Ordinal);
+        ReplyTo.SequenceEqual(other.ReplyTo,StringComparer.Ordinal) &&
+        OneClick==other.OneClick && string.Equals(ListUnsubscribe,other.ListUnsubscribe,StringComparison.Ordinal);
     public override string ToString() => "OutboundEnvelope [redacted]";
 
     public static OutboundEnvelope? TryCreate(OutboxLease lease,DomainAdmissionPolicy policy)

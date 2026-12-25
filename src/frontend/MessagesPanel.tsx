@@ -107,6 +107,33 @@ function Recipients({message,t}:{message:api.Message;t:Words["t"]}){
     {x.bounce?" · "+t(x.bounce==="bounced"?"bounceHard":"bounceDelayed"):""}
   </Paragraph>)}</YStack>;
 }
+const eventNames:Record<api.MessageEvent["type"],TextKey>={"email.accepted":"evAccepted","email.relayed":"rcptAccepted",
+  "email.delivered":"rcptAcceptedDirect","email.deferred":"evDeferred","email.bounced":"evBounced","email.failed":"evFailed",
+  "email.uncertain":"evUncertain","email.complained":"evComplained"};
+const eventReasonNames:Record<NonNullable<api.MessageEvent["reason"]>,TextKey>={mailbox_unknown:"evrMailbox",rejected:"evrRejected",
+  domain_invalid:"evrDomain",null_mx:"evrNullMx",message_too_large:"evrTooLarge",temporary:"evrTemporary",throttled:"evrThrottled",
+  dns_unavailable:"evrDns",connection_failed:"evrConnection",tls_policy:"evrTls",expired:"evrExpired",
+  authorization_denied:"evrAuthorization",recipient_suppressed:"evrSuppressed",transport_unavailable:"evrTransport",
+  handoff_unknown:"evrHandoff",complaint:"evrComplaint"};
+/** What happened to the message and to each recipient, oldest first. */
+function Timeline({message,words}:{message:api.Message;words:Words}){
+  const {t,when}=words;
+  const who=(index:number)=>{
+    const found=message.recipients[index];
+    return (!found||found.kind==="to"?"":found.kind==="cc"?"Cc ":"Bcc ")+(found?.address??t("addressGone"));
+  };
+  return message.events.length===0?null:<YStack testID="timeline" gap="$1">
+    <Paragraph fontSize={14} fontWeight="600">{t("timelineTitle")}</Paragraph>
+    <YStack role="list">{message.events.map(x=><Paragraph key={x.sequence} role="listitem" fontSize={14} style={{wordBreak:"break-word"}}>
+      {when(x.occurredAt)} · {t(eventNames[x.type])}
+      {x.recipientIndex===null?"":" — "+who(x.recipientIndex)}
+      {x.reason?": "+t(eventReasonNames[x.reason]):""}
+      {x.smtpCode===null?"":" ("+x.smtpCode+(x.enhancedStatus?" "+x.enhancedStatus:"")+")"}
+    </Paragraph>)}</YStack>
+    <Muted>{t("timelineKept")}</Muted>
+  </YStack>;
+}
+
 /** The explanation and the facts of one message: attempts, replies, next retry and delivery option. */
 function Facts({message,words}:{message:api.Message;words:Words}){
   const {t,when,busy,platform,onSelect}=words;
@@ -126,6 +153,7 @@ function Facts({message,words}:{message:api.Message;words:Words}){
       {x.state==="pending"&&x.attempts>0&&x.nextAttemptAt&&<Muted>{t("nextAttemptAt")} {when(x.nextAttemptAt)}. {t("retriesStop")} {when(x.expiresAt)}.</Muted>}
     </YStack>)}
     <Muted>{t("createdLabel")} {when(message.createdAt)}</Muted>
+    <Timeline message={message} words={words}/>
   </YStack>;
 }
 
@@ -198,15 +226,18 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
   const [page,setPage]=useState<api.MessagePage>({items:[],next:null});
   const [opened,setOpened]=useState("");
   const latest=useRef(0);
-  const view=useRef({filters,after});
-  view.current={filters,after};
+  const view=useRef({filters,after,opened});
+  view.current={filters,after,opened};
 
   // A late answer of an earlier choice is dropped.
   const list=async(chosen:Filters,cursor:string)=>{
     const call=++latest.current;
     const answer=await api.listMessages({state:chosen.state,sender:chosen.sender,from:chosen.from,after:cursor});
     if(call!==latest.current)return;
-    setFilters(chosen);setAfter(cursor);setPage(answer);
+    // The list has no events: an open message is read again so that its timeline stays.
+    const shown=answer.items.some(x=>x.id===view.current.opened)?await api.readMessage(view.current.opened):null;
+    if(call!==latest.current)return;
+    setFilters(chosen);setAfter(cursor);setPage(shown?{...answer,items:answer.items.map(x=>x.id===shown.id?shown:x)}:answer);
     return answer;
   };
   const reload=async()=>{

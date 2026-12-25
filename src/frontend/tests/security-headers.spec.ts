@@ -53,6 +53,7 @@ async function mock(page:Page,platform:boolean){
    if(path.endsWith("/readiness"))return route.fulfill({status:404});
    if(path.endsWith("/suppressions/list"))return json({entries:[],nextAfter:null});
    if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
+   if(path.endsWith("/unsubscribes/list"))return json({entries:[],nextAfter:null});
    return route.fulfill({status:404});
  });
 }

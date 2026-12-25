@@ -1,6 +1,9 @@
+using System.Data;
 using Npgsql;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
@@ -35,19 +38,21 @@ public sealed class PostgresOutboxStatusStore(NpgsqlDataSource dataSource) : IOu
                         OR CASE WHEN c.relkind='S' THEN has_sequence_privilege(current_user,c.oid,'USAGE,SELECT,UPDATE')
                             ELSE has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                                 OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END))
-                AND (SELECT count(*)=1 AND COALESCE(bool_and(p.prosecdef
+                AND (SELECT count(*)=3 AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
-                    AND p.pronargs=3),false)
+                    AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_events' THEN 5 ELSE 3 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname='rystem_api_key_outbox_status')
+                    WHERE n.nspname=current_schema() AND p.proname IN ('rystem_api_key_outbox_status',
+                        'rystem_api_key_outbox_recipients','rystem_api_key_outbox_events'))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname<>'rystem_api_key_outbox_status'
+                    WHERE n.nspname=current_schema() AND p.proname NOT IN ('rystem_api_key_outbox_status',
+                        'rystem_api_key_outbox_recipients','rystem_api_key_outbox_events')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE'))
             FROM pg_roles r WHERE r.rolname=current_user
             """,connection);
         if (await command.ExecuteScalarAsync(ct) is not true)
-            throw new InvalidOperationException("Outbox status role requires only the restricted outbox status function and no table privileges.");
+            throw new InvalidOperationException("Outbox status role requires only the restricted status functions and no table privileges.");
         validated = true;
     }
 
@@ -55,10 +60,57 @@ public sealed class PostgresOutboxStatusStore(NpgsqlDataSource dataSource) : IOu
     {
         if (!validated) throw new InvalidOperationException("Outbox status database role has not been validated.");
         if (tenantId==Guid.Empty || keyId==Guid.Empty || messageId==Guid.Empty) return null;
-        await using var command=source.CreateCommand("SELECT * FROM rystem_api_key_outbox_status(@tenant,@key,@message)");
+        // One snapshot, so that the message and its recipients agree.
+        await using var connection=await source.OpenConnectionAsync(ct);
+        await using var transaction=await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+        var found=await MessageAsync(Command(connection,transaction,
+            "SELECT * FROM rystem_api_key_outbox_status(@tenant,@key,@message)",tenantId,keyId,messageId),ct);
+        if (found is null) return null;
+        await using var command=Command(connection,transaction,
+            "SELECT * FROM rystem_api_key_outbox_recipients(@tenant,@key,@message)",tenantId,keyId,messageId);
+        await using var reader=await command.ExecuteReaderAsync(ct);
+        var recipients=new List<OutboxRecipientStatus>();
+        TransportKind? transport=null;
+        while (await reader.ReadAsync(ct))
+        {
+            transport??=(TransportKind)reader.GetInt16(1);
+            recipients.Add(new(reader.GetInt32(0),reader.GetString(2),reader.GetInt32(3),
+                reader.IsDBNull(4)?null:reader.GetInt32(4),reader.IsDBNull(5)?null:reader.GetString(5),
+                reader.IsDBNull(6)?null:reader.GetString(6),reader.GetFieldValue<DateTimeOffset>(7)));
+        }
+        return found with { Transport=transport,Recipients=recipients };
+    }
+
+    public async Task<IReadOnlyList<MailEvent>?> ReadEventsAsync(Guid tenantId,Guid keyId,Guid messageId,int after,int limit,
+        CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox status database role has not been validated.");
+        if (tenantId==Guid.Empty || keyId==Guid.Empty || messageId==Guid.Empty) return null;
+        await using var connection=await source.OpenConnectionAsync(ct);
+        await using var transaction=await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+        // A message without events and a message of somebody else must not look alike.
+        if (await MessageAsync(Command(connection,transaction,
+            "SELECT * FROM rystem_api_key_outbox_status(@tenant,@key,@message)",tenantId,keyId,messageId),ct) is null) return null;
+        await using var command=Command(connection,transaction,
+            "SELECT * FROM rystem_api_key_outbox_events(@tenant,@key,@message,@after,@limit)",tenantId,keyId,messageId);
+        command.Parameters.AddWithValue("after",after);
+        command.Parameters.AddWithValue("limit",limit);
+        return await PostgresMailEventReader.ReadAsync(command,tenantId,messageId,ct);
+    }
+
+    private static NpgsqlCommand Command(NpgsqlConnection connection,NpgsqlTransaction transaction,string sql,
+        Guid tenantId,Guid keyId,Guid messageId)
+    {
+        var command=new NpgsqlCommand(sql,connection,transaction);
         command.Parameters.AddWithValue("tenant",tenantId);
         command.Parameters.AddWithValue("key",keyId);
         command.Parameters.AddWithValue("message",messageId);
+        return command;
+    }
+
+    private static async Task<OutboxMessageStatus?> MessageAsync(NpgsqlCommand prepared,CancellationToken ct)
+    {
+        await using var command=prepared;
         await using var reader=await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         var state=reader.GetString(1) switch

@@ -245,3 +245,48 @@ test("a message returned after it was accepted says so, and a partly returned on
   await page.getByRole("button",{name:"Italiano",exact:true}).click();
   await expect(all).toContainText("Tornato come non recapitabile");
 });
+
+const event=(sequence:number,type:string,extra:object={})=>({sequence,type,occurredAt:`2026-12-24T09:0${sequence}:00.5+00:00`,
+  recipientIndex:null,transport:"platform_relay",attempt:null,smtpCode:null,enhancedStatus:null,reason:null,...extra});
+
+test("the detail of a message shows what happened, in order, in both languages",async({page})=>{
+  const two=[recipient("accepted",{replyCode:250,enhancedStatus:"2.0.0"}),recipient("rejected",{address:"copy@example.org",kind:"cc",replyCode:550,enhancedStatus:"5.1.1"})];
+  const summary=message(testId,"accepted_by_transport",{recipients:two,deliveries:[unit("accepted",{attempts:2})]});
+  const detail={...summary,events:[event(1,"email.accepted"),
+    event(2,"email.deferred",{recipientIndex:0,attempt:1,smtpCode:451,enhancedStatus:"4.7.1",reason:"throttled"}),
+    event(3,"email.bounced",{recipientIndex:1,attempt:2,smtpCode:550,enhancedStatus:"5.1.1",reason:"mailbox_unknown"}),
+    event(4,"email.relayed",{recipientIndex:0,attempt:2,smtpCode:250,enhancedStatus:"2.0.0"})]};
+  await portal(page,{list:[summary],detail:[detail]});
+  const card=page.getByTestId("message-"+testId);
+  await expect(card.getByTestId("timeline")).toHaveCount(0);
+  await card.getByRole("button",{name:"Details",exact:true}).click();
+  const rows=card.getByTestId("timeline").getByRole("listitem");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText("Taken in charge");
+  await expect(rows.nth(1)).toContainText("Delayed, it will be retried — owner@example.org: the receiving server asked to slow down (451 4.7.1)");
+  await expect(rows.nth(2)).toContainText("Returned as undeliverable — Cc copy@example.org: the address does not exist (550 5.1.1)");
+  await expect(rows.nth(3)).toContainText("Accepted by the relay — owner@example.org (250 2.0.0)");
+  await expect(card.getByTestId("timeline")).toContainText("Events are kept for 30 days.");
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(card.getByTestId("timeline")).toContainText("Cronologia");
+  await expect(rows.nth(1)).toContainText("Rimandato, sarà ritentato — owner@example.org: il server che riceve ha chiesto di rallentare (451 4.7.1)");
+  await expect(rows.nth(2)).toContainText("Tornato come non recapitabile — Cc copy@example.org: l'indirizzo non esiste (550 5.1.1)");
+});
+
+test("an unknown kind of event is not shown",async({page})=>{
+  await portal(page,{list:[accepted],detail:[{...accepted,events:[event(1,"email.opened")]}]});
+  await page.getByTestId("message-"+testId).getByRole("button",{name:"Details",exact:true}).click();
+  await expect(page.getByRole("alert")).toHaveText("Service unavailable. Try again.");
+});
+
+test("an open message keeps its timeline when the list is refreshed",async({page})=>{
+  const detail={...accepted,events:[event(1,"email.accepted")]};
+  await portal(page,{list:[accepted],detail:[detail]});
+  const card=page.getByTestId("message-"+testId);
+  await card.getByRole("button",{name:"Details",exact:true}).click();
+  await expect(card.getByTestId("timeline")).toContainText("Taken in charge");
+  const refreshed=page.waitForResponse(response=>response.url().endsWith("/email/messages/"+testId));
+  await button(page,"Refresh messages").click();
+  await refreshed;
+  await expect(card.getByTestId("timeline")).toContainText("Taken in charge");
+});

@@ -2,7 +2,7 @@
 
 A template keeps a subject and bodies in the service. An application sends its ID and the values. Specification [011](../specs/011-email-templates/spec.md), [ADR 0266](../adr/0266-email-templates.md). Off unless `EmailTemplates:Enabled=true`.
 
-Built: the language, the admin REST API, sending, the portal screens, preview, test send and the Azure and Docker settings. Not built yet: the unsubscribe link and locales.
+Built: the language, the admin REST API, sending, the portal screens, preview, test send, the unsubscribe link and the Azure and Docker settings. Not built yet: locales.
 
 ## Turn it on
 
@@ -41,6 +41,7 @@ Same path as the [plain test send](admin-api.md#test-send): no API key, the same
 | `{{#if path}} … {{else}} … {{/if}}` | Include when the value is truthy: not `false`, `null`, missing, `""` or `[]`. |
 | `{{#each path}} … {{/each}}` | Repeat for each list item; inside, `{{this}}`, `{{this.price}}` or `{{price}}`. |
 | `{{@root.currency}}` | A root value from inside `each`. |
+| `{{@unsubscribeUrl}}` | The message's [unsubscribe link](#unsubscribe-link). Not in the subject; variables cannot supply it. |
 | `{{! note }}` | Comment, removed. |
 | `\{{` | A literal `{{`. |
 
@@ -55,6 +56,18 @@ Where a placeholder may stand in HTML:
 Subject values may not contain control characters, line separators or bidirectional overrides. A draft that breaks a rule is not saved; the answer names the part, line, column and reason (`invalid_template`). Markup that browsers and mail clients may read differently, and `svg` or `math` in a template with placeholders, is refused.
 
 HTML without a text part gets one derived when it is published. Read it (`GET …/versions/{n}`) and write your own if it does not read well.
+
+## Unsubscribe link
+
+`{{@unsubscribeUrl}}` shows the link of the request's [`unsubscribe` option](public-email-api.md#unsubscribe), for example `<a href="{{@unsubscribeUrl}}">Unsubscribe</a>`.
+
+| Request | What the template gets |
+| --- | --- |
+| `hosted` | The same hosted link as in the header. |
+| `custom` | Your `url`; with only `mailto`, the `mailto:` address. |
+| No `unsubscribe` | Nothing: an unconditional link is `missing_template_variable` and `{{#if @unsubscribeUrl}}` is false. |
+
+The headers are added whether or not the template shows the link. Preview and test send show `https://unsubscribe.invalid/preview`, create no link and send no header. For subscription mail show the link unconditionally, so that a send without `unsubscribe` fails instead of going out without it.
 
 ## Manage templates
 
@@ -100,6 +113,7 @@ Content-Type: application/json
 | 400 without code | Malformed, or template and inline members mixed. |
 | 400 `invalid_template_variables` | The values break a shape or size bound. |
 | 400 `missing_template_variable`, `invalid_template_variable` | `variable` names it; values are never returned. |
+| 400 `invalid_unsubscribe`, 409 `recipient_unsubscribed`, 409 `unsubscribe_unavailable` | See [unsubscribe](public-email-api.md#unsubscribe). |
 | 400 `invalid_rendered_subject`, `template_rendered_too_large`, `template_rendered_empty` | The result is not a valid message. |
 | 403 `template_unavailable` | Unknown, archived, unpublished, retired or not permitted template or version, or templates disabled. |
 

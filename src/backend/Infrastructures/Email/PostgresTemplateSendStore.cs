@@ -44,7 +44,8 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         await using var command = Templated($"""
             SELECT * FROM rystem_api_key_outbox_template_enqueue({FenceArguments},
                 @idempotency,@fingerprint,@recipients,@subject,@body,@html,@fingerprint_version,
-                @to_count,@cc_count,@reply_to,@template,@version,@request)
+                @to_count,@cc_count,@reply_to,@template,@version,@request,
+                @unsubscribe_mode,@unsubscribe_url,@unsubscribe_mailto,@unsubscribe_hash)
             """);
         Bind(command, fence, submission);
         command.Parameters.AddWithValue("template", templateId);
@@ -80,6 +81,8 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
             8 => new(TemplatedSendStatus.Unavailable),
             9 => new(TemplatedSendStatus.New),
             10 => new(TemplatedSendStatus.SenderDomainNotReady),
+            11 => new(TemplatedSendStatus.RecipientUnsubscribed),
+            12 => new(TemplatedSendStatus.UnsubscribeUnavailable),
             _ => new(TemplatedSendStatus.Denied)
         };
     }

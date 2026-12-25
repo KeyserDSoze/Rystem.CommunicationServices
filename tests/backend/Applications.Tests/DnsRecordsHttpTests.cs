@@ -156,6 +156,26 @@ public sealed class DnsRecordsHttpTests : TransportFixture
     }
 
     [Fact]
+    public async Task With_an_aligned_relay_the_return_path_records_are_asked_too()
+    {
+        await using var host = DnsHost();
+        using var browser = await PlatformAsync(host);
+        var domain = await RegisterAsync(browser);
+        await VerifyOwnershipAsync(browser, domain);
+        await ExecuteAsync("UPDATE email_direct_settings SET bounce_host='mx.platform.rystem.com'");
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(browser, Transport,
+            Choice("tenant_relay", Relay("smtp.example.com"), returnPathMode: "aligned"))).Status);
+
+        var view = await ReadAsync(browser, Dns(domain));
+
+        Assert.Equal(["ownership", "return_path", "spf", "dmarc"], Ids(view).Where(x => x != "dkim"));
+        var mx = Record(view, "return_mx");
+        Assert.Equal(("bounce." + Name, "10 mx.platform.rystem.com", "required"),
+            (Text(mx, "name"), Text(mx, "value"), Text(mx, "requirement")));
+        Assert.Equal(("bounce." + Name, "recommended"), (Text(Record(view, "spf"), "name"), Text(Record(view, "spf"), "requirement")));
+    }
+
+    [Fact]
     public async Task A_check_reports_what_is_published_without_recording_a_proof()
     {
         await using var host = DnsHost();

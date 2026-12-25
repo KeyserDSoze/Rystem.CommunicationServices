@@ -29,7 +29,7 @@ def routes():
                     if re.search(r'\{[^}]+\}',concrete):
                         raise ValueError("Unsupported administrative route parameter")
                     result.add(method.upper()+":"+concrete)
-            elif path.name!="PublicEmailEndpoints.cs" and re.search(r'\.Map(?:Get|Post|Put|Patch|Delete)\(',line):
+            elif path.name not in ("PublicEmailEndpoints.cs","UnsubscribeEndpoints.cs") and re.search(r'\.Map(?:Get|Post|Put|Patch|Delete)\(',line):
                 raise ValueError("Nonliteral administrative endpoint needs explicit review")
     return result
 

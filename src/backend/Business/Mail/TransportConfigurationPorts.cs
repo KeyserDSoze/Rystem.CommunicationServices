@@ -25,6 +25,8 @@ public sealed record TransportSave(TransportKind Selected, StoredRelay? Relay, P
     ReturnPathMode ReturnPathMode, int RetryWindowHours, long ExpectedRevision);
 
 public sealed record OrganizationTransportPolicy(TransportPolicy Policy, long Revision, TransportKind? Selected);
+/// <param name="Aligned">The selected relay sends from the return-path host of the sender's domain.</param>
+public sealed record RelayReturnPath(bool Aligned, string Label, string? BounceHost);
 public sealed record PlatformRelaySettings(StoredRelay? Relay, ReturnPathMode ReturnPathMode, long Revision);
 
 public enum TransportOutcome
@@ -38,6 +40,8 @@ public interface ITransportConfigurationStore
     /// <returns>Null when the actor is not a current administrator of the organization.</returns>
     Task<StoredTransport?> ReadAsync(MembershipActor actor, CancellationToken ct);
     Task<TransportOutcome> SaveAsync(MembershipActor actor, TransportSave save, CancellationToken ct);
+    /// <returns>Null when the actor is not a current administrator of the organization.</returns>
+    Task<RelayReturnPath?> ReadReturnPathAsync(MembershipActor actor, CancellationToken ct);
     Task<TransportOutcome> ReserveTestAsync(MembershipActor actor, CancellationToken ct);
     Task<StoredRelaySecret?> ReadSecretAsync(MembershipActor actor, CancellationToken ct);
 }

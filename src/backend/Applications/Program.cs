@@ -39,6 +39,8 @@ if (!resetAdministrator && args.Contains(AdministratorRecoveryCommand.Argument,S
 var offlineCommand = verifyRestoredDatabase || resetAdministrator;
 var builder = WebApplication.CreateBuilder(offlineCommand ? Array.Empty<string>() : args);
 if (offlineCommand) builder.Logging.ClearProviders();
+// The path of an unsubscribe link is its credential: request lines are not written, as at the edge.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 var runtimeProfile=RuntimeProfiles.Read(builder.Configuration,builder.Environment.IsProduction(),
     offlineCommand || builder.Configuration.GetValue<bool>("Administration:InitializeOnly"));
 // Minimal acceptance hosts register no mail, secret, artifact, auth or telemetry services.
@@ -222,11 +224,14 @@ builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
 builder.Services.AddEmailTemplates();
 builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppressionStore>();
+builder.Services.AddSingleton<IUnsubscribeListStore, PostgresUnsubscribeListStore>();
+builder.Services.AddSingleton<IUnsubscribeSettingsStore, PostgresUnsubscribeSettingsStore>();
 builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();
 builder.Services.AddSingleton(sp => ReadinessConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<SendReadinessService>();
 builder.Services.AddSingleton<PostgresMessageQueryStore>();
 builder.Services.AddSingleton<IMessageQueryStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
+builder.Services.AddSingleton<IMailEventReader, PostgresMailEventReader>();
 builder.Services.AddSingleton<IPortalTestSendStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
 builder.Services.AddSingleton<PortalTestSendService>();
 builder.Services.TryAddSingleton<IHostResolver, SystemHostResolver>();

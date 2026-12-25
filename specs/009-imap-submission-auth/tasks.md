@@ -30,6 +30,7 @@ Requires 008-P2.
 - [ ] T012 [US1] Implement `src/backend/Infrastructures/Mail/{PostgresMailCredentialStore.cs,OidcTenantTokenValidator.cs}`.
 - [ ] T013 [US1] Implement `src/backend/Applications/Mail/{MailCredentialEndpoints.cs,MailIdentityProviderEndpoints.cs}` and the REST authentication handler used by 008-P6.
 - [ ] T014 [US1] Failing Playwright test `src/frontend/tests/mail-credentials.spec.ts`, then `AppPasswordPanel.tsx`, `MailIdentityPanel.tsx`, navigation and EN/IT strings. Partial: app passwords and connection settings; no identity panel.
+- [x] T051 [US1] (009-FR-032, OQ-031) Failing tests first in `tests/backend/Applications.Tests/Mail/AppPasswordNoticeTests.cs` and `src/frontend/tests/mail-credentials.spec.ts`; then the notice (`Domains/Mail/Mailboxes/AccessNotice.cs`, `AdministrationMigration065.cs`, `PostgresMailDirectory.cs`), its tenant-role grants and the portal statement.
 
 ## Phase 2 — IMAP grammar and session shell (009-P2) [US2]
 

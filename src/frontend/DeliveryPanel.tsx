@@ -5,7 +5,7 @@ import {AdminField} from "./AdminField";
 import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
-import {RelayFields,testText,useRelayForm} from "./RelayFields";
+import {RelayFields,ReturnPathChoice,testText,useRelayForm} from "./RelayFields";
 import {SenderReadinessPanel} from "./SenderReadinessPanel";
 
 export const transportTexts:Record<api.TransportKind,TextKey>={platform_relay:"transportPlatform",tenant_relay:"transportTenant",direct:"transportDirect"};
@@ -16,13 +16,14 @@ export function DeliveryPanel({language,dark,busy,perform}:{
  const [view,setView]=useState<api.Transport|null>(null);
  const [choice,setChoice]=useState<api.TransportKind|null>(null);
  const [hours,setHours]=useState("");
+ const [returnPath,setReturnPath]=useState<api.ReturnPathMode>("sender");
  const [saved,setSaved]=useState(false);
  const [result,setResult]=useState<api.RelayTestResult|null>(null);
  const form=useRelayForm();
  const t=(key:TextKey)=>translate(language,key);
  const show=(next:api.Transport)=>{
    setView(next);setChoice(next.selected&&next.allowed.includes(next.selected)?next.selected:null);
-   setHours(String(next.retryWindowHours));form.show(next.relay);
+   setHours(String(next.retryWindowHours));setReturnPath(next.returnPathMode);form.show(next.relay);
  };
  const reload=async()=>{setView(null);setSaved(false);setResult(null);show(await api.readTransport());};
  useAutoLoad(busy,perform,reload);
@@ -30,7 +31,7 @@ export function DeliveryPanel({language,dark,busy,perform}:{
  const save=()=>{
    if(!view||!choice)return;
    const input={selected:choice,relay:choice==="tenant_relay"?form.input():null,retryWindowHours:window,
-     returnPathMode:view.returnPathMode,expectedRevision:view.revision};
+     returnPathMode:returnPath,expectedRevision:view.revision};
    form.setPassword("");
    void perform(async()=>{setSaved(false);setResult(null);show(await api.saveTransport(input));setSaved(true);},true);
  };
@@ -44,7 +45,8 @@ export function DeliveryPanel({language,dark,busy,perform}:{
      {view.allowed.length===0&&<Paragraph>{t("noTransportAllowed")}</Paragraph>}
      <XStack flexWrap="wrap" gap="$2">{view.allowed.map(kind=><Action key={kind} disabled={busy} pressed={choice===kind} onPress={()=>{setChoice(kind);setSaved(false);}}>{t(transportTexts[kind])}</Action>)}</XStack>
      {choice==="platform_relay"&&<Paragraph>{t("transportPlatformHelp")}</Paragraph>}
-     {choice==="tenant_relay"&&<><Paragraph>{t("transportTenantHelp")}</Paragraph><RelayFields form={form} language={language} dark={dark} busy={busy}/></>}
+     {choice==="tenant_relay"&&<><Paragraph>{t("transportTenantHelp")}</Paragraph><RelayFields form={form} language={language} dark={dark} busy={busy}/>
+       <ReturnPathChoice value={returnPath} onChange={value=>{setReturnPath(value);setSaved(false);}} language={language} busy={busy}/></>}
      {choice==="direct"&&<Paragraph>{t("transportDirectHelp")}</Paragraph>}
      <AdminField label={t("retryWindow")} value={hours} onChange={setHours} dark={dark} busy={busy} maxLength={3}/>
      <Action kind="primary" disabled={busy||!choice||!window||(choice==="tenant_relay"&&!form.valid)} onPress={save}>{t("saveDelivery")}</Action>

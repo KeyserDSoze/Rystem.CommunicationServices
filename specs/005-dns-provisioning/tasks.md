@@ -105,7 +105,7 @@ Phases 3–5 and MVP gate notes (2026-12-24, [evidence](../evidenze.md)): the Az
 - [x] T048 [005-US-04] Add failing rollback tests in `tests/backend/Domains.Tests/DnsPlannerTests.cs` and `DnsOperationTests.cs` (005-AC-12), then implement rollback plans, endpoint, nginx rule and UI.
 - [x] T049 [005-US-04] Add failing drift transition, budget and no-repair tests in `tests/backend/Applications.Tests/DnsDriftTests.cs` (005-AC-13).
 - [x] T050 [005-US-04] Add observations migration and functions, `src/backend/Business/Mail/Dns/DnsDriftService.cs`, scheduling in `DnsProvisioningHostedService.cs`; migration duties.
-- [ ] T051 [005-US-04] Publish drift and operation events through the 003 mail event outbox (depends on 003; otherwise audit and admin state only). *Audit and admin state are done; publication waits for the 003 outbox.*
+- [ ] T051 [005-US-04] Publish drift and operation events through the 003 mail event outbox (depends on 003; otherwise audit and admin state only). *Audit and admin state are done. The 003 outbox exists (schema 68) but its catalog is closed and every event belongs to a message, so DNS events need an amendment of specification 003 (event types and a domain scope) first.*
 
 ## Phase 8 — Challenges, operator zones and inbound records
 

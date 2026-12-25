@@ -210,4 +210,19 @@ public sealed class TemplateRendererTests
     public void A_value_is_never_read_as_a_template() =>
         Assert.Equal("{{secret}} {{#if a}}", Text("{{a}} {{b}}", O(("a", S("{{secret}}")), ("b", S("{{#if a}}")),
             ("secret", S("x")))));
+
+    [Fact]
+    public void The_unsubscribe_link_comes_from_the_server_only()
+    {
+        const string source = "{{#if @unsubscribeUrl}}out {{@unsubscribeUrl}}{{else}}none{{/if}} {{#each items}}{{@unsubscribeUrl}};{{/each}}";
+        var variables = TemplateVariables.TryCreate(O(("items", L(S("a"), S("b"))), ("unsubscribeUrl", S("https://evil.test"))))!;
+        var document = TemplateParser.Parse(source, 1000).Document!;
+        var escapes = Enumerable.Repeat(TemplateEscape.Html, document.Outputs).ToArray();
+
+        var linked = TemplateRenderer.Render(document, escapes, variables, 1000, "https://mail.test/u?a=1&b=2");
+        Assert.Equal("out https://mail.test/u?a=1&amp;b=2 https://mail.test/u?a=1&amp;b=2;https://mail.test/u?a=1&amp;b=2;", linked.Output);
+
+        var none = TemplateRenderer.Render(document, escapes, variables, 1000);
+        Assert.Equal((TemplateRenderStatus.MissingVariable, "@unsubscribeUrl"), (none.Status, none.Variable));
+    }
 }

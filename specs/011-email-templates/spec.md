@@ -158,7 +158,7 @@ Name segments match `[A-Za-z_][A-Za-z0-9_]{0,63}`; a path has at most 8 segments
 | `templateVersion` | Optional integer ≥ 1. Omitted means the current version at first acceptance. |
 | `variables` | Optional object; omitted means `{}`. Allowed only with `templateId`. |
 | `locale` | Later (011-US-05). Rejected as an unknown member until then. |
-| `unsubscribe` | Feature 002's option, with the same rules (`hosted` needs exactly one recipient and no Cc or Bcc). Rejected together with `templateId` until templates support it ([tasks](tasks.md) phase 8). |
+| `unsubscribe` | Feature 002's option, with the same rules (`hosted` needs exactly one recipient and no Cc or Bcc). A template shows the link with `{{@unsubscribeUrl}}` (see [Unsubscribe link](#unsubscribe-link)). |
 
 With `templateId`, `subject`, `textBody` and `htmlBody` must be absent or null. `senderId`, `from`, `recipients`, `Idempotency-Key`, and the Cc, Bcc and Reply-To members of feature 001 are unchanged. A message is rendered once: all its recipients receive the same content; per-recipient personalization uses one request per recipient.
 
@@ -193,7 +193,7 @@ The headers never depend on the template: they are added whether or not it shows
 
 - The rendered subject, HTML and text are stored in the outbox at acceptance. The worker never reads a template. Variables are not persisted.
 - A templated request has a **request fingerprint** over what the caller sent: sender, from, address lists and roles, template ID, requested version (or "omitted"), requested locale, canonical variables, when feature 001 adds them attachment descriptor digests, and the `unsubscribe` option. It does **not** cover the rendered output or the hosted token. The exact encoding is in the [plan](plan.md#request-fingerprint).
-- It is a namespace of its own, outside feature 001's [content fingerprint sequence](../001-outbound-content/spec.md#idempotency-fingerprint-versions): `rystem.email.template-request.v1` without `unsubscribe`, `rystem.email.template-request.v2` with it. The content fingerprint of a templated message follows that sequence (v1–v4), applied to the rendered content.
+- It is a namespace of its own, outside feature 001's [content fingerprint sequence](../001-outbound-content/spec.md#idempotency-fingerprint-versions): `rystem.email.template-request.v1` without `unsubscribe`, `rystem.email.template-request.v2` with it. The content fingerprint of a templated message follows that sequence (v1–v3, or v5 with `unsubscribe`), applied to the rendered content.
 - **Replay is decided before the template is read or rendered.** Same key and same request returns the original message and version, whatever happened to the template since. It still requires current sender authorization, as today.
 - Changing variables, recipients or the template under one key is a conflict. So is adding or removing `templateVersion`, even if it names the version that was used. A caller that must pin content passes `templateVersion`.
 - A templated and an inline request never match each other under one key, even if the content is identical.

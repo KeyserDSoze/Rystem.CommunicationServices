@@ -2,6 +2,7 @@ using System.Text;
 using MimeKit;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
@@ -25,6 +26,14 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         foreach(var address in envelope.ReplyTo)
             message.ReplyTo.Add(new MailboxAddress(string.Empty,address));
         message.Subject=submission.Subject;
+        if (envelope.ListUnsubscribe is { } unsubscribe)
+        {
+            // Folded here, between the two URIs only: MimeKit must not break inside one.
+            message.Headers.Add(HeaderId.ListUnsubscribe,unsubscribe);
+            message.Headers[message.Headers.IndexOf(HeaderId.ListUnsubscribe)].SetRawValue(
+                Encoding.ASCII.GetBytes("\r\n "+unsubscribe.Replace(">, <",">,\r\n <",StringComparison.Ordinal)+"\r\n"));
+            if (envelope.OneClick) message.Headers.Add(HeaderId.ListUnsubscribePost,UnsubscribeHeaders.OneClick);
+        }
         message.Date=serverDate.ToUniversalTime();
         message.MessageId=envelope.InternetMessageId;
         if (submission.HtmlBody is null)

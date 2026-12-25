@@ -232,6 +232,26 @@ public sealed class TransportAdminHttpTests : TransportFixture
         Assert.DoesNotContain("platform-relay-secret", audit, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_aligned_return_path_needs_the_platform_bounce_host()
+    {
+        await using var host = Host();
+        using var platform = await PlatformAsync(host);
+        object Aligned(long revision) => new
+        {
+            host = "smtp.example.com", port = 587, tls = "starttls", username = "platform",
+            password = "platform-relay-secret", returnPathMode = "aligned", expectedRevision = revision
+        };
+        Assert.Equal("return_path_unavailable", await CodeAsync(platform, PlatformRelay, Aligned(0), HttpStatusCode.BadRequest));
+
+        await ExecuteAsync("UPDATE email_direct_settings SET bounce_host='mx.platform.test'");
+
+        var (status, saved) = await SendAsync(platform, PlatformRelay, Aligned(0));
+        Assert.Equal((HttpStatusCode.OK, "aligned"), (status, saved.GetProperty("returnPathMode").GetString()));
+        var (tenantStatus, tenant) = await SendAsync(platform, Transport, Choice("platform_relay", returnPathMode: "aligned"));
+        Assert.Equal((HttpStatusCode.OK, "aligned"), (tenantStatus, tenant.GetProperty("returnPathMode").GetString()));
+    }
+
     private static async Task<string?> TestAsync(TestBrowser browser, string path)
     {
         var (status, body) = await SendAsync(browser, path + "/test", new { });

@@ -41,6 +41,17 @@ public sealed class PostgresTransportConfigurationStore(TenantDatabase database)
         return outcome;
     }
 
+    public async Task<RelayReturnPath?> ReadReturnPathAsync(MembershipActor actor, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        await using var command = new NpgsqlCommand("SELECT * FROM rystem_transport_return_path(@tenant, @actor, @version)",
+            scope.Connection, scope.Transaction);
+        TransportSql.AddActor(command, actor);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetBoolean(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)) : null;
+    }
+
     public async Task<TransportOutcome> ReserveTestAsync(MembershipActor actor, CancellationToken ct)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
@@ -196,6 +207,7 @@ internal static class TransportSql
         6 => TransportOutcome.PasswordRequired,
         7 => TransportOutcome.NotFound,
         8 => TransportOutcome.Throttled,
+        9 => TransportOutcome.ReturnPathUnavailable,
         _ => TransportOutcome.Forbidden
     };
 }

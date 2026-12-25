@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
+using Microsoft.Extensions.Logging;
 using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Mail.Authentication;
@@ -12,8 +14,10 @@ using Rystem.CommunicationServices.Infrastructures.Email;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>The mail directory on the tenant role (008): every change locks the organization and the acting
-/// administrator, is audited, and can reach no message content.</summary>
-public sealed class PostgresMailDirectory(TenantDatabase database) : IMailDirectory
+/// administrator, is audited, and can read no message content. The one thing it writes into a mailbox is the notice
+/// to a user about their app passwords (OQ-031).</summary>
+public sealed class PostgresMailDirectory(TenantDatabase database, IContentStore? content = null,
+    ILogger<PostgresMailDirectory>? logger = null) : IMailDirectory
 {
     private const int MaximumMailboxes = 10_000, MaximumAliases = 10_000, MaximumPrincipals = 10_000;
     private const int MaximumTargets = 100, MaximumGrants = 100, MaximumSenderRules = 100, MaximumAppPasswords = 20;
@@ -340,15 +344,17 @@ public sealed class PostgresMailDirectory(TenantDatabase database) : IMailDirect
         if (DisplayName(name) is not { } label || scopes == MailScopes.None || expiresInDays is < 1 or > 3650)
             return (MailOutcome.Invalid, default, null);
         var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        // The notice is stored first: the password exists only together with it in the user's Inbox.
+        var (prepared, notice) = await StoreNoticeAsync(actor, principalId,
+            AccessNotice.Issued(label, scopes, now, expiresInDays is { } days ? now.AddDays(days) : null),
+            scope => CanIssueAsync(scope, actor, principalId, ct), ct);
+        if (prepared != MailOutcome.Success) return (prepared, default, null);
         NewAppPassword? created = null;
         var outcome = await ChangeAsync(actor, "app_password.issued", id, async scope =>
         {
-            if (!await PrincipalExistsAsync(scope, actor, principalId, ct)) return MailOutcome.NotFound;
-            if (await QueryAsync(scope, """
-                    SELECT count(*) FROM mail_app_passwords WHERE tenant_id = @tenant AND principal_id = @principal
-                        AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())
-                    """, reader => reader.GetInt64(0), ct, ("tenant", actor.TenantId), ("principal", principalId))
-                is [>= MaximumAppPasswords]) return MailOutcome.LimitReached;
+            var allowed = await CanIssueAsync(scope, actor, principalId, ct);
+            if (allowed != MailOutcome.Success) return allowed;
             created = AppPassword.Create();
             await ExecuteAsync(scope, """
                 INSERT INTO mail_app_passwords(tenant_id, id, principal_id, name, selector, salt, iterations, digest, scopes, expires_at)
@@ -357,15 +363,97 @@ public sealed class PostgresMailDirectory(TenantDatabase database) : IMailDirect
                 """, ct, ("tenant", actor.TenantId), ("id", id), ("principal", principalId), ("name", label),
                 ("selector", created.Selector), ("salt", created.Salt), ("iterations", created.Iterations), ("digest", created.Digest),
                 ("scopes", (short)scopes), ("days", Nullable(NpgsqlDbType.Integer, expiresInDays)));
-            return MailOutcome.Success;
+            return await DeliverNoticeAsync(scope, actor, principalId, notice!, ct)
+                ? MailOutcome.Success : MailOutcome.UserWithoutMailbox;
         }, ct);
         return (outcome, id, outcome == MailOutcome.Success ? created!.Text : null);
     }
 
-    public Task<MailOutcome> RevokeAppPasswordAsync(MembershipActor actor, Guid id, CancellationToken ct) =>
-        ChangeAsync(actor, "app_password.revoked", id, async scope => await ExecuteAsync(scope,
-            "UPDATE mail_app_passwords SET revoked_at = clock_timestamp() WHERE tenant_id = @tenant AND id = @id AND revoked_at IS NULL",
-            ct, ("tenant", actor.TenantId), ("id", id)) == 1 ? MailOutcome.Success : MailOutcome.NotFound, ct);
+    private static async Task<MailOutcome> CanIssueAsync(TenantTransaction scope, MembershipActor actor, Guid principalId,
+        CancellationToken ct)
+    {
+        if (!await PrincipalExistsAsync(scope, actor, principalId, ct)) return MailOutcome.NotFound;
+        return await QueryAsync(scope, """
+                SELECT count(*) FROM mail_app_passwords WHERE tenant_id = @tenant AND principal_id = @principal
+                    AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                """, reader => reader.GetInt64(0), ct, ("tenant", actor.TenantId), ("principal", principalId))
+            is [>= MaximumAppPasswords] ? MailOutcome.LimitReached : MailOutcome.Success;
+    }
+
+    public async Task<MailOutcome> RevokeAppPasswordAsync(MembershipActor actor, Guid id, CancellationToken ct)
+    {
+        Guid principal = default;
+        var name = "";
+        var outcome = await ChangeAsync(actor, "app_password.revoked", id, async scope =>
+        {
+            var revoked = await QueryAsync(scope, """
+                UPDATE mail_app_passwords SET revoked_at = clock_timestamp()
+                WHERE tenant_id = @tenant AND id = @id AND revoked_at IS NULL RETURNING principal_id, name
+                """, reader => (Principal: reader.GetGuid(0), Name: reader.GetString(1)),
+                ct, ("tenant", actor.TenantId), ("id", id));
+            if (revoked.Count != 1) return MailOutcome.NotFound;
+            (principal, name) = revoked[0];
+            return MailOutcome.Success;
+        }, ct);
+        // Told afterwards: a notice that cannot be written never keeps a password alive.
+        if (outcome == MailOutcome.Success) await TellRevokedAsync(actor, principal, name, ct);
+        return outcome;
+    }
+
+    private async Task TellRevokedAsync(MembershipActor actor, Guid principal, string name, CancellationToken ct)
+    {
+        try
+        {
+            var (prepared, notice) = await StoreNoticeAsync(actor, principal,
+                AccessNotice.Revoked(name, DateTimeOffset.UtcNow), _ => Task.FromResult(MailOutcome.Success), ct);
+            if (prepared != MailOutcome.Success) return;
+            await using var scope = await database.OpenAsync(actor.TenantId, ct);
+            if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return;
+            if (await DeliverNoticeAsync(scope, actor, principal, notice!, ct)) await scope.Transaction.CommitAsync(ct);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or IOException or OperationCanceledException)
+        {
+            logger?.LogWarning("The notice of a revoked app password was not delivered: {Error}.", ex.GetType().Name);
+        }
+    }
+
+    private sealed record StoredNotice(ContentReference Content, string Metadata);
+
+    /// <summary>Records and writes the message of a notice; nothing is visible to the user until it is delivered.</summary>
+    private async Task<(MailOutcome, StoredNotice?)> StoreNoticeAsync(MembershipActor actor, Guid principalId,
+        AccessNotice notice, Func<TenantTransaction, Task<MailOutcome>> check, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        string? address;
+        await using (var scope = await database.OpenAsync(actor.TenantId, ct))
+        {
+            if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (MailOutcome.Forbidden, null);
+            var allowed = await check(scope);
+            if (allowed != MailOutcome.Success) return (allowed, null);
+            address = (await QueryAsync(scope, "SELECT rystem_mail_notice_prepare(@tenant, @principal, @content)",
+                reader => reader.IsDBNull(0) ? null : reader.GetString(0), ct,
+                ("tenant", actor.TenantId), ("principal", principalId), ("content", id)))[0];
+            if (address is null) return (MailOutcome.UserWithoutMailbox, null);
+            if (content is null) return (MailOutcome.NoticeUnavailable, null);
+            await scope.Transaction.CommitAsync(ct);
+        }
+        using var message = AccessNoticeMessage.Create(notice, address);
+        try
+        {
+            var reference = await content.PutAsync(new(actor.TenantId, id), message, AccessNoticeMessage.MaximumBytes, ct);
+            message.Position = 0;
+            return (MailOutcome.Success, new(reference, (await MailMetadata.ReadAsync(message, ct)).ToJson()));
+        }
+        catch (ContentUnavailableException) { return (MailOutcome.NoticeUnavailable, null); }
+    }
+
+    private static async Task<bool> DeliverNoticeAsync(TenantTransaction scope, MembershipActor actor, Guid principalId,
+        StoredNotice notice, CancellationToken ct) => (await QueryAsync(scope,
+        "SELECT rystem_mail_notice_deliver(@tenant, @principal, @content, @length, @sha256, @envelope, @metadata)",
+        reader => reader.GetInt32(0), ct, ("tenant", actor.TenantId), ("principal", principalId),
+        ("content", notice.Content.Key.ContentId), ("length", notice.Content.Length), ("sha256", notice.Content.Sha256),
+        ("envelope", notice.Content.Envelope),
+        ("metadata", new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = notice.Metadata })))[0] > 0;
 
     private static Task<bool> PrincipalExistsAsync(TenantTransaction scope, MembershipActor actor, Guid id, CancellationToken ct) =>
         ExistsAsync(scope, "SELECT 1 FROM mail_principals WHERE tenant_id = @tenant AND id = @id",

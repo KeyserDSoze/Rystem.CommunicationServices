@@ -65,6 +65,9 @@ test("a new app password is shown once and listed without it",async({page})=>{
   await page.getByLabel("Name of the device or program",{exact:true}).fill("Laptop");
   await button(page,"Send mail ✓").click();
   await button(page,"90 days").click();
+  // Said before the password exists (OQ-031).
+  await expect(page.getByTestId("app-password-notice")).toHaveText(
+    "Anna Rossi will be told: a message about this app password is put in their mailbox. Whoever holds the password can read their mail and send as them.");
   await button(page,"Create app password").click();
   await expect(page.getByRole("alert")).toContainText("It is shown only this time.");
   await expect(page.getByText(secret,{exact:true})).toBeVisible();
@@ -79,6 +82,7 @@ test("revoking asks for confirmation",async({page})=>{
   const posts=await server(page,{passwords:[entry()]});
   await open(page);
   await button(page,"Revoke Phone").click();
+  await expect(page.getByText("The user is told in their mailbox.",{exact:true})).toBeVisible();
   await button(page,"Confirm revocation").click();
   await expect(page.getByText("Revoked",{exact:true})).toBeVisible();
   expect(posts).toEqual([{path:`app-passwords/${phoneId}/revoke`,body:{}}]);
@@ -90,11 +94,28 @@ test("a full list, a missing mailbox and servers that are not set up are explain
   const settings=page.getByTestId("mail-connection");
   await expect(settings).toContainText("This user has no personal mailbox yet");
   await expect(settings).toContainText("The platform operator has not switched on access from mail programs yet.");
+  // Without a mailbox of their own the user could not be told, so nothing can be created.
   await page.getByLabel("Name of the device or program",{exact:true}).fill("Tablet");
-  await button(page,"Create app password").click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(button(page,"Create app password")).toBeDisabled();
   await button(page,"Italiano").click();
   await expect(page.getByText("Password per le app",{exact:true})).toBeVisible();
   await expect(button(page,"Crea password per l’app")).toBeVisible();
   await expect(button(page,"Torna agli utenti")).toBeVisible();
 });
+
+for(const [code,english,italian] of [
+  ["mail_notice_unavailable","The user cannot be told about a new app password: message storage is not available. No password was created.",
+    "Non è possibile avvisare l’utente della nuova password per le app: l’archivio dei messaggi non è disponibile. Nessuna password è stata creata."],
+  ["mail_user_without_mailbox","This user has no personal mailbox to be told in. Create one under Mailboxes first.",
+    "Questo utente non ha una casella personale in cui essere avvisato. Creala prima in Caselle."]] as const){
+  test(`a refused app password explains ${code} in both languages`,async({page})=>{
+    await server(page,{refuse:{status:409,code}});
+    await open(page);
+    await page.getByLabel("Name of the device or program",{exact:true}).fill("Tablet");
+    await button(page,"Create app password").click();
+    await expect(page.getByRole("alert")).toContainText(english);
+    await button(page,"Italiano").click();
+    await expect(page.getByRole("alert")).toContainText(italian);
+    await expect(page.getByTestId("app-password-notice")).toContainText("Anna Rossi riceverà un avviso");
+  });
+}

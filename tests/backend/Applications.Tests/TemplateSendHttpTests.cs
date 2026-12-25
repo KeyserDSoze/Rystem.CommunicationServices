@@ -22,7 +22,7 @@ using Xunit;
 namespace Rystem.CommunicationServices.Tests;
 
 /// <summary>The template form of the public send request, over the real restricted database roles.</summary>
-public sealed class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
+public sealed partial class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
 {
     private const string Messages = "/api/email/messages";
     private const string News = "news@mail.test", Billing = "billing@mail.test";
@@ -71,11 +71,11 @@ public sealed class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
         var ingress = await Role("rystem_api_key_ingress_reserve(integer)");
         var authentication = await Role("rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid)");
         var send = await Role("rystem_api_key_send_snapshot(uuid,uuid,uuid), rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint)");
-        const string enqueue = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])";
+        const string enqueue = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea)";
         inlineRole = await Role(enqueue);
         templateRole = await Role(enqueue);
         await GrantTemplateFunctions(templateRole);
-        var status = await Role("rystem_api_key_outbox_status(uuid,uuid,uuid)");
+        var status = await Role("rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid), rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer)");
         settings = new()
         {
             ["EmailPublicApi:Enabled"] = "true",
@@ -209,7 +209,7 @@ public sealed class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
         foreach (var (name, value) in new (string, JsonNode?)[]
         {
             ("subject", "x"), ("textBody", "x"), ("htmlBody", "<p>x</p>"), ("locale", "it"),
-            ("unsubscribe", new JsonObject { ["mode"] = "hosted" }), ("templateVersion", 0), ("templateVersion", -1),
+            ("templateVersion", 0), ("templateVersion", -1),
             ("templateVersion", "1"), ("templateVersion", 1.5), ("templateId", "nope"), ("templateId", null),
             ("templateId", Guid.Empty), ("recipients", new JsonArray())
         })
@@ -690,11 +690,17 @@ public sealed class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
     private sealed class Capture : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<string> Lines { get; } = new();
+        /// <summary>What a deployment with the default level writes.</summary>
+        public ConcurrentQueue<string> Notable { get; } = new();
         public ILogger CreateLogger(string categoryName) => this;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception) + exception);
+            Func<TState, Exception?, string> formatter)
+        {
+            Lines.Enqueue(formatter(state, exception) + exception);
+            if (logLevel >= LogLevel.Information) Notable.Enqueue(formatter(state, exception) + exception);
+        }
         public void Dispose() { }
     }
 }

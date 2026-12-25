@@ -3,7 +3,7 @@
   "info": {
     "title": "Rystem Communication Services public email API",
     "version": "1.0.0",
-    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nTemplates: instead of subject and bodies a request may name a published template with `templateId` and its `variables`, when the deployment enables templates. The message is rendered once, at acceptance; a later change of the template does not change it. A replay with the same key returns the original message and `templateVersion` whatever happened to the template. Template variables are not stored.\n\nErrors and retries: 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content), `recipient_suppressed` (the whole message is refused until an administrator releases the address), `transport_not_configured` or `sender_domain_not_ready` (the organization delivers directly and the sender domain lacks a required DNS record). A template request is also refused with a body by 400 and 403; other 400 and 403 responses have none. Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
+    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nTemplates: instead of subject and bodies a request may name a published template with `templateId` and its `variables`, when the deployment enables templates. The message is rendered once, at acceptance; a later change of the template does not change it. A replay with the same key returns the original message and `templateVersion` whatever happened to the template. Template variables are not stored.\n\nUnsubscribe: an optional `unsubscribe` member adds the List-Unsubscribe headers. `{\"mode\":\"hosted\"}` issues a link served by this platform, with one-click unsubscribe (RFC 8058), and requires exactly one recipient and no cc or bcc; `{\"mode\":\"custom\"}` uses your own `url`, `mailto` or both. A recipient who used a hosted link is refused with `recipient_unsubscribed` for later messages of that sender that carry the option. A template may show the same link with `{{@unsubscribeUrl}}`.\n\nErrors and retries: 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content), `recipient_suppressed` (the whole message is refused until an administrator releases the address), `recipient_unsubscribed` (only for a request with `unsubscribe`, until an administrator removes the entry), `unsubscribe_unavailable` (hosted links are not set up on this platform), `transport_not_configured` or `sender_domain_not_ready` (the organization delivers directly and the sender domain lacks a required DNS record). An invalid `unsubscribe` member is 400 `invalid_unsubscribe`. A template request is also refused with a body by 400 and 403; other 400 and 403 responses have none. Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
   },
   "security": [
     {
@@ -63,13 +63,13 @@
             }
           },
           "400": {
-            "description": "Malformed request, invalid value, unknown member, missing or invalid Idempotency-Key, or a request that did not arrive over HTTPS. No body, except for a template request whose variables or rendered content are refused: see the codes.",
+            "description": "Malformed request, invalid value, unknown member, missing or invalid Idempotency-Key, or a request that did not arrive over HTTPS. No body, except for an invalid unsubscribe member and a template request whose variables or rendered content are refused: see the codes.",
             "content": {
               "application/json": {
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/TemplateError"
+                      "$ref": "#/components/schemas/RequestError"
                     },
                     {
                       "$ref": "#/components/schemas/TemplateVariableError"
@@ -93,7 +93,7 @@
             }
           },
           "409": {
-            "description": "Refused because of the idempotency key, a suppressed recipient, or because the organization has no usable transport.",
+            "description": "Refused because of the idempotency key, a suppressed or unsubscribed recipient, or because the organization has no usable transport or hosted links are not set up.",
             "content": {
               "application/json": {
                 "schema": {
@@ -163,6 +163,192 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/email/messages/{id}/events": {
+      "get": {
+        "operationId": "getMessageEvents",
+        "summary": "Read the events of a message submitted with this API key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Return events with a greater sequence.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events of the message, oldest first; kept for 30 days.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not arrive over HTTPS, or after or limit is not valid."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "No such message for this API key."
+          },
+          "429": {
+            "$ref": "#/components/responses/Throttled"
+          },
+          "500": {
+            "$ref": "#/components/responses/Unexpected"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/email/unsubscribe/{token}": {
+      "get": {
+        "operationId": "showUnsubscribe",
+        "summary": "Confirmation page of a hosted unsubscribe link",
+        "description": "Anonymous. Changes nothing, and is the same page for every token.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The token of a hosted unsubscribe link."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page with a confirmation form.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not arrive over HTTPS."
+          }
+        }
+      },
+      "post": {
+        "operationId": "unsubscribe",
+        "summary": "One-click unsubscribe (RFC 8058)",
+        "description": "Anonymous. The answer is the same for a known, unknown or expired token.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The token of a hosted unsubscribe link."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "List-Unsubscribe"
+                ],
+                "properties": {
+                  "List-Unsubscribe": {
+                    "type": "string",
+                    "enum": [
+                      "One-Click"
+                    ]
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "List-Unsubscribe"
+                ],
+                "properties": {
+                  "List-Unsubscribe": {
+                    "type": "string",
+                    "enum": [
+                      "One-Click"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a form with List-Unsubscribe=One-Click, or a request that did not arrive over HTTPS."
+          },
+          "413": {
+            "description": "The request body exceeds 4096 bytes."
+          },
+          "503": {
+            "description": "Busy or unable to record the request now; try again.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            }
           }
         }
       }
@@ -379,6 +565,9 @@
             "maxLength": 65536,
             "x-maxUtf8Bytes": 32768,
             "description": "HTML body, at most 32768 UTF-8 bytes after CRLF is normalized to LF. No control characters except tab and line breaks. Empty or null means absent."
+          },
+          "unsubscribe": {
+            "$ref": "#/components/schemas/Unsubscribe"
           }
         }
       },
@@ -477,6 +666,9 @@
           "htmlBody": {
             "type": "null",
             "description": "Not allowed with a template; only null is accepted."
+          },
+          "unsubscribe": {
+            "$ref": "#/components/schemas/Unsubscribe"
           }
         }
       },
@@ -533,12 +725,14 @@
               "idempotency_conflict",
               "recipient_suppressed",
               "sender_domain_not_ready",
-              "transport_not_configured"
+              "transport_not_configured",
+              "recipient_unsubscribed",
+              "unsubscribe_unavailable"
             ]
           }
         }
       },
-      "TemplateError": {
+      "RequestError": {
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -551,7 +745,8 @@
               "invalid_template_variables",
               "template_rendered_too_large",
               "template_rendered_empty",
-              "invalid_rendered_subject"
+              "invalid_rendered_subject",
+              "invalid_unsubscribe"
             ]
           }
         }
@@ -603,7 +798,9 @@
           "completedAt",
           "failure",
           "temporaryBounces",
-          "hardBounces"
+          "hardBounces",
+          "transport",
+          "recipients"
         ],
         "properties": {
           "messageId": {
@@ -658,6 +855,351 @@
           "hardBounces": {
             "type": "integer",
             "minimum": 0
+          },
+          "transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "platform_relay",
+              "tenant_relay",
+              "direct",
+              null
+            ]
+          },
+          "recipients": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/RecipientStatus"
+            }
+          }
+        }
+      },
+      "Unsubscribe": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "description": "Adds the unsubscribe headers. Null or omitted means none. It is part of idempotency. An invalid value is 400 invalid_unsubscribe.",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "hosted",
+              "custom"
+            ],
+            "description": "hosted takes no other member and exactly one recipient; custom takes url, mailto or both."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 900,
+            "description": "An https URL of yours that accepts the one-click POST of RFC 8058."
+          },
+          "mailto": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 254,
+            "description": "A mailbox of yours, without the mailto: prefix."
+          }
+        }
+      },
+      "RecipientStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "state",
+          "attemptCount",
+          "smtpCode",
+          "enhancedStatus",
+          "reason",
+          "updatedAt"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Position in the envelope recipient list: recipients, then cc, then bcc. Addresses are never returned."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "relayed",
+              "delivered",
+              "deferred",
+              "bounced",
+              "failed",
+              "uncertain",
+              "complained"
+            ],
+            "description": "relayed: a relay accepted the message. delivered: the recipient's server accepted it. Neither means it reached the inbox."
+          },
+          "attemptCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "smtpCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 200,
+            "maximum": 599
+          },
+          "enhancedStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mailbox_unknown",
+              "rejected",
+              "domain_invalid",
+              "null_mx",
+              "message_too_large",
+              "temporary",
+              "throttled",
+              "dns_unavailable",
+              "connection_failed",
+              "tls_policy",
+              "expired",
+              "authorization_denied",
+              "recipient_suppressed",
+              "transport_unavailable",
+              "handoff_unknown",
+              "complaint",
+              null
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageEventData": {
+        "type": "object",
+        "required": [
+          "messageId",
+          "sequence",
+          "transport",
+          "final"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Strictly increasing within a message."
+          },
+          "transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "platform_relay",
+              "tenant_relay",
+              "direct",
+              null
+            ]
+          },
+          "final": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecipientEventData": {
+        "type": "object",
+        "required": [
+          "messageId",
+          "sequence",
+          "recipientIndex",
+          "transport",
+          "attempt",
+          "smtpCode",
+          "enhancedStatus",
+          "reason",
+          "final"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Strictly increasing within a message."
+          },
+          "recipientIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Position in the envelope recipient list: recipients, then cc, then bcc. Addresses are never returned."
+          },
+          "transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "platform_relay",
+              "tenant_relay",
+              "direct",
+              null
+            ]
+          },
+          "attempt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "smtpCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 200,
+            "maximum": 599
+          },
+          "enhancedStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "mailbox_unknown",
+              "rejected",
+              "domain_invalid",
+              "null_mx",
+              "message_too_large",
+              "temporary",
+              "throttled",
+              "dns_unavailable",
+              "connection_failed",
+              "tls_policy",
+              "expired",
+              "authorization_denied",
+              "recipient_suppressed",
+              "transport_unavailable",
+              "handoff_unknown",
+              "complaint",
+              null
+            ]
+          },
+          "final": {
+            "type": "boolean",
+            "description": "false means a later event about the recipient may still follow."
+          }
+        }
+      },
+      "MailEvent": {
+        "type": "object",
+        "description": "Receivers ignore unknown members; a breaking change increments specVersion.",
+        "required": [
+          "specVersion",
+          "id",
+          "type",
+          "occurredAt",
+          "tenantId",
+          "data"
+        ],
+        "properties": {
+          "specVersion": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^evt_[0-9a-f]{32}$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "email.accepted",
+              "email.relayed",
+              "email.delivered",
+              "email.deferred",
+              "email.bounced",
+              "email.failed",
+              "email.uncertain",
+              "email.complained"
+            ]
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tenantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "data": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageEventData"
+              },
+              {
+                "$ref": "#/components/schemas/RecipientEventData"
+              }
+            ]
+          }
+        }
+      },
+      "MailEventPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "events",
+          "nextAfter"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/MailEvent"
+            }
+          },
+          "nextAfter": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The sequence to pass as after for the next page, or null when nothing more is known yet."
           }
         }
       }

@@ -57,6 +57,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_transport_selection(uuid),
     rystem.rystem_transport_test_reserve(uuid, uuid, bigint),
     rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer),
+    rystem.rystem_admin_message_events(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text),
     rystem.rystem_transport_direct_dns(uuid, uuid, bigint),
@@ -88,6 +89,14 @@ GRANT SELECT, INSERT, UPDATE(state, postmaster_mailbox_id, catch_all_mailbox_id,
     ON rystem.mail_inbound_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.mail_audit TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_mail_admin_mailbox(uuid, uuid) TO rystem_tenant;
+-- Which return path the selected relay uses, for the DNS records of sender domains.
+GRANT EXECUTE ON FUNCTION rystem.rystem_transport_return_path(uuid, uuid, bigint) TO rystem_tenant;
+-- The organization's unsubscribe list.
+GRANT EXECUTE ON FUNCTION rystem.rystem_unsubscribe_list(uuid, uuid, bigint, text, text, integer),
+    rystem.rystem_unsubscribe_remove(uuid, uuid, bigint, text, text) TO rystem_tenant;
+-- A notice to a mail user about their app passwords (OQ-031); no other way into a mailbox.
+GRANT EXECUTE ON FUNCTION rystem.rystem_mail_notice_prepare(uuid, uuid, uuid),
+    rystem.rystem_mail_notice_deliver(uuid, uuid, uuid, bigint, text, bytea, jsonb) TO rystem_tenant;
 -- App passwords (009): issued and revoked here; the salt and digest are never read back.
 GRANT SELECT(tenant_id, id, principal_id, name, scopes, created_at, expires_at, revoked_at, last_used_at, last_used_protocol),
     INSERT, UPDATE(revoked_at) ON rystem.mail_app_passwords TO rystem_tenant;

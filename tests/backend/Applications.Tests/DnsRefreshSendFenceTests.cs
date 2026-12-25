@@ -293,7 +293,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
                 .IssueAsync(Actor, "Fence", 30, [new("email.send", GrantTarget.Sender, senderId)], Ct)).Key!.Id;
 
             var sendRole = await RoleAsync("rystem_api_key_send_snapshot(uuid,uuid,uuid), rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint)");
-            var enqueueRole = await RoleAsync("rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])");
+            var enqueueRole = await RoleAsync("rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea)");
             var workerRole = await RoleAsync(Mail.DeliveryLab.WorkerFunctions);
             var signingRole = await RoleAsync("rystem_dkim_signing_snapshot(uuid,uuid), rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint)");
             var dnsRole = await RoleAsync("rystem_dns_claim(), rystem_dns_complete(uuid,uuid,uuid,bigint,integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[])");

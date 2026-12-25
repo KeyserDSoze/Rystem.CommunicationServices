@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
@@ -5,6 +6,7 @@ using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains.Templates;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -16,7 +18,7 @@ public static class PublicEmailEndpoints
     /// <summary>Every member the submission parser accepts; the published description must list the same set.</summary>
     public static readonly IReadOnlySet<string> RequestProperties=new HashSet<string>(StringComparer.Ordinal)
         {"senderId","from","recipients","cc","bcc","replyTo","subject","textBody","htmlBody",
-            "templateId","templateVersion","variables"};
+            "templateId","templateVersion","variables","unsubscribe"};
     // Hand-maintained and held to the implementation by OpenApiContractTests.
     private static readonly byte[] Description=ReadDescription();
 
@@ -26,7 +28,9 @@ public static class PublicEmailEndpoints
         // cookies and principals have no authority over either route.
         app.MapPost(Route,SubmitAsync).AllowAnonymous();
         app.MapGet(Route+"/{id:guid}",StatusAsync).AllowAnonymous();
+        app.MapGet(Route+"/{id:guid}/events",EventsAsync).AllowAnonymous();
         app.MapGet(DescriptionRoute,Describe).AllowAnonymous();
+        app.MapUnsubscribeEndpoints();
     }
 
     private static IResult Describe(HttpContext http)
@@ -83,6 +87,7 @@ public static class PublicEmailEndpoints
         var bytes=new byte[MaximumRequestBytes+1];
         EmailSubmission? submission;
         TemplatedSendRequest? templated;
+        bool invalidUnsubscribe;
         try
         {
             var count=0;
@@ -97,7 +102,7 @@ public static class PublicEmailEndpoints
             _=new UTF8Encoding(false,true).GetCharCount(bytes.AsSpan(0,count));
             // Deep enough for variables past their bound to be named as such.
             using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=32});
-            (submission,templated)=ParseSubmission(document.RootElement,key!);
+            (submission,templated,invalidUnsubscribe)=ParseSubmission(document.RootElement,key!);
         }
         catch(JsonException) { return Results.BadRequest(); }
         catch(DecoderFallbackException) { return Results.BadRequest(); }
@@ -105,6 +110,7 @@ public static class PublicEmailEndpoints
         catch(BadHttpRequestException e) when(e.StatusCode==StatusCodes.Status413PayloadTooLarge)
         { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+        if(invalidUnsubscribe) return Results.BadRequest(new {code="invalid_unsubscribe"});
         var envelope=submission??templated?.Envelope;
         if(envelope is null) return Results.BadRequest();
         var fence=await authorization.AuthorizeAsync(admitted.Identity,envelope.SenderId,envelope.From,ct);
@@ -138,6 +144,10 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="transport_not_configured"});
             case OutboxEnqueueStatus.SenderDomainNotReady:
                 return Results.Conflict(new {code="sender_domain_not_ready"});
+            case OutboxEnqueueStatus.RecipientUnsubscribed:
+                return Results.Conflict(new {code="recipient_unsubscribed"});
+            case OutboxEnqueueStatus.UnsubscribeUnavailable:
+                return Results.Conflict(new {code="unsubscribe_unavailable"});
             case OutboxEnqueueStatus.Throttled:
                 http.Response.Headers.RetryAfter="60";
                 return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -183,6 +193,8 @@ public static class PublicEmailEndpoints
                     TemplatedSendStatus.RecipientSuppressed=>OutboxEnqueueStatus.RecipientSuppressed,
                     TemplatedSendStatus.TransportNotConfigured=>OutboxEnqueueStatus.TransportNotConfigured,
                     TemplatedSendStatus.SenderDomainNotReady=>OutboxEnqueueStatus.SenderDomainNotReady,
+                    TemplatedSendStatus.RecipientUnsubscribed=>OutboxEnqueueStatus.RecipientUnsubscribed,
+                    TemplatedSendStatus.UnsubscribeUnavailable=>OutboxEnqueueStatus.UnsubscribeUnavailable,
                     TemplatedSendStatus.Throttled=>OutboxEnqueueStatus.Throttled,
                     TemplatedSendStatus.CapacityExceeded=>OutboxEnqueueStatus.CapacityExceeded,
                     _=>OutboxEnqueueStatus.Denied
@@ -191,7 +203,8 @@ public static class PublicEmailEndpoints
     }
 
     /// <summary>Either inline content or a template; both null when the request is neither.</summary>
-    private static (EmailSubmission? Inline,TemplatedSendRequest? Templated) ParseSubmission(JsonElement root,string key)
+    private static (EmailSubmission? Inline,TemplatedSendRequest? Templated,bool InvalidUnsubscribe) ParseSubmission(
+        JsonElement root,string key)
     {
         if(root.ValueKind!=JsonValueKind.Object) return default;
         Guid sender=Guid.Empty;
@@ -200,6 +213,7 @@ public static class PublicEmailEndpoints
         TemplateVariables? variables=TemplateVariables.Empty;
         string? from=null,subject=null,textBody=null,htmlBody=null;
         List<string?>? recipients=null,cc=null,bcc=null,replyTo=null;
+        UnsubscribeRequest? unsubscribe=null;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
         {
@@ -207,6 +221,11 @@ public static class PublicEmailEndpoints
             var value=property.Value;
             switch(property.Name)
             {
+                case "unsubscribe" when value.ValueKind==JsonValueKind.Null:
+                    break;
+                case "unsubscribe":
+                    if((unsubscribe=Unsubscribe(value)) is null) return (null,null,true);
+                    break;
                 case "senderId" when value.ValueKind==JsonValueKind.String && value.TryGetGuid(out var id):
                     sender=id; break;
                 case "from" when value.ValueKind==JsonValueKind.String:
@@ -249,12 +268,38 @@ public static class PublicEmailEndpoints
                 default: return default;
             }
         }
+        // A hosted link identifies the one recipient who may use it.
+        if(unsubscribe?.Mode==UnsubscribeMode.Hosted && (recipients?.Count!=1 || cc is {Count:>0} || bcc is {Count:>0}))
+            return (null,null,true);
         if(seen.Contains("templateId"))
             return subject is null && textBody is null && htmlBody is null
-                ? (null,TemplatedSendRequest.TryCreate(sender,from,recipients,cc,bcc,replyTo,key,template!.Value,version,variables))
+                ? (null,TemplatedSendRequest.TryCreate(sender,from,recipients,cc,bcc,replyTo,key,template!.Value,version,variables,
+                    unsubscribe),false)
                 : default;
         return seen.Contains("templateVersion") || seen.Contains("variables") ? default
-            : (EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo),null);
+            : (EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo,unsubscribe),null,false);
+    }
+
+    private static UnsubscribeRequest? Unsubscribe(JsonElement value)
+    {
+        if(value.ValueKind!=JsonValueKind.Object) return null;
+        string? mode=null,url=null,mailto=null;
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var property in value.EnumerateObject())
+        {
+            if(!seen.Add(property.Name)) return null;
+            var kind=property.Value.ValueKind;
+            if(kind!=JsonValueKind.String && (kind!=JsonValueKind.Null || property.Name=="mode")) return null;
+            var text=kind==JsonValueKind.Null?null:property.Value.GetString();
+            switch(property.Name)
+            {
+                case "mode": mode=text; break;
+                case "url": url=text; break;
+                case "mailto": mailto=text; break;
+                default: return null;
+            }
+        }
+        return UnsubscribeRequest.TryCreate(mode,url,mailto);
     }
 
     private static List<string?>? Addresses(JsonElement value,int maximum)
@@ -302,7 +347,39 @@ public static class PublicEmailEndpoints
                 OutboxMessageFailure.Expired=>"expired",
                 _=>throw new InvalidOperationException("Unsupported outbox failure.")
             },
-            temporaryBounces=found.TemporaryBounces,hardBounces=found.HardBounces
+            temporaryBounces=found.TemporaryBounces,hardBounces=found.HardBounces,
+            transport=found.Transport is { } transport?TransportKinds.Name(transport):null,
+            recipients=found.Recipients
+        });
+    }
+
+    private static Task<IResult> EventsAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
+        OutboxStatusService status,PublicEmailRequestBudget budget,CancellationToken ct)=>
+        budget.RunAsync(http,ct,token=>EventsCoreAsync(id,http,ingress,status,token),PublicEmailOperation.Status);
+
+    private static async Task<IResult> EventsCoreAsync(Guid id,HttpContext http,ApiKeyIngress ingress,
+        OutboxStatusService status,CancellationToken ct)
+    {
+        var admitted=await ingress.AuthenticateAsync(http,ct);
+        if(admitted.Status!=ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
+            return IngressFailure(http,admitted.Status);
+        // Parsed here: nothing of the request is looked at before admission.
+        var after=0;
+        var limit=OutboxStatusService.MaximumEvents;
+        foreach(var (name,values) in http.Request.Query)
+        {
+            if(values.Count!=1 || !int.TryParse(values[0],NumberStyles.None,CultureInfo.InvariantCulture,out var number))
+                return Results.BadRequest();
+            if(name=="after") after=number;
+            else if(name=="limit" && number is >=1 and <=OutboxStatusService.MaximumEvents) limit=number;
+            else return Results.BadRequest();
+        }
+        var page=await status.ReadEventsAsync(admitted.Identity,id,after,limit,ct);
+        if(page is null) return Results.NotFound();
+        return Results.Ok(new
+        {
+            events=page.Events.Select(item=>JsonSerializer.Deserialize<JsonElement>(item.ToUtf8Json())).ToArray(),
+            nextAfter=page.NextAfter
         });
     }
 }

@@ -36,6 +36,7 @@ public static class AdminEndpoints
         if (EmailTemplatesConfiguration.Enabled(app.Configuration)) app.MapTemplateEndpoints();
         app.MapApiKeyEndpoints();
         app.MapRecipientSuppressionEndpoints();
+        app.MapUnsubscribeAdminEndpoints();
         app.MapTransportEndpoints();
         app.MapMessageAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();

@@ -120,7 +120,7 @@ As a tenant administrator, I want deletion and retention to remove data predicta
 ### Functional Requirements — sharing, API, sending
 
 - **008-FR-024**: Access is deny by default. Grants on a mailbox are `read`, `write` (implies read), `send-as`. The owner of a user mailbox has all three. Revocation applies to the next operation.
-- **008-FR-025**: Tenant administrators manage addresses, grants and quotas but MUST NOT read mail content through the admin API or portal (Proposed default (review)).
+- **008-FR-025**: Tenant administrators manage addresses, grants and quotas but MUST NOT read mail content through the admin API or portal (Proposed default (review)). An administrator may create an app password for a mail user (009-FR-003), which gives access to that user's mail from a mail program; the user is told in their mailbox (009-FR-032, OQ-031 decided 2026-12-25).
 - **008-FR-026**: The REST API under `/api/mail/v1` MUST provide mailboxes, folders, message pages (stable cursors), metadata, raw MIME, part download, flags, move, copy, delete, search, changes-since and send, authenticated by tenant OIDC token or an app password with `rest` scope (both from 009). Tenant API keys give no mailbox access.
 - **008-FR-027**: Downloads MUST use `Content-Disposition: attachment`, `nosniff` and a safe filename; HTML is data and is never rendered by server or portal.
 - **008-FR-028**: Mailbox sending MUST go through the existing outbox as a distinct principal (mailbox user), never by borrowing an API key. It requires a managed sender identity for the address on a domain with active DKIM, and re-checks all authorization at the handoff fence.

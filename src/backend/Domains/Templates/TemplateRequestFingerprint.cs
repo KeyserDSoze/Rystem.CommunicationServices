@@ -10,13 +10,14 @@ namespace Rystem.CommunicationServices.Domains.Templates;
 public static class TemplateRequestFingerprint
 {
     public const string Version = "rystem.email.template-request.v1";
+    public const string UnsubscribeVersion = "rystem.email.template-request.v2";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static byte[] Compute(EmailSubmission envelope, Guid templateId, int? requestedVersion,
         TemplateVariables variables)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        Text(hash, Version);
+        Text(hash, envelope.Unsubscribe is null ? Version : UnsubscribeVersion);
         Text(hash, envelope.SenderId.ToString("N"));
         Text(hash, envelope.From);
         foreach (var list in new[] { envelope.Recipients, envelope.Cc, envelope.Bcc, envelope.ReplyTo })
@@ -29,6 +30,12 @@ public static class TemplateRequestFingerprint
         Text(hash, "");     // requested locale, 011-US-05
         Value(hash, variables.Root);
         Number(hash, 0);    // attachment descriptors, feature 001
+        if (envelope.Unsubscribe is { } unsubscribe)
+        {
+            Text(hash, unsubscribe.ModeName);
+            Text(hash, unsubscribe.Url ?? "");
+            Text(hash, unsubscribe.Mailto ?? "");
+        }
         return hash.GetHashAndReset();
     }
 

@@ -3,7 +3,12 @@ using System.Text;
 namespace Rystem.CommunicationServices.Domains.Templates;
 
 /// <summary>A variable name: from the current item, or from the root with @root.</summary>
-public sealed record TemplatePath(bool FromRoot, bool FromItem, IReadOnlyList<string> Segments);
+public sealed record TemplatePath(bool FromRoot, bool FromItem, IReadOnlyList<string> Segments)
+{
+    /// <summary>The one value the server supplies; variables cannot provide or replace it.</summary>
+    public const string UnsubscribeUrl = "@unsubscribeUrl";
+    public bool IsSystem { get; init; }
+}
 /// <summary>Where a tag starts, in lines and columns of the source, both from 1.</summary>
 public readonly record struct TemplateMark(int Line, int Column);
 public abstract record TemplateNode(TemplateMark Mark);
@@ -32,7 +37,7 @@ public static class TemplateParser
         if (source.Length > maximumBytes * 2L) return Failed("source_too_large", new(1, 1));
         if (FirstInvalid(source, singleLine) is { } invalid) return Failed("invalid_characters", invalid);
         if (Encoding.UTF8.GetByteCount(source) > maximumBytes) return Failed("source_too_large", new(1, 1));
-        return new Reader(source.Replace("\r\n", "\n", StringComparison.Ordinal)).Read();
+        return new Reader(source.Replace("\r\n", "\n", StringComparison.Ordinal), singleLine).Read();
     }
 
     private static TemplateParseResult Failed(string reason, TemplateMark mark) => new(null, new(reason, mark.Line, mark.Column));
@@ -64,7 +69,7 @@ public static class TemplateParser
         return null;
     }
 
-    private sealed class Reader(string source)
+    private sealed class Reader(string source, bool subject)
     {
         private sealed class Block
         {
@@ -167,7 +172,7 @@ public static class TemplateParser
             else if ("{&>^=<*$".Contains(text[0])) Fail("unknown_tag", mark);
             else if (Path(text, mark) is { } path)
             {
-                Note(values, Remember(path));
+                if (!path.IsSystem) Note(values, Remember(path));
                 Add(new TemplateOutput(path, outputs++, mark));
             }
             return next;
@@ -187,7 +192,12 @@ public static class TemplateParser
             else if (open.Count >= TemplateLimits.MaximumBlockDepth) Fail("block_too_deep", mark);
             else if (Path(argument, mark) is { } path)
             {
-                var name = Remember(path);
+                if (path.IsSystem && keyword == "each")
+                {
+                    Fail("unknown_system_value", mark);
+                    return;
+                }
+                var name = path.IsSystem ? "" : Remember(path);
                 if (keyword == "each")
                 {
                     Note(values, name);
@@ -224,6 +234,9 @@ public static class TemplateParser
         private TemplatePath? Path(string text, TemplateMark mark)
         {
             var fromRoot = false;
+            // A subject is a header and takes no link.
+            if (text == TemplatePath.UnsubscribeUrl && !subject)
+                return new(true, false, [TemplatePath.UnsubscribeUrl]) { IsSystem = true };
             if (text[0] == '@')
             {
                 if (text.StartsWith("@root.", StringComparison.Ordinal)) fromRoot = true;

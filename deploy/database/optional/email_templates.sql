@@ -3,5 +3,5 @@
 GRANT EXECUTE ON FUNCTION
     rystem.rystem_api_key_outbox_template_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea),
     rystem.rystem_api_key_outbox_template_read(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,uuid,integer),
-    rystem.rystem_api_key_outbox_template_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],uuid,integer,bytea)
+    rystem.rystem_api_key_outbox_template_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],uuid,integer,bytea,smallint,text,text,bytea)
 TO rystem_outbox_enqueue;

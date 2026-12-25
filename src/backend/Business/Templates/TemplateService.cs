@@ -36,6 +36,9 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
     public async Task<TemplateVersionView> GetVersionAsync(MembershipActor actor, Guid templateId, int number,
         CancellationToken ct) => Describe(await store.GetVersionAsync(actor, templateId, number, ct));
 
+    /// <summary>What preview and test send show for the unsubscribe link: they offer nothing to unsubscribe from.</summary>
+    public const string InertUnsubscribeUrl = "https://unsubscribe.invalid/preview";
+
     /// <summary>Renders a draft or version without storing or enqueueing anything. A draft of HTML without text gets
     /// the text part that publishing it would derive.</summary>
     public async Task<TemplatePreviewResult> PreviewAsync(MembershipActor actor, Guid templateId, int number,
@@ -54,7 +57,8 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
         }
         var compiled = compiler.Compile(new(content.Subject, content.Html, content.Text));
         if (compiled.Error is { } error) return new(DomainStatus.Invalid, Error: error);
-        return new(DomainStatus.Success, found.Version, TemplateRendering.Render(compiled.Template!, variables),
+        return new(DomainStatus.Success, found.Version,
+            TemplateRendering.Render(compiled.Template!, variables, InertUnsubscribeUrl),
             content.TextGenerated, Warnings(compiled.Template!, content));
     }
 

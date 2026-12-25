@@ -5,6 +5,7 @@ const password="synthetic-platform-password";
 
 test("the platform administrator saves and tests the platform relay and limits an organization",async({page})=>{
  const writes:{path:string;body:unknown}[]=[];
+ let publicBaseUrl:string|null=null;
  let relay:unknown=null,revision=0,allowed=["platform_relay","tenant_relay"],policyRevision=0;
  await page.route("**/api/admin/**",async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
@@ -16,6 +17,10 @@ test("the platform administrator saves and tests the platform relay and limits a
      if(path.endsWith("/platform-relay/test"))return route.fulfill({json:{result:"ok"}});
      if(path.endsWith("/platform-relay")){relay={host:body.host,port:body.port,tls:body.tls,username:body.username,passwordSet:true};revision++;}
      if(path.endsWith("/organizations/"+tenant)){allowed=body.allowed;policyRevision++;}
+   }
+   if(path.endsWith("/delivery/unsubscribe")){
+     if(req.method()==="POST")publicBaseUrl=req.postDataJSON().publicBaseUrl;
+     return route.fulfill({json:{publicBaseUrl}});
    }
    if(path.includes("/delivery/platform-relay"))return route.fulfill({json:{relay,returnPathMode:"sender",revision,source:relay?"portal":"deployment"}});
    if(path.endsWith("/delivery/organizations/"+tenant))return route.fulfill({json:{organizationId:tenant,allowed,selected:"tenant_relay",revision:policyRevision}});
@@ -33,6 +38,10 @@ test("the platform administrator saves and tests the platform relay and limits a
  await button("TLS from connect").click();
  await field("Relay username").fill("platform-user");
  await field("Relay password").fill(password);
+ await button("Aligned return path").click();
+ await expect(page.getByTestId("return-path-help")).toBeVisible();
+ await button("Sender address").click();
+ await expect(page.getByTestId("return-path-help")).toHaveCount(0);
  await button("Save platform relay").click();
  await expect(page.getByText("The relay saved here is used.",{exact:true})).toBeVisible();
  await expect(field("Relay password")).toHaveValue("");
@@ -45,6 +54,12 @@ test("the platform administrator saves and tests the platform relay and limits a
  await button("Save delivery options").click();
  await expect(page.getByText("Delivery options saved.",{exact:true})).toBeVisible();
  await expect(button("Allow own SMTP relay")).toBeVisible();
+ await expect(page.getByText("Without it, messages asking for a hosted unsubscribe link are refused.")).toBeVisible();
+ await field("Public address of this platform").fill(" https://mail.example.test ");
+ await button("Save public address").click();
+ await expect(page.getByText("Public address saved.",{exact:true})).toBeVisible();
+ await expect(field("Public address of this platform")).toHaveValue("https://mail.example.test");
+ expect(writes.pop()).toEqual({path:"/api/admin/email/delivery/unsubscribe",body:{publicBaseUrl:"https://mail.example.test"}});
  expect(writes).toEqual([
    {path:"/api/admin/email/delivery/platform-relay",body:{host:"smtp.example.com",port:465,tls:"implicit",username:"platform-user",password,returnPathMode:"sender",expectedRevision:0}},
    {path:"/api/admin/email/delivery/platform-relay/test",body:{}},

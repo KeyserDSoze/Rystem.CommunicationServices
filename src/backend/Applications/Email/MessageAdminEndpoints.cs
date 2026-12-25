@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -29,9 +30,20 @@ public static class MessageAdminEndpoints
             new(state, sender, since, until, after, limit ?? DefaultPage), ct));
     }
 
-    private static async Task<IResult> Read(Guid id, HttpContext http, IMessageQueryStore store, CancellationToken ct) =>
-        await store.ReadAsync(TransportEndpoints.Actor(http), id, ct) is { } message
-            ? Results.Ok(message) : AdminError.Result(StatusCodes.Status404NotFound, AdminError.NotFound);
+    private static async Task<IResult> Read(Guid id, HttpContext http, IMessageQueryStore store, IMailEventReader events,
+        CancellationToken ct)
+    {
+        var actor = TransportEndpoints.Actor(http);
+        if (await store.ReadAsync(actor, id, ct) is not { } message)
+            return AdminError.Result(StatusCodes.Status404NotFound, AdminError.NotFound);
+        return Results.Ok(message with
+        {
+            Events = (await events.ReadAsync(actor, id, ct)).Select(item => new MessageEvent(item.Sequence,
+                MailEventTypes.Name(item.Type), item.OccurredAt, item.RecipientIndex,
+                item.Transport is { } transport ? TransportKinds.Name(transport) : null, item.Attempt, item.SmtpCode,
+                item.EnhancedStatus, item.Reason)).ToArray()
+        });
+    }
 
     private static async Task<IResult> SendTest(TestRequest request, HttpContext http, PortalTestSendService service,
         CancellationToken ct)

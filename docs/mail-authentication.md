@@ -25,7 +25,8 @@ Revoking an app password, disabling the user, the mailbox, the domain or the org
 - A wrong password, an unknown address and a password without the needed permission get the same answer.
 - In 15 minutes: 10 attempts for an account from one address, 100 from one address, 100 for one account. An address that signed in successfully in the last 30 days is not stopped by the last limit.
 - A user has at most 20 active app passwords. Only a slow hash is kept.
-- An organization administrator can create an app password for any of its users, and with it read and send as that user. Every issue and revocation is audited. Whether this should be restricted is an [open decision](../specs/questioni-aperte.md) (OQ-031).
+- An organization administrator can create an app password for any of its users, and with it read and send as that user. The user is told: a message is put in the Inbox of their own mailbox when a password is created and when an administrator revokes it, with its name, permissions and dates, never the password. Every issue and revocation is audited. The notice is an ordinary message and can be deleted by whoever can change the mailbox.
+- So that the user can be told, issuing a password needs a mailbox of the user's own and content storage on the `Applications` host (`ContentStorage__*`, the same store and keys as the mail hosts). Without them the portal refuses with `mail_user_without_mailbox` or `mail_notice_unavailable`; revoking always works.
 
 ## For the operator
 

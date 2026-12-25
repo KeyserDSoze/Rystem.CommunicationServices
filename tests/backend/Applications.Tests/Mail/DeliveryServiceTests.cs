@@ -261,6 +261,9 @@ public sealed class DeliveryServiceTests
             return new(true, Fault == "deliver-partial" ? recipients[..1] : recipients);
         }
 
+        public Task<string?> ReturnPathLabelAsync(DeliveryReference reference, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+
         public Task<BegunHandoff?> BeginAsync(DeliveryReference reference, DkimHandoffRevision revision, long routeRevision,
             CancellationToken ct)
         {

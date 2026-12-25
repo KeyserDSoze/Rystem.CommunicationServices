@@ -29,7 +29,11 @@ public static class MailConfiguration
                 ? HostName.Normalize(configured) ?? throw new InvalidOperationException(key + " is a host name.") : null;
             return new MailClientHosts(Name("MailPlatform:ImapHostName"), Name("MailPlatform:SubmissionHostName"));
         });
-        services.AddSingleton<IMailDirectory, PostgresMailDirectory>();
+        // The content store carries the notices about app passwords (OQ-031); without it none can be issued.
+        services.AddSingleton<IMailDirectory>(sp => new PostgresMailDirectory(sp.GetRequiredService<TenantDatabase>(),
+            ContentStorageConfiguration.Create(sp.GetRequiredService<IConfiguration>(),
+                sp.GetRequiredService<IHostEnvironment>().IsProduction()),
+            sp.GetRequiredService<ILogger<PostgresMailDirectory>>()));
         services.AddSingleton<MailDomainActivation>();
         services.AddSingleton<IDomainMailCapabilities>(sp => sp.GetRequiredService<IConfiguration>().GetValue<bool>(Enabled)
             ? new PostgresDomainMailCapabilities(sp.GetRequiredService<TenantDatabase>(), sp.GetRequiredService<MailHostSettings>())

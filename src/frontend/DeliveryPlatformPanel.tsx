@@ -1,12 +1,13 @@
 import React,{useState} from "react";
 import {Paragraph,YStack} from "tamagui";
+import {AdminField} from "./AdminField";
 import {Action,Card,Subtitle} from "./ui";
 import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {transportTexts} from "./DeliveryPanel";
 import {DirectPlatformPanel} from "./DirectPlatformPanel";
 import {Language,TextKey,translate} from "./i18n";
-import {RelayFields,testText,useRelayForm} from "./RelayFields";
+import {RelayFields,ReturnPathChoice,testText,useRelayForm} from "./RelayFields";
 
 const allowTexts:Record<api.TransportKind,TextKey>={platform_relay:"allowPlatform",tenant_relay:"allowTenant",direct:"allowDirect"};
 
@@ -16,24 +17,31 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
 }){
  const [relay,setRelay]=useState<api.PlatformRelay|null>(null);
  const [relaySaved,setRelaySaved]=useState(false);
+ const [returnPath,setReturnPath]=useState<api.ReturnPathMode>("sender");
  const [result,setResult]=useState<api.RelayTestResult|null>(null);
  const [items,setItems]=useState<api.OrganizationStatus[]|null>(null);
  const [policy,setPolicy]=useState<api.DeliveryPolicy|null>(null);
  const [allowed,setAllowed]=useState<api.TransportKind[]>([]);
  const [optionsSaved,setOptionsSaved]=useState(false);
+ // Undefined until read.
+ const [publicAddress,setPublicAddress]=useState<string|null|undefined>(undefined);
+ const [address,setAddress]=useState("");
+ const [addressSaved,setAddressSaved]=useState(false);
  const form=useRelayForm();
  const t=(key:TextKey)=>translate(language,key);
- const showRelay=(next:api.PlatformRelay)=>{setRelay(next);form.show(next.relay);};
+ const showRelay=(next:api.PlatformRelay)=>{setRelay(next);setReturnPath(next.returnPathMode);form.show(next.relay);};
  const loadRelay=async()=>{setRelay(null);setRelaySaved(false);setResult(null);showRelay(await api.readPlatformRelay());};
  const saveRelay=()=>{
    if(!relay)return;
-   const input=form.input(),mode=relay.returnPathMode,revision=relay.revision;
+   const input=form.input(),mode=returnPath,revision=relay.revision;
    form.setPassword("");
    void perform(async()=>{setRelaySaved(false);setResult(null);showRelay(await api.savePlatformRelay(input,mode,revision));setRelaySaved(true);},true);
  };
  const showPolicy=(next:api.DeliveryPolicy)=>{setPolicy(next);setAllowed(next.allowed);};
  const loadOrganizations=async(after?:string)=>{setPolicy(null);setOptionsSaved(false);setItems(null);setItems(await api.listOrganizations(after));};
- useAutoLoad(busy,perform,async()=>{await loadRelay();await loadOrganizations();});
+ const showAddress=(next:string|null)=>{setPublicAddress(next);setAddress(next??"");};
+ const loadAddress=async()=>{setPublicAddress(undefined);setAddressSaved(false);showAddress(await api.readPublicAddress());};
+ useAutoLoad(busy,perform,async()=>{await loadRelay();await loadAddress();await loadOrganizations();});
  const toggle=(kind:api.TransportKind)=>{setOptionsSaved(false);setAllowed(current=>current.includes(kind)?current.filter(x=>x!==kind):[...current,kind]);};
  return <YStack gap="$3">
    <Subtitle>{t("platformRelay")}</Subtitle>
@@ -41,6 +49,7 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
    {relay&&<Card>
      <Paragraph>{t(relay.source==="portal"?"relaySourcePortal":"relaySourceDeployment")}</Paragraph>
      <RelayFields form={form} language={language} dark={dark} busy={busy}/>
+     <ReturnPathChoice value={returnPath} onChange={value=>{setReturnPath(value);setRelaySaved(false);}} language={language} busy={busy}/>
      <Action kind="primary" disabled={busy||!form.valid} onPress={saveRelay}>{t("savePlatformRelay")}</Action>
      {relaySaved&&<Paragraph>{t("platformRelaySaved")}</Paragraph>}
      {relay.relay&&<YStack gap="$2">
@@ -50,6 +59,14 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
      </YStack>}
    </Card>}
    <DirectPlatformPanel language={language} dark={dark} busy={busy} perform={perform}/>
+   <Subtitle>{t("unsubscribeLinks")}</Subtitle>
+   <Action disabled={busy} onPress={()=>void perform(loadAddress,true)}>{t("loadPublicAddress")}</Action>
+   {publicAddress!==undefined&&<Card>
+     <Paragraph>{t("publicAddressHelp")}</Paragraph>
+     <AdminField label={t("publicAddress")} value={address} onChange={value=>{setAddress(value);setAddressSaved(false);}} dark={dark} busy={busy} maxLength={260} keyboardType="url"/>
+     <Action kind="primary" disabled={busy} onPress={()=>void perform(async()=>{setAddressSaved(false);showAddress(await api.savePublicAddress(address.trim()||null));setAddressSaved(true);},true)}>{t("savePublicAddress")}</Action>
+     {addressSaved&&<Paragraph>{t("publicAddressSaved")}</Paragraph>}
+   </Card>}
    <Subtitle>{t("organizationDelivery")}</Subtitle>
    <Action disabled={busy} onPress={()=>void perform(()=>loadOrganizations(),true)}>{t("loadOrganizations")}</Action>
    {items?.length===0&&<Paragraph>{t("noOrganizations")}</Paragraph>}

@@ -17,6 +17,8 @@ export function AppPasswordPanel({language,dark,busy,perform,user,onClose}:{
   const [passwords,setPasswords]=useState<api.AppPassword[]>([]);
   const [connection,setConnection]=useState<api.MailConnection|null>(null);
   const [addresses,setAddresses]=useState<string[]>([]);
+  // The user is told about every app password in a mailbox of their own; without one there is none to issue.
+  const [reachable,setReachable]=useState(false);
   const [name,setName]=useState("");
   const [scopes,setScopes]=useState<api.MailScope[]>(["imap","smtp"]);
   const [days,setDays]=useState<number|null>(null);
@@ -28,6 +30,7 @@ export function AppPasswordPanel({language,dark,busy,perform,user,onClose}:{
     const [list,settings,boxes]=await Promise.all([api.listAppPasswords(user.id),api.readMailConnection(),api.listMailboxes()]);
     setPasswords(list);setConnection(settings);setRevoking(null);
     setAddresses(boxes.filter(x=>x.ownerUserId===user.id&&x.enabled).map(x=>x.address));
+    setReachable(boxes.some(x=>x.ownerUserId===user.id));
   });
   const toggle=(scope:api.MailScope)=>setScopes(old=>old.includes(scope)?old.filter(x=>x!==scope):[...old,scope]);
   const create=()=>void perform(async()=>{
@@ -71,7 +74,8 @@ export function AppPasswordPanel({language,dark,busy,perform,user,onClose}:{
         </Actions>
         <Paragraph fontSize={14} fontWeight="600">{t("apExpiry")}</Paragraph>
         <Actions>{lifetimes.map(([value,label])=><Choice key={label} disabled={busy} chosen={days===value} onPress={()=>setDays(value)}>{t(label)}</Choice>)}</Actions>
-        <Action kind="primary" disabled={busy||!name.trim()||scopes.length===0} onPress={create}>{t("apCreate")}</Action>
+        <Paragraph testID="app-password-notice">{user.displayName+" "+t("apTell")}</Paragraph>
+        <Action kind="primary" disabled={busy||!reachable||!name.trim()||scopes.length===0} onPress={create}>{t("apCreate")}</Action>
       </Card>}
       {passwords.length===0&&<Paragraph>{t("apNone")}</Paragraph>}
       {passwords.map(x=><Card key={x.id}>
@@ -82,6 +86,7 @@ export function AppPasswordPanel({language,dark,busy,perform,user,onClose}:{
         {x.expiresAt&&!x.revokedAt&&<Muted>{Date.parse(x.expiresAt)<=Date.now()?t("apExpired"):t("apExpires")+": "+when(x.expiresAt)}</Muted>}
         {x.revokedAt?<Paragraph>{t("apRevoked")}</Paragraph>:<Actions>
           {revoking===x.id?<>
+            <Paragraph width="100%">{t("apRevokeTell")}</Paragraph>
             <Action kind="danger" disabled={busy} onPress={()=>void perform(async()=>{await api.revokeAppPassword(x.id);await reload();},true)}>{t("apConfirmRevoke")}</Action>
             <Action kind="quiet" disabled={busy} onPress={()=>setRevoking(null)}>{t("cancel")}</Action>
           </>:<Action disabled={busy} label={t("apRevoke")+" "+x.name} onPress={()=>setRevoking(x.id)}>{t("apRevoke")}</Action>}

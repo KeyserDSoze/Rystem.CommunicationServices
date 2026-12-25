@@ -268,6 +268,7 @@ public sealed class TemplateCompiler(ITemplateHtmlInspector inspector)
         private static string Name(TemplatePath path)
         {
             var name = string.Join('.', path.Segments);
+            if (path.IsSystem) return name;
             if (path.FromRoot) return "@root." + name;
             if (path.FromItem && (path.Segments.Count == 0 || path.Segments[0] == "this" || name == "else"))
                 return path.Segments.Count == 0 ? "this" : "this." + name;

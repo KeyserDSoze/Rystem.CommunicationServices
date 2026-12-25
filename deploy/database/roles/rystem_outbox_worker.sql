@@ -7,5 +7,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint),
     rystem.rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision),
     rystem.rystem_delivery_release(uuid,uuid,uuid,uuid,double precision),
-    rystem.rystem_delivery_content(uuid,uuid,uuid,uuid)
+    rystem.rystem_delivery_content(uuid,uuid,uuid,uuid),
+    rystem.rystem_delivery_return_path(uuid,uuid,uuid,uuid),
+    rystem.rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid)
 TO rystem_outbox_worker;

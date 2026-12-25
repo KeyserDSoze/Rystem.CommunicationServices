@@ -26,6 +26,15 @@ public static class SenderDnsRequirements
     ];
 
 
+    /// <summary>A relay in aligned mode sends from the return-path host, so that reports come back to the platform.</summary>
+    public static IReadOnlyList<SenderDnsRequirement> ForAlignedRelay(string domain, string label, string? bounceHost,
+        string? spfInclude) =>
+    [
+        new(SenderDnsRequirementKind.ReturnPathMx, label + "." + domain, true, Host: bounceHost),
+        new(SenderDnsRequirementKind.Spf, label + "." + domain, false, spfInclude),
+        new(SenderDnsRequirementKind.Dmarc, "_dmarc." + domain, false)
+    ];
+
     /// <summary>Direct delivery sends from the return-path host of the domain, so that SPF aligns and reports come
     /// back to the platform; all three are required (002-FR-041). DKIM is required as for every transport.</summary>
     public static IReadOnlyList<SenderDnsRequirement> ForDirect(string domain, string label, string? bounceHost,

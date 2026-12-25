@@ -87,7 +87,10 @@ public sealed class TemplateParserTests
     [InlineData("{{a.this}}{{a-b}}", "invalid_name", 1, 11)]
     [InlineData("{{a.b.c.d.e.f.g.h.i}}", "invalid_name", 1, 1)]
     [InlineData("{{@root}}", "invalid_name", 1, 1)]
-    [InlineData("{{@unsubscribeUrl}}", "unknown_system_value", 1, 1)]
+    [InlineData("{{@unsubscribe}}", "unknown_system_value", 1, 1)]
+    [InlineData("{{@unsubscribeUrl.host}}", "unknown_system_value", 1, 1)]
+    [InlineData("{{@root.@unsubscribeUrl}}", "invalid_name", 1, 1)]
+    [InlineData("{{#each @unsubscribeUrl}}{{/each}}", "unknown_system_value", 1, 1)]
     [InlineData("{{#if @index}}{{/if}}", "unknown_system_value", 1, 1)]
     [InlineData("{{this}}", "this_outside_each", 1, 1)]
     [InlineData("{{#if this.a}}{{/if}}", "this_outside_each", 1, 1)]
@@ -101,6 +104,18 @@ public sealed class TemplateParserTests
     [InlineData("a\n\rb", "invalid_characters", 2, 1)]
     public void Errors_name_the_reason_line_and_column(string source, string reason, int line, int column) =>
         Assert.Equal(new TemplateSyntaxError(reason, line, column), Refused(source));
+
+    [Fact]
+    public void The_unsubscribe_link_is_a_system_value_and_not_a_variable_of_the_caller()
+    {
+        var parsed = TemplateParser.Parse(
+            "{{#each items}}{{@unsubscribeUrl}}{{/each}}{{#if @unsubscribeUrl}}x{{/if}}", 1000);
+        Assert.Null(parsed.Error);
+        Assert.Equal(["items"], parsed.Document!.Variables);
+        // A subject is a header: it takes no link.
+        Assert.Equal(new TemplateSyntaxError("unknown_system_value", 1, 1),
+            TemplateParser.Parse("{{@unsubscribeUrl}}", 1000, singleLine: true).Error);
+    }
 
     // Not InlineData: the runner replaces a lone surrogate before the test sees it.
     [Fact]

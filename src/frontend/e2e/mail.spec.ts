@@ -140,8 +140,13 @@ test("a mailbox is created, receives mail, and a mail program reads it and repli
   expect(inbox.folders).toEqual(expect.arrayContaining(["INBOX","Drafts","Sent","Trash","Junk"]));
   // The shared mailbox the user was given access to.
   expect(inbox.folders.filter(x=>x.startsWith("Shared/info@"+domain))).not.toEqual([]);
-  expect(inbox.messages).toHaveLength(1);
-  const [received]=inbox.messages;
+  expect(inbox.messages).toHaveLength(2);
+  // OQ-031: the user is told that an administrator made a password for them; the notice never holds it.
+  const notice=inbox.messages.find(x=>x.from.includes("postmaster@"+domain))!;
+  expect(notice.subject).toContain("New app password");
+  expect(notice.text).toContain('Name: "Thunderbird"');
+  expect(notice.text).not.toContain(password);
+  const received=inbox.messages.find(x=>x.from==="bob@"+remote)!;
   expect(received).toMatchObject({from:"bob@"+remote,subject,text:expect.stringContaining(words)});
 
   const answer=(from:string,security:"tls"|"starttls")=>mailProgram<Sent>({action:"send",user:address,password,security,from,

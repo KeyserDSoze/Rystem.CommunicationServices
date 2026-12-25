@@ -1,5 +1,7 @@
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Templates;
 
 namespace Rystem.CommunicationServices.Business.Templates;
@@ -25,15 +27,17 @@ public sealed class TemplatedSendRequest
 
     public static TemplatedSendRequest? TryCreate(Guid senderId, string? from, IReadOnlyCollection<string?>? recipients,
         IReadOnlyCollection<string?>? cc, IReadOnlyCollection<string?>? bcc, IReadOnlyCollection<string?>? replyTo,
-        string? idempotencyKey, Guid templateId, int? version, TemplateVariables? variables) =>
+        string? idempotencyKey, Guid templateId, int? version, TemplateVariables? variables,
+        UnsubscribeRequest? unsubscribe = null) =>
         templateId != Guid.Empty && version is null or >= 1 &&
         EmailSubmission.TryCreate(senderId, from, recipients, "template", "template", null, idempotencyKey, cc, bcc,
-            replyTo) is { } envelope
+            replyTo, unsubscribe) is { } envelope
             ? new(envelope, templateId, version, variables) : null;
 }
 
 /// <summary>Renders once, before the message is stored. A replay is answered without reading the template.</summary>
-public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompiler compiler, DomainAdmissionPolicy policy)
+public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompiler compiler, DomainAdmissionPolicy policy,
+    IHostedUnsubscribeLinks? links = null)
 {
     public async Task<TemplatedSendResult> SendAsync(ApiKeySendFence fence, TemplatedSendRequest request, CancellationToken ct)
     {
@@ -50,7 +54,15 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
             compiler.Compile(published.Source).Template is not { } template)
             return new(TemplatedSendStatus.Unavailable);
 
-        var rendered = TemplateRendering.Render(template, variables);
+        // Issued before rendering, so that body and header carry the same link; stored only if the message is.
+        string? hosted = null;
+        if (envelope.Unsubscribe?.Mode == UnsubscribeMode.Hosted)
+        {
+            hosted = links is null ? null : await links.CreateAsync(ct);
+            if (hosted is null) return new(TemplatedSendStatus.UnsubscribeUnavailable);
+        }
+        var rendered = TemplateRendering.Render(template, variables, hosted ?? envelope.UnsubscribeUrl ??
+            (envelope.Unsubscribe?.Mailto is { } mailto ? UnsubscribeHeaders.MailtoUri(mailto) : null));
         if (rendered.Status != TemplateRenderingStatus.Rendered) return new(rendered.Status switch
         {
             TemplateRenderingStatus.MissingVariable => TemplatedSendStatus.MissingVariable,
@@ -62,8 +74,9 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
         // The last guard is the contract of inline mail itself.
         if (EmailSubmission.TryCreate(envelope.SenderId, envelope.From, envelope.Recipients.ToArray(), rendered.Subject,
                 rendered.Text, rendered.Html, envelope.IdempotencyKey, envelope.Cc.ToArray(), envelope.Bcc.ToArray(),
-                envelope.ReplyTo.ToArray()) is not { } submission)
+                envelope.ReplyTo.ToArray(), envelope.Unsubscribe) is not { } submission)
             return new(TemplatedSendStatus.InvalidSubject);
+        if (hosted is not null) submission = submission.WithUnsubscribeLink(hosted);
         return await store.EnqueueAsync(fence, submission, request.TemplateId, published.Version, fingerprint, ct);
     }
 }

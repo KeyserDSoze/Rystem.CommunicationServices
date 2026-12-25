@@ -25,7 +25,8 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
     private static readonly (string Name, int Arguments)[] Dispatcher =
     [
         ("rystem_delivery_claim", 1), ("rystem_delivery_route", 4), ("rystem_delivery_begin", 8),
-        ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5), ("rystem_delivery_content", 4)
+        ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5), ("rystem_delivery_content", 4),
+        ("rystem_delivery_return_path", 4), ("rystem_delivery_unsubscribe", 4)
     ];
     private static readonly (string Name, int Arguments)[] DeliveryHost =
     [
@@ -101,6 +102,8 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         DeliveryReference reference;
         DeliveryLease? lease = null;
         int[] ordinals;
+        // The option is read apart from the claim, whose columns stay as they are; it is part of the fingerprint.
+        (UnsubscribeRequest? Request, string? Link) unsubscribe = default;
         await using (var command = source.CreateCommand("SELECT * FROM rystem_delivery_claim(@kinds)"))
         {
             command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
@@ -108,6 +111,8 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             if (!await reader.ReadAsync(ct)) return null;
             reference = new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
             ordinals = reader.GetFieldValue<int[]>(7);
+            // Only mail of an API key can ask for unsubscribe headers.
+            if (!reader.IsDBNull(8)) unsubscribe = await UnsubscribeAsync(reference, ct);
             // Only a portal test and a submitted message have no key, and only the latter has no subject here; the
             // database enforces both.
             var mailbox = reader.IsDBNull(21);
@@ -130,8 +135,10 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
                         recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], reader.GetString(18),
                         reader.GetFieldValue<byte[]>(19))
                     : EmailSubmission.TryCreate(fence.SenderId, fence.Address, recipients[..toCount], subject, body, html,
-                        reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo)
+                        reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo,
+                        unsubscribe.Request)
                 : null;
+            if (unsubscribe.Link is { } link) submission = submission?.WithUnsubscribeLink(link);
             if (submission is not null && string.Equals(submission.From, fence.Address, StringComparison.Ordinal) &&
                 string.Equals(name, SenderDisplayName.Normalize(name), StringComparison.Ordinal) &&
                 submission.EnvelopeRecipients.SequenceEqual(recipients, StringComparer.Ordinal) &&
@@ -149,6 +156,19 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             await CompleteAsync(reference, ordinals.Select(x => new RecipientResult(x, RecipientState.Failed)).ToArray(),
                 "permanent_failure", TimeSpan.Zero, ct);
         return lease;
+    }
+
+    private async Task<(UnsubscribeRequest?, string?)> UnsubscribeAsync(DeliveryReference reference, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT * FROM rystem_delivery_unsubscribe(@tenant,@message,@delivery,@lease)");
+        Bind(command, reference);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return default;
+        var hosted = reader.GetInt16(0) == (short)UnsubscribeMode.Hosted;
+        var url = reader.IsDBNull(1) ? null : reader.GetString(1);
+        var request = UnsubscribeRequest.TryCreate(hosted ? "hosted" : "custom", hosted ? null : url,
+            reader.IsDBNull(2) ? null : reader.GetString(2));
+        return (request, hosted ? url : null);
     }
 
     /// <returns>Null unless the lease holds a submitted message.</returns>
@@ -181,6 +201,14 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             new(reader.GetString(1), reader.GetInt32(2), (RelayTlsMode)reader.GetInt16(3), reader.GetString(4)),
             new(reader.GetString(6), reader.GetFieldValue<byte[]>(5)), reader.GetInt64(7));
         return new(status, reader.GetInt64(8), relay);
+    }
+
+    public async Task<string?> ReturnPathLabelAsync(DeliveryReference reference, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT rystem_delivery_return_path(@tenant,@message,@delivery,@lease)");
+        Bind(command, reference);
+        return await command.ExecuteScalarAsync(ct) as string;
     }
 
     public async Task<BegunHandoff?> BeginAsync(DeliveryReference reference, DkimHandoffRevision revision, long routeRevision,

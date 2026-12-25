@@ -55,13 +55,13 @@ The HTML dispatch fix (tasks T002–T003 of the first draft of this list) is don
 ### Implementation
 
 - [x] T018 Implement `DeliveryOutcome.cs`, `SmtpReplyClassifier.cs`, `RetrySchedule.cs` in `src/backend/Domains/Mail/`.
-- [ ] T019 Add the delivery-unit migration (tables, claim/begin/complete/release, enqueue snapshot, status, retention, bounce recording, event append) with role guards. Open: event append waits for the 003 mail event outbox; the rest is delivered in schema 48.
+- [x] T019 Add the delivery-unit migration (tables, claim/begin/complete/release, enqueue snapshot, status, retention, bounce recording, event append) with role guards. In schema 48; the event append is the triggers of schema 68 ([ADR 0272](../../adr/0272-mail-event-outbox.md)).
 - [x] T020 Implement `src/backend/Business/Mail/IDeliveryStore.cs`, `IDeliveryTransport.cs`, `DeliveryService.cs` and `src/backend/Infrastructures/Mail/PostgresDeliveryStore.cs`.
 - [x] T021 Move `Business/Email/OutboxDispatchService.cs`, `OutboxWorkerLifecycle.cs`, `EmailTransport.cs` and `Applications/Email/OutboxDispatchHostedService.cs` to units (`platform_relay`, using the portal platform relay when saved), keeping dispatch tests and the Postfix relay lab green.
 
 ## Phase 5 — Message list, status and test send (002-US-06)
 
-- [ ] T022 [P] Add list filtering, paging, detail redaction, isolation and event tests in `tests/backend/Applications.Tests/Mail/MessageAdminHttpTests.cs` (002-AC-26, 002-AC-27). Open: event tests wait for the 003 mail event outbox; filtering, paging, redaction and isolation are covered.
+- [x] T022 [P] Add list filtering, paging, detail redaction, isolation and event tests in `tests/backend/Applications.Tests/Mail/MessageAdminHttpTests.cs` (002-AC-26, 002-AC-27). Event tests are in this file, `MailEventProducerTests` and `MailEventReaderTests`.
 - [x] T023 [P] Add test-send authorization, suppression, quota, rate limit, audit and same-pipeline tests in `tests/backend/Applications.Tests/Mail/PortalTestSendTests.cs` (002-AC-28).
 - [x] T024 Add the query functions and test-send origin migration; implement `IMessageQueryStore.cs`, `PortalTestSendService.cs`, `PostgresMessageQueryStore.cs`. Delivered in schema 56 ([ADR 0265](../../adr/0265-portal-messages-and-test-send.md)).
 - [x] T025 Implement `src/backend/Applications/Email/MessageAdminEndpoints.cs`.
@@ -82,22 +82,22 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 - [x] T031 [P] Add return-path codec and DNS requirement matrix tests in `tests/backend/Domains.Tests/Mail/ReturnPathAddressTests.cs` and `SenderDnsRequirementsTests.cs` (002-AC-22).
 - [x] T032 [P] Add readiness, staleness, `sender_domain_not_ready` and handoff recheck tests in `tests/backend/Applications.Tests/Mail/SenderReadinessTests.cs`, extending 005's `tests/backend/Applications.Tests/DnsLookupTests.cs` for A/AAAA/PTR and no-data versus non-existent results (002-AC-23). In `Mail/SenderReadiness{Service,Store}Tests.cs` and `DirectDeliveryStoreTests.cs`; A, AAAA, PTR and no-data were already covered by `DnsLookupTests.cs`.
-- [ ] T033 [P] Add envelope sender per mode, header set and DKIM coverage tests in `tests/backend/Applications.Tests/Mail/SenderAlignmentTests.cs` (002-AC-24). Open: direct envelope sender and DKIM are covered by `DirectDeliveryTests.cs` and the end-to-end test; relay return-path modes and the header set are not.
+- [x] T033 [P] Add envelope sender per mode, header set and DKIM coverage tests in `tests/backend/Applications.Tests/Mail/SenderAlignmentTests.cs` (002-AC-24). Schema 66: relay modes, header set, DKIM coverage and feedback for aligned relay units.
 
 ### Implementation
 
 - [x] T034 Implement `ReturnPathAddress.cs`, `SenderDnsRequirements.cs` and `SenderReadinessService.cs` (over 005's `IDnsLookup`) with its migration. Schema 61.
-- [ ] T035 Apply return-path modes in the relay transport and dispatch path. Open: relays keep the From address as envelope sender.
-- [ ] T036 Implement `SenderReadinessEndpoints.cs`; extend `src/frontend/tests/delivery.spec.ts`, then `DeliveryPanel.tsx` and `SenderPanel.tsx`. Open: the endpoints and the Delivery section cover direct delivery (`tests/direct-delivery.spec.ts`); relay warnings and `SenderPanel.tsx` are not done.
+- [x] T035 Apply return-path modes in the relay transport and dispatch path. Schema 66 (`rystem_delivery_return_path`); aligned needs the platform bounce host, and falls back to the sender address if that host is later removed.
+- [ ] T036 Implement `SenderReadinessEndpoints.cs`; extend `src/frontend/tests/delivery.spec.ts`, then `DeliveryPanel.tsx` and `SenderPanel.tsx`. Open: the endpoints and the Delivery section cover direct delivery (`tests/direct-delivery.spec.ts`) and the return-path mode of relays (`tests/delivery.spec.ts`, `delivery-platform.spec.ts`); an aligned relay's return-path records appear in the domain DNS records panel; no relay warnings in `SenderPanel.tsx`.
 
 ## Phase 8 — Unsubscribe headers (002-US-05)
 
-- [ ] T037 [P] Add tests for every row of the v4 normalization table, pinned v4 vectors, unchanged v1–v3 vectors and composed/signed headers in `tests/backend/Domains.Tests/EmailSubmissionTests.cs` and `tests/backend/Applications.Tests/DkimMimeSignerTests.cs` (002-AC-25).
-- [ ] T038 [P] Add one-click `POST`, non-mutating `GET`, unknown token, scope, `409 recipient_unsubscribed` and budget tests in `tests/backend/Applications.Tests/Mail/UnsubscribeHttpTests.cs`.
-- [ ] T039 Implement `Domains/Mail/UnsubscribeRequest.cs`, fingerprint v4 in `Domains/Email/EmailSubmission.cs`, the send contract in `PublicEmailEndpoints.cs`, composer, signer and transport header changes, the migration (starting from the latest enqueue definition), `IHostedUnsubscribeLinks.cs` and `UnsubscribeService.cs`.
-- [ ] T038a Add templated unsubscribe tests (`{{@unsubscribeUrl}}` in hosted and custom modes, `template-request.v2` vector, replay creates no token, concurrent first requests, link in body and headers, failed enqueue leaves no token) in `tests/backend/Applications.Tests/Mail/TemplatedUnsubscribeTests.cs` (002-AC-29).
-- [ ] T039a Implement the link step in 011's templated send flow and `Domains/Templates/TemplateRequestFingerprint.cs` v2.
-- [ ] T040 Implement `UnsubscribeEndpoints.cs`, the edge route in `deploy/nginx/`, and the unsubscribe list in `SuppressionPanel.tsx` with Playwright coverage.
+- [x] T037 [P] Add tests for every row of the v5 normalization table, pinned v5 vectors, unchanged v1–v3 vectors and composed/signed headers (002-AC-25). Done as v5 (4 is submitted mail since schema 64) in `Domains.Tests/Mail/UnsubscribeRequestTests.cs` and `Applications.Tests/Mail/UnsubscribeDeliveryTests.cs`.
+- [x] T038 [P] Add one-click `POST`, non-mutating `GET`, unknown token, scope, `409 recipient_unsubscribed` and budget tests in `tests/backend/Applications.Tests/Mail/UnsubscribeHttpTests.cs`.
+- [x] T039 Implement `Domains/Mail/UnsubscribeRequest.cs`, fingerprint v5 in `Domains/Email/EmailSubmission.cs`, the send contract in `PublicEmailEndpoints.cs`, composer, signer and transport header changes, the migration (starting from the latest enqueue definition), `IHostedUnsubscribeLinks.cs` and `UnsubscribeService.cs`.
+- [x] T038a Add templated unsubscribe tests (`{{@unsubscribeUrl}}` in hosted and custom modes, `template-request.v2` vector, replay creates no token, concurrent first requests, link in body and headers, failed enqueue leaves no token) in `tests/backend/Applications.Tests/Mail/TemplatedUnsubscribeTests.cs` (002-AC-29).
+- [x] T039a Implement the link step in 011's templated send flow and `Domains/Templates/TemplateRequestFingerprint.cs` v2.
+- [x] T040 Implement `UnsubscribeEndpoints.cs`, the edge route in `deploy/nginx/`, and the unsubscribe list in `SuppressionPanel.tsx` with Playwright coverage.
 
 ## Phase 9 — Direct-MX engine (002-US-02)
 
@@ -131,7 +131,7 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 Direct delivery cannot be enabled in production with this platform alone until this phase and the 004 listener exist: the bounce host check needs a server that accepts delivery reports.
 
-- [ ] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18). Open: events wait for the 003 outbox; the other cases are done.
+- [x] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18). Events are asserted here; complaints (ARF) are not processed.
 - [x] T054 Implement `Business/Mail/IFeedbackReportHandler.cs`, `FeedbackReportService.cs`, `Infrastructures/Mail/PostgresReturnPathStore.cs` and the restricted functions.
 - [x] T055 Add an end-to-end lab test (send, DSN to the 004 bounce listener, `bounced` state) once the 004 bounce-only slice is available, and the bounce host preflight probe against it. In `FeedbackIntakeTests` and `tools/e2e/`.
 
