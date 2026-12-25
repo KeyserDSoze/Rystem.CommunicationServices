@@ -1,13 +1,13 @@
 import {expect,test,type Locator,type Page} from "@playwright/test";
-import {info,platformSession,publish,verifyDkim} from "./stack";
+import {bounceBack,info,platformSession,publish,verifyDkim} from "./stack";
 import {button,copied,field,watch} from "./support";
 
 test.use({storageState:platformSession});
 
 interface Captured {ID:string;To:{Address:string}[]}
 const authorization={Authorization:"Basic "+Buffer.from("rystem:"+info.mailPassword).toString("base64")};
-// The delivery host and the receiving server of deploy/compose.e2e.yml.
-const host=info.subnet+".14",receiver=info.subnet+".15";
+// The delivery host, the receiving server and the bounce listener of deploy/compose.e2e.yml.
+const host=info.subnet+".14",receiver=info.subnet+".15",listener=info.subnet+".16";
 const recipients="rystem-e2e-receiver.org",mx="mx."+recipients;
 const bounce="mx.rystem-e2e-bounce.org",spf="spf.rystem-e2e-bounce.org",ehlo="out.rystem-e2e-bounce.org";
 const domain="rystem-e2e-platform.org";
@@ -24,7 +24,7 @@ test("the platform delivers directly to a receiving server once the checks and t
   const seen=await watch(page);
   publish(recipients,"10 "+mx,"MX");
   publish(mx,receiver,"A");
-  publish(bounce,receiver,"A");
+  publish(bounce,listener,"A");
   publish(ehlo,host,"A");
   publish(host.split(".").reverse().join(".")+".in-addr.arpa",ehlo,"PTR");
   await page.goto("/");
@@ -100,11 +100,34 @@ test("the platform delivers directly to a receiving server once the checks and t
   expect(wire).toContain(host);
   expect(verifyDkim(wire).verified).toBe(true);
 
+  // 002-US-04, 004-AC-15: a receiving server takes a message and returns it later. Its report goes to the return
+  // path through the published records, over STARTTLS, to the platform's own listener.
+  const gone="gone@"+recipients;
+  await field(page,"Send to").fill(gone);
+  await form.getByRole("button",{name:"Send test email",exact:true}).click();
+  await expect(followed).toContainText(gone);
+  await expect(followed).toContainText("Accepted by the recipient's mail server",{timeout:60000});
+  const captured=await (await request.get(mailbox+"search?query="+encodeURIComponent("to:"+gone),{headers:authorization})).json() as {messages:Captured[]};
+  const returned=bounceBack(await (await request.get(mailbox+"message/"+captured.messages[0].ID+"/raw",{headers:authorization})).text());
+  expect(returned).toMatchObject({mx:bounce,tls:expect.stringMatching(/^TLSv1\.[23]$/),reply:250,relayRefused:true});
+
+  await button(page,"Refresh messages").click();
+  const row=page.getByTestId(/^message-(?!filters)/).filter({hasText:gone});
+  await expect(row).toContainText("Returned as undeliverable");
+  await field(page,"Send to").fill(gone);
+  await form.getByRole("button",{name:"Send test email",exact:true}).click();
+  await expect(page.getByTestId("test-refusal")).toContainText("This address is on the suppression list, so nothing is sent to it.");
+  await button(page,"Suppressions section").click();
+  await expect(page.getByText(gone,{exact:true})).toBeVisible();
+  await expect(page.getByText("Hard bounce exclusion").first()).toBeVisible();
+  await button(page,"Messages section").click();
+
   // A recipient domain that does not exist is refused for good, in plain words.
   await field(page,"Send to").fill("nobody@nowhere."+recipients);
   await form.getByRole("button",{name:"Send test email",exact:true}).click();
   await expect(followed).toContainText("The recipient domain does not exist. Check the address.",{timeout:60000});
   await expect(followed).toContainText("Not sent");
   expect(seen.problems).toEqual([]);
-  expect(seen.refused).toEqual([]);
+  // Only the test to the suppressed address was refused, and the page said why.
+  expect(seen.refused).toEqual(["409 POST /api/admin/email/messages/test"]);
 });

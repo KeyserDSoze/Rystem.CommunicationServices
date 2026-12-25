@@ -30,7 +30,8 @@ ENV DOTNET_EnableDiagnostics=0
 USER $APP_UID
 ENTRYPOINT ["/app/collector/DsnCollector"]
 
-# The delivery host of direct delivery (deploy/compose.delivery.yml).
+# The mail host of direct delivery: the delivery role (deploy/compose.delivery.yml) or the bounce listener
+# (deploy/compose.mx.yml, MailHost__Role=mx).
 FROM ${DOTNET_ASPNET_IMAGE} AS mailhost
 WORKDIR /app
 COPY --from=publish /publish/mailhost/ ./

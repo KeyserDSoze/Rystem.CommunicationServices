@@ -36,12 +36,12 @@
 
 ## Phase 3 — Certificate source for the bounce listener (MVP, direct delivery)
 
-- [ ] T012 [006-US-02] Add `src/backend/Business/Mail/Certificates/ICertificateSource.cs` and a synthetic CA helper `tests/backend/Applications.Tests/SyntheticCertificates.cs`.
-- [ ] T013 [P] [006-US-02] Add failing validation tests (key, SAN, EKU, CA flag, dates, chain, algorithms) in `tests/backend/Applications.Tests/CertificateValidatorTests.cs` (006-AC-06).
-- [ ] T014 [P] [006-US-02] Add failing loopback SNI, default host, reload and last-good tests in `tests/backend/Applications.Tests/FileCertificateSourceTests.cs` (006-AC-04, 05).
-- [ ] T015 [006-US-02] Implement `src/backend/Infrastructures/Certificates/CertificateValidator.cs`, `FileCertificateSource.cs`, `TlsServerOptions.cs`, `CertificateSourceRegistration.cs`.
-- [ ] T016 [006-US-02] Add failing source configuration tests (disabled by default) in `tests/backend/Applications.Tests/CertificateConfigurationTests.cs`, then bind them in `src/backend/Infrastructures/Certificates/CertificateSourceRegistration.cs` for `MailHost`.
-- [ ] T017 [006-US-02] Document file mode and reuse of existing staging tools in `docs/tls-certificates.md`.
+- [x] T012 [006-US-02] Add `src/backend/Business/Mail/Certificates/ICertificateSource.cs` and a synthetic CA helper `tests/backend/Applications.Tests/SyntheticCertificates.cs`.
+- [x] T013 [P] [006-US-02] Add failing validation tests (key, SAN, EKU, CA flag, dates, chain, algorithms) in `tests/backend/Applications.Tests/CertificateValidatorTests.cs` (006-AC-06).
+- [x] T014 [P] [006-US-02] Add failing loopback SNI, default host, reload and last-good tests in `tests/backend/Applications.Tests/FileCertificateSourceTests.cs` (006-AC-04, 05).
+- [x] T015 [006-US-02] Implement `src/backend/Infrastructures/Certificates/CertificateValidator.cs`, `FileCertificateSource.cs`, `TlsServerOptions.cs`, `CertificateSourceRegistration.cs`.
+- [x] T016 [006-US-02] Add failing source configuration tests (disabled by default) in `tests/backend/Applications.Tests/CertificateConfigurationTests.cs`, then bind them in `src/backend/Infrastructures/Certificates/CertificateSourceRegistration.cs` for `MailHost`.
+- [x] T017 [006-US-02] Document file mode and reuse of existing staging tools in `docs/tls-certificates.md`.
 
 ## External acceptance (MVP, real Azure)
 

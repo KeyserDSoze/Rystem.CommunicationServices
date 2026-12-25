@@ -54,7 +54,7 @@ public static class RuntimeDatabaseGuard
                 )
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND (p.proname LIKE 'rystem_dns_%' OR p.proname LIKE 'rystem_dkim_%' OR p.proname LIKE 'rystem_api_key_%' OR p.proname LIKE 'rystem_transport_%' OR p.proname LIKE 'rystem_delivery_%'
-                            OR p.proname LIKE 'rystem_admin_%' OR p.proname LIKE 'rystem_outbox_%'
+                            OR p.proname LIKE 'rystem_admin_%' OR p.proname LIKE 'rystem_outbox_%' OR p.proname LIKE 'rystem_feedback_%'
                             OR p.proname = 'rystem_suppression_record'
                             OR p.proname IN ('rystem_recover_administrator','rystem_readiness'))
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))

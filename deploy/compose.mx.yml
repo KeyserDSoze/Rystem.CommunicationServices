@@ -1,0 +1,43 @@
+# The bounce listener of direct delivery (MailHost, MailHost__Role=mx), for a server with a fixed public address
+# and inbound port 25 open: docs/bounce-listener.md. Run from the repository root with
+# docker compose --env-file <private paths file> -f deploy/compose.mx.yml up -d mx
+services:
+  mx:
+    image: ${RYSTEM_MAILHOST_IMAGE:?reviewed mail host image required}
+    env_file:
+      - path: ${RYSTEM_MX_ENV:?private listener environment file required}
+        required: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      # The only HTTP listener is the health port, which is not published.
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: mx
+      Mx__Enabled: "true"
+      Mx__Mode: FeedbackOnly
+      MailPlatform__MxHostName: ${RYSTEM_MX_HOSTNAME:?name of the bounce host required}
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: ${RYSTEM_MX_HOSTNAME}
+      Certificates__Hosts__0__Usages: Mx
+      Certificates__Hosts__0__DefaultFor: Mx
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+    volumes:
+      - ${RYSTEM_MX_CERTIFICATES:?folder with fullchain.pem and privkey.pem required}:/certificates:ro
+    ports:
+      - "25:2525"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      # Reports over 128 KiB are held here, encrypted, while they are handled.
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
+    mem_limit: 1g
+    healthcheck:
+      test: [CMD, dotnet, MailHost.dll, --health-probe]
+      interval: 30s
+      retries: 3
+    # A report being recorded gets two minutes to finish.
+    stop_grace_period: 150s
+    # It holds no state: after a crash it comes back by itself.
+    restart: unless-stopped

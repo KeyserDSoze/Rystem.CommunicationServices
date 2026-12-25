@@ -131,9 +131,9 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 Direct delivery cannot be enabled in production with this platform alone until this phase and the 004 listener exist: the bounce host check needs a server that accepts delivery reports.
 
-- [ ] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18).
-- [ ] T054 Implement `Business/Mail/IFeedbackReportHandler.cs`, `FeedbackReportService.cs`, `Infrastructures/Mail/PostgresReturnPathStore.cs` and the restricted functions.
-- [ ] T055 Add an end-to-end lab test (send, DSN to the 004 bounce listener, `bounced` state) once the 004 bounce-only slice is available, and the bounce host preflight probe against it.
+- [ ] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18). Open: events wait for the 003 outbox; the other cases are done.
+- [x] T054 Implement `Business/Mail/IFeedbackReportHandler.cs`, `FeedbackReportService.cs`, `Infrastructures/Mail/PostgresReturnPathStore.cs` and the restricted functions.
+- [x] T055 Add an end-to-end lab test (send, DSN to the 004 bounce listener, `bounced` state) once the 004 bounce-only slice is available, and the bounce host preflight probe against it. In `FeedbackIntakeTests` and `tools/e2e/`.
 
 ## Phase 12 — MVP lab, verification and documentation
 

@@ -122,14 +122,14 @@ class Compose(unittest.TestCase):
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
-                     "delivery", "receiver", "egress"):
+                     "delivery", "receiver", "egress", "mx", "bouncer"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress"):
+                     "egress", "mx", "bouncer"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
@@ -151,6 +151,21 @@ class Compose(unittest.TestCase):
         self.assertEqual("10.213.0.15", self.services["receiver"]["networks"]["stack"]["ipv4_address"])
         application = self.services["application"]["environment"]
         self.assertFalse([key for key in application if key.startswith("EmailDelivery__Lab")])
+
+    def test_the_bounce_listener_runs_as_it_would_in_production_and_is_not_published(self):
+        listener = self.services["mx"]
+        settings = listener["environment"]
+        self.assertEqual(self.services["delivery"]["image"], listener["image"])
+        self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
+        self.assertEqual(("mx", "true", "FeedbackOnly"),
+                         (settings["MailHost__Role"], settings["Mx__Enabled"], settings["Mx__Mode"]))
+        self.assertEqual("Mx", settings["Certificates__Hosts__0__Usages"])
+        self.assertIn("Username=rystem_mx;", settings["ConnectionStrings__PostgresMx"])
+        self.assertEqual(["ConnectionStrings__PostgresMx"], [key for key in settings if key.startswith("ConnectionStrings")])
+        self.assertIn("--health-probe", listener["healthcheck"]["test"])
+        self.assertFalse(listener.get("ports"))
+        self.assertEqual("10.213.0.16", listener["networks"]["stack"]["ipv4_address"])
+        self.assertEqual(["tools"], self.services["bouncer"]["profiles"])
 
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]
@@ -201,6 +216,43 @@ class DeliveryHostCompose(unittest.TestCase):
         self.assertEqual("https://echo.example.invalid/ip", settings["EmailDelivery__EgressCheckUrl"])
         text = (stack.ROOT / "deploy/compose.delivery.yml").read_text()
         self.assertNotIn("EmailDelivery__Lab", text)
+
+
+class BounceListenerCompose(unittest.TestCase):
+    """deploy/compose.mx.yml: the bounce listener an operator runs."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        runtime = Path(folder.name) / "mx.env"
+        runtime.write_text("")
+        env = Path(folder.name) / "paths.env"
+        env.write_text(f"RYSTEM_MAILHOST_IMAGE=example.invalid/mailhost:reviewed\nRYSTEM_MX_ENV={runtime}\n"
+            f"RYSTEM_MX_CERTIFICATES={folder.name}\nRYSTEM_MX_HOSTNAME=mx.example.invalid\n")
+        output = subprocess.run(["docker", "compose", "--env-file", str(env), "-f",
+            str(stack.ROOT / "deploy/compose.mx.yml"), "config", "--format", "json"], capture_output=True, text=True)
+        if output.returncode:
+            raise AssertionError(output.stderr)
+        cls.services = json.loads(output.stdout)["services"]
+
+    def test_only_the_mail_port_is_published_and_the_listener_is_hardened(self):
+        [(name, service)] = self.services.items()
+        self.assertEqual("mx", name)
+        self.assertEqual(["ALL"], service["cap_drop"])
+        self.assertTrue(service["read_only"])
+        self.assertEqual([("25", 2525)], [(port["published"], port["target"]) for port in service["ports"]])
+        self.assertEqual("2m30s", service["stop_grace_period"])
+        # A listener anyone can reach comes back by itself; it holds no state.
+        self.assertEqual("unless-stopped", service["restart"])
+        self.assertTrue(service["mem_limit"])
+        self.assertIn("--health-probe", service["healthcheck"]["test"])
+        [certificates] = service["volumes"]
+        self.assertTrue(certificates["read_only"])
+        settings = service["environment"]
+        self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
+        self.assertEqual(("mx", "FeedbackOnly", "mx.example.invalid"),
+                         (settings["MailHost__Role"], settings["Mx__Mode"], settings["MailPlatform__MxHostName"]))
 
 
 if __name__ == "__main__":

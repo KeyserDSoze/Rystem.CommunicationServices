@@ -41,6 +41,27 @@ public sealed class ReturnPathAddressTests
         Assert.False(ReturnPathAddress.TryParse(address, "bounce", out _, out _));
 
     [Theory]
+    [InlineData("b+0f8fad5bd9cb469fa16570867728950e@bounce.example.test", "0f8fad5bd9cb469fa16570867728950e", "bounce.example.test")]
+    [InlineData("B+0F8FAD5BD9CB469FA16570867728950E@Returns.Example.TEST", "0f8fad5bd9cb469fa16570867728950e", "returns.example.test")]
+    // The preflight probe (002-FR-047 check 5) carries no message.
+    [InlineData("b+00000000000000000000000000000000@bounce.mx.example.test", "00000000000000000000000000000000", "bounce.mx.example.test")]
+    public void A_report_address_is_read_before_the_label_is_known(string address, string token, string host)
+    {
+        Assert.True(ReturnPathAddress.TryRead(address, out var read, out var name));
+        Assert.Equal((Guid.ParseExact(token, "N"), host), (read, name));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("postmaster@bounce.example.test")]
+    [InlineData("b+0f8fad5bd9cb469fa16570867728950e@localhost")]
+    [InlineData("b+0f8fad5bd9cb469fa16570867728950e@bounce.example.test@x.test")]
+    [InlineData("b+0f8fad5bd9cb469fa16570867728950e@[192.0.2.1]")]
+    [InlineData("b+0f8fad5bd9cb469fa16570867728950@bounce.example.test")]
+    public void Other_addresses_are_not_report_addresses(string? address) =>
+        Assert.False(ReturnPathAddress.TryRead(address, out _, out _));
+
+    [Theory]
     [InlineData("bounce", true)]
     [InlineData("rp-1", true)]
     [InlineData("", false)]

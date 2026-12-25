@@ -1,0 +1,14 @@
+smuggling-lf-dot-lf	Subject: a\r\n\r\nx\n.\nMAIL FROM:<a@evil.test>\r\nRCPT TO:<v@example.test>\r\nDATA\r\n
+smuggling-lf-dot-crlf	Subject: a\r\n\r\nx\n.\r\nMAIL FROM:<a@evil.test>\r\n
+smuggling-crlf-dot-lf	x\r\n.\nMAIL FROM:<a@evil.test>\r\n
+smuggling-cr-dot-cr	x\r.\rMAIL FROM:<a@evil.test>\r\n
+smuggling-crlf-dot-cr	x\r\n.\rMAIL FROM:<a@evil.test>\r\n
+smuggling-crlf-nul-dot	x\r\n\x00.\r\nMAIL FROM:<a@evil.test>\r\n
+smuggling-dot-space	x\r\n. \r\nMAIL FROM:<a@evil.test>\r\n.\r\n
+stuffed	..\r\n.a\r\n\r\n.\r\n
+empty	.\r\n
+dsn-like	From: a@b.test\r\nContent-Type: multipart/report\r\n\r\n--x\r\n.\r\n
+commands	EHLO client.example\r\nMAIL FROM:<> SIZE=10\r\nRCPT TO:<b+0123456789abcdef0123456789abcdef@bounce.example.test>\r\nDATA\r\n
+long-command	MAIL FROM:<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>\r\n
+quoted	MAIL FROM:<"a\\\"b"@example.test>\r\nRCPT TO:<"unterminated@example.test>\r\n
+high-bytes	RCPT TO:<\xc3\xa9\xff\xfe@example.test>\r\n

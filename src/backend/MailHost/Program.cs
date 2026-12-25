@@ -1,9 +1,22 @@
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.MailHost;
 using Rystem.CommunicationServices.MailHost.Delivery;
+using Rystem.CommunicationServices.MailHost.Hosting;
+using Rystem.CommunicationServices.MailHost.Inbound;
+
+if (args is ["--health-probe"])
+    return await HealthProbe.RunAsync(int.TryParse(Environment.GetEnvironmentVariable("Mx__HealthPort"), out var port)
+        ? port : MxOptions.DefaultHealthPort);
 
 var builder = WebApplication.CreateBuilder(args);
+// One role per process; anything but mx is read as the delivery role, which refuses other values.
+if (string.Equals(builder.Configuration["MailHost:Role"], nameof(MailHostRole.Mx), StringComparison.OrdinalIgnoreCase))
+{
+    await MxApplication.Build(builder).RunAsync();
+    return 0;
+}
 builder.Services.AddSingleton(sp => DeliveryOptions.Read(sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<IHostEnvironment>()));
 builder.Services.AddSingleton(sp =>
@@ -34,5 +47,6 @@ var app = builder.Build();
 _ = app.Services.GetRequiredService<DeliveryOptions>();
 app.MapGet("/api/health", () => Results.Ok());
 await app.RunAsync();
+return 0;
 
 public partial class Program;

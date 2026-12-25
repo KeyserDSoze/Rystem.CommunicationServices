@@ -35,6 +35,8 @@ PORTS = {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446}
 MARKER = "stack.json"
 # The MX of the recipient domain the end-to-end test delivers to.
 RECEIVER_HOST = "mx.rystem-e2e-receiver.org"
+# The name of the platform's bounce listener in deploy/compose.e2e.yml.
+BOUNCE_HOST = "mx.rystem-e2e-bounce.org"
 
 
 class StackError(Exception):
@@ -151,7 +153,8 @@ def certificates(folder, host):
 
     key_and("-x509", "-days", "30", "-subj", "/CN=Rystem local stack (one run)", "-keyout", "ca.key", "-out", "ca.crt",
             "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-    for name, names in (("edge", f"DNS:{host},IP:127.0.0.1"), ("application", "DNS:application.internal")):
+    for name, names in (("edge", f"DNS:{host},IP:127.0.0.1"), ("application", "DNS:application.internal"),
+                        ("mx", "DNS:" + BOUNCE_HOST)):
         (folder / "extensions").write_text(
             f"subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n"
             "keyUsage=critical,digitalSignature,keyEncipherment\nauthorityKeyIdentifier=keyid\n")
@@ -171,7 +174,8 @@ def make_tls(folder, host, password):
     openssl = certificates(folder, host)
     openssl("pkcs12", "-export", "-inkey", "application.key", "-in", "application.crt", "-out", "application.pfx",
             "-passout", "env:PFX_PASSWORD", env={"PFX_PASSWORD": password})
-    for leftover in ("ca.key", "ca.srl", "edge.csr", "application.csr", "application.key", "application.crt", "extensions"):
+    for leftover in ("ca.key", "ca.srl", "edge.csr", "application.csr", "mx.csr", "application.key", "application.crt",
+                     "extensions"):
         (folder / leftover).unlink(missing_ok=True)
     # Readable by the unprivileged container users; the parent folder is private.
     for path in folder.iterdir():
@@ -293,6 +297,8 @@ def up(project, state, host):
         compose(project, state, "run", "--rm", "-T", "provision", "grant", what="Grants")
         step("Starting the application and the edges")
         compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge", "delivery")
+        step("Starting the bounce listener")
+        compose(project, state, "up", "-d", "--no-build", "--wait", "mx", what="Bounce listener start")
         info = {"project": project, "host": host, "adminPort": ports["admin"], "apiPort": ports["api"],
                 "mailPort": ports["mail"], "receiverPort": ports["receiver"], "subnet": subnet,
                 "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
@@ -301,7 +307,8 @@ def up(project, state, host):
     except BaseException:
         if (state / "env").exists():
             try:
-                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "delivery"))
+                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "delivery",
+                              "mx"))
             except StackError:
                 pass
         down(project, state)

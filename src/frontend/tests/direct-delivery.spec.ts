@@ -55,6 +55,7 @@ test("the platform operator is told what direct delivery needs, sets it up and r
   await expect(direct).toContainText("Direct delivery is off. Nothing is sent directly.");
   for(const need of ["A server with a fixed public IP address.","Outbound port 25 open.","Reverse DNS (PTR)","An SPF record","A bounce host:"])
     await expect(direct).toContainText(need);
+  await expect(direct).toContainText("run the platform's bounce listener (MailHost with MailHost__Role=mx)");
   await expect(direct).toContainText("No delivery host has reported in the last day.");
 
   await field(page,"Bounce host name").fill("mx.platform.test");

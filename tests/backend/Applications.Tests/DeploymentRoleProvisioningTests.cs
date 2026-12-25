@@ -15,7 +15,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_auth", "rystem_tenant", "rystem_api_key_ingress", "rystem_api_key_auth", "rystem_api_key_send",
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
-        "rystem_dns_provisioning", "rystem_delivery"
+        "rystem_dns_provisioning", "rystem_delivery", "rystem_mx"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -88,6 +88,10 @@ public sealed class DeploymentRoleProvisioningTests
             await correlation.ValidateAsync(runtime, tenant, Ct);
             await using var bounce = new PostgresRecipientBounceStore(As("rystem_bounce_feedback"));
             await bounce.ValidateAsync(runtime, tenant, Ct);
+
+            // The bounce listener.
+            await using var mx = new PostgresReturnPathStore(As("rystem_mx"));
+            await mx.ValidateAsync(Ct);
 
             // With email templates enabled, one more file is applied on top (provision.sh grant).
             await Execute(inside.ConnectionString, await File.ReadAllTextAsync(

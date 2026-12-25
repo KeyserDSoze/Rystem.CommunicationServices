@@ -80,6 +80,8 @@ TO rystem_tenant;
 
 Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13), rystem_readiness (schema 46), the transport functions (schema 47) and the API-key and suppression functions of the sections below. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
+`rystem_mx` (schema 62, `deploy/database/roles/rystem_mx.sql`) is the login of the [bounce listener](bounce-listener.md), which faces the Internet. It has `USAGE` on the schema and `EXECUTE` on `rystem_feedback_accepts(text)` and `rystem_feedback_record(uuid,text,text,boolean,integer)`, nothing else and no table; the listener refuses to start with more or less. `provision.sh` needs `RYSTEM_MX_PASSWORD`.
+
 ## 3. Start the HTTP host
 
 Set the environment to Production (not Development/Testing). Set ConnectionStrings__Postgres to the auth role and ConnectionStrings__PostgresTenant to the tenant role, both pointing to the same actual database and trusted schema. Remove Administration__InitialPassword and Administration__InitializeOnly from runtime configuration. HTTPS is required. Startup validates the database configuration and existing bootstrap account; it does not migrate or create accounts.

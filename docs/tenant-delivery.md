@@ -35,6 +35,8 @@ With direct delivery each recipient is handled on its own:
 
 **Messages** shows these states, why a message waits and, for direct delivery, how the connection was encrypted.
 
+A recipient's server can accept a message and return it later. The [bounce listener](bounce-listener.md) then shows the recipient as *returned as undeliverable* or *delivery delayed*; an address that does not exist (`5.1.1`) is added to the suppression list.
+
 ## Not available yet
 
-Bounce reports that arrive later are not processed, so a message can stay *accepted* although the recipient's server returns it afterwards. Unsubscribe headers, complaint handling, MTA-STS, DANE and dedicated address pools are not built.
+Delivery events and webhooks, unsubscribe headers, complaint handling, MTA-STS, DANE and dedicated address pools are not built.

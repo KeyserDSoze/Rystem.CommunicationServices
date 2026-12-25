@@ -25,6 +25,12 @@ export function verifyDkim(wire:string):{verified:boolean;record:string}{
   return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
     "run","--rm","-T","verify"],{input:wire,encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
 }
+/** Returns a captured message the way a receiving server would: a delivery report to its return path, found
+ * through the published records and sent over STARTTLS. */
+export function bounceBack(wire:string):{mx:string;tls:string;reply:number;relayRefused:boolean}{
+  return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
+    "run","--rm","-T","bouncer"],{input:wire,encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+}
 /** The password of the capture server's SMTP account. */
 export const relayPassword=()=>/^SMTP_PASSWORD=(.+)$/m.exec(readFileSync(state+"/env","utf8"))![1];
 export const initialPassword=()=>readFileSync(state+"/password","utf8").trim();

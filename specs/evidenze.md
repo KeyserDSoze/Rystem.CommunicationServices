@@ -519,3 +519,22 @@ CI for `bb9168a` on tag `test-20261225-deadlock`: `CI` 51725359222, `Frontend CI
 | Screens | Italian, desktop and narrow, from the real stack (`direct-v1-*`). |
 | Not exercised | No real recipient, provider, public DNS, blocklist or address service; no mail left the machine. `compose.delivery.yml` only as configuration, never started. IPv6 delivery over a network; no Postfix lab for direct delivery (T056); no upgrade of a real installation beyond the automated test from schema 60. CI not run. |
 | Open | The bounce host check needs a listener the platform lacks until 004. Events wait for the 003 outbox. Relay return-path modes (T035), metrics of the delivery host, Azure packaging. |
+
+## Bounce listener: 004 phases 1, 2 and 6, 002 phase 11, 006 phase 3, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `299caf0` (schema 61), not committed. Adds schema 62. |
+| Built | SMTP command grammar and `DATA` decoder; session engine with `STARTTLS`, limits, PROXY v2 and drain; `mx` role of `MailHost` (`FeedbackOnly`); `IFeedbackReportHandler` with its report reader, two restricted functions and the `rystem_mx` role; certificate files; `deploy/compose.mx.yml`; the listener and a returning server in `tools/e2e` ([ADR 0269](../adr/0269-bounce-listener.md)). The listener is off by default. |
+| Existing feedback work | The private DSN channel, `TrustedDsnApplication` and `DsnCollector` are unchanged. Reused: the recipient field parser `DeliveryStatusReportParser`, the bounce table and `rystem_suppression_record`. `DsnMimeExtractor` is too strict for Internet reports and is not used. |
+| Red, backend | Tests seen failing before the code: grammar 105 of 111 (6 passed against the stubs), return-path reading 3, certificates 11 of 20, session, TLS, admission, buffer and settings 66 of 67, report handling, role, migration and provisioning (all new behaviour), host, listener, intake and redaction 22, start-up refusals 5 (tightened after they first passed for the wrong reason), Azure role contract 1, a log line for operators 1. |
+| Red, portal and tools | Bounce host wording 1, headline of a returned message 1, returning server 3, compose 4; the end-to-end journey failed at "bounce host could not be reached on port 25" before the service existed. |
+| Passed on first run | Three load tests (many large messages, node limit, trickling clients): they exercise bounds built in phase 2. |
+| Security review | By a second AI agent, not a person: 004 T026 stays open. Found and fixed, each seen failing first: one report could make MimeKit allocate 2 GB or run for 37 s (only the first 128 KiB are parsed now); relay tokens were accepted from the Internet; a forwarded address could suppress the address written to; no deadline for a whole message; idle commands unbounded; temporary space and timeouts too generous. Fixed without a red test: disposal after a failed TLS handshake. Accepted and documented: stalling senders can fill the temporary space; early data under TLS may go unnoticed. |
+| Green, backend | Release build with no warnings; `dotnet test` on the solution with `-m:1`: Applications 1362 passed and 2 skipped, Domains 768, MailHost 197. |
+| Green, frontend | Typecheck and build pass; `npm test` 194, `npm run test:dev` 8. |
+| End to end | `tools/e2e/run-portal-e2e.sh`, 6 of 6. The new part: a delivered message is returned by a server that finds the listener through the published MX, over `STARTTLS` with a verified certificate, an unrelated recipient is refused, the portal shows the message as returned and the address suppressed, and a new send to it is refused. |
+| Tools and smoke | containers 62 (10 skipped), azure 79, e2e 46, psl 11, smtp 6, backup 2; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and the OpenAPI validation pass. `check-compose.sh` still fails here before reaching anything new (`KeyError: 'create_host_path'`, local Compose 2.40.3); a temporary copy tolerating the missing key passes. |
+| Screens | Italian, desktop and narrow, from the real stack (`mx-v1-*`). |
+| Not exercised | No real provider, recipient, public DNS or inbound port 25; no mail left the machine. `compose.mx.yml` only as configuration, never started. No Postfix peer lab (004 T024), no external open-relay or smuggling scan, IPv6 and PROXY protocol only in tests, no upgrade of a real installation beyond the automated test from schema 61. CI not run. |
+| Open | Events (003), complaint reports, metrics export, Azure packaging of both mail host roles and of `rystem_mx` (007 T049). |

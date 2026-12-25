@@ -195,3 +195,17 @@ test("an answer that is not the contract is not shown",async({page})=>{
   await expect(page.getByRole("alert")).toHaveText("Service unavailable. Try again.");
   await expect(page.getByTestId("message-"+testId)).toHaveCount(0);
 });
+
+test("a message returned after it was accepted says so, and a partly returned one does not claim all",async({page})=>{
+  const returned=(id:string,recipients:object[])=>message(id,"accepted_by_transport",{completedAt:"2026-12-24T09:00:05+00:00",recipients,
+    deliveries:[unit("accepted",{attempts:1,completedAt:"2026-12-24T09:00:05+00:00"})]});
+  const bounced=recipient("accepted",{bounce:"bounced"});
+  await portal(page,{list:[returned(testId,[bounced,recipient("accepted",{address:"copy@example.org",bounce:"bounced"})]),
+    returned(failedId,[bounced,recipient("accepted",{address:"copy@example.org"})])]});
+  const all=page.getByTestId("message-"+testId),part=page.getByTestId("message-"+failedId);
+  await expect(all).toContainText("Returned as undeliverable");
+  await expect(all).not.toContainText("Accepted by the mail relay");
+  await expect(part).toContainText("Accepted by the mail relay, but not for every recipient");
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(all).toContainText("Tornato come non recapitabile");
+});

@@ -1,6 +1,6 @@
 # Disposable local stack: real backend, portal edge, public API edge, PostgreSQL, a DNS stub, a
-# simulated Azure DNS over the stub's records, a mail capture, and a delivery host with a receiving server
-# for direct delivery. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
+# simulated Azure DNS over the stub's records, a mail capture, and for direct delivery a delivery host,
+# a receiving server and the bounce listener. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
 # reaches Azure.
 # Not for production. Start and stop it with tools/e2e/stack.py (docs/getting-started.md).
 x-connection: &connection Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8
@@ -62,6 +62,7 @@ services:
       RYSTEM_FEEDBACK_CORRELATION_PASSWORD: ${RYSTEM_FEEDBACK_CORRELATION_PASSWORD:?}
       RYSTEM_BOUNCE_FEEDBACK_PASSWORD: ${RYSTEM_BOUNCE_FEEDBACK_PASSWORD:?}
       RYSTEM_DNS_PROVISIONING_PASSWORD: ${RYSTEM_DNS_PROVISIONING_PASSWORD:?}
+      RYSTEM_MX_PASSWORD: ${RYSTEM_MX_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
     volumes:
@@ -273,7 +274,7 @@ services:
         ipv4_address: ${RYSTEM_SUBNET:?}.14
     restart: unless-stopped
 
-  # The recipients' mail server and the bounce host of direct delivery: it keeps everything it is given.
+  # The recipients' mail server of direct delivery: it keeps everything it is given.
   receiver:
     <<: *hardening
     image: axllent/mailpit:v1.27
@@ -292,6 +293,55 @@ services:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.15
     restart: unless-stopped
+
+  # The bounce host of direct delivery: the platform's own listener, as it runs in production. Only its port
+  # differs (the delivery host's check dials the lab port).
+  mx:
+    <<: *hardening
+    image: rystem-e2e-mailhost:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: mx
+      Mx__Enabled: "true"
+      Mx__Mode: FeedbackOnly
+      Mx__Port: "1025"
+      MailPlatform__MxHostName: mx.rystem-e2e-bounce.org
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: mx.rystem-e2e-bounce.org
+      Certificates__Hosts__0__Usages: Mx
+      Certificates__Hosts__0__DefaultFor: Mx
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+      ConnectionStrings__PostgresMx: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mx;Password=${RYSTEM_MX_PASSWORD:?}"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/mx.crt:/certificates/fullchain.pem:ro
+      - ${RYSTEM_STATE:?}/tls/mx.key:/certificates/privkey.pem:ro
+    healthcheck:
+      test: [CMD, dotnet, MailHost.dll, --health-probe]
+      interval: 2s
+      retries: 30
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.16
+    restart: unless-stopped
+
+  # Plays a receiving server that returns a captured message, used by the end-to-end test.
+  bouncer:
+    <<: *hardening
+    profiles: [tools]
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/bounce_back.py, --records, /records/records.json, --ca, /tls/ca.crt, --port, "1025"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/bounce_back.py:/tools/bounce_back.py:ro
+      - ../tools/e2e/dns_stub.py:/tools/dns_stub.py:ro
+      - ${RYSTEM_STATE:?}/dns:/records:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
+    networks: [stack]
 
   # Tells the delivery host which address its connections come from, as a public echo service would.
   egress:

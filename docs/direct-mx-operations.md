@@ -2,7 +2,7 @@
 
 Direct delivery hands each message to the recipient's own mail server, without a relay. It is off by default and is turned on in the portal only after the delivery host passed its checks. Design: [specification 002](../specs/002-tenant-delivery/spec.md), [ADR 0268](../adr/0268-direct-mx-delivery.md). What organizations see is in [tenant delivery](tenant-delivery.md).
 
-**Not yet possible on the public Internet with this platform alone.** One of the checks needs a mail server that accepts delivery reports at the bounce host, and the platform has no inbound listener yet (specification 004). Until then, use a server of your own at the bounce host, or keep direct delivery off.
+One of the checks needs a mail server that accepts delivery reports at the bounce host: that is the platform's [bounce listener](bounce-listener.md). Set it up first.
 
 No step here has been run against a real provider or a real recipient.
 
@@ -12,7 +12,7 @@ No step here has been run against a real provider or a real recipient.
 - **Outbound port 25** open. Many providers block it; Azure does for most subscription types, and home connections usually do. The portal's check says so.
 - **Reverse DNS (PTR)** of that address set to the name the server announces (EHLO), and that name resolving back to the address. Only whoever gives you the address can set the PTR.
 - An **SPF record** that lists your sending addresses, at a name of yours that sender domains include.
-- A **bounce host**: a name whose mail server accepts, on port 25, mail from the empty sender. Reports are addressed to `b+<token>@<label>.<sender domain>`, whose MX points there; the check probes it with `b+<zeros>@<label>.<bounce host>`.
+- A **bounce host** running the [bounce listener](bounce-listener.md): a name that accepts, on port 25, mail from the empty sender. Reports are addressed to `b+<token>@<label>.<sender domain>`, whose MX points there; the check probes it with `b+<zeros>@<label>.<bounce host>`.
 - Private, encrypted connectivity from the server to PostgreSQL.
 - A DNS resolver you trust, preferably one that does not forward to a public resolver: blocklists refuse queries from large public ones, and a refused query does not pass.
 - An HTTPS service that answers with the address it sees (plain text), to confirm the public address mail leaves from. Run your own or choose one you accept.
@@ -104,12 +104,12 @@ TLS is used when the recipient's server offers it, even with an untrusted certif
 
 ## Watching it
 
-The host logs aggregate outcomes only, never addresses or replies. It exports no metrics yet. The portal shows each address's checks, warm-up day, messages sent today and the last time each host reported. Watch blocklists and your provider's abuse notices: the platform does not process bounces or complaints yet.
+The host logs aggregate outcomes only, never addresses or replies. It exports no metrics yet. The portal shows each address's checks, warm-up day, messages sent today and the last time each host reported. Bounces that come back to the [bounce listener](bounce-listener.md) mark the recipient and suppress unknown addresses. Watch blocklists and your provider's abuse notices: complaints are not processed.
 
 ## Turning it off or rolling back
 
-Disable direct delivery in the portal and stop the host. Queued direct messages wait until the retry window ends and then expire. Schema 61 cannot be downgraded: restore a backup to return to an earlier application version.
+Disable direct delivery in the portal and stop the host. Queued direct messages wait until the retry window ends and then expire. The schema cannot be downgraded: restore a backup to return to an earlier application version. Keep the bounce listener running for a while, so that reports about mail already sent are still received.
 
 ## Trying it locally
 
-`tools/e2e` runs a delivery host that delivers through the stack's DNS stub to a second local mail capture; nothing leaves the machine. See [getting started](getting-started.md#try-it-on-your-machine). The lab settings it uses are refused outside `Testing` and `Development`.
+`tools/e2e` runs a delivery host that delivers through the stack's DNS stub to a second local mail capture, and a bounce listener that receives the report of a returned message; nothing leaves the machine. See [getting started](getting-started.md#try-it-on-your-machine). The lab settings it uses are refused outside `Testing` and `Development`.

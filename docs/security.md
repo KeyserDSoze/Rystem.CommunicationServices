@@ -244,3 +244,17 @@ The private administration edge (`deploy/nginx/admin-nginx.conf`) sends each of 
 Inline styles are allowed because the UI libraries inject them; inline and evaluated scripts are not. A `location` that adds its own `add_header` would drop all inherited headers, so none may. The public email edge sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
 
 The portal tests serve the built portal with the headers read from `admin-nginx.conf` and fail on any policy violation. Browsers ignore HSTS on a certificate they do not trust, so it takes effect only with a trusted edge certificate. After HSTS has been received, a browser refuses plain HTTP and untrusted certificates for that host for one year.
+
+## Bounce listener (specification 004, ADR 0269)
+
+The `mx` role of MailHost is the first part of the platform that accepts connections from anyone. It is off by default.
+
+- **No relay.** A recipient is accepted only when it is a return-path address of a hosted name. No mail is forwarded, stored or delivered.
+- **Strict protocol.** Only CR LF ends a line; a bare CR or LF or a NUL closes the connection, so a message cannot be split differently by two servers (SMTP smuggling). Bytes sent before the greeting, before `354` or after `STARTTLS` are never interpreted: the connection is closed. `BDAT` closes the connection so that a chunk is never read as commands.
+- **Bounded.** Connections per node and per source network, line, header, message, error, transaction and recipient limits, a deadline on every wait and a lifetime per session. Buffered overflow is encrypted with a per-process key and unlinked at once.
+- **Durable before success.** `250` follows the commit of what the report changed; any failure is `4xx`.
+- **Untrusted content.** Only the first 128 KiB of a report are parsed, with bounded depth; only the status fields are read, and only the return-path token decides what it may change: the recipients of one direct delivery, within 30 days, and suppression only for `5.1.1` of the address written to. Anyone who saw the envelope of a message can report it as bounced; that is the limit of Internet bounce reports. The private report channel of relays is unchanged and separate.
+- **Least privilege.** Its database login runs two functions and reads nothing.
+- **No content in logs.** Session IDs, reply classes and fixed reason words only.
+
+Open: no independent human security review (an AI review was done), no external open-relay or smuggling scan, no Postfix peer lab, no DMARC or SPF check of reports, no complaint (ARF) processing.

@@ -30,6 +30,21 @@ public static class ReturnPathAddress
         return true;
     }
 
+    /// <summary>The token and the whole host of a report address, whatever the return-path label, which only the
+    /// platform settings know. The all-zero token is the preflight probe.</summary>
+    public static bool TryRead(string? address, out Guid token, out string host)
+    {
+        token = default;
+        host = "";
+        var value = address?.ToLowerInvariant() ?? "";
+        var at = value.IndexOf('@');
+        if (at != 34 || !value.StartsWith("b+", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(value[2..at], "N", out var parsed) || HostName.Normalize(value[(at + 1)..]) is not { } name ||
+            name.Length != value.Length - at - 1) return false;
+        (token, host) = (parsed, name);
+        return true;
+    }
+
     public static bool IsValidLabel(string? label) => label is { Length: > 0 and <= 63 } && label[0] != '-' &&
         label[^1] != '-' && label.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
 }

@@ -51,7 +51,9 @@ function outcome(message:api.Message):{title:TextKey;help?:TextKey;tone:"good"|"
   switch(message.state){
     case "pending": return tried?{title:"msgRetrying",help:"msgRetryingHelp",tone:"warn"}:{title:"msgWaiting",help:"msgWaitingHelp",tone:"muted"};
     case "sending": return {title:"msgSending",tone:"muted"};
-    case "accepted_by_transport": return message.recipients.some(x=>x.state!=="accepted"||x.bounce==="bounced")
+    // Accepted first and returned later: for everyone, that is what happened to it.
+    case "accepted_by_transport": return message.recipients.length>0&&message.recipients.every(x=>x.bounce==="bounced")
+      ?{title:"msgReturned",help:"msgReturnedHelp",tone:"bad"}:message.recipients.some(x=>x.state!=="accepted"||x.bounce==="bounced")
       ?{title:"msgAcceptedPartly",help:"msgAcceptedHelp",tone:"warn"}:{title:"msgAccepted",help:"msgAcceptedHelp",tone:"good"};
     case "failed": return {title:"msgFailed",help:"msgFailedHelp",tone:"bad"};
     case "uncertain": return {title:"msgUncertain",help:"msgUncertainHelp",tone:"warn"};
