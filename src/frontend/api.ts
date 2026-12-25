@@ -10,22 +10,33 @@ export interface Session {
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
 export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
   "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
-  "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
-  "invalid_request","invalid_template","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
+  "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","idempotency_conflict","invalid_credentials",
+  "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_not_ready","sending_on_hold",
+  "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
   "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
   "unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
+/** Where a template is wrong, or which variable does not fit. Names only, never values. */
+export interface FailureDetail { variable?: string; part?: "subject" | "html" | "text"; line?: number; column?: number; reason?: string }
 export class ApiFailure extends Error {
-  constructor(public readonly status: number, public readonly code?: ErrorCode, public readonly retryAfter?: number) { super("Request refused"); }
+  constructor(public readonly status: number, public readonly code?: ErrorCode, public readonly retryAfter?: number,
+    public readonly detail?: FailureDetail) { super("Request refused"); }
 }
-async function errorCode(response: Response): Promise<ErrorCode | undefined> {
+const position = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : undefined;
+async function refusal(response: Response): Promise<{ code?: ErrorCode; detail?: FailureDetail }> {
   try {
-    const body = await response.json() as { code?: unknown } | null;
-    return errorCodes.find(code => code === body?.code);
-  } catch { return undefined; }
+    const body = await response.json() as { code?: unknown; variable?: unknown; part?: unknown; line?: unknown; column?: unknown; reason?: unknown } | null;
+    const code = errorCodes.find(code => code === body?.code);
+    if (code === "missing_template_variable" || code === "invalid_template_variable")
+      return { code, detail: typeof body?.variable === "string" && /^[A-Za-z0-9_.]{1,600}$/.test(body.variable) ? { variable: body.variable } : undefined };
+    if (code === "invalid_template" && (body?.part === "subject" || body?.part === "html" || body?.part === "text"))
+      return { code, detail: { part: body.part, line: position(body.line), column: position(body.column),
+        reason: typeof body.reason === "string" && /^[a-z_]{1,64}$/.test(body.reason) ? body.reason : undefined } };
+    return { code };
+  } catch { return {}; }
 }
 const auth = "/api/admin/auth";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,7 +60,8 @@ async function request(path: string, method: "GET" | "POST", body?: unknown, csr
     });
     if (!response.ok) {
       const retry = Number(response.headers.get("Retry-After") ?? undefined);
-      throw new ApiFailure(response.status, await errorCode(response), Number.isSafeInteger(retry) && retry > 0 ? retry : undefined);
+      const refused = await refusal(response);
+      throw new ApiFailure(response.status, refused.code, Number.isSafeInteger(retry) && retry > 0 ? retry : undefined, refused.detail);
     }
     if (response.status === 204) return null;
     return await response.json() as unknown;
@@ -931,4 +943,100 @@ export async function sendTestMessage(senderId:string,recipient:string):Promise<
   const id=(v as {id?:unknown}|null)?.id;
   if(!nonemptyId(id))throw new ApiFailure(0);
   return id;
+}
+
+export const versionStates=["draft","published","retired"] as const;
+export type VersionState=typeof versionStates[number];
+export interface TemplateSummary {id:string;name:string;currentVersion:number|null;draftVersion:number|null;archived:boolean;revision:number}
+export interface TemplateUsage {allSenders:boolean;senderIds:string[];allKeys:boolean;keyIds:string[]}
+export interface VersionSummary {number:number;state:VersionState;revision:number;publishedAt:string|null}
+export interface TemplateDetail extends TemplateSummary {usage:TemplateUsage;versions:VersionSummary[]}
+export interface TemplateVersion extends VersionSummary {subject:string|null;htmlBody:string|null;textBody:string|null;textGenerated:boolean;
+  sampleVariables:unknown;variables:string[];warnings:string[];lists:string[];flags:string[]}
+export interface TemplatePreview {subject:string;htmlBody:string|null;textBody:string|null;textGenerated:boolean;warnings:string[]}
+export type TemplateSource={subject:string;htmlBody:string;textBody:string;sampleVariables?:object};
+
+const whole=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;
+const numberOrNull=(x:unknown):x is number|null=>x===null||whole(x);
+const textOrNull=(x:unknown):x is string|null=>x===null||typeof x==="string"&&x.length<=65536;
+const names=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=1000&&x.every(y=>typeof y==="string"&&y.length<=600);
+const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=100&&x.every(nonemptyId);
+function templateSummary(value:unknown):TemplateSummary{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<TemplateSummary>;
+  if(!nonemptyId(x.id)||typeof x.name!=="string"||x.name.length>80||!numberOrNull(x.currentVersion)||!numberOrNull(x.draftVersion)||
+    typeof x.archived!=="boolean"||!whole(x.revision))throw new ApiFailure(0);
+  return {id:x.id,name:x.name,currentVersion:x.currentVersion,draftVersion:x.draftVersion,archived:x.archived,revision:x.revision};
+}
+function versionSummary(value:unknown):VersionSummary{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<VersionSummary>;
+  if(!whole(x.number)||x.number<1||!oneOf(x.state,versionStates)||!whole(x.revision)||!instantOrNull(x.publishedAt))throw new ApiFailure(0);
+  return {number:x.number,state:x.state,revision:x.revision,publishedAt:x.publishedAt};
+}
+function templateDetail(value:unknown):TemplateDetail{
+  const summary=templateSummary(value),x=value as Partial<TemplateDetail>,usage=x.usage;
+  if(!usage||typeof usage.allSenders!=="boolean"||!ids(usage.senderIds)||typeof usage.allKeys!=="boolean"||!ids(usage.keyIds)||
+    !Array.isArray(x.versions)||x.versions.length>100)throw new ApiFailure(0);
+  return {...summary,usage:{allSenders:usage.allSenders,senderIds:usage.senderIds,allKeys:usage.allKeys,keyIds:usage.keyIds},
+    versions:x.versions.map(versionSummary)};
+}
+function templateVersion(value:unknown):TemplateVersion{
+  const summary=versionSummary(value),x=value as Partial<TemplateVersion>;
+  if(!textOrNull(x.subject)||!textOrNull(x.htmlBody)||!textOrNull(x.textBody)||typeof x.textGenerated!=="boolean"||
+    !names(x.variables)||!names(x.warnings)||!names(x.lists)||!names(x.flags))throw new ApiFailure(0);
+  return {...summary,subject:x.subject,htmlBody:x.htmlBody,textBody:x.textBody,textGenerated:x.textGenerated,
+    sampleVariables:x.sampleVariables??null,variables:x.variables,warnings:x.warnings,lists:x.lists,flags:x.flags};
+}
+const templates="/api/admin/email/templates";
+export const templatePageSize=100;
+function templatePath(id:string,rest=""):string{
+  if(!nonemptyId(id))throw new ApiFailure(400);
+  return templates+"/"+id+rest;
+}
+export async function listTemplates(after?:string):Promise<TemplateSummary[]>{
+  if(after&&!nonemptyId(after))throw new ApiFailure(400);
+  const v=await request(templates+"?limit="+templatePageSize+(after?"&after="+after:""),"GET");
+  if(!Array.isArray(v)||v.length>templatePageSize)throw new ApiFailure(0);
+  return v.map(templateSummary);
+}
+const change=async(path:string,body:object)=>request(path,"POST",body,await token());
+export async function createTemplate(name:string):Promise<TemplateDetail>{return templateDetail(await change(templates,{name}));}
+export async function readTemplate(id:string):Promise<TemplateDetail>{return templateDetail(await request(templatePath(id),"GET"));}
+export async function readTemplateVersion(id:string,number:number):Promise<TemplateVersion>{
+  return templateVersion(await request(templatePath(id,"/versions/"+number),"GET"));
+}
+export async function createTemplateDraft(id:string,expectedRevision:number,fromVersion?:number):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/draft"),{expectedRevision,...(fromVersion?{fromVersion}:{})}));
+}
+export async function saveTemplateDraft(id:string,expectedRevision:number,source:TemplateSource):Promise<TemplateVersion>{
+  return templateVersion(await change(templatePath(id,"/draft/save"),{expectedRevision,...source}));
+}
+export async function publishTemplate(id:string,expectedRevision:number):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/draft/publish"),{expectedRevision}));
+}
+export async function activateTemplateVersion(id:string,number:number,expectedRevision:number):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/versions/"+number+"/activate"),{expectedRevision}));
+}
+export async function retireTemplateVersion(id:string,number:number,expectedRevision:number):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/versions/"+number+"/retire"),{expectedRevision}));
+}
+export async function setTemplateUsage(id:string,expectedRevision:number,usage:TemplateUsage):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/usage"),{expectedRevision,...usage}));
+}
+export async function archiveTemplate(id:string,expectedRevision:number):Promise<TemplateDetail>{
+  return templateDetail(await change(templatePath(id,"/archive"),{expectedRevision}));
+}
+export async function previewTemplate(id:string,version:number,variables:object):Promise<TemplatePreview>{
+  const v=await change(templatePath(id,"/preview"),{version,variables}) as Partial<TemplatePreview>|null;
+  if(!v||typeof v.subject!=="string"||!textOrNull(v.htmlBody)||!textOrNull(v.textBody)||typeof v.textGenerated!=="boolean"||
+    !names(v.warnings))throw new ApiFailure(0);
+  return {subject:v.subject,htmlBody:v.htmlBody,textBody:v.textBody,textGenerated:v.textGenerated,warnings:v.warnings};
+}
+export async function testTemplate(id:string,version:number,senderId:string,recipient:string,variables:object,requestId:string):Promise<string>{
+  if(!nonemptyId(senderId))throw new ApiFailure(400);
+  const v=await change(templatePath(id,"/test-send"),{version,senderId,recipient,variables,requestId});
+  const sent=(v as {messageId?:unknown}|null)?.messageId;
+  if(!nonemptyId(sent))throw new ApiFailure(0);
+  return sent;
 }

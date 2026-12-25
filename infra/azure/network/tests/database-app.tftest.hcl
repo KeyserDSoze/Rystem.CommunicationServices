@@ -100,6 +100,37 @@ run "private_database_acceptance" {
     condition     = one(one(one(azurerm_container_app.database[0].template).container).readiness_probe).path == "/api/ready"
     error_message = "Database readiness, not just liveness."
   }
+
+  assert {
+    condition     = !contains(keys(local.db_app_flags), "EmailTemplates__Enabled")
+    error_message = "Templates are off by default."
+  }
+}
+
+run "templates_switched_on" {
+  command = plan
+  variables {
+    database_application = {
+      image_digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      dns_resolver = "10.42.3.4"
+      require_dns_ad = true
+    }
+    email_templates = true
+  }
+
+  override_resource {
+    target = azurerm_postgresql_flexible_server.this[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rystem-lab-rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/rystem-lab-postgres"
+      fqdn = "rystem-lab-postgres.postgres.database.azure.com"
+    }
+  }
+
+  assert {
+    condition     = try(local.db_app_flags["EmailTemplates__Enabled"] == "true", false)
+    error_message = "The portal offers templates when they are switched on."
+  }
 }
 
 run "reject_missing_key_ring" {

@@ -654,13 +654,13 @@ TO rystem_dns_provisioning;
 
 Schema 53 adds `rollback_of` to plans; 54 the drift tables and functions; 55 widens the connection constraints to the new providers and their credential kinds. An older build refuses a newer schema: rolling back means restoring the backup.
 
-### Schema 57 and 58: email templates (ADR 0266)
+### Schema 57 to 59: email templates (ADR 0266)
 
 Needed by every installation, whether or not [templates](email-templates.md) are used. Upgrade offline:
 
 1. Back up, then stop the application and the workers.
-2. Run the initialization of section 1. Schema 57 adds six tables with row-level security; 58 adds `request_fingerprint`, `template_id`, `template_version` and `template_locale` to the outbox (null for existing and inline messages) and three functions. Stored messages and their idempotency keys are unchanged.
-3. Apply `deploy/database/roles/rystem_tenant.sql` again. The tenant role gains the template tables in both settings:
+2. Run the initialization of section 1. Schema 57 adds six tables with row-level security; 58 adds `request_fingerprint`, `template_id`, `template_version` and `template_locale` to the outbox (null for existing and inline messages) and three functions; 59 adds the function of the template test send. Stored messages and their idempotency keys are unchanged.
+3. Apply `deploy/database/roles/rystem_tenant.sql` again. In both settings the tenant role gains the template tables and `EXECUTE` on `rystem_admin_outbox_template_test_enqueue`:
 
 ```sql
 GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(current_version, all_senders, all_keys, archived, revision)
@@ -687,4 +687,4 @@ TO rystem_outbox_enqueue;
 
 To switch them off, unset the setting, revoke those three functions (`provision.sh grant` without the variable does) and restart. Accepted messages are still delivered. Do not drop the tables or columns. Returning to an older build needs the backup.
 
-The Azure installation has no setting for templates yet: it applies the tenant grants, and templates stay off.
+The Azure installation does all of this through the installer: `"email_templates": true` in its settings adds the optional file to the grant job and switches the portal and the API on with the next release ([Azure installation](azure-install.md#email-templates)). With `deploy/compose.yml`, one variable does both ([container deployment](container-deployment.md#email-templates)).

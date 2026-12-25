@@ -140,6 +140,12 @@ variable "log_daily_quota_gb" {
   }
 }
 
+variable "email_templates" {
+  description = "Offer email templates in the portal and the public API. Grants the template functions and switches the applications on with the next release."
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   type    = map(string)
   default = {}
@@ -165,7 +171,7 @@ variable "images" {
 }
 
 variable "app_release" {
-  description = "Release served by the applications: digests and pinned secret versions. Null before the database is ready."
+  description = "Release served by the applications: digests, pinned secret versions and whether templates are on. Null before the database is ready."
   type = object({
     images = object({
       application = string
@@ -176,6 +182,7 @@ variable "app_release" {
       seed        = string
     })
     secret_versions = map(string)
+    email_templates = optional(bool, false)
   })
   default = null
 

@@ -43,6 +43,14 @@ async function mock(page:Page,platform:boolean){
    if(path.endsWith("/sender-groups"))return json([{id:groupId,name:"Operations",enabled:true,version:0,senderIds:[senderId]}]);
    if(path.endsWith("/api-keys"))return route.request().method()==="POST"
      ?json({key,secret:"rystem_v1_"+keyId.replace(/-/g,"")+"."+"a".repeat(64)},201):json([key]);
+   const templateVersion={number:1,state:"published",revision:2,publishedAt:"2026-01-01T00:00:00Z",subject:"Hello {{name}}",
+     htmlBody:"<p>Hello {{name}}</p>",textBody:"Hello {{name}}",textGenerated:true,sampleVariables:{name:"Ada"},variables:["name"],warnings:[],lists:[],flags:[]};
+   if(path.endsWith("/email/templates"))return json([{id:keyId,name:"Welcome",currentVersion:1,draftVersion:null,archived:false,revision:2}]);
+   if(path.endsWith("/email/templates/"+keyId))return json({id:keyId,name:"Welcome",currentVersion:1,draftVersion:null,archived:false,revision:2,
+     usage:{allSenders:true,senderIds:[],allKeys:true,keyIds:[]},warnings:null,versions:[{number:1,state:"published",revision:2,publishedAt:"2026-01-01T00:00:00Z"}]});
+   if(path.endsWith("/versions/1"))return json(templateVersion);
+   if(path.endsWith("/preview"))return json({number:1,state:"published",subject:"Hello Ada",htmlBody:'<p style="color:red">Hello Ada</p><img src="https://cdn.acme-mail.com/x.png" alt="x">',textBody:"Hello Ada",textGenerated:true,warnings:[]});
+   if(path.endsWith("/readiness"))return route.fulfill({status:404});
    if(path.endsWith("/suppressions/list"))return json({entries:[],nextAfter:null});
    if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
    return route.fulfill({status:404});
@@ -80,6 +88,8 @@ for(const scheme of ["light","dark"] as const){
    await click("API keys section");await shows("Integration");
    await click("New API key");await page.getByLabel("Key name",{exact:true}).fill("Integration");await click("sales@example.test");
    await click("Issue key");await click("Hide credential permanently");
+   await click("Templates section");await click("Open Welcome");await click("Preview");await shows("Hello Ada");
+   await expect(page.frameLocator("iframe").getByText("Hello Ada",{exact:true})).toBeVisible();
    await click("Suppressions section");await shows("No suppressions on this page.");
    await click("Audit section");await click("Show event details");
    await click("Account section");await shows("Your password");

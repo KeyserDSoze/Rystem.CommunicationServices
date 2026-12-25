@@ -208,6 +208,8 @@ class Installer:
         unknown = sorted(settings.keys() - declared_variables())
         if unknown:
             raise InstallError(f"Unknown settings: {', '.join(unknown)}. See docs/azure-install.md.")
+        if not isinstance(settings.get("email_templates", False), bool):
+            raise InstallError("email_templates is true or false, without quotes.")
         self.settings = settings
         self.state = self.settings_file.parent / f"{settings['name']}.tfstate"
 
@@ -466,7 +468,9 @@ class Installer:
             versions[secret] = metadata["properties"]["secretUriWithVersion"].rstrip("/").split("/")[-1]
 
         print("Deploying the portal, the API and the workers...")
-        outputs = self.apply(images, {"images": images, "secret_versions": versions})
+        # The grant job has just run, so the new release may use what the settings switch on.
+        outputs = self.apply(images, {"images": images, "secret_versions": versions,
+                                      "email_templates": self.settings.get("email_templates", False)})
         if outputs.get("api_custom_domain"):
             self.bind_domain(resource_group, outputs["api_custom_domain"])
 

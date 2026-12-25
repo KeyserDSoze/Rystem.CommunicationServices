@@ -49,6 +49,9 @@ public sealed class TemplateParserTests
         Assert.Equal(Enumerable.Range(0, 6), new[] { (TemplateOutput)nodes[0], (TemplateOutput)nodes[1] }
             .Concat(outputs).Select(x => x.Slot));
         Assert.Equal(new[] { "name", "customer.name", "vip", "items", "items.price", "currency" }, document.Variables);
+        // Which of them are written and which are repeated over tells an editor what to ask a value for.
+        Assert.Equal(new[] { "name", "customer.name", "items", "items.price", "currency" }, document.Values);
+        Assert.Equal(new[] { "items" }, document.Lists);
     }
 
     [Fact]

@@ -59,6 +59,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer),
     rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text),
+    rystem.rystem_admin_outbox_template_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text, text, uuid, integer, bigint, bytea),
     rystem.rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
     rystem.rystem_api_key_revoke(uuid,uuid,bigint,uuid),
     rystem.rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer),

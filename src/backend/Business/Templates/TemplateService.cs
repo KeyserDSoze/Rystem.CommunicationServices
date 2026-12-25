@@ -2,13 +2,23 @@ using System.Text;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Templates;
 
 namespace Rystem.CommunicationServices.Business.Templates;
 
 /// <summary>A version with what its content says about itself.</summary>
 public sealed record TemplateVersionView(DomainStatus Status, StoredTemplateVersion? Version = null,
     IReadOnlyList<string>? Variables = null, IReadOnlyList<string>? Warnings = null,
-    DomainReason Reason = DomainReason.None, TemplateCompileError? Error = null);
+    DomainReason Reason = DomainReason.None, TemplateCompileError? Error = null)
+{
+    public IReadOnlyList<string> Lists { get; init; } = [];
+    public IReadOnlyList<string> Flags { get; init; } = [];
+}
+
+/// <summary>A stored version written with supplied values, as a message accepted now would be.</summary>
+public sealed record TemplatePreviewResult(DomainStatus Status, StoredTemplateVersion? Version = null,
+    TemplateRendering? Rendering = null, bool TextGenerated = false, IReadOnlyList<string>? Warnings = null,
+    TemplateCompileError? Error = null);
 
 /// <summary>Template administration: what may be stored or published is decided here.</summary>
 public sealed class TemplateService(ITemplateStore store, TemplateCompiler compiler)
@@ -25,6 +35,28 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
 
     public async Task<TemplateVersionView> GetVersionAsync(MembershipActor actor, Guid templateId, int number,
         CancellationToken ct) => Describe(await store.GetVersionAsync(actor, templateId, number, ct));
+
+    /// <summary>Renders a draft or version without storing or enqueueing anything. A draft of HTML without text gets
+    /// the text part that publishing it would derive.</summary>
+    public async Task<TemplatePreviewResult> PreviewAsync(MembershipActor actor, Guid templateId, int number,
+        TemplateVariables variables, CancellationToken ct)
+    {
+        if (number < 1) return new(DomainStatus.Invalid);
+        var found = await store.GetVersionAsync(actor, templateId, number, ct);
+        if (found.Status != DomainStatus.Success) return new(found.Status);
+        if (found.Version!.Content is not { } content)
+            return new(DomainStatus.Invalid, Error: new("subject", "empty_part", 1, 1));
+        if (content.Html is not null && content.Text is null)
+        {
+            var derived = compiler.DeriveText(content.Html);
+            if (derived.Error is { } failure) return new(DomainStatus.Invalid, Error: failure);
+            content = content with { Text = derived.Text, TextGenerated = true };
+        }
+        var compiled = compiler.Compile(new(content.Subject, content.Html, content.Text));
+        if (compiled.Error is { } error) return new(DomainStatus.Invalid, Error: error);
+        return new(DomainStatus.Success, found.Version, TemplateRendering.Render(compiled.Template!, variables),
+            content.TextGenerated, Warnings(compiled.Template!, content));
+    }
 
     public Task<TemplateResult> CreateAsync(MembershipActor actor, string? name, CancellationToken ct) =>
         SenderGroupName.IsValid(name) ? store.CreateAsync(actor, Guid.NewGuid(), name!, ct) : Invalid();
@@ -111,7 +143,8 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
         var content = result.Version!.Content;
         var compiled = content is null ? null : compiler.Compile(new(content.Subject, content.Html, content.Text)).Template;
         return new(result.Status, result.Version, compiled?.Variables ?? [],
-            compiled is null ? [] : Warnings(compiled, content!));
+            compiled is null ? [] : Warnings(compiled, content!))
+        { Lists = compiled?.Lists ?? [], Flags = compiled?.Flags ?? [] };
     }
 
     private static IReadOnlyList<string> Warnings(CompiledTemplate compiled, TemplateContent content) =>

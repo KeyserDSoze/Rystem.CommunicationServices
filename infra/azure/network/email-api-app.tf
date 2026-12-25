@@ -56,7 +56,7 @@ locals {
   },{
     for capability in local.email_api_required :
     "DatabaseAuthentication__ManagedIdentityClientIds__${capability}" => azurerm_user_assigned_identity.database[capability].client_id
-  }, lookup(local.telemetry_flags,"api",{})) : {}
+  }, lookup(local.telemetry_flags,"api",{}), local.email_template_flags) : {}
 }
 
 resource "terraform_data" "email_api_gate" {

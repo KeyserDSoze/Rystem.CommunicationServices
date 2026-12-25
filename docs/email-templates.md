@@ -2,14 +2,36 @@
 
 A template keeps a subject and bodies in the service. An application sends its ID and the values. Specification [011](../specs/011-email-templates/spec.md), [ADR 0266](../adr/0266-email-templates.md). Off unless `EmailTemplates:Enabled=true`.
 
-Built: the language, the admin REST API and sending. Not built yet: portal screens, preview, test send, the unsubscribe link, locales and Azure installation settings.
+Built: the language, the admin REST API, sending, the portal screens, preview, test send and the Azure and Docker settings. Not built yet: the unsubscribe link and locales.
 
 ## Turn it on
 
-1. Upgrade the database and grant the roles ([database runtime](database-runtime.md#schema-57-and-58-email-templates-adr-0266)).
-2. Set `EmailTemplates__Enabled=true` on the hosts that serve administration and on those that serve the public API, and copy the updated `admin-nginx.conf`.
+Templates are switched on once for the whole server. Until then the portal says so under **Templates** and the public API answers `template_unavailable`.
+
+- **Azure installation**: add `"email_templates": true` to the installer settings file and run `tools/azure/install.py` again ([Azure installation](azure-install.md#email-templates)).
+- **Docker Compose** (`deploy/compose.yml`): set `RYSTEM_EMAIL_TEMPLATES=true`, run `provision.sh grant` with it, then recreate the application ([container deployment](container-deployment.md#email-templates)).
+- **By hand**: apply `deploy/database/optional/email_templates.sql`, set `EmailTemplates__Enabled=true` on the hosts that serve administration and on those that serve the public API, and restart ([database runtime](database-runtime.md#schema-57-to-59-email-templates-adr-0266)).
 
 Startup fails when the setting and the grants disagree.
+
+## In the portal
+
+**Templates** (tenant administrators, English and Italian):
+
+1. Name the template and create it. A first draft is opened.
+2. Write the subject and the HTML. The plain text is optional: left empty, it is written from the HTML at publication.
+3. **Save draft**. The portal lists the values it found, with one example field for each; lists have **Add to** and **Remove**, and values used only by `{{#if}}` are yes/no switches.
+4. **Save and preview** shows the subject, the HTML and the plain text with the example values. A problem names the part, line and column, or the value, and leads there.
+5. **Send a test** sends the saved version, with the example values, to one address from an enabled sender the template allows.
+6. **Publish** makes the draft the version applications send. The **Send it from your application** card then holds a `curl` request to copy; replace `YOUR_API_KEY`, the recipient and the values.
+
+Published versions are read-only: **Edit as new draft** starts from one. Under the same page: which senders and API keys may send the template, and archiving.
+
+The preview runs in a sandboxed frame without scripts, under a policy that loads nothing from the network; remote images appear as a placeholder, and links are not followed by the portal. It shows the content, not how a particular mail program draws it.
+
+## Test send
+
+Same path as the [plain test send](admin-api.md#test-send): no API key, the same suppression, quota, DKIM signing and delivery, marked as a portal test. The limit of ten tests an hour is shared with plain tests. Only the sender restriction of the template applies. One `requestId` stores one message: repeating it returns the same `messageId`, and using it for other content is `idempotency_conflict`.
 
 ## Language
 
@@ -48,6 +70,10 @@ Under `/api/admin/email/templates`, as a signed-in tenant administrator; every P
 | `POST /{id}/versions/{n}/activate`, `/retire` | `expectedRevision` (the template's) |
 | `POST /{id}/usage` | `expectedRevision`, `allSenders`, `senderIds`, `allKeys`, `keyIds` |
 | `POST /{id}/archive` | `expectedRevision` |
+| `POST /{id}/preview` | `version` (a draft or published one), `variables`; stores and sends nothing |
+| `POST /{id}/test-send` | `version`, `senderId`, `recipient`, `variables`, `requestId` (a new GUID for each test) |
+
+Preview answers `number`, `state`, `subject`, `htmlBody`, `textBody`, `textGenerated` and `warnings`; test send answers `202` with `messageId`. `GET …/versions/{n}` also lists `variables`, `lists` and `flags` found in the source.
 
 Publishing makes the new version current and returns warnings such as `generated_text`. The current version cannot be retired. An archived template cannot be changed or used; its name becomes free.
 

@@ -21,6 +21,9 @@ const messages: Record<ErrorCode, TextKey> = {
   recipient_invalid: "testRecipientInvalid", recipient_suppressed: "testRecipientSuppressed",
   sender_not_ready: "testSenderNotReady", sending_on_hold: "testSendingOnHold", test_limit_reached: "testLimitShort",
   transport_not_configured: "testTransportNotConfigured",
+  missing_template_variable: "tplMissingAny", invalid_template_variable: "tplInvalidAny", template_rendered_too_large: "tplTooLarge",
+  template_rendered_empty: "tplEmpty", invalid_rendered_subject: "tplBadSubject", template_sender_not_allowed: "tplSenderNotAllowed",
+  template_unavailable: "tplUnavailable", idempotency_conflict: "tplRequestReused",
   unauthorized: "sessionEnded", unexpected: "unavailable", version_conflict: "versionConflict"
 };
 // Answers without a known code, for example from the edge. No response text is ever shown.

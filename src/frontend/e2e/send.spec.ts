@@ -1,7 +1,7 @@
 import {expect,test,type Page} from "@playwright/test";
 import {execFileSync} from "node:child_process";
 import {info,platformSession,relayPassword,state,verifyDkim} from "./stack";
-import {button,field,setUpSending,watch} from "./support";
+import {button,copied,field,setUpSending,watch} from "./support";
 
 test.use({storageState:platformSession});
 
@@ -126,6 +126,45 @@ test("the platform organization reaches ready by sending the portal's example re
   await expect(followed).toContainText("repaired@example.org");
   const repaired=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
   expect(repaired.messages.filter(x=>x.To[0].Address==="repaired@example.org")).toHaveLength(1);
+
+  // 011-US-01 and US-04: write a template, preview it, publish it, send it from an application and as a test.
+  await button(page,"Templates section").click();
+  await field(page,"Template name").fill("Order confirmation");
+  await button(page,"Create template").click();
+  await field(page,"Subject").fill("Order {{number}} confirmed");
+  await field(page,"HTML").fill('<p>Hello {{customer.name}},</p><p><a href="{{link}}">See order {{number}}</a></p>');
+  await button(page,"Save draft").click();
+  await expect(page.getByText("Draft saved.",{exact:true})).toBeVisible();
+  await field(page,"customer.name").fill("Ada");
+  await field(page,"number").fill("A-7");
+  await field(page,"link").fill("https://shop.example.test/orders/7");
+  await button(page,"Save and preview").click();
+  await expect(page.getByTestId("template-preview")).toContainText("Order A-7 confirmed");
+  await expect(page.frameLocator('iframe[title="HTML preview"]').locator("p").first()).toHaveText("Hello Ada,");
+  await button(page,"Publish").click();
+  await expect(page.getByTestId("version-1")).toContainText("Published · In use");
+
+  const templatedCommand=(await copied(page,"Request for your application")).replace("-H 'Authorization: Bearer YOUR_API_KEY'",'-H "Authorization: Bearer $RYSTEM_KEY"')
+    .replace("curl ","curl --silent --show-error --write-out '\\n%{http_code}' ");
+  const [answered,answer]=shell(templatedCommand,key).split("\n");
+  expect(answer).toBe("202");
+  const templated=JSON.parse(answered) as {messageId:string};
+  await field(page,"Send to").fill("templates@example.org");
+  await page.getByTestId("template-test").getByRole("button",{name:"Send test email",exact:true}).click();
+  await expect(page.getByTestId("template-test-status")).toContainText("Accepted by the mail relay",{timeout:60000});
+
+  const delivered=async()=>(await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]})
+    .messages.filter(x=>x.Subject==="Order A-7 confirmed");
+  await expect.poll(async()=>(await delivered()).map(x=>x.To[0].Address).sort(),{timeout:60000})
+    .toEqual(["recipient@example.org","templates@example.org"]);
+  for(const x of await delivered()){
+    const raw=await (await request.get(mailbox+"message/"+x.ID+"/raw",{headers:authorization})).text();
+    expect(raw).toContain("multipart/alternative");
+    expect(x.From).toEqual({Name:"Rystem platform",Address:sender});
+    expect(verifyDkim(raw).verified).toBe(true);
+  }
+  await button(page,"Messages section").click();
+  await expect(page.getByTestId("message-"+templated.messageId)).toContainText("Accepted by the mail relay");
   expect(seen.problems).toEqual([]);
   expect(seen.refused.map(x=>x.replace(/domains\/[0-9a-f-]{36}/,"domains/{id}")))
     .toEqual(["422 POST /api/admin/email/domains/{id}/verify","400 POST /api/admin/email/transport"]);

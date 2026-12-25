@@ -13,7 +13,13 @@ public sealed record TemplateSource(string Subject, string? Html, string? Text)
 public sealed record TemplateCompileError(string Part, string Reason, int Line, int Column);
 public sealed record TemplatePart(TemplateDocument Document, IReadOnlyList<TemplateEscape> Escapes);
 public sealed record CompiledTemplate(TemplatePart Subject, TemplatePart? Html, TemplatePart? Text,
-    IReadOnlyList<string> Variables, IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Variables, IReadOnlyList<string> Warnings)
+{
+    /// <summary>Variables repeated over with each.</summary>
+    public IReadOnlyList<string> Lists { get; init; } = [];
+    /// <summary>Variables that only decide whether a block appears.</summary>
+    public IReadOnlyList<string> Flags { get; init; } = [];
+}
 public sealed record TemplateCompileResult(CompiledTemplate? Template, TemplateCompileError? Error);
 public sealed record TemplateTextDerivation(string? Text, TemplateCompileError? Error);
 
@@ -63,8 +69,14 @@ public sealed class TemplateCompiler(ITemplateHtmlInspector inspector)
             variables.AddRange(parsed.Document!.Variables);
         }
         if (NearLimit(html) || NearLimit(text)) warnings = [.. warnings, "near_limit"];
-        return new(new(Uniform(subject.Document!, TemplateEscape.Subject), html, text,
-            variables.Distinct(StringComparer.Ordinal).ToArray(), warnings), null);
+        var all = variables.Distinct(StringComparer.Ordinal).ToArray();
+        var documents = new[] { subject.Document, html?.Document, text?.Document }.OfType<TemplateDocument>().ToArray();
+        var values = documents.SelectMany(x => x.Values).ToHashSet(StringComparer.Ordinal);
+        var lists = documents.SelectMany(x => x.Lists).Distinct(StringComparer.Ordinal).ToArray();
+        var flags = all.Where(name => !values.Contains(name) &&
+            !all.Any(other => other.StartsWith(name + ".", StringComparison.Ordinal))).ToArray();
+        return new(new(Uniform(subject.Document!, TemplateEscape.Subject), html, text, all, warnings)
+        { Lists = lists, Flags = flags }, null);
     }
 
     /// <summary>The text part published for HTML that has none.</summary>

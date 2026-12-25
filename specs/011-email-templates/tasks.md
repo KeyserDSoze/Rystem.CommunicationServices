@@ -71,25 +71,25 @@ Tests come first in every phase: add them, observe the expected failure, impleme
 
 ### Tests first
 
-- [ ] T032 [US3] In `TemplateAdminHttpTests.cs`: preview of draft and version, missing variables, warnings, nothing enqueued, no content in logs (011-AC-16).
-- [ ] T033 [P] [US1] Add `src/frontend/tests/templates.spec.ts`: create, save with error position, conflict, publish, activate, retire, restriction, archive, unavailable state, `en`/`it`, nothing in browser storage; extend `tests/navigation.spec.ts`.
-- [ ] T034 [P] [US3] Add `src/frontend/tests/template-preview.spec.ts`: sample variables form, sandbox attributes, script not executed, no remote request (011-AC-17).
+- [x] T032 [US3] In `TemplateAdminHttpTests.cs`: preview of draft and version, missing variables, warnings, nothing enqueued, no content in logs (011-AC-16).
+- [x] T033 [P] [US1] Add `src/frontend/tests/templates.spec.ts`: create, save with error position, conflict, publish, activate, retire, restriction, archive, unavailable state, `en`/`it`, nothing in browser storage; extend `tests/navigation.spec.ts`.
+- [x] T034 [P] [US3] Add `src/frontend/tests/template-preview.spec.ts`: sample variables form, sandbox attributes, script not executed, no remote request (011-AC-17).
 
 ### Implementation
 
-- [ ] T035 [US3] Add the preview route in `TemplateEndpoints.cs`, its use case in `TemplateService.cs` and its NGINX admission.
-- [ ] T036 [US1] Add `src/frontend/TemplatePanel.tsx`; update `api.ts`, `i18n.ts`, `PortalNavigation.tsx` and `App.tsx`.
-- [ ] T037 [US3] Add `src/frontend/TemplateEditor.tsx` with sandboxed preview.
-- [ ] T038 [US1] Update `docs/frontend.md` and `docs/email-templates.md`; record evidence.
+- [x] T035 [US3] Add the preview route in `TemplateEndpoints.cs`, its use case in `TemplateService.cs` and its NGINX admission.
+- [x] T036 [US1] Add `src/frontend/TemplatePanel.tsx`; update `api.ts`, `i18n.ts`, `PortalNavigation.tsx` and `App.tsx`.
+- [x] T037 [US3] Add `src/frontend/TemplateEditor.tsx` with sandboxed preview.
+- [x] T038 [US1] Update `docs/frontend.md` and `docs/email-templates.md`; record evidence.
 
 ## Phase 7 — MVP: test send [US3]
 
 Needs feature 002 T023–T025 (portal test send and message detail).
 
-- [ ] T039 [US3] Add `tests/backend/Applications.Tests/TemplateTestSendTests.cs`: administrator identity and no API key, draft revision check, foreign, disabled or unpermitted sender, key restriction not applied, suppression, quota, test rate limit, one message per `requestId`, audit, `portal_test` origin (011-AC-18, 011-AC-19).
-- [ ] T040 [US3] Extend `src/frontend/tests/template-preview.spec.ts` with sender selection, send, status and errors.
-- [ ] T041 [US3] Add `rystem_admin_outbox_template_test_enqueue` (migration), `src/backend/Business/Templates/TemplateTestSendService.cs`, the route in `TemplateEndpoints.cs` and NGINX admission.
-- [ ] T042 [US3] Add test send to `TemplateEditor.tsx` and `api.ts`; document it in `docs/email-templates.md`; record evidence.
+- [x] T039 [US3] Add `tests/backend/Applications.Tests/TemplateTestSendTests.cs`: administrator identity and no API key, draft revision check, foreign, disabled or unpermitted sender, key restriction not applied, suppression, quota, test rate limit, one message per `requestId`, audit, `portal_test` origin (011-AC-18, 011-AC-19).
+- [x] T040 [US3] Extend `src/frontend/tests/template-preview.spec.ts` with sender selection, send, status and errors.
+- [x] T041 [US3] Add `rystem_admin_outbox_template_test_enqueue` (migration), `src/backend/Business/Templates/TemplateTestSendService.cs`, the route in `TemplateEndpoints.cs` and NGINX admission.
+- [x] T042 [US3] Add test send to `TemplateEditor.tsx` and `api.ts`; document it in `docs/email-templates.md`; record evidence.
 
 ## Phase 8 — MVP: unsubscribe link [US2]
 
@@ -103,10 +103,10 @@ Needs feature 002 T037–T040. The link step in the send flow and `template-requ
 
 ## Phase 9 — MVP: Azure and packaging
 
-- [ ] T048 Add failing checks in `infra/azure/network/tests/database-app.tftest.hcl`, `email-api-app.tftest.hcl` and `tools/azure/test_email_role_contract.py` for the template flags (off by default).
-- [ ] T049 Update `infra/azure/network/database-app.tf`, `email-api-app.tf` and `email-capability-contract.tf`; keep flags disabled in `example.tfvars.example`.
-- [ ] T050 Add the opt-in settings to `deploy/compose.yml` and `deploy/compose.admin.yml`; update `docs/container-deployment.md` and `docs/azure-deployment.md` with upgrade, grant, enable and rollback order.
-- [ ] T051 Run the Terraform, container and route-contract checks and record evidence (no cloud apply implied).
+- [x] T048 Add failing checks in `infra/azure/network/tests/database-app.tftest.hcl`, `email-api-app.tftest.hcl` and `tools/azure/test_email_role_contract.py` for the template flags (off by default).
+- [x] T049 Update `infra/azure/network/database-app.tf`, `email-api-app.tf` and `email-capability-contract.tf`; keep flags disabled in `example.tfvars.example`.
+- [x] T050 Add the opt-in settings to `deploy/compose.yml` and `deploy/compose.admin.yml`; update `docs/container-deployment.md` and `docs/azure-deployment.md` with upgrade, grant, enable and rollback order. `compose.admin.yml` needs no setting (it only runs NGINX). The one-command installation (`infra/azure/install`, `tools/azure/install.py`) has its own `email_templates` setting, including the grant job.
+- [x] T051 Run the Terraform, container and route-contract checks and record evidence (no cloud apply implied).
 
 ## Phase 10 — MVP acceptance
 

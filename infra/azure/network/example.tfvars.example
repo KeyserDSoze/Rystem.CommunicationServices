@@ -53,3 +53,6 @@ metrics_publisher_credentials = {}
 
 # Separate, paid App Service health acceptance candidate; disabled by default.
 app_service_health = null
+
+# Email templates in the database and email API applications; apply the grants first.
+email_templates = false

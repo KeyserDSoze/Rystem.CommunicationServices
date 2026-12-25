@@ -1,11 +1,12 @@
 locals {
   # The same statements as `deploy/database/provision.sh grant`, run by the schema owner.
   grant_sql = join("\n", flatten([
-    for role in sort(values(local.capabilities)) : [
+    [for role in sort(values(local.capabilities)) : [
       [for kind in ["TABLES", "SEQUENCES", "FUNCTIONS"] : "REVOKE ALL ON ALL ${kind} IN SCHEMA rystem FROM ${role};"],
       "REVOKE ALL ON SCHEMA rystem FROM ${role};",
       file("${path.module}/../../../deploy/database/roles/${role}.sql"),
-    ]
+    ]],
+    var.email_templates ? [file("${path.module}/../../../deploy/database/optional/email_templates.sql")] : [],
   ]))
 
   principals = join(" ", concat(

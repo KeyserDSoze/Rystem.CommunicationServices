@@ -229,6 +229,28 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(previous["app_release"], jobs["app_release"])
         self.assertNotEqual(previous["app_release"], serving["app_release"])
 
+    def test_templates_stay_off_unless_the_settings_switch_them_on(self):
+        self.install()
+        self.assertFalse(self.azure.applies[-1]["app_release"]["email_templates"])
+
+    def test_templates_are_switched_on_with_the_release_after_the_grants(self):
+        previous = {"images": {"application": "sha256:" + "a" * 64}, "app_release": {"images": {}, "secret_versions": {}}}
+        self.azure = FakeAzure(previous)
+        (self.folder / "mail.tfstate").write_text("{}", encoding="utf-8")
+        self.write_settings(email_templates=True)
+        self.install()
+        foundation, jobs, serving = self.azure.applies
+        self.assertEqual(previous["app_release"], foundation["app_release"])
+        self.assertEqual(previous["app_release"], jobs["app_release"])
+        self.assertTrue(serving["app_release"]["email_templates"])
+        self.assertIn("mail-db-grant", self.started_jobs())
+
+    def test_a_template_switch_that_is_not_true_or_false_is_refused(self):
+        self.write_settings(email_templates="false")
+        with self.assertRaisesRegex(install.InstallError, "email_templates"):
+            self.install()
+        self.assertEqual([], self.azure.applies)
+
     def test_images_of_the_same_commit_are_not_rebuilt(self):
         self.install()
         self.azure.calls.clear()

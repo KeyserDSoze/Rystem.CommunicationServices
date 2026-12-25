@@ -26,6 +26,14 @@ RYSTEM_COLLECTOR_ID=synthetic
 RYSTEM_DSN_RETURN_PATH=feedback@lab.test
 EOF
 docker compose --env-file "$work/paths.env" -f deploy/compose.yml --profile collector config --format json > "$work/config.json"
+
+# Email templates are off unless the one variable says otherwise, whatever the runtime env file holds.
+templates() {
+  docker compose --env-file "$work/paths.env" -f deploy/compose.yml config --format json |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["application"]["environment"].get("EmailTemplates__Enabled"))'
+}
+test "$(templates)" = false
+test "$(RYSTEM_EMAIL_TEMPLATES=true templates)" = true
 python3 - "$work/config.json" <<'PY'
 import json, sys
 services = json.load(open(sys.argv[1]))["services"]

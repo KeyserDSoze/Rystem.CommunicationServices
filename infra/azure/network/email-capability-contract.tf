@@ -72,3 +72,13 @@ output "email_candidate_database_contract" {
     }
   } : null
 }
+
+variable "email_templates" {
+  description = "Offer email templates in the database and email API applications. Apply deploy/database/optional/email_templates.sql first; the API refuses to start if flag and grants disagree."
+  type        = bool
+  default     = false
+}
+
+locals {
+  email_template_flags = var.email_templates ? { EmailTemplates__Enabled = "true" } : {}
+}

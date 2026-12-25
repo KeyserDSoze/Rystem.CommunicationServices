@@ -228,7 +228,7 @@ Offline retained DSN staging executable (#144, ADR 0116).
 
 Opt-in public HTTPS email submission and status API (#145, ADR 0117); see docs/public-email-api.md.
 
-Opt-in email templates: versioned, tenant-scoped, sent by ID and variables (specification 011, ADR 0266); see [docs/email-templates.md](docs/email-templates.md). No portal screens yet.
+Opt-in email templates: versioned, tenant-scoped, sent by ID and variables (specification 011, ADR 0266); see [docs/email-templates.md](docs/email-templates.md). Managed, previewed and test-sent in the portal; off until the operator switches them on.
 
 Non-root application and collector container packaging (#147, ADR 0119): [container deployment preparation](docs/container-deployment.md).
 

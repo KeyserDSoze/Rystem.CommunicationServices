@@ -20,16 +20,16 @@ test("the platform administrator has every section for its own organization",asy
    return route.fulfill({json:[]});
  });
  await page.goto("/");
- for(const name of ["Overview","Organizations","Membership","Domains","DNS connections","Platform DNS zones","Senders","Sender groups","API keys","Suppressions","Audit","Account"])
+ for(const name of ["Overview","Organizations","Membership","Domains","DNS connections","Platform DNS zones","Senders","Sender groups","API keys","Templates","Suppressions","Audit","Account"])
    await expect(page.getByRole("button",{name:name+" section",exact:true})).toBeVisible();
- for(const [section,load] of [["Domains","Refresh domains"],["Senders","Refresh senders"],["Sender groups","Refresh sender groups"],["API keys","Refresh API keys"],["Membership","Refresh administrators"]]){
+ for(const [section,load] of [["Domains","Refresh domains"],["Senders","Refresh senders"],["Sender groups","Refresh sender groups"],["API keys","Refresh API keys"],["Templates","Refresh templates"],["Membership","Refresh administrators"]]){
    await page.getByRole("button",{name:section+" section",exact:true}).click();
    await expect(page.getByRole("button",{name:load,exact:true})).toBeEnabled();
  }
  await expect(page.getByText("No administrators.",{exact:true})).toBeVisible();
  // Every request is for the session's own organization; none names another one.
  expect([...new Set(paths)].sort()).toEqual(["/api/admin/email/api-keys","/api/admin/email/domains","/api/admin/email/readiness","/api/admin/email/sender-groups",
-   "/api/admin/email/senders","/api/admin/organizations/current","/api/admin/organizations/current/administrators"]);
+   "/api/admin/email/senders","/api/admin/email/templates","/api/admin/organizations/current","/api/admin/organizations/current/administrators"]);
 });
 test("every section name can be read whole, also in Italian",async({page})=>{
  await page.route("**/api/admin/**",route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith("/auth/me")?{...identity,isPlatformAdministrator:true}:[]}));

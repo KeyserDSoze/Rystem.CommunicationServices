@@ -89,6 +89,9 @@ locals {
     "PostgresEmailOutbox", "PostgresOutboxStatus",
   ])
 
+  # The switch travels with the release, so running applications change only after the grant job.
+  template_settings = try(var.app_release.email_templates, false) ? { EmailTemplates__Enabled = "true" } : {}
+
   workloads = {
     portal = {
       profile      = "Administration"
@@ -121,6 +124,7 @@ locals {
           DataProtection__Azure__ManagedIdentityClientId = azurerm_user_assigned_identity.secrets["keyring"].client_id
         },
         var.spf_include == null ? {} : { MailPlatform__SpfInclude = var.spf_include },
+        local.template_settings,
         { for provider in local.dns_providers : local.dns_switches[provider] => "true" },
         local.dns_apply ? {
           EmailDns__Provisioning__Enabled       = "true"
@@ -159,10 +163,10 @@ locals {
         memory      = "0.2Gi"
         secret_env  = { UPSTREAM_CA_PEM = "backend-ca" }
       }
-      settings = {
+      settings = merge({
         EmailPublicApi__Enabled             = "true"
         EmailPublicApi__TrustedProxyAddress = "127.0.0.1"
-      }
+      }, local.template_settings)
       secret_env = {
         BackendTls__PfxBase64 = "backend-pfx"
         BackendTls__Password  = "backend-pfx-password"

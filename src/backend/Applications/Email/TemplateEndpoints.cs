@@ -7,6 +7,7 @@ using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Templates;
+using Rystem.CommunicationServices.Domains.Templates;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -33,6 +34,9 @@ public static class TemplateEndpoints
         templates.MapPost("/{id:guid}/versions/{number:int}/retire", Retire).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         templates.MapPost("/{id:guid}/usage", SetUsage).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         templates.MapPost("/{id:guid}/archive", Archive).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        templates.MapPost("/{id:guid}/preview", Preview).AddEndpointFilter(AdminEndpoints.ValidateCsrf)
+            .WithMetadata(new RequestSizeLimitAttribute(MaximumDraftBytes));
+        templates.MapPost("/{id:guid}/test-send", SendTest).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static MembershipActor Actor(HttpContext http) => new(Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!),
@@ -110,6 +114,76 @@ public static class TemplateEndpoints
         request.ExpectedRevision is not long revision ? Results.BadRequest()
             : Detail(await templates.ArchiveAsync(Actor(http), id, revision, ct), StatusCodes.Status200OK);
 
+    private static async Task<IResult> Preview(Guid id, PreviewRequest request, HttpContext http, TemplateService templates,
+        CancellationToken ct)
+    {
+        if (request.Version is not (int number and >= 1)) return Results.BadRequest();
+        if (Variables(request.Variables) is not { } variables)
+            return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidTemplateVariables);
+        var preview = await templates.PreviewAsync(Actor(http), id, number, variables, ct);
+        if (preview.Status != DomainStatus.Success) return Refused(preview.Status, error: preview.Error);
+        var rendered = preview.Rendering!;
+        return rendered.Status != TemplateRenderingStatus.Rendered ? Unrenderable(rendered)
+            : Results.Ok(new PreviewDto(number, State(preview.Version!.Version.State), rendered.Subject!, rendered.Html,
+                rendered.Text, preview.TextGenerated, preview.Warnings!));
+    }
+
+    private static async Task<IResult> SendTest(Guid id, TestSendRequest request, HttpContext http,
+        TemplateTestSendService tests, CancellationToken ct)
+    {
+        if (request is not { Version: int number and >= 1, SenderId: { } sender, RequestId: { } requestId }
+            || sender == Guid.Empty || requestId == Guid.Empty)
+            return Results.BadRequest();
+        if (Variables(request.Variables) is not { } variables)
+            return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidTemplateVariables);
+        var result = await tests.SendAsync(Actor(http), id, number, sender, request.Recipient, variables, requestId, ct);
+        static IResult Conflict(string code) => AdminError.Result(StatusCodes.Status409Conflict, code);
+        switch (result.Status)
+        {
+            case TemplateTestStatus.Enqueued:
+                return Results.Accepted($"/api/admin/email/messages/{result.MessageId}", new { messageId = result.MessageId });
+            case TemplateTestStatus.Forbidden: return Results.Forbid();
+            case TemplateTestStatus.NotFound: return Results.NotFound();
+            case TemplateTestStatus.InvalidTemplate: return Refused(DomainStatus.Invalid, error: result.Error);
+            case TemplateTestStatus.Unrenderable: return Unrenderable(result.Rendering!);
+            case TemplateTestStatus.RecipientInvalid:
+                return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.RecipientInvalid);
+            case TemplateTestStatus.SenderNotReady: return Conflict(AdminError.SenderNotReady);
+            case TemplateTestStatus.SenderNotAllowed: return Conflict(AdminError.TemplateSenderNotAllowed);
+            case TemplateTestStatus.TemplateUnavailable: return Conflict(AdminError.TemplateUnavailable);
+            case TemplateTestStatus.VersionConflict: return Conflict(AdminError.VersionConflict);
+            case TemplateTestStatus.RequestReused: return Conflict(AdminError.IdempotencyConflict);
+            case TemplateTestStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
+            case TemplateTestStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
+            case TemplateTestStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
+            case TemplateTestStatus.LimitReached:
+                http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
+                    .ToString(CultureInfo.InvariantCulture);
+                return AdminError.Result(StatusCodes.Status429TooManyRequests, AdminError.TestLimitReached);
+            case TemplateTestStatus.Throttled: return AdminError.TooManyRequests(http);
+            case TemplateTestStatus.CapacityExceeded: return Conflict(AdminError.LimitReached);
+            default: return Results.BadRequest();
+        }
+    }
+
+    private static TemplateVariables? Variables(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Undefined ? TemplateVariables.Empty : TemplateVariablesJson.Read(value);
+
+    /// <summary>The codes of the public send API, naming the variable where there is one, never its value.</summary>
+    private static IResult Unrenderable(TemplateRendering rendering)
+    {
+        var code = rendering.Status switch
+        {
+            TemplateRenderingStatus.MissingVariable => AdminError.MissingTemplateVariable,
+            TemplateRenderingStatus.InvalidVariable => AdminError.InvalidTemplateVariable,
+            TemplateRenderingStatus.TooLarge => AdminError.TemplateRenderedTooLarge,
+            TemplateRenderingStatus.Empty => AdminError.TemplateRenderedEmpty,
+            _ => AdminError.InvalidRenderedSubject
+        };
+        return rendering.Variable is null ? AdminError.Result(StatusCodes.Status400BadRequest, code)
+            : Results.Json(new { code, variable = rendering.Variable }, statusCode: StatusCodes.Status400BadRequest);
+    }
+
     private static TemplateDto Summary(TemplateSummary x) =>
         new(x.Id, x.Name, x.CurrentVersion, x.DraftVersion, x.Archived, x.Revision);
 
@@ -131,7 +205,7 @@ public static class TemplateEndpoints
         using var sample = view.Version.SampleVariables is { } stored ? JsonDocument.Parse(stored) : null;
         return Results.Json(new VersionDto(version.Number, State(version.State), version.Revision, version.PublishedAt,
             content?.Subject, content?.Html, content?.Text, content?.TextGenerated ?? false, sample?.RootElement.Clone(),
-            view.Variables!, view.Warnings!));
+            view.Variables!, view.Warnings!, view.Lists, view.Flags));
     }
 
     private static string State(TemplateVersionState state) => state switch
@@ -168,13 +242,28 @@ public static class TemplateEndpoints
     }
     public sealed record RevisionRequest(long? ExpectedRevision);
     public sealed record UsageRequest(long? ExpectedRevision, bool? AllSenders, Guid[]? SenderIds, bool? AllKeys, Guid[]? KeyIds);
+    public sealed record PreviewRequest(int? Version, JsonElement Variables)
+    {
+        public override string ToString() => "PreviewRequest [redacted]";
+    }
+    public sealed record TestSendRequest(int? Version, Guid? SenderId, string? Recipient, JsonElement Variables,
+        Guid? RequestId)
+    {
+        public override string ToString() => "TestSendRequest [redacted]";
+    }
+    public sealed record PreviewDto(int Number, string State, string Subject, string? HtmlBody, string? TextBody,
+        bool TextGenerated, IReadOnlyList<string> Warnings)
+    {
+        public override string ToString() => "PreviewDto [redacted]";
+    }
     public sealed record TemplateDto(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived, long Revision);
     public sealed record TemplateDetailDto(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived,
         long Revision, TemplateUsage Usage, IReadOnlyList<VersionSummaryDto> Versions, IReadOnlyList<string>? Warnings);
     public sealed record VersionSummaryDto(int Number, string State, long Revision, DateTimeOffset? PublishedAt);
     public sealed record VersionDto(int Number, string State, long Revision, DateTimeOffset? PublishedAt, string? Subject,
         string? HtmlBody, string? TextBody, bool TextGenerated, JsonElement? SampleVariables,
-        IReadOnlyList<string> Variables, IReadOnlyList<string> Warnings)
+        IReadOnlyList<string> Variables, IReadOnlyList<string> Warnings, IReadOnlyList<string> Lists,
+        IReadOnlyList<string> Flags)
     {
         public override string ToString() => "VersionDto [redacted]";
     }

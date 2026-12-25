@@ -60,6 +60,8 @@ services:
       RYSTEM_FEEDBACK_CORRELATION_PASSWORD: ${RYSTEM_FEEDBACK_CORRELATION_PASSWORD:?}
       RYSTEM_BOUNCE_FEEDBACK_PASSWORD: ${RYSTEM_BOUNCE_FEEDBACK_PASSWORD:?}
       RYSTEM_DNS_PROVISIONING_PASSWORD: ${RYSTEM_DNS_PROVISIONING_PASSWORD:?}
+      # Off by default in a deployment; the local stack shows them.
+      RYSTEM_EMAIL_TEMPLATES: "true"
     volumes:
       - ./database:/database:ro
     networks: [stack]
@@ -97,6 +99,7 @@ services:
       # The only certificate this process has to trust is the capture server's.
       SSL_CERT_FILE: /tls/relay.crt
       Administration__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.11
+      EmailTemplates__Enabled: "true"
       EmailPublicApi__Enabled: "true"
       EmailPublicApi__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.12
       Portal__PublicApiBaseUrl: https://${RYSTEM_HOST:?}:${RYSTEM_API_PORT:?}

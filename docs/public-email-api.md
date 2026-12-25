@@ -12,7 +12,7 @@ The `From` header carries the sender's display name when the administrator confi
 
 ## Templates
 
-With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `templateVersion` and `variables` instead of `subject`, `textBody` and `htmlBody`; `202` then also returns `templateVersion`. Rendering happens once, before the message is stored. See [email templates](email-templates.md) for the request, codes, limits and idempotency. `PostgresEmailOutbox` then also holds three template functions ([database runtime](database-runtime.md#schema-57-and-58-email-templates-adr-0266)). Requests without `templateId` behave as before.
+With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `templateVersion` and `variables` instead of `subject`, `textBody` and `htmlBody`; `202` then also returns `templateVersion`. Rendering happens once, before the message is stored. See [email templates](email-templates.md) for the request, codes, limits and idempotency. `PostgresEmailOutbox` then also holds three template functions ([database runtime](database-runtime.md#schema-57-to-59-email-templates-adr-0266)). Requests without `templateId` behave as before.
 
 ## OpenAPI description
 

@@ -201,7 +201,7 @@ A test for a domain whose DKIM signature is not ready is accepted like API mail 
 
 ## Refusal codes
 
-Every refused `/api/admin` request answers with its HTTP status and a JSON body holding only `code` (`invalid_template` adds a position), for example `{"code":"dns_record_missing"}`. No server text is returned. Codes are stable; clients choose their own wording and should fall back on the status for a code they do not know. Answers produced by the edge proxy (its own 429, 413 or 5xx) carry no code.
+Every refused `/api/admin` request answers with its HTTP status and a JSON body holding only `code` (`invalid_template` adds a position and the two `*_template_variable` codes a variable name), for example `{"code":"dns_record_missing"}`. No server text is returned. Codes are stable; clients choose their own wording and should fall back on the status for a code they do not know. Answers produced by the edge proxy (its own 429, 413 or 5xx) carry no code.
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -235,7 +235,12 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `direct_unavailable` | 400 | Direct delivery does not exist yet |
 | `transport_not_allowed` | 403 | The platform administrator does not allow this option |
 | `invalid_template` | 400 | A [template](email-templates.md) draft breaks a rule; the body also has `part`, `line`, `column` and `reason` |
-| `invalid_template_variables` | 400 | Sample values break a shape or size bound |
+| `invalid_template_variables` | 400 | Example values break a shape or size bound |
+| `missing_template_variable`, `invalid_template_variable` | 400 | Preview or test send: `variable` names the value that is missing or does not fit its position |
+| `invalid_rendered_subject`, `template_rendered_too_large`, `template_rendered_empty` | 400 | Preview or test send: the result is not a valid message |
+| `template_sender_not_allowed` | 403 | The template may not be sent from this sender |
+| `template_unavailable` | 409 | The template is archived or the version is retired |
+| `idempotency_conflict` | 409 | The test `requestId` was already used for other content |
 | `dns_record_missing` | 422 | The expected TXT record was not found |
 | `dns_account_credential` | 400 | The credential opens the whole provider account (Cloudflare Global API Key) |
 | `dns_zone_unrelated` | 400 | The zone contains none of the organization's domains, or not this one |

@@ -280,6 +280,140 @@ run "public_applications" {
   }
 }
 
+run "templates_are_off_by_default" {
+  command = plan
+  variables {
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for app in local.apps : !contains(keys(app.env), "EmailTemplates__Enabled")])
+    error_message = "No application switches templates on by itself."
+  }
+
+  assert {
+    condition     = !strcontains(local.grant_sql, "rystem_api_key_outbox_template_enqueue")
+    error_message = "The template send functions are not granted while templates are off."
+  }
+}
+
+run "templates_switched_on" {
+  command = plan
+  variables {
+    email_templates = true
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+      email_templates = true
+    }
+  }
+
+  assert {
+    condition     = alltrue([for name, app in local.apps : contains(["portal", "api"], name) ? try(app.env["EmailTemplates__Enabled"] == "true", false) : !contains(keys(app.env), "EmailTemplates__Enabled")])
+    error_message = "The portal and the API, and only they, offer templates."
+  }
+
+  assert {
+    condition     = strcontains(split("REVOKE ALL ON SCHEMA rystem FROM rystem_outbox_enqueue;", local.grant_sql)[1], "rystem.rystem_api_key_outbox_template_enqueue(")
+    error_message = "The template send functions are granted after the revoke of their role."
+  }
+
+  assert {
+    condition     = local.jobs["db-grant"].env["GRANT_SQL"] == local.grant_sql
+    error_message = "The grant job applies these statements."
+  }
+}
+
+run "templates_wait_for_the_release" {
+  command = plan
+  variables {
+    email_templates = true
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for app in local.apps : !contains(keys(app.env), "EmailTemplates__Enabled")])
+    error_message = "Running applications change only after the database grants: a release without templates stays as it is."
+  }
+
+  assert {
+    condition     = strcontains(local.jobs["db-grant"].env["GRANT_SQL"], "rystem.rystem_api_key_outbox_template_enqueue(")
+    error_message = "The grant job runs before the new release."
+  }
+}
+
 run "custom_api_domain_and_azure_dns" {
   command = plan
   variables {

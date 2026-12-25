@@ -81,7 +81,7 @@ locals {
     ASPNETCORE_HTTP_PORTS = ""
     BackendTls__Mode      = "ExplicitPfx"
     BackendTls__Host      = "application.internal"
-  } : {}) : {}
+  } : {}, local.email_template_flags) : {}
 }
 
 resource "terraform_data" "db_app_gate" {

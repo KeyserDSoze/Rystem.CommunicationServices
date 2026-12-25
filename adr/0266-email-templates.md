@@ -1,6 +1,6 @@
 # ADR 0266 — Email templates
 
-Status: accepted for specification 011 phases 1–5 (schema 57 and 58). Extends ADR 0253. The portal, preview, test send and the unsubscribe link are not built.
+Status: accepted for specification 011 phases 1–7 and 9 (schema 57 to 59). Extends ADR 0253. The unsubscribe link and locales are not built.
 
 ## Context
 
@@ -22,8 +22,12 @@ An application could send only finished subjects and bodies. The tenant could no
 
 **One database login, one indistinct refusal.** The enqueue login gets three `SECURITY DEFINER` functions (replay, read, enqueue) only when `EmailTemplates:Enabled`, and startup refuses any other set. The enqueue function checks template state and permission again under the organization lock and then calls the inline enqueue, so suppression, hold, capacity, quota and transport rules are the same. Unknown, foreign, archived, unpublished, retired and not permitted all answer `template_unavailable`. Rejected: a new database identity, which would need another managed identity on Azure.
 
-**Test send** will follow feature 002's portal test: authorized by the administrator, without a key, through the same acceptance path. Not built.
+**Test send** follows feature 002's portal test: authorized by the administrator, without a key, through the same acceptance path. The service renders the stored version, and schema 59's function checks under the organization lock that the version has not changed, applies only the template's sender restriction and stores the message with its HTML. A request identifier and fingerprint allow one message per attempt. The tenant role is granted the function whether or not templates are on; without the setting no route leads to it.
+
+**Preview in the browser.** The server renders; the portal shows the HTML in an `iframe` with an empty `sandbox` and a document that begins with its own policy loading nothing but inline styles and `data:` images, after removing scripts, event attributes and remote images. The portal's own Content-Security-Policy is unchanged. Rejected: rendering in the browser (a second engine) and allowing remote images (they would report the administrator to the image host).
+
+**Switching on stays explicit** (011-FR-017), now in one step per deployment: `email_templates` in the Azure installer settings, `RYSTEM_EMAIL_TEMPLATES` for Docker Compose. On Azure the application flag is part of the release (`app_release.email_templates`), not read from the setting directly, so running applications are not restarted with a flag their grants do not match yet.
 
 ## Consequences
 
-Schema 57 adds six tenant tables with row-level security; 58 adds four nullable outbox columns and replaces the inline enqueue with the same signature. Upgrades are offline. Disabling templates needs the three grants removed and a restart; templated replays are then refused, accepted mail is still delivered. Administrators can write any static markup: the engine protects against caller data, not against the author. Rendered parts stay at 32 KiB.
+Schema 57 adds six tenant tables with row-level security; 58 adds four nullable outbox columns and replaces the inline enqueue with the same signature; 59 adds one function. Upgrades are offline. Disabling templates needs the three grants removed and a restart; templated replays are then refused, accepted mail is still delivered. Administrators can write any static markup: the engine protects against caller data, not against the author. Rendered parts stay at 32 KiB.

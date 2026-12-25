@@ -470,3 +470,22 @@ No defect was found; no code changed.
 | End to end | `run-portal-e2e.sh` 5/5 (the existing portal; templates stay off in that stack). |
 | Tools and smoke | `tools/containers` 62 (10 skipped), `azure` 74, `e2e` 37, `psl` 11, `smtp` 6, `backup` 2; OpenAPI validation, `run-smoke`, `run-edge-smoke` and `run-admin-edge-smoke` passed. `check-compose.sh` fails with `KeyError: 'create_host_path'` on this machine, as recorded above for unchanged code; no compose file changed. |
 | Not exercised | No templated message in the TLS or Postfix labs, no real relay or mailbox, no mail client rendering. Azure has no template setting; Terraform is not installed here. CI not run. |
+
+## Email templates, specification 011 phases 6, 7 and 9, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `876bbd6` (schema 58), not committed. Adds schema 59. No new package. |
+| Built | Preview and test send (admin API), portal section Templates in English and Italian, `email_templates` in the Azure installer with the grant job, `email_templates` in `infra/azure/network`, `RYSTEM_EMAIL_TEMPLATES` in `deploy/compose.yml`. Templates stay off by default (011-FR-017). |
+| Red, backend | Preview, test send, `lists`/`flags` and the NGINX routes: tests seen failing before the code, then passing; counts not recorded. |
+| Red, portal | 17 new Playwright tests failed because there was no Templates section, then passed; this shows the screen was missing, not each assertion on its own. |
+| Red, packaging | Installer: 2 of 18 Terraform runs and 2 Python tests; network: 2 Terraform runs and 1 Python test; `check-compose.sh` template check (`None` instead of `false`). The refusal of a non-boolean `email_templates` passed before its check existed (unknown setting); seen failing with the check removed. The "off by default" assertions and the grant-role contract test passed from the start, as guards. |
+| Red, end to end | Templated part of `send.spec.ts` failed at the templates screen with templates off, then passed. |
+| Green, backend | Release, PostgreSQL 17: `Domains.Tests` 562/562, `Applications.Tests` 1260 passed, 2 skipped. |
+| Green, frontend | Node 22: typecheck, build, `npm test` 186/186, `npm run test:dev` 8/8. |
+| Terraform | Mocked, on copies: `install` 18/18, `network` 108/108. No Azure login or apply. |
+| End to end | `run-portal-e2e.sh` 5/5 on the real stack with templates on: create, preview, publish, send with the portal's `curl` request and as a portal test; both reached the capture relay as `multipart/alternative` with an independently verified DKIM signature. |
+| Tools and smoke | `tools/containers` 62 (10 skipped), `azure` 79, `e2e` 37, `psl` 11, `smtp` 6, `backup` 2; OpenAPI validation, `run-smoke`, `run-edge-smoke` and `run-admin-edge-smoke` passed. `check-compose.sh` still fails with `KeyError: 'create_host_path'` (local Compose 2.40.3, also without these changes) after the new template checks; a temporary copy tolerating that one key passed entirely. |
+| Screens | Italian, desktop and narrow, from the real stack (`tpl-v1-*`); the switched-off page from intercepted answers. |
+| Not exercised | No Azure access or cloud apply; no upgrade of an installation from schema 58 with data beyond the automated test; switching the Azure setting on or off on a live installation; real relay or mailbox; mail client rendering; TLS and Postfix labs (T026, T052); browsers other than Chromium. CI not run. |
+

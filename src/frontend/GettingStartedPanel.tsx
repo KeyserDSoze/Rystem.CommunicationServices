@@ -57,7 +57,7 @@ function guide(readiness:api.Readiness){
 }
 
 // A single-quoted shell word; an address may itself contain a quote.
-const quoted=(value:string)=>"'"+value.replace(/'/g,"'\\''")+"'";
+export const quoted=(value:string)=>"'"+value.replace(/'/g,"'\\''")+"'";
 function exampleRequest(readiness:api.Readiness):string{
  const body=JSON.stringify({senderId:readiness.exampleSenderId,from:readiness.exampleFrom,recipients:["recipient@example.org"],
    subject:"Test message",textBody:"Test message"});

@@ -86,6 +86,19 @@ See the [dedicated authenticated submission reference](postfix-acceptance.md#ded
 
 Before deployment, prepare coordinated encrypted backup generations and independent recovery verification as described in [backup and recovery](backup-recovery.md).
 
+## Email templates
+
+[Email templates](email-templates.md) are off. `deploy/compose.yml` sets `EmailTemplates__Enabled` on the application from `RYSTEM_EMAIL_TEMPLATES` (default `false`), which overrides the runtime environment file. `deploy/compose.admin.yml` needs no setting: `admin-nginx.conf` already admits the template routes, which answer 404 while templates are off.
+
+Upgrading from an earlier version, in this order:
+
+1. Back up, stop the application and the workers, and run the initialization ([database runtime](database-runtime.md#schema-57-to-59-email-templates-adr-0266)).
+2. Apply the grants: `provision.sh grant`, with `RYSTEM_EMAIL_TEMPLATES=true` to switch templates on (by hand: the role files, then `deploy/database/optional/email_templates.sql`).
+3. Deploy the updated `admin-nginx.conf`.
+4. Put `RYSTEM_EMAIL_TEMPLATES=true` in the private paths file (or leave it out) and start the application.
+
+Keep the variable set on every later `grant`, or the grants are removed and the application with the public API does not start. To switch off or roll back the feature: remove the variable, run `grant` again and recreate the application. Do not drop tables or columns; returning to an older build needs the backup.
+
 ## Private administrative edge reference (#193)
 
 `deploy/nginx/admin-nginx.conf` and `admin-proxy.conf` are a separate, opt-in HTTPS reference. Mount a reviewed static `src/frontend/dist` at `/portal`, config files read-only, edge TLS pair and upstream CA privately, run as non-root with read-only root and writable `/tmp`. Replace `admin.example.test` and `application.internal` consistently; backend must speak HTTPS with matching upstream certificate. Restrict ingress to an operator network or host loopback, and do not share origin with public email ingress. Only enumerated admin methods/paths and bounded pagination queries pass; cookies and CSRF pass, incoming forwarded headers and Bearer authorization are stripped. The edge limits are a flood guard sized for people using the portal: 20 requests a second (burst 60) and 16 connections per client address, 100 a second (burst 200) and 64 connections in total; its own `429` carries `Retry-After`. Sign-in, DNS and provider budgets are the application's. [One-click DNS apply](dns-providers.md) is off unless configured. The existing public edge continues to deny admin routes. The edge overwrites `X-Forwarded-For` with its peer; set `Administration__TrustedProxyAddress` on the application to the edge's one address (give it a fixed address on the private network) so clients are throttled separately. Without it they share one limit, though known browsers are unaffected ([sign-in limits](admin-api.md#sign-in-limits)). No production deployment yet; the isolated smoke uses a synthetic HTTPS echo service and static fixture. Browser against the real backend is covered by the [local stack](getting-started.md#try-it-on-your-machine) end-to-end test. Do not mount development credentials or source files as portal assets. The edge sends HSTS, a restrictive Content-Security-Policy and the cross-origin and permissions headers on every response ([security headers](security.md#edge-response-headers-specification-012)). Deploy both updated files together and rebuild any portal image made from them; the previous configuration is the rollback. The deployment probe now fails an admin origin without HSTS and the policy, and a public edge without HSTS and `nosniff`.

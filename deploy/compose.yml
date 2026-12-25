@@ -18,6 +18,8 @@ services:
       ASPNETCORE_Kestrel__Certificates__Default__Path: /tls/server.pfx
       EmailDsn__SocketDirectory: /socket
       HOME: /state
+      # The same variable as `provision.sh grant`; flag and grants must agree or the application does not start.
+      EmailTemplates__Enabled: "${RYSTEM_EMAIL_TEMPLATES:-false}"
     ports:
       - "127.0.0.1:${RYSTEM_HTTPS_PORT:-8443}:8443"
     read_only: true

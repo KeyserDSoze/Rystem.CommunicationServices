@@ -15,5 +15,7 @@ public static class EmailTemplatesConfiguration
         services.AddSingleton<PostgresTemplateStore>();
         services.AddSingleton<ITemplateStore>(sp => sp.GetRequiredService<PostgresTemplateStore>());
         services.AddSingleton<TemplateService>();
+        services.AddSingleton<ITemplateTestSendStore, PostgresTemplateTestSendStore>();
+        services.AddSingleton<TemplateTestSendService>();
     }
 }

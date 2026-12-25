@@ -67,7 +67,10 @@ class AdminRouteContract(unittest.TestCase):
                       "DELETE:/api/admin/email/templates/"+ID,"GET:/api/admin/email/templates/"+ID+"/draft",
                       "POST:/api/admin/email/templates/"+ID,"POST:/api/admin/email/templates/"+ID+"/draft/save/x",
                       "GET:/api/admin/email/templates/"+ID+"/versions/0",
-                      "POST:/api/admin/email/templates/"+ID+"/versions/1000000000/activate"):
+                      "POST:/api/admin/email/templates/"+ID+"/versions/1000000000/activate",
+                      "GET:/api/admin/email/templates/"+ID+"/preview","GET:/api/admin/email/templates/"+ID+"/test-send",
+                      "POST:/api/admin/email/templates/"+ID+"/preview/x",
+                      "POST:/api/admin/email/templates/"+ID+"/versions/1/test-send"):
             with self.subTest(route=route):
                 self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
 

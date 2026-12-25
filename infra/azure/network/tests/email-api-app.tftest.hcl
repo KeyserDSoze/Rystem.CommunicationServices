@@ -76,6 +76,29 @@ run "separate_api" {
     condition = local.email_api_flags["HostRuntime__Profile"] == "EmailApi" && local.email_api_flags["EmailPublicApi__Enabled"] == "true" && local.email_api_flags["EmailOutbox__DispatchEnabled"] == "false" && local.email_api_flags["EmailDkim__Enabled"] == "false" && !contains(keys(local.email_api_flags),"DataProtection__Mode")
     error_message = "API profile only, no admin key ring or worker."
   }
+  assert {
+    condition = !contains(keys(local.email_api_flags),"EmailTemplates__Enabled")
+    error_message = "Templates are off by default."
+  }
+}
+
+run "templates_switched_on" {
+  command = plan
+  variables {
+    email_templates = true
+    email_api_application = {
+      image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      dns_resolver = "10.42.3.4"
+      pfx_secret_name = "synthetic-api-pfx"
+      pfx_secret_version = "11111111111111111111111111111111"
+      password_secret_name = "synthetic-api-password"
+      password_secret_version = "22222222222222222222222222222222"
+    }
+  }
+  assert {
+    condition = try(local.email_api_flags["EmailTemplates__Enabled"] == "true", false)
+    error_message = "The API accepts templated messages when templates are switched on."
+  }
 }
 
 run "reject_missing_roles" {

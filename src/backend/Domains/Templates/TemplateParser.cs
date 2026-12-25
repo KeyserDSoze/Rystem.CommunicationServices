@@ -16,7 +16,11 @@ public sealed record TemplateEach(TemplatePath Path, IReadOnlyList<TemplateNode>
 
 public sealed record TemplateSyntaxError(string Reason, int Line, int Column);
 /// <summary>Outputs are numbered from 0 in source order. Variables are the dotted names the template reads.</summary>
-public sealed record TemplateDocument(IReadOnlyList<TemplateNode> Nodes, int Outputs, IReadOnlyList<string> Variables);
+public sealed record TemplateDocument(IReadOnlyList<TemplateNode> Nodes, int Outputs, IReadOnlyList<string> Variables)
+{
+    public IReadOnlyList<string> Values { get; init; } = [];
+    public IReadOnlyList<string> Lists { get; init; } = [];
+}
 public sealed record TemplateParseResult(TemplateDocument? Document, TemplateSyntaxError? Error);
 
 /// <summary>The logic-less Mustache subset of specs/011-email-templates. It reads its input once and uses no
@@ -76,6 +80,7 @@ public static class TemplateParser
         private readonly List<TemplateNode> root = [];
         private readonly List<string> variables = [];
         private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+        private readonly List<string> values = [], lists = [];
         private readonly StringBuilder literal = new();
         private TemplateMark literalMark;
         private int line = 1, lineStart, scanned, nodes, outputs;
@@ -109,7 +114,8 @@ public static class TemplateParser
             }
             if (error is null) Flush();
             if (error is null && open.Count > 0) Fail("unclosed_block", open.Peek().Mark);
-            return error is null ? new(new(root, outputs, variables), null) : new(null, error);
+            return error is null
+                ? new(new(root, outputs, variables) { Values = values, Lists = lists }, null) : new(null, error);
         }
 
         private bool Opens(int at) => at + 1 < source.Length && source[at] == '{' && source[at + 1] == '{';
@@ -161,7 +167,7 @@ public static class TemplateParser
             else if ("{&>^=<*$".Contains(text[0])) Fail("unknown_tag", mark);
             else if (Path(text, mark) is { } path)
             {
-                Remember(path);
+                Note(values, Remember(path));
                 Add(new TemplateOutput(path, outputs++, mark));
             }
             return next;
@@ -180,7 +186,15 @@ public static class TemplateParser
             if (argument.Length == 0) Fail("empty_name", mark);
             else if (open.Count >= TemplateLimits.MaximumBlockDepth) Fail("block_too_deep", mark);
             else if (Path(argument, mark) is { } path)
-                open.Push(new() { Keyword = keyword, Path = path, Name = Remember(path), Mark = mark });
+            {
+                var name = Remember(path);
+                if (keyword == "each")
+                {
+                    Note(values, name);
+                    Note(lists, name);
+                }
+                open.Push(new() { Keyword = keyword, Path = path, Name = name, Mark = mark });
+            }
         }
 
         private void Else(TemplateMark mark)
@@ -242,6 +256,11 @@ public static class TemplateParser
 
         private static bool IsName(string value) => value.Length is >= 1 and <= 64 &&
             (char.IsAsciiLetter(value[0]) || value[0] == '_') && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+        private static void Note(List<string> names, string name)
+        {
+            if (!names.Contains(name, StringComparer.Ordinal)) names.Add(name);
+        }
 
         private string Remember(TemplatePath path)
         {

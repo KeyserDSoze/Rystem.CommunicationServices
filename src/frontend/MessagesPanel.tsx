@@ -73,7 +73,7 @@ interface Words {t:(key:TextKey)=>string;when:(value:string)=>string;busy:boolea
 function Links({links,busy,t,onSelect}:{links:Link[]}&Pick<Words,"busy"|"t"|"onSelect">){
   return links.length===0?null:<Actions>{links.map(x=><Action key={x.section} disabled={busy} onPress={()=>onSelect(x.section)}>{t(x.label)}</Action>)}</Actions>;
 }
-function Headline({message,t}:{message:api.Message;t:Words["t"]}){
+export function Headline({message,t}:{message:api.Message;t:Words["t"]}){
   const c=useColors(),found=outcome(message);
   return <Paragraph fontSize={16} fontWeight="700" color={(found.tone==="muted"?c.text:c[found.tone]) as never}>{t(found.title)}</Paragraph>;
 }
@@ -106,7 +106,7 @@ function Facts({message,words}:{message:api.Message;words:Words}){
 
 const FOLLOW_FAST_MS=2000,FOLLOW_SLOW_MS=10_000,FOLLOW_FAST_FOR_MS=30_000,FOLLOW_FOR_MS=300_000;
 /** Reads one message until it is finished: every 2 seconds at first, then every 10, and at most for 5 minutes. */
-function useFollow(id:string,round:number,onRead:(message:api.Message)=>void,onSignedOut:()=>void){
+export function useFollow(id:string,round:number,onRead:(message:api.Message)=>void,onSignedOut:()=>void){
   const [stopped,setStopped]=useState<TextKey|null>(null);
   const callbacks=useRef({onRead,onSignedOut});
   callbacks.current={onRead,onSignedOut};

@@ -99,12 +99,21 @@ If a step fails, fix the cause and run the same command again. A failing databas
 |---|---|
 | `api_hostname` | Custom name of the public API with a free managed certificate. |
 | `dns_zone_id` | Resource ID of the Azure DNS zone (same subscription) holding `api_hostname`; the records are then created for you. |
+| `email_templates` | `true` offers [email templates](#email-templates). Default `false`. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. Default none. |
 | `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. Assign each to an organization in the portal. |
 | `postgres_sku`, `postgres_storage_mb` | Default `B_Standard_B1ms`, 32 GiB. `B_Standard_B2s` or a `GP_` size for more load. |
 | `api_max_replicas` | 1 (default) to 3. |
 | `log_daily_quota_gb` | Default 0.2; `null` disables log export. |
+
+### Email templates
+
+```json
+"email_templates": true
+```
+
+Run the installer again after adding it. The grant job also grants the template send functions, and the portal and the API are switched on with the release deployed at the end of that run, so the running applications stay as they are until the database is ready. Between the grant job and that release, a restart of the running API would fail its start-up check; the new release replaces it. To switch templates off, set `false` and run the installer again: the grants are removed the same way. Stored templates and accepted messages stay. What administrators see is described in [email templates](email-templates.md#in-the-portal).
 
 ### One-click DNS records
 

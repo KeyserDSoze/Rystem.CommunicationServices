@@ -50,35 +50,20 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
             compiler.Compile(published.Source).Template is not { } template)
             return new(TemplatedSendStatus.Unavailable);
 
-        var subject = Render(template.Subject, variables, EmailSubmission.MaximumSubjectBytes,
-            TemplatedSendStatus.InvalidSubject, TemplatedSendStatus.InvalidSubject);
-        if (subject.Failure is not null) return subject.Failure;
-        var html = Render(template.Html, variables, EmailSubmission.MaximumBodyBytes,
-            TemplatedSendStatus.RenderedTooLarge, TemplatedSendStatus.RenderedEmpty);
-        if (html.Failure is not null) return html.Failure;
-        var text = Render(template.Text, variables, EmailSubmission.MaximumBodyBytes,
-            TemplatedSendStatus.RenderedTooLarge, TemplatedSendStatus.RenderedEmpty);
-        if (text.Failure is not null) return text.Failure;
+        var rendered = TemplateRendering.Render(template, variables);
+        if (rendered.Status != TemplateRenderingStatus.Rendered) return new(rendered.Status switch
+        {
+            TemplateRenderingStatus.MissingVariable => TemplatedSendStatus.MissingVariable,
+            TemplateRenderingStatus.InvalidVariable => TemplatedSendStatus.InvalidVariable,
+            TemplateRenderingStatus.TooLarge => TemplatedSendStatus.RenderedTooLarge,
+            TemplateRenderingStatus.Empty => TemplatedSendStatus.RenderedEmpty,
+            _ => TemplatedSendStatus.InvalidSubject
+        }, Variable: rendered.Variable);
         // The last guard is the contract of inline mail itself.
-        if (EmailSubmission.TryCreate(envelope.SenderId, envelope.From, envelope.Recipients.ToArray(), subject.Output,
-                text.Output, html.Output, envelope.IdempotencyKey, envelope.Cc.ToArray(), envelope.Bcc.ToArray(),
+        if (EmailSubmission.TryCreate(envelope.SenderId, envelope.From, envelope.Recipients.ToArray(), rendered.Subject,
+                rendered.Text, rendered.Html, envelope.IdempotencyKey, envelope.Cc.ToArray(), envelope.Bcc.ToArray(),
                 envelope.ReplyTo.ToArray()) is not { } submission)
             return new(TemplatedSendStatus.InvalidSubject);
         return await store.EnqueueAsync(fence, submission, request.TemplateId, published.Version, fingerprint, ct);
-    }
-
-    private static (string? Output, TemplatedSendResult? Failure) Render(TemplatePart? part, TemplateVariables variables,
-        int maximumBytes, TemplatedSendStatus tooLarge, TemplatedSendStatus empty)
-    {
-        if (part is null) return default;
-        var result = TemplateRenderer.Render(part.Document, part.Escapes, variables, maximumBytes);
-        return result.Status switch
-        {
-            TemplateRenderStatus.Rendered when !string.IsNullOrWhiteSpace(result.Output) => (result.Output, null),
-            TemplateRenderStatus.Rendered => (null, new(empty)),
-            TemplateRenderStatus.MissingVariable => (null, new(TemplatedSendStatus.MissingVariable, Variable: result.Variable)),
-            TemplateRenderStatus.InvalidVariable => (null, new(TemplatedSendStatus.InvalidVariable, Variable: result.Variable)),
-            _ => (null, new(tooLarge))
-        };
     }
 }

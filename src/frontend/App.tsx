@@ -21,6 +21,7 @@ import { SuppressionPanel } from "./SuppressionPanel";
 import { KeyPanel } from "./KeyPanel";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { MessagesPanel } from "./MessagesPanel";
+import { TemplatePanel } from "./TemplatePanel";
 import { DeliveryPlatformPanel } from "./DeliveryPlatformPanel";
 import { Language, TextKey, translate } from "./i18n";
 import { errorKey } from "./errors";
@@ -175,6 +176,7 @@ export default function App() {
             {activeSection==="senders"&&<SenderPanel key={"senders-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="groups"&&<GroupPanel key={"groups-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="templates"&&<TemplatePanel key={"templates-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="messages"&&<MessagesPanel key={"messages-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
