@@ -489,3 +489,14 @@ No defect was found; no code changed.
 | Screens | Italian, desktop and narrow, from the real stack (`tpl-v1-*`); the switched-off page from intercepted answers. |
 | Not exercised | No Azure access or cloud apply; no upgrade of an installation from schema 58 with data beyond the automated test; switching the Azure setting on or off on a live installation; real relay or mailbox; mail client rendering; TLS and Postfix labs (T026, T052); browsers other than Chromium. CI not run. |
 
+
+## DNS workers no longer deadlock with portal requests, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Failure | CI run 51722657161 on `faf4972`: PostgreSQL `40P01` while the portal read an operation that the provisioning worker was saving. |
+| Cause | `rystem_dns_provision_complete` and `rystem_dns_drift_complete` locked the domain, through foreign keys, before the organization; portal requests lock the organization first. |
+| Red phase | `DnsWorkerLockOrderTests`: both tests failed with `40P01`. |
+| Green | Migration 060 takes the organization first. Release suite: 562 domain tests and 1262 application tests passed, 2 skipped. |
+
+CI for `faf4972`: `Frontend CI` 51722657053 and `Azure Terraform validation` 51722657139 passed; `CI` 51722657161 failed as above.
