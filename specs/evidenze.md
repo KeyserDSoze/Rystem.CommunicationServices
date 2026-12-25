@@ -584,3 +584,5 @@ CI for `bb9168a` on tag `test-20261225-deadlock`: `CI` 51725359222, `Frontend CI
 | Screens | Italian, from the portal with intercepted answers (`imap-v1-*`). |
 | Not exercised | No Outlook, Thunderbird, Apple Mail or phone; no public certificate, DNS, provider or Azure. `compose.mail.yml`, `compose.content.yml` and the delivery volume only as configuration. No load, sizing or `imaptest` run; very large folders and full-size messages through a slow relay not measured. CI not run. |
 | Open | OIDC with `OAUTHBEARER`/`XOAUTH2` and self-service passwords; autoconfig, Autodiscover and SRV records; `CONDSTORE`, `QRESYNC`, `IMAP4rev2`; alias senders, local failure notice, DSN, `SMTPUTF8`; Azure packaging and managed identity of the mail hosts; 007 host contract; interoperability gate (009-P7). |
+
+CI for `d665e0b` on tag `test-20261225-imap`: `CI` 51834782187, `Frontend CI` 51834782099 and `Azure Terraform validation` 51834782120 passed.
