@@ -126,6 +126,8 @@ test("changes made by the portal can be undone after a preview",async({page})=>{
   expect(posts).toEqual([{path:"/api/admin/email/domains/"+domainId+"/dns/operations/"+earlierId+"/rollback",body:{}}]);
   await panel(page).getByRole("button",{name:/Replace the existing value of /}).click();
   await panel(page).getByRole("button",{name:"Confirm and undo",exact:true}).click();
+  // The history reappears at once, already reading "Changes applied" for the earlier operation.
+  await expect.poll(()=>posts.length).toBe(2);
   await expect(panel(page)).toContainText("Changes applied",{timeout:10000});
   expect(posts[1].body).toEqual({approvedChangeIds:[spfChange]});
 });
