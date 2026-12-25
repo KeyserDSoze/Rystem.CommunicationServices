@@ -53,6 +53,8 @@ test("the platform delivers directly to a receiving server once the checks and t
   await expect(async()=>{
     await button(page,"Refresh direct delivery").click();
     await expect(address).toContainText("Ready to send",{timeout:2000});
+    // The state can show before the checks that led to it: they are read a moment apart.
+    await expect(address).toContainText("Email signing (DKIM) works on this host.",{timeout:2000});
   }).toPass({timeout:120000,intervals:[3000]});
   for(const passed of ["A mail server answered on port 25.","Mail leaves from the public address entered.",
     "Reverse DNS matches the announced name.","The address is not on the blocklists checked.","The bounce host accepts delivery reports.",
