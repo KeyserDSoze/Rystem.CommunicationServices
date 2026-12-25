@@ -33,6 +33,7 @@ public static class AdminEndpoints
         app.MapDomainEndpoints();
         app.MapDnsProvisioningEndpoints();
         app.MapSenderEndpoints();
+        if (EmailTemplatesConfiguration.Enabled(app.Configuration)) app.MapTemplateEndpoints();
         app.MapApiKeyEndpoints();
         app.MapRecipientSuppressionEndpoints();
         app.MapTransportEndpoints();

@@ -451,3 +451,22 @@ CI for `cbdbdad` on tag `test-20261224-preinstall`: `CI` 51684897966, `Frontend 
 | Not exercised | No Azure access; `install.py` itself was not run (its job order was followed). The old delivery process was stopped during the upgrade, so its behaviour on schema 56 was not observed. |
 
 No defect was found; no code changed.
+
+## Email templates, specification 011 phases 1–5, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `c5c3163` (schema 56), not committed. Adds schema 57 and 58. No new package. |
+| Built | Template language and renderer, HTML position analysis and text fallback, tenant storage and admin API, sending by template ID. Off unless `EmailTemplates:Enabled`. ADR 0266. |
+| Baseline (T001) | `Domains.Tests` 443/443, `Applications.Tests` 1075 passed, 2 skipped, Playwright 169/169. |
+| Red, engine | 115/115 failed; then 115/115 passed. |
+| Red, HTML and text | 135/135 failed; then 137/137 passed. |
+| Red, storage and admin API | 17 failed, 1 passed of 18; then 21/21 with the refusal-code tests. NGINX smoke answered 404 before the routes. |
+| Red, send | Fingerprint 4/4 failed. 17 new send, dispatch and upgrade tests failed (four first failed inside the test hook and were seen failing again on their assertions); OpenAPI contract 2 of 4 failed. Then 176/176 passed for templates, contract and upgrade. |
+| Red, provisioning | 2 Python tests and 1 .NET test failed; then passed. |
+| Added after the code | The `param`, DOCTYPE and corrected HTML cases and the lone-surrogate test had no separate red run. The unclosed and nested link cases were checked by removing the closing logic (2 failed) and restoring it. The new portal error codes and texts have no test of their own. |
+| Green, backend | Release, PostgreSQL 17: `Domains.Tests` 562/562, `Applications.Tests` 1249 passed, 2 skipped. |
+| Green, frontend | Node 22: typecheck, build, `npm test` 169/169, `npm run test:dev` passed. |
+| End to end | `run-portal-e2e.sh` 5/5 (the existing portal; templates stay off in that stack). |
+| Tools and smoke | `tools/containers` 62 (10 skipped), `azure` 74, `e2e` 37, `psl` 11, `smtp` 6, `backup` 2; OpenAPI validation, `run-smoke`, `run-edge-smoke` and `run-admin-edge-smoke` passed. `check-compose.sh` fails with `KeyError: 'create_host_path'` on this machine, as recorded above for unchanged code; no compose file changed. |
+| Not exercised | No templated message in the TLS or Postfix labs, no real relay or mailbox, no mail client rendering. Azure has no template setting; Terraform is not installed here. CI not run. |

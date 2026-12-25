@@ -10,6 +10,10 @@ Capacity is 10,000 unfinished messages per tenant; finished messages do not coun
 
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
 
+## Templates
+
+With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `templateVersion` and `variables` instead of `subject`, `textBody` and `htmlBody`; `202` then also returns `templateVersion`. Rendering happens once, before the message is stored. See [email templates](email-templates.md) for the request, codes, limits and idempotency. `PostgresEmailOutbox` then also holds three template functions ([database runtime](database-runtime.md#schema-57-and-58-email-templates-adr-0266)). Requests without `templateId` behave as before.
+
 ## OpenAPI description
 
 `GET /api/email/openapi.json` returns the OpenAPI 3.1 description of this API: authentication, idempotency, limits, error codes and retry rules. It is anonymous, HTTPS only, served only when the public API is enabled, and lists no administrative route. The public NGINX edge admits it for GET. The document is maintained by hand in `src/backend/Applications/Email/openapi/email-v1.json` and embedded in the application. `OpenApiContractTests` compares its operations, request members, limits, status codes, headers, response members and error, state and failure values with the running host; `tools/openapi/validate.sh` checks it with a pinned independent validator (Python with venv and PyPI access). Change the description together with the API.

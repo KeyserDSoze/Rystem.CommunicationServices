@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Templates;
+using Rystem.CommunicationServices.Domains.Templates;
 using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Applications.Email;
@@ -13,7 +15,8 @@ public static class PublicEmailEndpoints
     public const string DescriptionRoute="/api/email/openapi.json";
     /// <summary>Every member the submission parser accepts; the published description must list the same set.</summary>
     public static readonly IReadOnlySet<string> RequestProperties=new HashSet<string>(StringComparer.Ordinal)
-        {"senderId","from","recipients","cc","bcc","replyTo","subject","textBody","htmlBody"};
+        {"senderId","from","recipients","cc","bcc","replyTo","subject","textBody","htmlBody",
+            "templateId","templateVersion","variables"};
     // Hand-maintained and held to the implementation by OpenApiContractTests.
     private static readonly byte[] Description=ReadDescription();
 
@@ -57,11 +60,14 @@ public static class PublicEmailEndpoints
     }
 
     private static Task<IResult> SubmitAsync(HttpContext http,ApiKeyIngress ingress,
-        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,PublicEmailRequestBudget budget,CancellationToken ct)=>
-        budget.RunAsync(http,ct,token=>SubmitCoreAsync(http,ingress,authorization,outbox,token));
+        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,TemplatedSendService templates,
+        IConfiguration configuration,PublicEmailRequestBudget budget,CancellationToken ct)=>
+        budget.RunAsync(http,ct,token=>SubmitCoreAsync(http,ingress,authorization,outbox,
+            EmailTemplatesConfiguration.Enabled(configuration)?templates:null,token));
 
     private static async Task<IResult> SubmitCoreAsync(HttpContext http,ApiKeyIngress ingress,
-        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,CancellationToken ct)
+        ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,TemplatedSendService? templates,
+        CancellationToken ct)
     {
         var admitted=await ingress.AuthenticateAsync(http,ct);
         if(admitted.Status!=ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
@@ -76,6 +82,7 @@ public static class PublicEmailEndpoints
         // chunked bodies and alternate/test hosting implementations.
         var bytes=new byte[MaximumRequestBytes+1];
         EmailSubmission? submission;
+        TemplatedSendRequest? templated;
         try
         {
             var count=0;
@@ -88,8 +95,9 @@ public static class PublicEmailEndpoints
             if(count>MaximumRequestBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             // JsonDocument can defer string decoding; reject malformed UTF-8 before parsing.
             _=new UTF8Encoding(false,true).GetCharCount(bytes.AsSpan(0,count));
-            using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=8});
-            submission=ParseSubmission(document.RootElement,key!);
+            // Deep enough for variables past their bound to be named as such.
+            using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=32});
+            (submission,templated)=ParseSubmission(document.RootElement,key!);
         }
         catch(JsonException) { return Results.BadRequest(); }
         catch(DecoderFallbackException) { return Results.BadRequest(); }
@@ -97,10 +105,14 @@ public static class PublicEmailEndpoints
         catch(BadHttpRequestException e) when(e.StatusCode==StatusCodes.Status413PayloadTooLarge)
         { return Results.StatusCode(StatusCodes.Status413PayloadTooLarge); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        if(submission is null) return Results.BadRequest();
-        var fence=await authorization.AuthorizeAsync(admitted.Identity,submission.SenderId,submission.From,ct);
+        var envelope=submission??templated?.Envelope;
+        if(envelope is null) return Results.BadRequest();
+        var fence=await authorization.AuthorizeAsync(admitted.Identity,envelope.SenderId,envelope.From,ct);
         if(fence is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        var result=await outbox.EnqueueAsync(fence,submission,ct);
+        if(templated is not null)
+            return Templated(http,templates is null?new(TemplatedSendStatus.Unavailable)
+                :await templates.SendAsync(fence,templated,ct));
+        var result=await outbox.EnqueueAsync(fence,submission!,ct);
         switch(result.Status)
         {
             case OutboxEnqueueStatus.Enqueued:
@@ -109,6 +121,15 @@ public static class PublicEmailEndpoints
                     return Results.StatusCode(StatusCodes.Status500InternalServerError);
                 return Results.Accepted(Route+"/"+id.ToString("D"),
                     new {messageId=id,duplicate=result.Status==OutboxEnqueueStatus.Duplicate});
+            default:
+                return Outcome(http,result.Status);
+        }
+    }
+
+    private static IResult Outcome(HttpContext http,OutboxEnqueueStatus status)
+    {
+        switch(status)
+        {
             case OutboxEnqueueStatus.Conflict:
                 return Results.Conflict(new {code="idempotency_conflict"});
             case OutboxEnqueueStatus.RecipientSuppressed:
@@ -126,16 +147,60 @@ public static class PublicEmailEndpoints
         }
     }
 
-    private static EmailSubmission? ParseSubmission(JsonElement root,string key)
+    private static IResult Templated(HttpContext http,TemplatedSendResult result)
     {
-        if(root.ValueKind!=JsonValueKind.Object) return null;
+        static IResult Refused(int status,string code)=>Results.Json(new {code},statusCode:status);
+        static IResult Named(string code,string? variable)=>
+            Results.Json(new {code,variable},statusCode:StatusCodes.Status400BadRequest);
+        switch(result.Status)
+        {
+            case TemplatedSendStatus.Enqueued:
+            case TemplatedSendStatus.Duplicate:
+                if(result.MessageId is not Guid id || id==Guid.Empty || result.Version is not int version)
+                    return Results.StatusCode(StatusCodes.Status500InternalServerError);
+                return Results.Accepted(Route+"/"+id.ToString("D"),new
+                    {messageId=id,duplicate=result.Status==TemplatedSendStatus.Duplicate,templateVersion=version});
+            case TemplatedSendStatus.Unavailable:
+                return Refused(StatusCodes.Status403Forbidden,"template_unavailable");
+            case TemplatedSendStatus.InvalidVariables:
+                return Refused(StatusCodes.Status400BadRequest,"invalid_template_variables");
+            case TemplatedSendStatus.MissingVariable:
+                return Named("missing_template_variable",result.Variable);
+            case TemplatedSendStatus.InvalidVariable:
+                return Named("invalid_template_variable",result.Variable);
+            case TemplatedSendStatus.RenderedTooLarge:
+                return Refused(StatusCodes.Status400BadRequest,"template_rendered_too_large");
+            case TemplatedSendStatus.RenderedEmpty:
+                return Refused(StatusCodes.Status400BadRequest,"template_rendered_empty");
+            case TemplatedSendStatus.InvalidSubject:
+                return Refused(StatusCodes.Status400BadRequest,"invalid_rendered_subject");
+            default:
+                return Outcome(http,result.Status switch
+                {
+                    TemplatedSendStatus.Conflict=>OutboxEnqueueStatus.Conflict,
+                    TemplatedSendStatus.RecipientSuppressed=>OutboxEnqueueStatus.RecipientSuppressed,
+                    TemplatedSendStatus.TransportNotConfigured=>OutboxEnqueueStatus.TransportNotConfigured,
+                    TemplatedSendStatus.Throttled=>OutboxEnqueueStatus.Throttled,
+                    TemplatedSendStatus.CapacityExceeded=>OutboxEnqueueStatus.CapacityExceeded,
+                    _=>OutboxEnqueueStatus.Denied
+                });
+        }
+    }
+
+    /// <summary>Either inline content or a template; both null when the request is neither.</summary>
+    private static (EmailSubmission? Inline,TemplatedSendRequest? Templated) ParseSubmission(JsonElement root,string key)
+    {
+        if(root.ValueKind!=JsonValueKind.Object) return default;
         Guid sender=Guid.Empty;
+        Guid? template=null;
+        int? version=null;
+        TemplateVariables? variables=TemplateVariables.Empty;
         string? from=null,subject=null,textBody=null,htmlBody=null;
         List<string?>? recipients=null,cc=null,bcc=null,replyTo=null;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
         {
-            if(!RequestProperties.Contains(property.Name) || !seen.Add(property.Name)) return null;
+            if(!RequestProperties.Contains(property.Name) || !seen.Add(property.Name)) return default;
             var value=property.Value;
             switch(property.Name)
             {
@@ -145,6 +210,17 @@ public static class PublicEmailEndpoints
                     from=value.GetString(); break;
                 case "subject" when value.ValueKind==JsonValueKind.String:
                     subject=value.GetString(); break;
+                // Only the template form allows it; inline mail without a subject is refused below.
+                case "subject" when value.ValueKind==JsonValueKind.Null:
+                    break;
+                case "templateId" when value.ValueKind==JsonValueKind.String && value.TryGetGuid(out var chosen):
+                    template=chosen; break;
+                case "templateVersion" when value.ValueKind==JsonValueKind.Number && value.TryGetInt32(out var number):
+                    version=number; break;
+                case "variables" when value.ValueKind!=JsonValueKind.Null:
+                    variables=TemplateVariablesJson.Read(value); break;
+                case "templateVersion" or "variables" when value.ValueKind==JsonValueKind.Null:
+                    break;
                 case "textBody" when value.ValueKind==JsonValueKind.String:
                     textBody=value.GetString(); break;
                 case "textBody" when value.ValueKind==JsonValueKind.Null:
@@ -154,23 +230,28 @@ public static class PublicEmailEndpoints
                 case "htmlBody" when value.ValueKind==JsonValueKind.Null:
                     htmlBody=null; break;
                 case "recipients" when value.ValueKind==JsonValueKind.Array:
-                    if((recipients=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    if((recipients=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return default;
                     break;
                 case "cc" when value.ValueKind==JsonValueKind.Array:
-                    if((cc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    if((cc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return default;
                     break;
                 case "bcc" when value.ValueKind==JsonValueKind.Array:
-                    if((bcc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return null;
+                    if((bcc=Addresses(value,EmailSubmission.MaximumRecipients)) is null) return default;
                     break;
                 case "replyTo" when value.ValueKind==JsonValueKind.Array:
-                    if((replyTo=Addresses(value,EmailSubmission.MaximumReplyTo)) is null) return null;
+                    if((replyTo=Addresses(value,EmailSubmission.MaximumReplyTo)) is null) return default;
                     break;
                 case "cc" or "bcc" or "replyTo" when value.ValueKind==JsonValueKind.Null:
                     break;
-                default: return null;
+                default: return default;
             }
         }
-        return EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo);
+        if(seen.Contains("templateId"))
+            return subject is null && textBody is null && htmlBody is null
+                ? (null,TemplatedSendRequest.TryCreate(sender,from,recipients,cc,bcc,replyTo,key,template!.Value,version,variables))
+                : default;
+        return seen.Contains("templateVersion") || seen.Contains("variables") ? default
+            : (EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo),null);
     }
 
     private static List<string?>? Addresses(JsonElement value,int maximum)

@@ -4,6 +4,8 @@ The current domain contract supports bounded plain-text and/or HTML content with
 
 Text-only submissions retain the exact v1 SHA-256 fingerprint from ADR 0041. Submissions containing HTML use v2 from ADR 0251 and include both normalized alternatives. Submissions with Cc, Bcc or Reply-To use v3 from ADR 0253, which covers every list and its role. A fingerprint is not a secret or encryption; never log it or message payload. Durable submission binds the idempotency key to tenant and API key, compares version and fingerprint, reserves quotas and enqueues in one database transaction. Same scope/key/payload returns the original message ID; differing payload conflicts.
 
+A [templated](email-templates.md) request is rendered into the same submission before enqueue, so its stored content keeps the fingerprint above. Its replay is decided by a second digest of what the caller sent (`rystem.email.template-request.v1`, [ADR 0266](../adr/0266-email-templates.md)); an inline and a templated request never match each other.
+
 Update (#76): the internal PostgreSQL enqueue now implements the scoped idempotency and atomic quota semantics above (ADR 0042); no public route or worker yet. Duplicate returns original ID only with current authorization, and the 10,000 retained-message cap denies new rows without charging quota.
 
 Update (#77): persisted worker lifecycle supports exclusive claims, bounded retries, accepted/failed/uncertain terminal states and a durable handoff marker. No transport or public status endpoint yet; see ADR 0043.

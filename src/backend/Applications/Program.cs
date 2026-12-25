@@ -16,6 +16,7 @@ using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Templates;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var verifyRestoredDatabase = args.Length == 1 && args[0] == "--verify-restored-database";
@@ -216,6 +217,7 @@ builder.Services.AddSingleton<IDomainRegistrationStore, PostgresDomainRegistrati
 builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddSingleton<ISenderStore, PostgresSenderStore>();
 builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
+builder.Services.AddEmailTemplates();
 builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppressionStore>();
 builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();
@@ -406,6 +408,9 @@ if (enabled)
         app.Services.GetRequiredService<SendReadinessSettings>();
         app.Services.GetRequiredService<DnsRecordsSettings>();
     }
+
+    if (EmailTemplatesConfiguration.Enabled(app.Configuration) && RuntimeProfiles.MapsAdministration(runtimeProfile))
+        await app.Services.GetRequiredService<PostgresTemplateStore>().ValidateAsync(CancellationToken.None);
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();

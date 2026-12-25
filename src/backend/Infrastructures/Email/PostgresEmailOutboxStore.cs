@@ -6,12 +6,18 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEmailOutboxStore, IAsyncDisposable
+public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource, bool templates = false) : IEmailOutboxStore, IAsyncDisposable
 {
     // Ownership transfers to the store; callers must not share this pool.
     private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+    // With templates enabled the same login also holds the three template functions, and never otherwise.
+    private readonly string[] functions = templates
+        ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read",
+            "rystem_api_key_outbox_template_enqueue"]
+        : ["rystem_api_key_outbox_enqueue"];
 
-    public PostgresEmailOutboxStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
+    public PostgresEmailOutboxStore(string connectionString, bool templates = false)
+        : this(NpgsqlDataSource.Create(connectionString), templates) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct = default)
@@ -37,19 +43,21 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
                         OR CASE WHEN c.relkind='S' THEN has_sequence_privilege(current_user,c.oid,'USAGE,SELECT,UPDATE')
                             ELSE has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                                 OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END))
-                AND (SELECT count(*)=1 AND COALESCE(bool_and(p.prosecdef
+                AND (SELECT count(*)=cardinality(@functions) AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
-                    AND p.pronargs=21),false)
+                    AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_enqueue' THEN 21
+                        WHEN 'rystem_api_key_outbox_template_enqueue' THEN 24 ELSE 13 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname='rystem_api_key_outbox_enqueue')
+                    WHERE n.nspname=current_schema() AND p.proname=ANY(@functions))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname<>'rystem_api_key_outbox_enqueue'
+                    WHERE n.nspname=current_schema() AND p.proname<>ALL(@functions)
                     AND has_function_privilege(current_user,p.oid,'EXECUTE'))
             FROM pg_roles r WHERE r.rolname=current_user
             """,connection);
+        command.Parameters.AddWithValue("functions",functions);
         if (await command.ExecuteScalarAsync(ct) is not true)
-            throw new InvalidOperationException("Outbox enqueue role requires only the restricted outbox enqueue function and no table privileges.");
+            throw new InvalidOperationException("Outbox enqueue role requires only the restricted outbox enqueue functions of the template setting and no table privileges.");
         validated = true;
     }
 
@@ -63,30 +71,7 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
                 @idempotency,@fingerprint,@recipients,@subject,@body,@html,@fingerprint_version,
                 @to_count,@cc_count,@reply_to)
             """);
-        command.Parameters.AddWithValue("tenant",fence.TenantId);
-        command.Parameters.AddWithValue("key",fence.KeyId);
-        command.Parameters.AddWithValue("sender",fence.SenderId);
-        command.Parameters.AddWithValue("domain",fence.DomainId);
-        command.Parameters.AddWithValue("address",fence.Address);
-        command.Parameters.AddWithValue("name",fence.DomainName);
-        command.Parameters.AddWithValue("tv",fence.TenantVersion);
-        command.Parameters.AddWithValue("sv",fence.SenderVersion);
-        command.Parameters.AddWithValue("dv",fence.DomainVersion);
-        command.Parameters.AddWithValue("group",NpgsqlDbType.Uuid,(object?)fence.GroupId ?? DBNull.Value);
-        command.Parameters.AddWithValue("gv",NpgsqlDbType.Bigint,(object?)fence.GroupVersion ?? DBNull.Value);
-        command.Parameters.AddWithValue("idempotency",submission.IdempotencyKey);
-        command.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
-        command.Parameters.AddWithValue("recipients",NpgsqlDbType.Array | NpgsqlDbType.Text,submission.EnvelopeRecipients.ToArray());
-        command.Parameters.AddWithValue("subject",submission.Subject);
-        command.Parameters.AddWithValue("body",NpgsqlDbType.Text,(object?)submission.TextBody ?? DBNull.Value);
-        command.Parameters.AddWithValue("html",NpgsqlDbType.Text,(object?)submission.HtmlBody ?? DBNull.Value);
-        command.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
-        // Address roles are stored only for v3; null means that every recipient is To.
-        var addressed=submission.FingerprintVersionNumber==3;
-        command.Parameters.AddWithValue("to_count",NpgsqlDbType.Integer,addressed?submission.Recipients.Count:DBNull.Value);
-        command.Parameters.AddWithValue("cc_count",NpgsqlDbType.Integer,addressed?submission.Cc.Count:DBNull.Value);
-        command.Parameters.AddWithValue("reply_to",NpgsqlDbType.Array | NpgsqlDbType.Text,
-            submission.ReplyTo.Count>0?submission.ReplyTo.ToArray():DBNull.Value);
+        Bind(command,fence,submission);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new(OutboxEnqueueStatus.Denied);
         var status = reader.GetInt32(0);
@@ -100,6 +85,39 @@ public sealed class PostgresEmailOutboxStore(NpgsqlDataSource dataSource) : IEma
             7 => new(OutboxEnqueueStatus.TransportNotConfigured),
             _ => new(OutboxEnqueueStatus.Denied)
         };
+    }
+
+    private static void BindFence(NpgsqlCommand command,ApiKeySendFence fence)
+    {
+        command.Parameters.AddWithValue("tenant",fence.TenantId);
+        command.Parameters.AddWithValue("key",fence.KeyId);
+        command.Parameters.AddWithValue("sender",fence.SenderId);
+        command.Parameters.AddWithValue("domain",fence.DomainId);
+        command.Parameters.AddWithValue("address",fence.Address);
+        command.Parameters.AddWithValue("name",fence.DomainName);
+        command.Parameters.AddWithValue("tv",fence.TenantVersion);
+        command.Parameters.AddWithValue("sv",fence.SenderVersion);
+        command.Parameters.AddWithValue("dv",fence.DomainVersion);
+        command.Parameters.AddWithValue("group",NpgsqlDbType.Uuid,(object?)fence.GroupId ?? DBNull.Value);
+        command.Parameters.AddWithValue("gv",NpgsqlDbType.Bigint,(object?)fence.GroupVersion ?? DBNull.Value);
+    }
+
+    private static void Bind(NpgsqlCommand command,ApiKeySendFence fence,EmailSubmission submission)
+    {
+        BindFence(command,fence);
+        command.Parameters.AddWithValue("idempotency",submission.IdempotencyKey);
+        command.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+        command.Parameters.AddWithValue("recipients",NpgsqlDbType.Array | NpgsqlDbType.Text,submission.EnvelopeRecipients.ToArray());
+        command.Parameters.AddWithValue("subject",submission.Subject);
+        command.Parameters.AddWithValue("body",NpgsqlDbType.Text,(object?)submission.TextBody ?? DBNull.Value);
+        command.Parameters.AddWithValue("html",NpgsqlDbType.Text,(object?)submission.HtmlBody ?? DBNull.Value);
+        command.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
+        // Address roles are stored only for v3; null means that every recipient is To.
+        var addressed=submission.FingerprintVersionNumber==3;
+        command.Parameters.AddWithValue("to_count",NpgsqlDbType.Integer,addressed?submission.Recipients.Count:DBNull.Value);
+        command.Parameters.AddWithValue("cc_count",NpgsqlDbType.Integer,addressed?submission.Cc.Count:DBNull.Value);
+        command.Parameters.AddWithValue("reply_to",NpgsqlDbType.Array | NpgsqlDbType.Text,
+            submission.ReplyTo.Count>0?submission.ReplyTo.ToArray():DBNull.Value);
     }
 
     public ValueTask DisposeAsync() => source.DisposeAsync();

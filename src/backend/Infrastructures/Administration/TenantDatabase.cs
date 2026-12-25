@@ -38,11 +38,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 30 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 36 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations', 'email_templates', 'email_template_versions', 'email_template_contents', 'email_template_senders', 'email_template_keys', 'email_template_audit')
                 )
                 AND NOT has_column_privilege(current_user,'tenants','active','UPDATE')
                 AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
@@ -170,6 +170,34 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_any_column_privilege(current_user, 'email_dns_drift_checks', 'INSERT,UPDATE')
                 AND NOT has_table_privilege(current_user, 'email_dns_observations', 'INSERT,UPDATE,DELETE,TRUNCATE')
                 AND NOT has_any_column_privilege(current_user, 'email_dns_observations', 'INSERT,UPDATE')
+                -- Template grants are optional; when present they are no wider than these.
+                AND NOT has_table_privilege(current_user, 'email_templates', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_templates'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('current_version','all_senders','all_keys','archived','revision')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_template_versions', 'UPDATE,TRUNCATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_template_versions'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('state','revision','sample_variables','published_at','published_by')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_template_contents', 'TRUNCATE')
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    WHERE a.attrelid = 'email_template_contents'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                        AND a.attname NOT IN ('subject','html_body','text_body','text_generated')
+                        AND has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE')
+                )
+                AND NOT has_table_privilege(current_user, 'email_template_senders', 'UPDATE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_template_senders', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_template_keys', 'UPDATE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_template_keys', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'email_template_audit', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_any_column_privilege(current_user, 'email_template_audit', 'UPDATE')
                 AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

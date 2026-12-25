@@ -14,6 +14,7 @@ const messages: Record<ErrorCode, TextKey> = {
   dns_record_missing: "dnsRecordMissing", dns_unavailable: "dnsUnavailable",
   domain_not_allowed: "domainNotAllowed", domain_not_verified: "domainNotVerified", domain_unavailable: "domainUnavailable",
   feature_disabled: "featureDisabled", forbidden: "forbidden", invalid_credentials: "invalidCredentials",
+  invalid_template: "invalidTemplate", invalid_template_variables: "invalidTemplateVariables",
   invalid_request: "invalid", last_administrator: "lastAdministrator", limit_reached: "limitReached",
   method_not_allowed: "invalid", mfa_invalid: "mfaInvalid", mfa_required: "mfaRequired", not_found: "notFound", password_rejected: "passwordRejected",
   request_too_large: "requestTooLarge", sender_address_invalid: "senderAddressInvalid", throttled: "throttled",

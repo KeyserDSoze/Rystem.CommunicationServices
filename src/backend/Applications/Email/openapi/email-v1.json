@@ -3,7 +3,7 @@
   "info": {
     "title": "Rystem Communication Services public email API",
     "version": "1.0.0",
-    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nErrors and retries: only 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content) or `recipient_suppressed` (the whole message is refused until an administrator releases the address). Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
+    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nTemplates: instead of subject and bodies a request may name a published template with `templateId` and its `variables`, when the deployment enables templates. The message is rendered once, at acceptance; a later change of the template does not change it. A replay with the same key returns the original message and `templateVersion` whatever happened to the template. Template variables are not stored.\n\nErrors and retries: 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content), `recipient_suppressed` (the whole message is refused until an administrator releases the address) or `transport_not_configured`. A template request is also refused with a body by 400 and 403; other 400 and 403 responses have none. Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
   },
   "security": [
     {
@@ -15,7 +15,7 @@
       "post": {
         "operationId": "submitMessage",
         "summary": "Submit one message",
-        "description": "At least one of textBody and htmlBody is required. An address appears once across recipients, cc and bcc. Bcc addresses receive the message and are written to no header. Unknown or repeated members are refused.",
+        "description": "Either inline content, with at least one of textBody and htmlBody, or a template; the two forms cannot be mixed. An address appears once across recipients, cc and bcc. Bcc addresses receive the message and are written to no header. Unknown or repeated members are refused.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -27,7 +27,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SubmitRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SubmitRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TemplateSubmitRequest"
+                  }
+                ]
               }
             }
           }
@@ -43,19 +50,47 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Accepted"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Accepted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TemplateAccepted"
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Malformed request, invalid value, unknown member, missing or invalid Idempotency-Key, or a request that did not arrive over HTTPS."
+            "description": "Malformed request, invalid value, unknown member, missing or invalid Idempotency-Key, or a request that did not arrive over HTTPS. No body, except for a template request whose variables or rendered content are refused: see the codes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TemplateError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TemplateVariableError"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "The API key may not send from this sender and address now."
+            "description": "The API key may not send from this sender and address now (no body), or the template or version may not be used (`template_unavailable`; also when templates are disabled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateUnavailable"
+                }
+              }
+            }
           },
           "409": {
             "description": "Refused because of the idempotency key, a suppressed recipient, or because the organization has no usable transport.",
@@ -347,6 +382,104 @@
           }
         }
       },
+      "TemplateSubmitRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "x-maxCombinedRecipients": 20,
+        "required": [
+          "senderId",
+          "from",
+          "recipients",
+          "templateId"
+        ],
+        "properties": {
+          "senderId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Sender identifier given by the administrator."
+          },
+          "from": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 254,
+            "description": "The address of that sender."
+          },
+          "recipients": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "To addresses.",
+            "minItems": 1
+          },
+          "cc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Cc addresses. Null, empty and omitted are equivalent."
+          },
+          "bcc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Bcc addresses. Null, empty and omitted are equivalent."
+          },
+          "replyTo": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Address"
+            },
+            "description": "Reply-To mailboxes. They need not be senders and are not recipients."
+          },
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A template of the organization with a published version."
+          },
+          "templateVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "A published version. Omitted or null means the current version at first acceptance; naming it or not is part of idempotency."
+          },
+          "variables": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Values the template reads. Omitted and null mean an empty object. Strings, integers within plus or minus 9007199254740991, booleans, null, arrays and objects; at most 4 nested containers counting this one, 500 values, 100 members per object or array, 8192 UTF-8 bytes per string and 32768 for all names and strings. Names starting with @ are reserved. Unused variables are ignored but are part of idempotency."
+          },
+          "subject": {
+            "type": "null",
+            "description": "Not allowed with a template; only null is accepted."
+          },
+          "textBody": {
+            "type": "null",
+            "description": "Not allowed with a template; only null is accepted."
+          },
+          "htmlBody": {
+            "type": "null",
+            "description": "Not allowed with a template; only null is accepted."
+          }
+        }
+      },
       "Accepted": {
         "type": "object",
         "additionalProperties": false,
@@ -364,6 +497,29 @@
           }
         }
       },
+      "TemplateAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messageId",
+          "duplicate",
+          "templateVersion"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "templateVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The version that was rendered."
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "additionalProperties": false,
@@ -377,6 +533,60 @@
               "idempotency_conflict",
               "recipient_suppressed",
               "transport_not_configured"
+            ]
+          }
+        }
+      },
+      "TemplateError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_template_variables",
+              "template_rendered_too_large",
+              "template_rendered_empty",
+              "invalid_rendered_subject"
+            ]
+          }
+        }
+      },
+      "TemplateVariableError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "variable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "missing_template_variable",
+              "invalid_template_variable"
+            ]
+          },
+          "variable": {
+            "type": "string",
+            "description": "The name path the template reads, never a value."
+          }
+        }
+      },
+      "TemplateUnavailable": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "template_unavailable"
             ]
           }
         }

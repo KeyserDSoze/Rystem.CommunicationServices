@@ -1,6 +1,7 @@
 using Npgsql;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -16,7 +17,11 @@ public static class PublicEmailApiConfiguration
         services.AddSingleton(sp=>new PostgresApiKeyIngressStore(DatabaseSources.Create(sp,"PostgresApiKeyIngress")));
         services.AddSingleton(sp=>new PostgresApiKeyAuthenticationStore(DatabaseSources.Create(sp,"PostgresApiKeyAuthentication")));
         services.AddSingleton(sp=>new PostgresApiKeySendAuthorizationStore(DatabaseSources.Create(sp,"PostgresApiKeySendAuthorization")));
-        services.AddSingleton(sp=>new PostgresEmailOutboxStore(DatabaseSources.Create(sp,"PostgresEmailOutbox")));
+        services.AddSingleton(sp=>new PostgresEmailOutboxStore(DatabaseSources.Create(sp,"PostgresEmailOutbox"),
+            EmailTemplatesConfiguration.Enabled(sp.GetRequiredService<IConfiguration>())));
+        services.AddSingleton<ITemplateSendStore>(sp=>sp.GetRequiredService<PostgresEmailOutboxStore>());
+        services.AddSingleton(sp=>new TemplatedSendService(sp.GetRequiredService<ITemplateSendStore>(),
+            sp.GetRequiredService<TemplateCompiler>(),sp.GetRequiredService<DomainAdmissionPolicy>()));
         services.AddSingleton(sp=>new PostgresOutboxStatusStore(DatabaseSources.Create(sp,"PostgresOutboxStatus")));
         services.AddSingleton(sp=>new ApiKeyIngress(sp.GetRequiredService<PostgresApiKeyIngressStore>(),
             new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>()),

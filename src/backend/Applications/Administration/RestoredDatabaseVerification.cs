@@ -24,6 +24,9 @@ public static class RestoredDatabaseVerification
             throw new InvalidOperationException("Restored database is not initialized.");
         ct.ThrowIfCancellationRequested();
         var roles=2;
+        if(EmailTemplatesConfiguration.Enabled(configuration))
+            await services.GetRequiredService<Rystem.CommunicationServices.Infrastructures.Templates.PostgresTemplateStore>()
+                .ValidateAsync(ct);
         if(configuration.GetValue<bool>("EmailPublicApi:Enabled"))
         {
             await services.ValidatePublicEmailApiAsync(ct);

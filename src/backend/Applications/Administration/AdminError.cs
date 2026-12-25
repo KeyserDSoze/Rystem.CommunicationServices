@@ -26,6 +26,8 @@ public static class AdminError
     public const string Forbidden="forbidden";
     public const string InvalidCredentials="invalid_credentials";
     public const string InvalidRequest="invalid_request";
+    public const string InvalidTemplate="invalid_template";
+    public const string InvalidTemplateVariables="invalid_template_variables";
     public const string LastAdministrator="last_administrator";
     public const string LimitReached="limit_reached";
     public const string MethodNotAllowed="method_not_allowed";

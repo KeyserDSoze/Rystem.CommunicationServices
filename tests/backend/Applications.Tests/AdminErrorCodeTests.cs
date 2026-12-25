@@ -39,9 +39,11 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
             .Where(x => x.RoutePattern.RawText!.StartsWith("/api/admin/", StringComparison.Ordinal))
             .SelectMany(x => x.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Select(method =>
                 (Method: new HttpMethod(method), Path: System.Text.RegularExpressions.Regex.Replace(
-                    x.RoutePattern.RawText!, @"\{\w+:guid\}", Guid.NewGuid().ToString()).TrimEnd('/'))))
+                    x.RoutePattern.RawText!.Replace("{number:int}", "1", StringComparison.Ordinal),
+                    @"\{\w+:guid\}", Guid.NewGuid().ToString()).TrimEnd('/'))))
             .ToArray();
         Assert.True(routes.Length >= 30);
+        Assert.Contains(routes, x => x.Path.StartsWith("/api/admin/email/templates/", StringComparison.Ordinal));
 
         // Before the initial password is replaced, only the account routes answer.
         Assert.Equal(HttpStatusCode.OK, (await Login(platform, Initial)).StatusCode);
@@ -255,6 +257,8 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
 
     private WebApplicationFactory<Program> Host(bool dkim) => MakeFactory(Initial).WithWebHostBuilder(builder =>
     {
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        { ["EmailTemplates:Enabled"] = "true" }));
         if (dkim)
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {

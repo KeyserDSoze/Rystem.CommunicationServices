@@ -3,7 +3,9 @@
 # authentication (007 T007) is not implemented here.
 #
 #   provision.sh prepare   create or update the logins and the schema, before migration
-#   provision.sh grant     apply exactly the grants of roles/*.sql, after every migration
+#   provision.sh grant     apply exactly the grants of roles/*.sql, after every migration.
+#                          RYSTEM_EMAIL_TEMPLATES=true adds optional/email_templates.sql; it must
+#                          match EmailTemplates__Enabled, or the public API refuses to start.
 #
 # Connection: the usual PG* variables, as a database administrator. Passwords come from
 # RYSTEM_OWNER_PASSWORD and <ROLE>_PASSWORD (prepare only), never from arguments.
@@ -34,11 +36,19 @@ case "${1:-}" in
     } | run
     ;;
   grant)
-    for role in $roles; do
-      for kind in TABLES SEQUENCES FUNCTIONS; do echo "REVOKE ALL ON ALL $kind IN SCHEMA rystem FROM $role;"; done
-      echo "REVOKE ALL ON SCHEMA rystem FROM $role;"
-      cat "roles/$role.sql"
-    done | run
+    # Before the pipeline, for the same reason as above.
+    case "${RYSTEM_EMAIL_TEMPLATES:-false}" in
+      true|false) ;;
+      *) echo "RYSTEM_EMAIL_TEMPLATES must be true or false." >&2; exit 1 ;;
+    esac
+    {
+      for role in $roles; do
+        for kind in TABLES SEQUENCES FUNCTIONS; do echo "REVOKE ALL ON ALL $kind IN SCHEMA rystem FROM $role;"; done
+        echo "REVOKE ALL ON SCHEMA rystem FROM $role;"
+        cat "roles/$role.sql"
+      done
+      if [ "${RYSTEM_EMAIL_TEMPLATES:-false}" = true ]; then cat optional/email_templates.sql; fi
+    } | run
     ;;
   *)
     echo "Usage: provision.sh prepare|grant" >&2

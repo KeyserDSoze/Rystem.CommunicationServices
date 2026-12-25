@@ -35,6 +35,16 @@ GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(enabled, version) ON rystem.em
 GRANT SELECT, INSERT, DELETE ON rystem.email_sender_group_members TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_sender_group_audit TO rystem_tenant;
 
+-- Email templates (feature 011). Triggers keep published versions immutable.
+GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(current_version, all_senders, all_keys, archived, revision)
+    ON rystem.email_templates TO rystem_tenant;
+GRANT SELECT, INSERT(tenant_id, template_id, number, revision, sample_variables),
+    UPDATE(state, revision, sample_variables, published_at, published_by), DELETE ON rystem.email_template_versions TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(subject, html_body, text_body, text_generated), DELETE
+    ON rystem.email_template_contents TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.email_template_senders, rystem.email_template_keys TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_template_audit TO rystem_tenant;
+
 GRANT SELECT(tenant_id, id, name, created_at, expires_at, revoked_at, replaced_by) ON rystem.email_api_keys TO rystem_tenant;
 GRANT SELECT ON rystem.email_api_key_grants, rystem.email_api_key_audit TO rystem_tenant;
 

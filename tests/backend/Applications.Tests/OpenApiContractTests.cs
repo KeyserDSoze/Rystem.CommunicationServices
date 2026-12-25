@@ -14,6 +14,7 @@ using Npgsql;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
@@ -40,6 +41,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
     private Guid sender;
     private string secret = null!;
     private Guid keyId;
+    private Guid template;
 
     public async Task InitializeAsync()
     {
@@ -66,6 +68,12 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         var issued = await new PostgresApiKeyStore(scoped, policy).IssueAsync(actor, "Contract", 30, [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None);
         secret = issued.Credential!.RevealOnce()!;
         keyId = issued.Key!.Id;
+        var templates = admin.Services.GetRequiredService<TemplateService>();
+        template = (await templates.CreateAsync(actor, "Contract", CancellationToken.None)).Template!.Summary.Id;
+        var draft = (await templates.CreateDraftAsync(actor, template, 0, null, CancellationToken.None)).Template!;
+        var saved = await templates.SaveDraftAsync(actor, template, draft.Versions[0].Revision,
+            new("Synthetic {{name}}", null, "{{#if body}}{{body}}{{body}}{{body}}{{body}}{{body}}{{/if}}"), null, CancellationToken.None);
+        await templates.PublishAsync(actor, template, saved.Version!.Version.Revision, CancellationToken.None);
         var (ingress, keyauth, sendauth, enqueue, status) = (roles[0], roles[1], roles[2], roles[3], roles[4]);
         foreach (var role in roles)
             await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
@@ -76,6 +84,17 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[]) TO {enqueue};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid) TO {status};
+            """);
+        await Execute($"""
+            DO $$
+            DECLARE item regprocedure;
+            BEGIN
+                FOR item IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname='{schema}' AND p.proname LIKE 'rystem_api_key_outbox_template_%'
+                LOOP
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {enqueue}', item);
+                END LOOP;
+            END $$
             """);
         host = PublicHost();
         client = Client(host);
@@ -123,6 +142,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         return Factory(new()
         {
             ["EmailPublicApi:Enabled"] = "true",
+            ["EmailTemplates:Enabled"] = "true",
             ["EmailOutbox:RetentionEnabled"] = "false",
             ["EmailDns:RefreshEnabled"] = "false",
             ["ConnectionStrings:PostgresApiKeyIngress"] = Role(0),
@@ -195,6 +215,12 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         ["subject"] = "Synthetic subject", ["textBody"] = "Synthetic body"
     };
 
+    private JsonObject TemplateRequest() => new()
+    {
+        ["senderId"] = sender, ["from"] = "sender@mail.test", ["recipients"] = new JsonArray("first@example.org"),
+        ["templateId"] = template, ["variables"] = new JsonObject { ["name"] = "Ada", ["body"] = "Synthetic body" }
+    };
+
     // Non-ASCII stays raw UTF-8, so byte limits are probed without JSON escape inflation.
     private static readonly JsonSerializerOptions RawUtf8 = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -225,10 +251,43 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         var document = await Document();
         var submit = document["paths"]![Messages]!["post"]!;
         var requestBody = Resolve(document, submit["requestBody"]!);
-        var body = Resolve(document, requestBody["content"]!["application/json"]!["schema"]!).AsObject();
+        // One alternative for inline content and one for a template.
+        var forms = Assert.IsType<JsonArray>(requestBody["content"]!["application/json"]!["schema"]!["oneOf"])
+            .Select(x => Resolve(document, x!).AsObject()).ToArray();
+        Assert.Equal(2, forms.Length);
+        var (body, templated) = (forms[0], forms[1]);
         var properties = body["properties"]!.AsObject().ToDictionary(x => x.Key, x => Resolve(document, x.Value!).AsObject());
 
-        Assert.Equal(PublicEmailEndpoints.RequestProperties.Order(), properties.Keys.Order());
+        var templateProperties = templated["properties"]!.AsObject().ToDictionary(x => x.Key, x => Resolve(document, x.Value!).AsObject());
+        Assert.Equal(PublicEmailEndpoints.RequestProperties.Order(), properties.Keys.Union(templateProperties.Keys).Order());
+        Assert.False(templated["additionalProperties"]!.GetValue<bool>());
+        Assert.Equal(["from", "recipients", "senderId", "templateId"], Strings(templated["required"]!));
+        Assert.Equal(1, templateProperties["templateVersion"]["minimum"]!.GetValue<int>());
+        var complete = TemplateRequest();
+        complete["templateVersion"] = 1;
+        foreach (var name in new[] { "cc", "bcc", "replyTo" })
+            complete[name] = new JsonArray(name + "@example.org");
+        // The inline members are listed only as null.
+        string[] inlineOnly = ["subject", "textBody", "htmlBody"];
+        Assert.Equal(templateProperties.Keys.Except(inlineOnly).Order(), complete.Select(x => x.Key).Order());
+        Assert.All(inlineOnly, x => Assert.Equal("null", templateProperties[x]["type"]!.GetValue<string>()));
+        Assert.Equal(HttpStatusCode.Accepted, await Probe(complete));
+        foreach (var (name, property) in templateProperties.Where(x => !inlineOnly.Contains(x.Key)))
+        {
+            var nulled = complete.DeepClone().AsObject();
+            nulled[name] = null;
+            var nullable = property["type"] is JsonArray types && Strings(types).Contains("null");
+            // Without its variables the template misses a value it uses.
+            Assert.Equal(nullable && name != "variables" ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest, await Probe(nulled));
+        }
+        foreach (var name in inlineOnly)
+        {
+            var mixed = TemplateRequest();
+            mixed[name] = null;
+            Assert.Equal(HttpStatusCode.Accepted, await Probe(mixed));
+            mixed[name] = "Mixed";
+            Assert.Equal(HttpStatusCode.BadRequest, await Probe(mixed));
+        }
         Assert.False(body["additionalProperties"]!.GetValue<bool>());
         int Value(JsonNode node, string name) => node[name]!.GetValue<int>();
         Assert.Equal(PublicEmailEndpoints.MaximumRequestBytes, Value(requestBody, "x-maxBytes"));
@@ -332,7 +391,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 foreach (var header in new[] { "Retry-After", "WWW-Authenticate", "Location" })
                     Assert.Equal(headers.Contains(header), response.Headers.Contains(header));
                 var text = await response.Content.ReadAsStringAsync();
-                if (described["content"] is not { } content)
+                // A refusal of a template request has a body; a malformed request has none.
+                if (described["content"] is not { } content || text.Length == 0 && response.StatusCode is HttpStatusCode.BadRequest
+                    or HttpStatusCode.Forbidden)
                 {
                     Assert.Empty(text);
                     return null;
@@ -341,6 +402,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 if (path != DocumentRoute)
                 {
                     var body = Resolve(document, content["application/json"]!["schema"]!);
+                    if (body["oneOf"] is JsonArray alternatives)
+                        body = alternatives.Select(x => Resolve(document, x!)).Single(x =>
+                            Strings(x["required"]!).SequenceEqual(value.AsObject().Select(y => y.Key).Order()));
                     Assert.Equal(body["properties"]!.AsObject().Select(x => x.Key).Order(), value.AsObject().Select(x => x.Key).Order());
                     Assert.Equal(Strings(body["required"]!), value.AsObject().Select(x => x.Key).Order());
                     if (value["code"] is { } error)
@@ -382,6 +446,26 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         await Execute("DELETE FROM email_send_key_budget; INSERT INTO email_bounce_holds(tenant_id) SELECT id FROM tenants WHERE name='Synthetic contract'");
         await Post(await Submit(Request(), "held"), HttpStatusCode.ServiceUnavailable);
         await Execute("DELETE FROM email_bounce_holds; DELETE FROM email_api_key_ingress_budget");
+
+        await Post(await Submit(TemplateRequest(), "templated"), HttpStatusCode.Accepted);
+        foreach (var variables in new JsonNode[]
+        {
+            new JsonArray(), new JsonObject(), new JsonObject { ["name"] = new JsonObject() },
+            new JsonObject { ["name"] = "Ada", ["body"] = new string('&', 8192) },
+            new JsonObject { ["name"] = "Ada" }
+        })
+        {
+            var request = TemplateRequest();
+            request["variables"] = variables;
+            await Post(await Submit(request, "template-error"), HttpStatusCode.BadRequest);
+        }
+        var tooLong = TemplateRequest();
+        tooLong["variables"]!["name"] = new string('a', 200);
+        await Post(await Submit(tooLong, "template-subject"), HttpStatusCode.BadRequest);
+        var unavailable = TemplateRequest();
+        unavailable["templateId"] = Guid.NewGuid();
+        await Post(await Submit(unavailable, "template-unavailable"), HttpStatusCode.Forbidden);
+        await Execute("DELETE FROM email_api_key_ingress_budget");
 
         var found = await Get(await Send(client, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.OK);
         await Get(await Send(insecure, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.BadRequest);
@@ -433,6 +517,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 .Where(response => response.Key != "500").Select(response => $"{operation.Key} {path.Key} {response.Key}")))
             .Order().ToArray();
         Assert.Equal(described, observed.Order());
-        Assert.Equal(Strings(document["components"]!["schemas"]!["Error"]!["properties"]!["code"]!["enum"]!), errorCodes.Order());
+        var codes = document["components"]!["schemas"]!.AsObject()
+            .Select(x => x.Value!["properties"]?["code"]?["enum"]).OfType<JsonNode>().SelectMany(Strings).Order();
+        Assert.Equal(codes, errorCodes.Order());
     }
 }

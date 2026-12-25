@@ -212,6 +212,26 @@ test "$(request -o /dev/null -w '%{http_code}' "$messages/$id?limit=1")" = 400
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages/test")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$messages/test")" = 404
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages")" = 404
+# Templates: reads, writes and versions are exact, and only saving a draft accepts a larger body.
+templates="$url/api/admin/email/templates"
+for path in "$templates" "$templates?limit=25&after=$id" "$templates/$id" "$templates/$id/versions/12"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$path")" = 200
+done
+for path in "$templates" "$templates/$id/draft" "$templates/$id/draft/save" "$templates/$id/draft/delete" \
+  "$templates/$id/draft/publish" "$templates/$id/versions/12/activate" "$templates/$id/versions/12/retire" \
+  "$templates/$id/usage" "$templates/$id/archive"; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$path")" = 200
+done
+for path in "$templates/$id/draft/save" "$templates/$id/draft/publish" "$templates/$id/versions/0"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$path")" = 404
+done
+test "$(request -o /dev/null -w '%{http_code}' "$templates/$id?limit=1")" = 400
+head -c 262144 /dev/zero > "$work/draft"
+head -c 262145 /dev/zero > "$work/draft-oversize"
+test "$(request -o /dev/null -w '%{http_code}' --data-binary @"$work/draft" "$templates/$id/draft/save")" = 200
+require_headers 413 --data-binary @"$work/draft-oversize" "$templates/$id/draft/save"
+require_headers 413 --data-binary @"$work/oversize" "$templates/$id/draft/publish"
+require_headers 413 --data-binary @"$work/oversize" "$templates"
 # A fixed synthetic flood: it is still refused, and rejections carry the same headers and when to retry.
 for i in $(seq 1 300); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &

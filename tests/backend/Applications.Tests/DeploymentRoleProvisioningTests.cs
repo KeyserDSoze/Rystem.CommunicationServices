@@ -84,6 +84,13 @@ public sealed class DeploymentRoleProvisioningTests
             await correlation.ValidateAsync(runtime, tenant, Ct);
             await using var bounce = new PostgresRecipientBounceStore(As("rystem_bounce_feedback"));
             await bounce.ValidateAsync(runtime, tenant, Ct);
+
+            // With email templates enabled, one more file is applied on top (provision.sh grant).
+            await Execute(inside.ConnectionString, await File.ReadAllTextAsync(
+                Path.Combine(GrantFolder(), "..", "optional", "email_templates.sql"), Ct));
+            await using var templated = new PostgresEmailOutboxStore(As("rystem_outbox_enqueue"), templates: true);
+            await templated.ValidateAsync(runtime, tenant, Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => enqueue.ValidateAsync(runtime, tenant, Ct));
         }
         finally
         {

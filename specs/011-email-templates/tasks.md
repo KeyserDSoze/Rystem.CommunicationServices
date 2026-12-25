@@ -8,64 +8,64 @@ Tests come first in every phase: add them, observe the expected failure, impleme
 
 ## Phase 1 — MVP: baseline and decisions
 
-- [ ] T001 Record the existing `Domains.Tests`, `Applications.Tests` and Playwright baseline in `specs/evidenze.md` (not a Red phase).
-- [ ] T002 Write the template ADR (next free number in `adr/`): language, engine choice, escaping positions, request fingerprint, frozen rendering, restriction model, test send through feature 002 and database capability.
+- [x] T001 Record the existing `Domains.Tests`, `Applications.Tests` and Playwright baseline in `specs/evidenze.md` (not a Red phase).
+- [x] T002 Write the template ADR (next free number in `adr/`): language, engine choice, escaping positions, request fingerprint, frozen rendering, restriction model, test send through feature 002 and database capability.
 
 ## Phase 2 — MVP: template engine [US1, US2]
 
 ### Tests first
 
-- [ ] T003 [P] [US2] Add `tests/backend/Domains.Tests/TemplateParserTests.cs`: every syntax form, `\{{`, errors with line/column, `{{{`, crossed blocks, node and depth limits (011-FR-005).
-- [ ] T004 [P] [US2] Add `tests/backend/Domains.Tests/TemplateValueTests.cs`: allowed types, integer range, depth, count and size bounds, duplicate keys, invalid Unicode.
-- [ ] T005 [P] [US2] Add `tests/backend/Domains.Tests/TemplateRendererTests.cs`: all escape modes, truthiness, `each`/`this`/`@root`, missing and wrong type, subject control and bidirectional characters, iteration and output bounds, hostile corpus (011-AC-11–13, 011-SC-003).
+- [x] T003 [P] [US2] Add `tests/backend/Domains.Tests/TemplateParserTests.cs`: every syntax form, `\{{`, errors with line/column, `{{{`, crossed blocks, node and depth limits (011-FR-005).
+- [x] T004 [P] [US2] Add `tests/backend/Domains.Tests/TemplateValueTests.cs`: allowed types, integer range, depth, count and size bounds, duplicate keys, invalid Unicode.
+- [x] T005 [P] [US2] Add `tests/backend/Domains.Tests/TemplateRendererTests.cs`: all escape modes, truthiness, `each`/`this`/`@root`, missing and wrong type, subject control and bidirectional characters, iteration and output bounds, hostile corpus (011-AC-11–13, 011-SC-003).
 
 ### Implementation
 
-- [ ] T006 [US2] Add `src/backend/Domains/Templates/TemplateLimits.cs` and `TemplateValue.cs`.
-- [ ] T007 [US2] Add `src/backend/Domains/Templates/TemplateParser.cs`.
-- [ ] T008 [US2] Add `src/backend/Domains/Templates/TemplateRenderer.cs`.
+- [x] T006 [US2] Add `src/backend/Domains/Templates/TemplateLimits.cs` and `TemplateValue.cs`.
+- [x] T007 [US2] Add `src/backend/Domains/Templates/TemplateParser.cs`.
+- [x] T008 [US2] Add `src/backend/Domains/Templates/TemplateRenderer.cs`.
 
 ## Phase 3 — MVP: HTML positions and text fallback [US1]
 
-- [ ] T009 [US1] Add `tests/backend/Applications.Tests/TemplateCompilerTests.cs`: every allowed and forbidden position, unquoted values, URL prefixes, blocks crossing positions, malformed HTML (011-AC-03, 011-AC-13).
-- [ ] T010 [US1] Add text derivation and warning tests in `tests/backend/Applications.Tests/TemplateTextFallbackTests.cs`: links, lists, blocks preserved, derived source compiles (011-AC-04, 011-FR-015).
-- [ ] T011 [US1] Add `src/backend/Business/Templates/ITemplateHtmlInspector.cs` and `TemplateCompiler.cs`.
-- [ ] T012 [US1] Add `src/backend/Infrastructures/Templates/MimeKitTemplateHtmlInspector.cs` (positions, text derivation, warnings).
+- [x] T009 [US1] Add `tests/backend/Applications.Tests/TemplateCompilerTests.cs`: every allowed and forbidden position, unquoted values, URL prefixes, blocks crossing positions, malformed HTML (011-AC-03, 011-AC-13).
+- [x] T010 [US1] Add text derivation and warning tests in `tests/backend/Applications.Tests/TemplateTextFallbackTests.cs`: links, lists, blocks preserved, derived source compiles (011-AC-04, 011-FR-015).
+- [x] T011 [US1] Add `src/backend/Business/Templates/ITemplateHtmlInspector.cs` and `TemplateCompiler.cs`.
+- [x] T012 [US1] Add `src/backend/Infrastructures/Templates/MimeKitTemplateHtmlInspector.cs` (positions, text derivation, warnings).
 
 ## Phase 4 — MVP: template storage and admin API [US1, US4]
 
 ### Tests first
 
-- [ ] T013 [US1] Add `tests/backend/Applications.Tests/TemplatePersistenceTests.cs`: RLS isolation, one draft, immutable published content, numbering, limits, revisions, audit without content, upgrade from the current schema, restricted grants (011-AC-01, 011-AC-02, 011-AC-05, 011-AC-06).
-- [ ] T014 [US1] Add `tests/backend/Applications.Tests/TemplateAdminHttpTests.cs` (reuse or extract the PostgreSQL host fixture of `AdminHttpTests.cs`): session, CSRF, forced password change, foreign IDs, error shapes, 256 KiB save limit with other routes still 64 KiB, disabled capability returns 404.
-- [ ] T015 [US4] In the same files: scope `all`/`selected`, foreign or unknown sender and key IDs, list limits.
+- [x] T013 [US1] Add `tests/backend/Applications.Tests/TemplatePersistenceTests.cs`: RLS isolation, one draft, immutable published content, numbering, limits, revisions, audit without content, upgrade from the current schema, restricted grants (011-AC-01, 011-AC-02, 011-AC-05, 011-AC-06).
+- [x] T014 [US1] Add `tests/backend/Applications.Tests/TemplateAdminHttpTests.cs` (reuse or extract the PostgreSQL host fixture of `AdminHttpTests.cs`): session, CSRF, forced password change, foreign IDs, error shapes, 256 KiB save limit with other routes still 64 KiB, disabled capability returns 404.
+- [x] T015 [US4] In the same files: scope `all`/`selected`, foreign or unknown sender and key IDs, list limits.
 
 ### Implementation
 
-- [ ] T016 [US1] Add `src/backend/Business/Templates/ITemplateStore.cs` and `TemplateService.cs`.
-- [ ] T017 [US1] Add the template tables migration in `src/backend/Infrastructures/Administration/AdministrationMigration<next>.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs`, `RuntimeDatabaseGuard.cs` and `src/backend/Applications/Administration/RestoredDatabaseVerification.cs`.
-- [ ] T018 [US1] Add `src/backend/Infrastructures/Templates/PostgresTemplateStore.cs`.
-- [ ] T019 [US1] Add `src/backend/Applications/Email/TemplateEndpoints.cs` (all routes except preview and test) and `EmailTemplatesConfiguration.cs`; map in `Administration/AdminEndpoints.cs` and register in `Program.cs`.
-- [ ] T020 [US1] Extend `tools/containers/test_admin_route_contract.py` for `:int`, add the routes and the large-body location to `deploy/nginx/admin-nginx.conf`, extend `tools/containers/run-admin-edge-smoke.sh`.
-- [ ] T021 [US1] Write `docs/email-templates.md`; add tenant grants to `docs/database-runtime.md`; record evidence.
+- [x] T016 [US1] Add `src/backend/Business/Templates/ITemplateStore.cs` and `TemplateService.cs`.
+- [x] T017 [US1] Add the template tables migration in `src/backend/Infrastructures/Administration/AdministrationMigration<next>.cs`; update `PostgresAdministratorStore.cs`, `TenantDatabase.cs`, `RuntimeDatabaseGuard.cs` and `src/backend/Applications/Administration/RestoredDatabaseVerification.cs`.
+- [x] T018 [US1] Add `src/backend/Infrastructures/Templates/PostgresTemplateStore.cs`.
+- [x] T019 [US1] Add `src/backend/Applications/Email/TemplateEndpoints.cs` (all routes except preview and test) and `EmailTemplatesConfiguration.cs`; map in `Administration/AdminEndpoints.cs` and register in `Program.cs`.
+- [x] T020 [US1] Extend `tools/containers/test_admin_route_contract.py` for `:int`, add the routes and the large-body location to `deploy/nginx/admin-nginx.conf`, extend `tools/containers/run-admin-edge-smoke.sh`.
+- [x] T021 [US1] Write `docs/email-templates.md`; add tenant grants to `docs/database-runtime.md`; record evidence.
 
 ## Phase 5 — MVP: send with a template [US2, US4]
 
 ### Tests first
 
-- [ ] T022 [US2] Add `tests/backend/Domains.Tests/TemplateRequestFingerprintTests.cs`: pinned vectors, key order independence, list order, omitted versus explicit version, omitted versus empty variables.
-- [ ] T023 [US2] Add `tests/backend/Applications.Tests/TemplateSendHttpTests.cs`: strict parsing, mixed members, every error code, nothing enqueued on failure, rendered limits and empty parts, `template_unavailable` cases indistinct (011-AC-07, 011-AC-11–15).
-- [ ] T024 [US2] Same file: replay after publish, retire, archive, restriction change and payload purge; inline/template cross-replay; concurrent first requests across a publish; retire between read and enqueue; suppression, quota and throttle unchanged (011-AC-08–10, 011-SC-002).
-- [ ] T025 [US4] Same file: sender and key restrictions, rotated key, later restriction does not affect queued mail (011-AC-20–22).
-- [ ] T026 [US2] Add a templated message to `tests/backend/Applications.Tests/SmtpTlsAcceptanceTests.cs` and check that the worker claims and dispatches it unchanged (011-SC-001); extend `OpenApiContractTests.cs` (011-FR-019).
+- [x] T022 [US2] Add `tests/backend/Domains.Tests/TemplateRequestFingerprintTests.cs`: pinned vectors, key order independence, list order, omitted versus explicit version, omitted versus empty variables.
+- [x] T023 [US2] Add `tests/backend/Applications.Tests/TemplateSendHttpTests.cs`: strict parsing, mixed members, every error code, nothing enqueued on failure, rendered limits and empty parts, `template_unavailable` cases indistinct (011-AC-07, 011-AC-11–15).
+- [x] T024 [US2] Same file: replay after publish, retire, archive, restriction change and payload purge; inline/template cross-replay; concurrent first requests across a publish; retire between read and enqueue; suppression, quota and throttle unchanged (011-AC-08–10, 011-SC-002).
+- [x] T025 [US4] Same file: sender and key restrictions, rotated key, later restriction does not affect queued mail (011-AC-20–22).
+- [ ] T026 [US2] Add a templated message to `tests/backend/Applications.Tests/SmtpTlsAcceptanceTests.cs` and check that the worker claims and dispatches it unchanged (011-SC-001); extend `OpenApiContractTests.cs` (011-FR-019). Open for the TLS acceptance test; so far covered by `Mail/TemplateDispatchTests.cs` (worker, DKIM, fake SMTP peer, runs in the normal suite); no templated message goes through the TLS lab yet, which stays with T052.
 
 ### Implementation
 
-- [ ] T027 [US2] Add `src/backend/Domains/Templates/TemplateRequestFingerprint.cs`.
-- [ ] T028 [US2] Add the send migration: outbox columns, same-signature replacement of the inline enqueue, and the three template functions.
-- [ ] T029 [US2] Add `src/backend/Business/Templates/ITemplateSendStore.cs`, `TemplatedSendService.cs` and `src/backend/Infrastructures/Email/PostgresTemplateSendStore.cs`; make the grant guard in `PostgresEmailOutboxStore.cs` depend on the flag.
-- [ ] T030 [US2] Update `src/backend/Applications/Email/PublicEmailEndpoints.cs`, `PublicEmailApiConfiguration.cs` and `openapi/email-v1.json`.
-- [ ] T031 [US2] Update `docs/public-email-api.md`, `docs/email-submission.md`, `docs/email-templates.md` and `docs/database-runtime.md` (conditional grants); record evidence.
+- [x] T027 [US2] Add `src/backend/Domains/Templates/TemplateRequestFingerprint.cs`.
+- [x] T028 [US2] Add the send migration: outbox columns, same-signature replacement of the inline enqueue, and the three template functions.
+- [x] T029 [US2] Add `src/backend/Business/Templates/ITemplateSendStore.cs`, `TemplatedSendService.cs` and `src/backend/Infrastructures/Email/PostgresTemplateSendStore.cs`; make the grant guard in `PostgresEmailOutboxStore.cs` depend on the flag.
+- [x] T030 [US2] Update `src/backend/Applications/Email/PublicEmailEndpoints.cs`, `PublicEmailApiConfiguration.cs` and `openapi/email-v1.json`.
+- [x] T031 [US2] Update `docs/public-email-api.md`, `docs/email-submission.md`, `docs/email-templates.md` and `docs/database-runtime.md` (conditional grants); record evidence.
 
 ## Phase 6 — MVP: preview and portal [US1, US3, US4]
 

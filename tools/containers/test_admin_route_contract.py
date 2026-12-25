@@ -25,9 +25,10 @@ def routes():
                 prefix="" if receiver=="app" else groups[receiver]
                 route=prefix+relative
                 if route.startswith("/api/admin/"):
-                    if re.search(r'\{[^}]+\}',re.sub(r'\{\w+:guid\}',ID,route)):
+                    concrete=re.sub(r'\{\w+:int\}','1',re.sub(r'\{\w+:guid\}',ID,route))
+                    if re.search(r'\{[^}]+\}',concrete):
                         raise ValueError("Unsupported administrative route parameter")
-                    result.add(method.upper()+":"+re.sub(r'\{\w+:guid\}',ID,route))
+                    result.add(method.upper()+":"+concrete)
             elif path.name!="PublicEmailEndpoints.cs" and re.search(r'\.Map(?:Get|Post|Put|Patch|Delete)\(',line):
                 raise ValueError("Nonliteral administrative endpoint needs explicit review")
     return result
@@ -62,7 +63,11 @@ class AdminRouteContract(unittest.TestCase):
                       "GET:/api/admin/email/domains/"+ID+"/release",
                       "POST:/api/admin/email/domains/not-a-guid/release",
                       "POST:/api/admin/auth/mfa","GET:/api/admin/auth/mfa/confirm",
-                      "POST:/api/admin/auth/mfa/disable"):
+                      "POST:/api/admin/auth/mfa/disable",
+                      "DELETE:/api/admin/email/templates/"+ID,"GET:/api/admin/email/templates/"+ID+"/draft",
+                      "POST:/api/admin/email/templates/"+ID,"POST:/api/admin/email/templates/"+ID+"/draft/save/x",
+                      "GET:/api/admin/email/templates/"+ID+"/versions/0",
+                      "POST:/api/admin/email/templates/"+ID+"/versions/1000000000/activate"):
             with self.subTest(route=route):
                 self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
 

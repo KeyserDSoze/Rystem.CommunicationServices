@@ -12,7 +12,7 @@ Run the application executable or dotnet run --project src/backend/Applications 
 
 ## 2. Grant the runtime roles
 
-`deploy/database/provision.sh` does this for password-authenticated local and test servers: `prepare` creates the logins and the schema before initialization, `grant` applies exactly `deploy/database/roles/*.sql` after it. It assumes the schema `rystem` and the role names of those files, is used by the [local stack](getting-started.md#try-it-on-your-machine) and does not support Entra token authentication. Keep the files in step with the grants described here.
+`deploy/database/provision.sh` does this for password-authenticated local and test servers: `prepare` creates the logins and the schema before initialization, `grant` applies exactly `deploy/database/roles/*.sql` after it (and `deploy/database/optional/email_templates.sql` when `RYSTEM_EMAIL_TEMPLATES=true`). It assumes the schema `rystem` and the role names of those files, is used by the [local stack](getting-started.md#try-it-on-your-machine) and does not support Entra token authentication. Keep the files in step with the grants described here.
 
 Create two distinct LOGIN roles without SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB, ownership or owner membership, with separate generated secrets. Example names below assume a dedicated schema rystem. Substitute your actual identifiers. The EXECUTE-only role must have no direct table/column grants. Use explicit function signatures rather than granting execution of arbitrary future functions.
 
@@ -653,3 +653,38 @@ TO rystem_dns_provisioning;
 5. Optionally switch on [Cloudflare, Route 53 or Google Cloud DNS](dns-providers.md): their `Enabled` settings, the DNS wrapping key and outbound HTTPS.
 
 Schema 53 adds `rollback_of` to plans; 54 the drift tables and functions; 55 widens the connection constraints to the new providers and their credential kinds. An older build refuses a newer schema: rolling back means restoring the backup.
+
+### Schema 57 and 58: email templates (ADR 0266)
+
+Needed by every installation, whether or not [templates](email-templates.md) are used. Upgrade offline:
+
+1. Back up, then stop the application and the workers.
+2. Run the initialization of section 1. Schema 57 adds six tables with row-level security; 58 adds `request_fingerprint`, `template_id`, `template_version` and `template_locale` to the outbox (null for existing and inline messages) and three functions. Stored messages and their idempotency keys are unchanged.
+3. Apply `deploy/database/roles/rystem_tenant.sql` again. The tenant role gains the template tables in both settings:
+
+```sql
+GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(current_version, all_senders, all_keys, archived, revision)
+    ON rystem.email_templates TO rystem_tenant;
+GRANT SELECT, INSERT(tenant_id, template_id, number, revision, sample_variables),
+    UPDATE(state, revision, sample_variables, published_at, published_by), DELETE ON rystem.email_template_versions TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(subject, html_body, text_body, text_generated), DELETE
+    ON rystem.email_template_contents TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.email_template_senders, rystem.email_template_keys TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.email_template_audit TO rystem_tenant;
+```
+
+4. Copy the updated `admin-nginx.conf`, then start. Nothing else changes while templates are off.
+
+To switch templates on, also grant the three functions to the enqueue role, set `EmailTemplates__Enabled=true` and restart. With `provision.sh`, run `grant` with `RYSTEM_EMAIL_TEMPLATES=true`; keep it set on every later run, or the grants are removed and the public API refuses to start. By hand, apply `deploy/database/optional/email_templates.sql`:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    rystem.rystem_api_key_outbox_template_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea),
+    rystem.rystem_api_key_outbox_template_read(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,uuid,integer),
+    rystem.rystem_api_key_outbox_template_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],uuid,integer,bytea)
+TO rystem_outbox_enqueue;
+```
+
+To switch them off, unset the setting, revoke those three functions (`provision.sh grant` without the variable does) and restart. Accepted messages are still delivered. Do not drop the tables or columns. Returning to an older build needs the backup.
+
+The Azure installation has no setting for templates yet: it applies the tenant grants, and templates stay off.
