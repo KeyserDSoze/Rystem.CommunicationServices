@@ -72,3 +72,19 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_api_key_bounce_hold_status(uuid,uuid,bigint),
     rystem.rystem_api_key_bounce_hold_reconcile(uuid,uuid,bigint,uuid)
 TO rystem_tenant;
+
+-- Mailboxes (feature 008): the directory. Message content, folders and the delivery log stay out of reach; the
+-- administrator sees counts through rystem_mail_admin_mailbox.
+GRANT SELECT, INSERT, UPDATE ON rystem.mail_settings TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(display_name, enabled) ON rystem.mail_principals TO rystem_tenant;
+GRANT SELECT, INSERT(tenant_id, id, kind, display_name, owner_principal_id, quota_bytes, quota_messages),
+    UPDATE(display_name, owner_principal_id, enabled, hold, quota_bytes, quota_messages, retention_days, deleted_at)
+    ON rystem.mail_mailboxes TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(enabled), DELETE ON rystem.mail_aliases TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.mail_alias_targets, rystem.mail_grants TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(mailbox_id, alias_id, previous_mailbox_id, released_at), DELETE
+    ON rystem.mail_addresses TO rystem_tenant;
+GRANT SELECT, INSERT, UPDATE(state, postmaster_mailbox_id, catch_all_mailbox_id, mx_checked_at, version)
+    ON rystem.mail_inbound_domains TO rystem_tenant;
+GRANT SELECT, INSERT ON rystem.mail_audit TO rystem_tenant;
+GRANT EXECUTE ON FUNCTION rystem.rystem_mail_admin_mailbox(uuid, uuid) TO rystem_tenant;

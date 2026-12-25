@@ -31,6 +31,8 @@ export function mockApi(overrides:Partial<State>={}){
         {key:{id:keyId,status:state.key,publicationVerified:state.keyVerified}}));
       records.push(record("spf","spf",name,state.spfInclude?"v=spf1 include:"+state.spfInclude+" ~all":null,"recommended"));
       records.push(record("dmarc","dmarc","_dmarc."+name,dmarcValue,"recommended"));
+      // Asked for once receiving is turned on for the domain.
+      if(state.inbound)records.push(record("inbound_mx","inbound",name,"10 mx.platform.test","required",{type:"MX"}));
     }
     return {domainId,domain:name,zone,claimed:state.verified,verified:state.verified,enabled:state.enabled,policyAllowed:true,
       transport:state.transport,spfInclude:{value:state.spfInclude,
@@ -72,6 +74,7 @@ export function mockApi(overrides:Partial<State>={}){
 }
 export interface State {
   verified:boolean;enabled:boolean;transport:string|null;spfInclude:string|null;key:"pending"|"active"|null;keyVerified:boolean;
+  inbound?:boolean;
   dkim:boolean;checks:Record<string,Check>;throttled:boolean;senders:number;calls:string[];settings:(string|null)[];
   drift?:{checkedAt:string|null;failure:string|null;records:object[]};
 }

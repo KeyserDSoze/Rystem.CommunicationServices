@@ -42,7 +42,7 @@ public sealed class FeedbackMigrationTests : PostgresHostFixture
 
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
-        Assert.Equal(62, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(63, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.Equal(true, await Scalar("SELECT rystem_feedback_accepts('bounce.mail.test')"));
         Assert.Equal(1, await Scalar($"SELECT rystem_feedback_record('{token}','bounce.mail.test','first@example.org',true,3)"));
         Assert.Equal("first@example.org", await Scalar("SELECT address FROM email_recipient_suppressions"));

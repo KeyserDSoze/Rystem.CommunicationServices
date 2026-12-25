@@ -105,24 +105,24 @@ Implemented and verified locally on 2026-12-24; evidence in `specs/evidenze.md`.
 
 ### Tests first
 
-- [ ] T047 [US2] Add `tests/backend/Applications.Tests/ContentStoreContractTests.cs`: streaming round trip at 0 bytes (refused), 1 byte, chunk boundaries and 50 MiB with a non-seekable source; offset reads; maximum exceeded; duplicate key; idempotent delete; redacted errors.
-- [ ] T048 [US2] Add `tests/backend/Applications.Tests/ContentEncryptionTests.cs`: no plaintext in stored bytes; tamper, truncation, reordering, cross-tenant substitution, unknown key ID and retired key reads.
-- [ ] T049 [P] [US2] Add `S3ContentBackendTests.cs`, `AzureBlobContentBackendTests.cs` and `ContentStorageConfigurationTests.cs` in `tests/backend/Applications.Tests/`: multipart abort, conditional create, HTTPS only, explicit mode, Local refused in Production.
+- [x] T047 [US2] Add `tests/backend/Applications.Tests/ContentStoreContractTests.cs`: streaming round trip at 0 bytes (refused), 1 byte, chunk boundaries and 50 MiB with a non-seekable source; offset reads; maximum exceeded; duplicate key; idempotent delete; redacted errors. As `Mail/ContentStoreTests.cs`.
+- [x] T048 [US2] Add `tests/backend/Applications.Tests/ContentEncryptionTests.cs`: no plaintext in stored bytes; tamper, truncation, reordering, cross-tenant substitution, unknown key ID and retired key reads. In `Mail/ContentStoreTests.cs`.
+- [ ] T049 [P] [US2] Add `S3ContentBackendTests.cs`, `AzureBlobContentBackendTests.cs` and `ContentStorageConfigurationTests.cs` in `tests/backend/Applications.Tests/`: multipart abort, conditional create, HTTPS only, explicit mode, Local refused in Production. Open: Azure and configuration are tested; S3 is not built.
 
 ### Implementation
 
-- [ ] T050 [US2] Add `src/backend/Business/Mail/IContentStore.cs` (port, reference, redacted exceptions).
-- [ ] T051 [US2] Add `ContentEncryption.cs`, `IContentObjectBackend.cs`, `EncryptedContentStore.cs` and `LocalContentBackend.cs` in `src/backend/Infrastructures/Storage/`.
-- [ ] T052 [P] [US2] Add `S3ContentBackend.cs` and `AzureBlobContentBackend.cs` in `src/backend/Infrastructures/Storage/`.
-- [ ] T053 [US2] Add `src/backend/Applications/Storage/ContentStorageConfiguration.cs` (disabled unless configured).
-- [ ] T054 [US2] Add `tools/content/run-object-store-lab.sh` running the contract tests against a local S3-compatible server and Azurite; write `docs/content-storage.md` and record evidence.
+- [x] T050 [US2] Add `src/backend/Business/Mail/IContentStore.cs` (port, reference, redacted exceptions).
+- [x] T051 [US2] Add `ContentEncryption.cs`, `IContentObjectBackend.cs`, `EncryptedContentStore.cs` and `LocalContentBackend.cs` in `src/backend/Infrastructures/Storage/`. The local backend is in `ContentBackends.cs`.
+- [ ] T052 [P] [US2] Add `S3ContentBackend.cs` and `AzureBlobContentBackend.cs` in `src/backend/Infrastructures/Storage/`. Open: Azure is in `ContentBackends.cs`; S3 is not built.
+- [x] T053 [US2] Add `src/backend/Applications/Storage/ContentStorageConfiguration.cs` (disabled unless configured). As `ContentStorageConfiguration` in `Infrastructures/Storage/EncryptedContentStore.cs`.
+- [ ] T054 [US2] Add `tools/content/run-object-store-lab.sh` running the contract tests against a local S3-compatible server and Azurite; write `docs/content-storage.md` and record evidence. Open: no lab; `docs/mailboxes.md` describes the settings.
 
 ## Phase 9 — Later: attachment ADR and scanner [US2]
 
 - [ ] T005b Write the attachment ADR (next free number in `adr/`): upload contract, encryption, scanner policy, fingerprint v3, lifecycle, sizes and timing.
-- [ ] T055 [US2] Add failing `tests/backend/Applications.Tests/ClamdContentScannerTests.cs` against a fake clamd socket: framing, OK, FOUND, limits exceeded, size error, garbage, oversized reply, timeout, refused connection, cancellation.
-- [ ] T056 [US2] Add `src/backend/Business/Mail/IContentScanner.cs`, `src/backend/Infrastructures/Scanning/ClamdContentScanner.cs` and `src/backend/Applications/Email/EmailAttachmentsConfiguration.cs` (scanner and `EmailAttachments:Enabled` settings).
-- [ ] T057 [US2] Add `tools/content/run-clamav-lab.sh` with reviewed `clamd.conf` limits and an environment-gated EICAR, 50 MiB file and 72 MiB message tests in `ClamdContentScannerTests.cs` with `StreamMaxLength` and `MaxFileSize` at least 80M; write `docs/malware-scanning.md` and record evidence.
+- [x] T055 [US2] Add failing `tests/backend/Applications.Tests/ClamdContentScannerTests.cs` against a fake clamd socket: framing, OK, FOUND, limits exceeded, size error, garbage, oversized reply, timeout, refused connection, cancellation. As `Mail/ClamdContentScannerTests.cs`.
+- [ ] T056 [US2] Add `src/backend/Business/Mail/IContentScanner.cs`, `src/backend/Infrastructures/Scanning/ClamdContentScanner.cs` and `src/backend/Applications/Email/EmailAttachmentsConfiguration.cs` (scanner and `EmailAttachments:Enabled` settings). Open: the port and clamd adapter exist; `EmailAttachments` settings belong to attachment sending.
+- [ ] T057 [US2] Add `tools/content/run-clamav-lab.sh` with reviewed `clamd.conf` limits and an environment-gated EICAR, 50 MiB file and 72 MiB message tests in `ClamdContentScannerTests.cs` with `StreamMaxLength` and `MaxFileSize` at least 80M; write `docs/malware-scanning.md` and record evidence. Open: no lab against a real clamd.
 
 ## Phase 10 — Later: tenant attachment policy [US4]
 

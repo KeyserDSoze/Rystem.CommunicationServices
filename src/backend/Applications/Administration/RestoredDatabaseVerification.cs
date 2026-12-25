@@ -60,6 +60,14 @@ public static class RestoredDatabaseVerification
             await services.GetRequiredService<PostgresRecipientBounceStore>().ValidateAsync(runtime,tenant,ct);
             roles+=2;
         }
+        if(configuration.GetValue<bool>(Mail.MailConfiguration.MaintenanceEnabled))
+        {
+            await using var maintenance=new PostgresMailMaintenanceStore(
+                configuration.GetConnectionString("PostgresMailMaintenance") ??
+                throw new InvalidOperationException("ConnectionStrings:PostgresMailMaintenance required."));
+            await maintenance.ValidateAsync(ct);
+            roles++;
+        }
         return roles;
     }
 }

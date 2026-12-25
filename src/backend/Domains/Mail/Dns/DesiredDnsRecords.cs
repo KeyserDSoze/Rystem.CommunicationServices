@@ -11,7 +11,7 @@ public static class DesiredDnsRecords
     private const string DmarcDefault = "v=DMARC1; p=none";
     private const string ReturnPathPreference = "10";
 
-    /// <remarks>Capabilities add no record yet: inbound and mailbox records come with features 004 and 009.</remarks>
+    /// <remarks>Submission, IMAP and autodiscovery records come with feature 009.</remarks>
     public static IReadOnlyList<DesiredDnsRecord> Compose(DomainRegistration domain, IReadOnlyList<DkimDnsKey> keys,
         IReadOnlyList<SenderDnsRequirement> sending, DomainMailCapabilities capabilities)
     {
@@ -24,6 +24,10 @@ public static class DesiredDnsRecords
             records.Add(new("dkim:" + key.Id, DnsPurpose.Dkim, key.Name, DnsRecordType.Txt, key.Value,
                 key.State == "retiring" ? DnsRequirement.Recommended : DnsRequirement.Required, Key: new(key.Id, key.State)));
         records.AddRange(sending.Select(ForSending));
+        // Every message for the domain then arrives here: no other exchanger may stay beside it.
+        if (capabilities.Inbound)
+            records.Add(new("inbound_mx", DnsPurpose.Inbound, domain.Name, DnsRecordType.Mx,
+                capabilities.InboundHost is null ? null : ReturnPathPreference + " " + capabilities.InboundHost, DnsRequirement.Required));
         return records;
     }
 

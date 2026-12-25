@@ -18,6 +18,11 @@ import { DnsZoneGrantPanel } from "./DnsZoneGrantPanel";
 import { SenderPanel } from "./SenderPanel";
 import { GroupPanel } from "./GroupPanel";
 import { SuppressionPanel } from "./SuppressionPanel";
+import { MailDomainPanel } from "./MailDomainPanel";
+import { MailboxPanel } from "./MailboxPanel";
+import { AliasPanel } from "./AliasPanel";
+import { MailUserPanel } from "./MailUserPanel";
+import { MailSettingsPanel } from "./MailSettingsPanel";
 import { KeyPanel } from "./KeyPanel";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { MessagesPanel } from "./MessagesPanel";
@@ -178,6 +183,11 @@ export default function App() {
             {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="templates"&&<TemplatePanel key={"templates-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="mailDomains"&&<MailDomainPanel key={"mail-domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="mailboxes"&&<MailboxPanel key={"mailboxes-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="aliases"&&<AliasPanel key={"aliases-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="mailUsers"&&<MailUserPanel key={"mail-users-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="mailSettings"&&<MailSettingsPanel key={"mail-settings-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="messages"&&<MessagesPanel key={"messages-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}

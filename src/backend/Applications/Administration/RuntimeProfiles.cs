@@ -45,6 +45,11 @@ public static class RuntimeProfiles
         RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
         RequireFlag(config,"EmailOutbox:RetentionEnabled",profile==RuntimeProfile.Retention);
         RequireFlag(config,"EmailDsn:IntakeEnabled",false);
+        if(profile!=RuntimeProfile.Administration)
+        {
+            RequireFlag(config,"Mail:Enabled",false);
+            RequireFlag(config,"Mail:MaintenanceEnabled",false);
+        }
         // The administration may offer provisioning and apply it; the dedicated profile only applies it.
         if(profile!=RuntimeProfile.Administration)
             RequireFlag(config,"EmailDns:Provisioning:Enabled",profile==RuntimeProfile.DnsProvisioning);
@@ -77,7 +82,7 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled","EmailDns:Provisioning:Enabled",
-            "DataProtection:VerifyOnStartup"})
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled"})
             RequireFlag(config,flag,false);
     }
 

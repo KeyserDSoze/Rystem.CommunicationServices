@@ -6,6 +6,8 @@
 #   provision.sh grant     apply exactly the grants of roles/*.sql, after every migration.
 #                          RYSTEM_EMAIL_TEMPLATES=true adds optional/email_templates.sql; it must
 #                          match EmailTemplates__Enabled, or the public API refuses to start.
+#                          RYSTEM_INBOUND_MAIL=true adds optional/mx_mailboxes.sql; it must match
+#                          Mx__Mode=Full, or the listener refuses to start.
 #
 # Connection: the usual PG* variables, as a database administrator. Passwords come from
 # RYSTEM_OWNER_PASSWORD and <ROLE>_PASSWORD (prepare only), never from arguments.
@@ -33,6 +35,8 @@ case "${1:-}" in
         printf "ALTER ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'secret';\n" "$role"
       done
       echo 'CREATE SCHEMA IF NOT EXISTS rystem AUTHORIZATION rystem_owner;'
+      # Mail search (008). Managed servers must list pg_trgm among the allowed extensions.
+      echo 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;'
     } | run
     ;;
   grant)
@@ -41,6 +45,10 @@ case "${1:-}" in
       true|false) ;;
       *) echo "RYSTEM_EMAIL_TEMPLATES must be true or false." >&2; exit 1 ;;
     esac
+    case "${RYSTEM_INBOUND_MAIL:-false}" in
+      true|false) ;;
+      *) echo "RYSTEM_INBOUND_MAIL must be true or false." >&2; exit 1 ;;
+    esac
     {
       for role in $roles; do
         for kind in TABLES SEQUENCES FUNCTIONS; do echo "REVOKE ALL ON ALL $kind IN SCHEMA rystem FROM $role;"; done
@@ -48,6 +56,7 @@ case "${1:-}" in
         cat "roles/$role.sql"
       done
       if [ "${RYSTEM_EMAIL_TEMPLATES:-false}" = true ]; then cat optional/email_templates.sql; fi
+      if [ "${RYSTEM_INBOUND_MAIL:-false}" = true ]; then cat optional/mx_mailboxes.sql; fi
     } | run
     ;;
   *)

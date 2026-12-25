@@ -78,7 +78,7 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
         const keys=await api.listDkimKeys(domain);
         for(const key of keys.filter(k=>published.some(x=>x.key?.id===k.id))){recorded=true;await api.verifyDkimKey(domain,key);}
       }
-      const direct=checked.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="dkim");
+      const direct=checked.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="dkim"&&x.purpose!=="inbound");
       if(checked.transport==="direct"&&direct.some(x=>x.purpose==="return_path")&&direct.every(x=>x.check?.status==="published")){
         // Sending is accepted at once rather than at the next scheduled check, which also covers a failure here.
         try{await api.checkSenderReadiness(domain.id);}
@@ -125,7 +125,7 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const order=Object.keys(titles) as StepId[];
   // Direct delivery refuses a domain that lacks one of its required records.
   done.ready=order.slice(0,-1).every(id=>done[id])&&view.transport!==null&&(view.transport!=="direct"||
-    view.records.every(x=>x.purpose==="ownership"||x.requirement!=="required"||x.check?.status==="published"));
+    view.records.every(x=>x.purpose==="ownership"||x.purpose==="inbound"||x.requirement!=="required"||x.check?.status==="published"));
   const current=order.find(id=>!done[id]);
 
   // What the last check found wrong, and what it could not tell.

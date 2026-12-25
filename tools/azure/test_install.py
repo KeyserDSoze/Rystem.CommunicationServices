@@ -457,9 +457,10 @@ class DatabaseContractTests(unittest.TestCase):
         import prepare_sql_principals
         roles = {path.stem for path in (ROOT / "deploy" / "database" / "roles").glob("*.sql")}
         identities = (ROOT / "infra" / "azure" / "install" / "identities.tf").read_text(encoding="utf-8")
-        # Mail hosts (delivery, bounce listener) are not packaged for Azure yet: their roles exist only in
+        # Mail hosts (delivery, listener) and mailboxes are not packaged for Azure yet: their roles exist only in
         # password-authenticated databases.
-        self.assertEqual(roles - {"rystem_delivery", "rystem_mx"}, set(prepare_sql_principals.ROLES.values()))
+        self.assertEqual(roles - {"rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance"},
+                         set(prepare_sql_principals.ROLES.values()))
         for capability, role in prepare_sql_principals.ROLES.items():
             self.assertRegex(identities, rf'\b{capability}\s+= "{role}"')
 

@@ -85,16 +85,16 @@ Requires 001 `IContentStore`, 008-P2, 008-P3.
 
 ### Tests first
 
-- [ ] T031 [US1] Failing use-case tests: directory outcomes, open-relay matrix, postmaster, null sender, one-tenant rule, quota, suspension, feedback precedence in `tests/backend/Applications.Tests/Mail/InboundRecipientTests.cs` (004-AC-02).
-- [ ] T032 [US1] Failing PostgreSQL tests: `PostgresMx` has no table grants, atomic multi-mailbox commit, rollback on failure, content row before object, tenant isolation in `tests/backend/Applications.Tests/Mail/InboundAcceptanceStoreTests.cs`.
-- [ ] T033 [US1] Failing end-to-end tests with MailKit client: success, trace headers, alias, catch-all, loop limits, storage/database outage, disconnect before reply in `tests/backend/MailHost.Tests/Smtp/InboundDeliveryTests.cs` (004-AC-01, 004-AC-03, 004-AC-04).
+- [x] T031 [US1] Failing use-case tests: directory outcomes, open-relay matrix, postmaster, null sender, one-tenant rule, quota, suspension, feedback precedence in `tests/backend/Applications.Tests/Mail/InboundRecipientTests.cs` (004-AC-02). In `InboundStoreTests.cs` and `MailHost.Tests/Smtp/InboundDeliveryTests.cs`.
+- [x] T032 [US1] Failing PostgreSQL tests: `PostgresMx` has no table grants, atomic multi-mailbox commit, rollback on failure, content row before object, tenant isolation in `tests/backend/Applications.Tests/Mail/InboundAcceptanceStoreTests.cs`. In `InboundStoreTests.cs`.
+- [ ] T033 [US1] Failing end-to-end tests with MailKit client: success, trace headers, alias, catch-all, loop limits, storage/database outage, disconnect before reply in `tests/backend/MailHost.Tests/Smtp/InboundDeliveryTests.cs` (004-AC-01, 004-AC-03, 004-AC-04). Open: success, trace headers, alias, catch-all, loops and storage and database failures are in `InboundDeliveryTests.cs`; a disconnect before the reply is not tested.
 
 ### Implementation
 
-- [ ] T034 [US1] Implement `src/backend/Business/Mail/Inbound/{MailboxMailHandler.cs,InboundTransactionService.cs,IInboundAcceptanceStore.cs}`, `src/backend/Domains/Mail/Smtp/TraceHeaders.cs`.
-- [ ] T035 [US1] Add `AdministrationMigration<next>.cs` (owner functions for `mx`, inbound policy, rate and greylist tables with RLS), update `RuntimeDatabaseGuard.cs` and `RestoredDatabaseVerification.cs`.
-- [ ] T036 [US1] Implement `src/backend/Infrastructures/Mail/PostgresInboundStore.cs` with role validation per mode; wire `Full` mode in `src/backend/MailHost/Program.cs`.
-- [ ] T037 [US1] Document role grants in `docs/database-runtime.md`.
+- [x] T034 [US1] Implement `src/backend/Business/Mail/Inbound/{MailboxMailHandler.cs,InboundTransactionService.cs,IInboundAcceptanceStore.cs}`, `src/backend/Domains/Mail/Smtp/TraceHeaders.cs`. `InboundTransactionService` is part of `MailboxMailHandler.cs`; the port is `IInboundStore.cs`.
+- [ ] T035 [US1] Add `AdministrationMigration<next>.cs` (owner functions for `mx`, inbound policy, rate and greylist tables with RLS), update `RuntimeDatabaseGuard.cs` and `RestoredDatabaseVerification.cs`. Open: schema 63 has the `mx` functions, policy and rate tables; no greylist.
+- [x] T036 [US1] Implement `src/backend/Infrastructures/Mail/PostgresInboundStore.cs` with role validation per mode; wire `Full` mode in `src/backend/MailHost/Program.cs`.
+- [x] T037 [US1] Document role grants in `docs/database-runtime.md`.
 
 ## Phase 4 — SPF, DKIM, DMARC, ARC (004-P4) [US3]
 
@@ -102,14 +102,14 @@ Requires 005 `IDnsLookup` (005 T012); no DNS port or lookup work is added here. 
 
 ### Tests first
 
-- [ ] T038 [P] [US3] Failing SPF tests (mechanisms, macros, lookup and void limits, temp/perm errors) in `tests/backend/Applications.Tests/Mail/SpfEvaluatorTests.cs`.
-- [ ] T039 [P] [US3] Failing DMARC parsing, alignment, organizational domain and disposition tests in `tests/backend/Domains.Tests/Mail/DmarcPolicyTests.cs` (004-AC-08, 004-AC-09).
-- [ ] T040 [P] [US3] Failing DKIM/ARC verification tests (valid, altered, `l=`, too many signatures, key errors, trusted sealer) in `tests/backend/Applications.Tests/Mail/SenderAuthenticationTests.cs`.
+- [x] T038 [P] [US3] Failing SPF tests (mechanisms, macros, lookup and void limits, temp/perm errors) in `tests/backend/Applications.Tests/Mail/SpfEvaluatorTests.cs`. As `Domains.Tests/Mail/SpfReceiverTests.cs`.
+- [x] T039 [P] [US3] Failing DMARC parsing, alignment, organizational domain and disposition tests in `tests/backend/Domains.Tests/Mail/DmarcPolicyTests.cs` (004-AC-08, 004-AC-09).
+- [ ] T040 [P] [US3] Failing DKIM/ARC verification tests (valid, altered, `l=`, too many signatures, key errors, trusted sealer) in `tests/backend/Applications.Tests/Mail/SenderAuthenticationTests.cs`. Open: DKIM is tested in `SenderAuthenticationTests.cs`; ARC is not built.
 
 ### Implementation
 
-- [ ] T041 [US3] Implement `src/backend/Domains/Mail/Auth/{SpfRecord.cs,DmarcRecord.cs,DmarcEvaluation.cs,AuthenticationResults.cs}`.
-- [ ] T042 [US3] Implement `src/backend/Business/Mail/Inbound/SpfEvaluator.cs` and `src/backend/Infrastructures/Mail/MimeKitSenderAuthentication.cs`; apply disposition and headers in `InboundTransactionService.cs`.
+- [x] T041 [US3] Implement `src/backend/Domains/Mail/Auth/{SpfRecord.cs,DmarcRecord.cs,DmarcEvaluation.cs,AuthenticationResults.cs}`. In `Domains/Mail/Auth/Policy.cs`.
+- [x] T042 [US3] Implement `src/backend/Business/Mail/Inbound/SpfEvaluator.cs` and `src/backend/Infrastructures/Mail/MimeKitSenderAuthentication.cs`; apply disposition and headers in `InboundTransactionService.cs`.
 
 ## Phase 5 — Abuse controls, scanning, quarantine (004-P5) [US3]
 
@@ -117,26 +117,26 @@ Requires 001 `IContentScanner`; portal work requires 008-P4.
 
 ### Tests first
 
-- [ ] T043 [P] [US3] Failing score and threshold tests in `tests/backend/Domains.Tests/Mail/SpamScoreTests.cs`.
-- [ ] T044 [P] [US3] Failing DNSBL (IPv4/IPv6, error codes, timeout), greylisting and tenant rate tests in `tests/backend/Applications.Tests/Mail/InboundAbuseControlTests.cs`.
-- [ ] T045 [P] [US3] Failing whole-message scan tests (`off`, `required` with clean/infected/unavailable, infected body text without attachment, clamd limits below 80M fail readiness) in `tests/backend/MailHost.Tests/Smtp/InboundScanTests.cs` (004-AC-10).
+- [x] T043 [P] [US3] Failing score and threshold tests in `tests/backend/Domains.Tests/Mail/SpamScoreTests.cs`.
+- [ ] T044 [P] [US3] Failing DNSBL (IPv4/IPv6, error codes, timeout), greylisting and tenant rate tests in `tests/backend/Applications.Tests/Mail/InboundAbuseControlTests.cs`. Open: DNS block list and rate are tested; greylisting is not built.
+- [ ] T045 [P] [US3] Failing whole-message scan tests (`off`, `required` with clean/infected/unavailable, infected body text without attachment, clamd limits below 80M fail readiness) in `tests/backend/MailHost.Tests/Smtp/InboundScanTests.cs` (004-AC-10). Open: scan outcomes are tested in `InboundDeliveryTests.cs`; readiness does not check clamd or its limits.
 - [ ] T046 [P] [US3] Failing quarantine API tests (tenant isolation, CSRF, audit, release, delete, expiry, no body) in `tests/backend/Applications.Tests/Mail/QuarantineAdminTests.cs` (004-AC-11).
 - [ ] T047 [P] [US3] Failing Playwright test `src/frontend/tests/quarantine.spec.ts`.
 
 ### Implementation
 
-- [ ] T048 [US3] Implement `src/backend/Domains/Mail/Auth/SpamScore.cs` and `src/backend/Infrastructures/Mail/{DnsBlockList.cs,PostgresGreylistStore.cs}`.
-- [ ] T049 [US3] Integrate the whole-message scanner gate and dispositions in `InboundTransactionService.cs`.
-- [ ] T050 [US3] Implement quarantine store, `src/backend/Applications/Mail/QuarantineEndpoints.cs`, inbound policy endpoints; expiry is recorded here and enforced by the 008-P8 maintenance worker.
+- [ ] T048 [US3] Implement `src/backend/Domains/Mail/Auth/SpamScore.cs` and `src/backend/Infrastructures/Mail/{DnsBlockList.cs,PostgresGreylistStore.cs}`. Open: score and block list are built; greylisting is not.
+- [ ] T049 [US3] Integrate the whole-message scanner gate and dispositions in `InboundTransactionService.cs`. Open: the gate is in `MailboxMailHandler.cs`; there is no quarantine disposition.
+- [ ] T050 [US3] Implement quarantine store, `src/backend/Applications/Mail/QuarantineEndpoints.cs`, inbound policy endpoints; expiry is recorded here and enforced by the 008-P8 maintenance worker. Open: only the policy (mail settings) is built.
 - [ ] T051 [US3] Implement `src/frontend/QuarantinePanel.tsx`, update `PortalNavigation.tsx`, `api.ts`, `i18n.ts` (EN/IT).
 
 ## Phase 7 — Full mode release gate (004-P7)
 
 Requires 006 certificates and 008 inbound domain onboarding.
 
-- [ ] T052 Repeat load, memory and redaction tests for `Full` mode; record sizing with scanner and storage.
+- [ ] T052 Repeat load, memory and redaction tests for `Full` mode; record sizing with scanner and storage. Open: redaction is tested; no load or memory test of `Full` mode.
 - [ ] T053 Extend the Postfix peer lab to mailbox delivery.
-- [ ] T054 Write `docs/inbound-smtp.md` and update `docs/security.md`; independent security review of the new paths.
+- [ ] T054 Write `docs/inbound-smtp.md` and update `docs/security.md`; independent security review of the new paths. Open: [inbound mail](../../docs/inbound-smtp.md) and security notes are written; no independent review.
 
 ## External acceptance — Full mode (needs real infrastructure)
 

@@ -2,7 +2,7 @@
 
 A receiving server can accept a message and return it later. The bounce listener receives those delivery reports for [direct delivery](direct-mx-operations.md), marks the recipient and, when the mailbox does not exist, adds the address to the suppression list. Design: [specification 004](../specs/004-inbound-smtp/spec.md) (`FeedbackOnly` mode), [ADR 0269](../adr/0269-bounce-listener.md).
 
-It is not a mail server for people: it has no mailboxes, delivers nothing, relays nothing and keeps no message. It accepts only return-path addresses of this platform.
+In this mode it is not a mail server for people: it has no mailboxes, delivers nothing, relays nothing and keeps no message. It accepts only return-path addresses of this platform. `Full` mode adds [mailbox delivery](inbound-smtp.md).
 
 No step here has been run against a real provider, and the parser and session code have had no independent security review.
 
@@ -57,7 +57,7 @@ docker compose --env-file <paths file> -f deploy/compose.mx.yml up -d mx
 | Setting | Meaning | Default |
 |---|---|---|
 | `Mx__Enabled` | Off: no mail port is opened. | `false` |
-| `Mx__Mode` | Required when enabled. Only `FeedbackOnly`; `Full` is refused. | — |
+| `Mx__Mode` | Required when enabled. `FeedbackOnly`, or `Full` to also receive [mail for mailboxes](inbound-smtp.md). | — |
 | `MailPlatform__MxHostName` | The name the listener announces and its certificate carries. | — |
 | `Mx__Port` / `Mx__ListenAddress` | Where mail is accepted, inside the container. | `2525`, all addresses |
 | `Mx__HealthPort` | Private health port. Never publish it. | `8081` |

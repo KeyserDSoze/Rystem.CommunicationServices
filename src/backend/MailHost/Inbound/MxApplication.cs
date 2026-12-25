@@ -1,16 +1,21 @@
+using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Business.Mail.Certificates;
 using Rystem.CommunicationServices.Business.Mail.Inbound;
 using Rystem.CommunicationServices.Domains.Mail.Smtp;
 using Rystem.CommunicationServices.Infrastructures.Certificates;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Scanning;
+using Rystem.CommunicationServices.Infrastructures.Storage;
 using Rystem.CommunicationServices.MailHost.Hosting;
 using Rystem.CommunicationServices.MailHost.Smtp;
 
 namespace Rystem.CommunicationServices.MailHost.Inbound;
 
-/// <summary>The mx role (004): an SMTP listener on its own port and a private health port. It composes only what
-/// bounce intake needs: no mailbox, object storage or scanner (004-FR-037, FR-042).</summary>
+/// <summary>The mx role (004): an SMTP listener on its own port and a private health port. FeedbackOnly composes only
+/// what bounce intake needs: no mailbox, object storage or scanner (004-FR-037, FR-042). Full adds them.</summary>
 public static class MxApplication
 {
     /// <summary>Reports are small and their senders do not pause: what one client can hold, and for how long, is
@@ -21,6 +26,9 @@ public static class MxApplication
             BufferDirectory = bufferDirectory, MemoryBufferBytes = 128 * 1024, DataTimeout = TimeSpan.FromSeconds(60),
             DataDeadline = TimeSpan.FromMinutes(5), SessionLifetime = TimeSpan.FromMinutes(10), MaximumIdleCommands = 20
         };
+
+    public static SmtpProfile FullProfile(string hostName, string bufferDirectory, long maximumMessageBytes) =>
+        new(hostName, CertificateUsage.Mx, maximumMessageBytes, 100) { BufferDirectory = bufferDirectory };
 
     public static WebApplication Build(WebApplicationBuilder builder)
     {
@@ -44,18 +52,22 @@ public static class MxApplication
             ? value : throw new InvalidOperationException("Mx:Enabled needs ConnectionStrings:PostgresMx.");
         var services = builder.Services;
         services.AddCertificateSource(configuration);
-        services.AddSingleton(_ => new PostgresReturnPathStore(database));
+        var full = options.Mode == MxMode.Full;
+        services.AddSingleton(_ => new PostgresReturnPathStore(database, full));
         services.AddSingleton<IReturnPathStore>(x => x.GetRequiredService<PostgresReturnPathStore>());
         services.AddSingleton<IDeliveryReportReader, InternetDeliveryReportReader>();
         services.AddSingleton<IFeedbackReportHandler, FeedbackReportService>();
-        services.AddSingleton<IInboundMailHandler, FeedbackMailHandler>();
+        if (full) AddMailboxes(builder, options, database);
+        else services.AddSingleton<IInboundMailHandler, FeedbackMailHandler>();
         // Before the listener: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresReturnPathStore>(),
             x.GetRequiredService<ICertificateSource>()));
         services.AddSingleton(x =>
         {
             var logger = x.GetRequiredService<ILoggerFactory>().CreateLogger<SmtpSession>();
-            var session = new SmtpSession(Profile(options.HostName, options.BufferDirectory),
+            var session = new SmtpSession(full
+                    ? FullProfile(options.HostName, options.BufferDirectory, options.MaximumMessageBytes)
+                    : Profile(options.HostName, options.BufferDirectory),
                 x.GetRequiredService<IInboundMailHandler>(), x.GetRequiredService<ICertificateSource>(),
                 TimeProvider.System, logger);
             return new TcpListenerService(new(options.ListenAddress, options.Port)
@@ -66,6 +78,29 @@ public static class MxApplication
         });
         services.AddHostedService(x => x.GetRequiredService<TcpListenerService>());
         services.Configure<HostOptions>(x => x.ShutdownTimeout = options.Drain + TimeSpan.FromSeconds(30));
+    }
+
+    private static void AddMailboxes(WebApplicationBuilder builder, MxOptions options, string database)
+    {
+        var configuration = builder.Configuration;
+        var environment = builder.Environment;
+        var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction())
+            ?? throw new InvalidOperationException("Mx:Mode Full needs ContentStorage:Mode.");
+        // Without a scanner an organization that requires one is refused until it has one.
+        var scanner = ContentScannerConfiguration.Create(configuration);
+        var testing = environment.IsDevelopment() || environment.IsEnvironment("Testing");
+        var policy = new DomainAdmissionPolicy();
+        policy.ValidateSnapshot();
+        var services = builder.Services;
+        services.AddSingleton<IDnsLookup>(_ => DnsResolverConfiguration.Create(configuration["EmailDns:ResolverAddress"],
+            configuration.GetValue("EmailDns:ResolverPort", 53), configuration.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
+            testing));
+        services.AddSingleton(_ => new PostgresInboundStore(database));
+        services.AddSingleton<IInboundMailHandler>(x => new MailboxMailHandler(x.GetRequiredService<IFeedbackReportHandler>(),
+            x.GetRequiredService<PostgresInboundStore>(), content, scanner,
+            new MimeKitSenderAuthentication(x.GetRequiredService<IDnsLookup>(), policy),
+            new DnsBlockList(x.GetRequiredService<IDnsLookup>(), options.BlockLists),
+            new(options.HostName, options.PostmasterAddress ?? "postmaster@" + options.HostName), TimeProvider.System));
     }
 
     private static async Task<bool> ReadyAsync(IServiceProvider services, MxOptions options, CancellationToken ct)

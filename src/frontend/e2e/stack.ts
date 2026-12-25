@@ -31,6 +31,17 @@ export function bounceBack(wire:string):{mx:string;tls:string;reply:number;relay
   return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
     "run","--rm","-T","bouncer"],{input:wire,encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
 }
+/** Writes to a mailbox as another organization's mail server would: MX lookup, STARTTLS, one recipient. */
+export function deliver(message:{from:string;to:string;subject:string;body:string;via?:string}):{mx:string;recipient:string;data:string|null}{
+  return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
+    "run","--rm","-T","sender"],{input:JSON.stringify(message),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+}
+/** How many message objects the listener keeps, and whether any of them holds the text in clear. */
+export function storedContent(text:string):{objects:number;readable:boolean}{
+  const [objects,readable]=execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
+    "exec","-T","mx","sh","-c",`find /content -type f | wc -l; grep -rlF -- "$1" /content | wc -l`,"sh",text],{encoding:"utf8"}).trim().split(/\s+/).map(Number);
+  return {objects,readable:readable>0};
+}
 /** The password of the capture server's SMTP account. */
 export const relayPassword=()=>/^SMTP_PASSWORD=(.+)$/m.exec(readFileSync(state+"/env","utf8"))![1];
 export const initialPassword=()=>readFileSync(state+"/password","utf8").trim();

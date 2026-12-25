@@ -21,11 +21,13 @@ public sealed class FeedbackMailHandler(IFeedbackReportHandler feedback) : IInbo
         }
 
         public async Task<SmtpReply> AcceptAsync(Stream message, CancellationToken ct) =>
-            await feedback.HandleAsync(recipient, message, ct) switch
-            {
-                FeedbackResult.Applied or FeedbackResult.Ignored => new(250, "2.0.0", "Ok"),
-                FeedbackResult.Rejected => new(550, "5.7.1", "Message refused"),
-                _ => new(451, "4.3.0", "Temporary failure, try again later")
-            };
+            Reply(await feedback.HandleAsync(recipient, message, ct));
     }
+
+    internal static SmtpReply Reply(FeedbackResult result) => result switch
+    {
+        FeedbackResult.Applied or FeedbackResult.Ignored => new(250, "2.0.0", "Ok"),
+        FeedbackResult.Rejected => new(550, "5.7.1", "Message refused"),
+        _ => new(451, "4.3.0", "Temporary failure, try again later")
+    };
 }

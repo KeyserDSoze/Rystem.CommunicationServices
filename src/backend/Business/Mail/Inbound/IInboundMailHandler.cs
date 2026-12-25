@@ -6,8 +6,9 @@ namespace Rystem.CommunicationServices.Business.Mail.Inbound;
 /// <param name="ClientAddress">The peer, or the address a trusted proxy reported.</param>
 /// <param name="ClientName">What the client called itself. Untrusted.</param>
 /// <param name="Sender">The envelope sender as received; empty for the null sender.</param>
+/// <param name="DeclaredSize">The SIZE given with MAIL.</param>
 public sealed record InboundEnvelope(string SessionId, IPAddress ClientAddress, string ClientName, bool Secured,
-    string Sender);
+    string Sender, long? DeclaredSize = null);
 
 /// <summary>The answer to MAIL, and the transaction when it was accepted.</summary>
 public sealed record InboundStart(SmtpReply Reply, IInboundTransaction? Transaction);

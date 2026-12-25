@@ -7,11 +7,11 @@ import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
 import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 
-export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC",return_path:"MX"};
+export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC",return_path:"MX",inbound:"MX"};
 export const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle",
-  return_path:"dnsReturnTitle"};
+  return_path:"dnsReturnTitle",inbound:"dnsInboundTitle"};
 const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy",
-  return_path:"dnsReturnWhy"};
+  return_path:"dnsReturnWhy",inbound:"dnsInboundWhy"};
 const statuses:Record<api.DnsStatus,{label:TextKey;mark:string;tone?:"good"|"warn"|"bad"}>={
   published:{label:"dnsPublished",mark:"✓",tone:"good"},missing:{label:"dnsMissing",mark:"✕",tone:"bad"},
   different:{label:"dnsDifferent",mark:"!",tone:"warn"},conflict:{label:"dnsConflict",mark:"!",tone:"bad"},
@@ -74,7 +74,7 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
     <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
       <Paragraph fontWeight="700" flexShrink={1}>{t(titles[record.purpose])}</Paragraph>
       <Paragraph fontSize={12} lineHeight={18} color={c.muted as never} borderWidth={1} borderColor={c.border as never} borderRadius={20} paddingHorizontal={8}>
-        {t(record.requirement==="required"?"dnsRequired":"dnsRecommended")}</Paragraph>
+        {t(record.purpose==="inbound"?"dnsRequiredReceive":record.requirement==="required"?"dnsRequired":"dnsRecommended")}</Paragraph>
     </XStack>
     <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
       <Paragraph fontSize={14} fontWeight="700" color={tone as never}>{status?status.mark+" "+t(status.label):"○ "+t("dnsNotCheckedYet")}</Paragraph>

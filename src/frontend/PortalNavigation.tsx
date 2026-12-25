@@ -2,17 +2,18 @@ import React from "react";
 import {Button,Paragraph,YStack} from "tamagui";
 import {Language,TextKey,translate} from "./i18n";
 import {useColors} from "./ui";
-export type Section="overview"|"organizations"|"membership"|"domains"|"dnsConnections"|"senders"|"groups"|"keys"|"templates"|"delivery"|"messages"|"deliveryPlatform"|"dnsZones"|"suppressions"|"audit"|"account";
+export type Section="overview"|"organizations"|"membership"|"domains"|"dnsConnections"|"senders"|"groups"|"keys"|"templates"|"delivery"|"messages"|"deliveryPlatform"|"dnsZones"|"suppressions"|"audit"|"account"|"mailDomains"|"mailboxes"|"aliases"|"mailUsers"|"mailSettings";
 type Group={title:TextKey|null;items:Section[];platformOnly?:boolean};
 const groups:Group[]=[
   {title:null,items:["overview"]},
   {title:"navGroupEmail",items:["domains","dnsConnections","senders","groups","keys","templates","delivery","messages","suppressions"]},
+  {title:"navGroupReceiving",items:["mailDomains","mailboxes","aliases","mailUsers","mailSettings"]},
   {title:"navGroupOrganization",items:["membership","audit","account"]},
   // The platform administrator manages its own organization like any other, and the list of organizations besides.
   {title:"navGroupPlatform",items:["organizations","deliveryPlatform","dnsZones"],platformOnly:true}];
-const names:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",dnsConnections:"navDnsConnections",senders:"navSenders",groups:"navGroups",keys:"navKeys",templates:"navTemplates",delivery:"navDelivery",messages:"navMessages",deliveryPlatform:"navDeliveryPlatform",dnsZones:"navDnsZones",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount"};
+const names:Record<Section,TextKey>={overview:"navOverview",organizations:"navOrganizations",membership:"navMembership",domains:"navDomains",dnsConnections:"navDnsConnections",senders:"navSenders",groups:"navGroups",keys:"navKeys",templates:"navTemplates",delivery:"navDelivery",messages:"navMessages",deliveryPlatform:"navDeliveryPlatform",dnsZones:"navDnsZones",suppressions:"navSuppressions",audit:"navAudit",account:"navAccount",mailDomains:"navMailDomains",mailboxes:"navMailboxes",aliases:"navAliases",mailUsers:"navMailUsers",mailSettings:"navMailSettings"};
 /** The visible name of a section: its navigation label and the title of its page. */
-export const titles:Record<Section,TextKey>={overview:"pageOverview",organizations:"pageOrganizations",membership:"pageMembership",domains:"pageDomains",dnsConnections:"pageDnsConnections",senders:"pageSenders",groups:"pageGroups",keys:"pageKeys",templates:"pageTemplates",delivery:"pageDelivery",messages:"pageMessages",deliveryPlatform:"pageDeliveryPlatform",dnsZones:"pageDnsZones",suppressions:"pageSuppressions",audit:"pageAudit",account:"pageAccount"};
+export const titles:Record<Section,TextKey>={overview:"pageOverview",organizations:"pageOrganizations",membership:"pageMembership",domains:"pageDomains",dnsConnections:"pageDnsConnections",senders:"pageSenders",groups:"pageGroups",keys:"pageKeys",templates:"pageTemplates",delivery:"pageDelivery",messages:"pageMessages",deliveryPlatform:"pageDeliveryPlatform",dnsZones:"pageDnsZones",suppressions:"pageSuppressions",audit:"pageAudit",account:"pageAccount",mailDomains:"pageMailDomains",mailboxes:"pageMailboxes",aliases:"pageAliases",mailUsers:"pageMailUsers",mailSettings:"pageMailSettings"};
 const visibleGroups=(platform:boolean)=>groups.filter(group=>platform||!group.platformOnly);
 export const sectionsFor=(platform:boolean):Section[]=>visibleGroups(platform).flatMap(group=>group.items);
 

@@ -34,6 +34,14 @@ public static class AdminError
     public const string InvalidTemplateVariables="invalid_template_variables";
     public const string LastAdministrator="last_administrator";
     public const string LimitReached="limit_reached";
+    public const string MailAddressInvalid="mail_address_invalid";
+    public const string MailAddressReserved="mail_address_reserved";
+    public const string MailDomainInUse="mail_domain_in_use";
+    public const string MailHostMissing="mail_host_missing";
+    public const string MailMailboxHeld="mail_mailbox_held";
+    public const string MailMailboxInUse="mail_mailbox_in_use";
+    public const string MailMxNotReady="mail_mx_not_ready";
+    public const string MailPostmasterRequired="mail_postmaster_required";
     public const string MethodNotAllowed="method_not_allowed";
     public const string MfaInvalid="mfa_invalid";
     public const string MfaRequired="mfa_required";

@@ -696,3 +696,11 @@ The Azure installation does all of this through the installer: `"email_templates
 Stop the application and the workers, take a backup, run the initialization of section 1, then apply the grants (`provision.sh grant`, after `provision.sh prepare` with `RYSTEM_DELIVERY_PASSWORD` for the new login), copy the updated `admin-nginx.conf` and start. Queued mail is kept and direct delivery stays off.
 
 By hand: `rystem_tenant`, `rystem_auth` and `rystem_dns_worker` get new functions, listed in their files under `deploy/database/roles/`. Startup refuses a role without its set. The new login `rystem_delivery` is needed only on a delivery host ([running direct delivery](direct-mx-operations.md)); it gets exactly `deploy/database/roles/rystem_delivery.sql` and no table privilege. That host also uses the signing login.
+
+### Schema 63: mailboxes and Full inbound mail (ADR 0270)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it creates `pg_trgm` in `public` and needs `RYSTEM_MAIL_ACCESS_PASSWORD` and `RYSTEM_MAIL_MAINTENANCE_PASSWORD` for the two new logins) and `provision.sh grant`, copy the updated `admin-nginx.conf` and start. Mailboxes stay off.
+
+By hand: `rystem_tenant` gets the grants of its file under `deploy/database/roles/` (the mail directory, never folders, messages or content). `rystem_mail_access` gets exactly `roles/rystem_mail_access.sql` (mailbox store, under row security by organization and mailbox) and `rystem_mail_maintenance` exactly `roles/rystem_mail_maintenance.sql` (three bounded functions). A process refuses a role with more or less.
+
+A listener in `Mx__Mode=Full` also needs `deploy/database/optional/mx_mailboxes.sql` for `rystem_mx`: with `provision.sh`, run `grant` with `RYSTEM_INBOUND_MAIL=true` on every later run. A `FeedbackOnly` listener refuses the extra functions, so keep the variable equal to the mode. See [mailboxes](mailboxes.md) and [inbound mail](inbound-smtp.md).

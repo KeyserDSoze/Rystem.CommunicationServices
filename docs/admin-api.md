@@ -199,6 +199,10 @@ A test message has a fixed English subject and text written by the server, takes
 
 A test for a domain whose DKIM signature is not ready is accepted like API mail and then waits with reason `signing_unavailable`.
 
+## Mailboxes
+
+With `Mail:Enabled`, `/api/admin/mail` manages [mailboxes](mailboxes.md) of the signed-in organization. Reads are `GET /domains`, `/mailboxes`, `/mailboxes/{id}`, `/aliases`, `/users`, `/settings`. Changes are `POST` with CSRF: `/domains/{id}/enable` (`postmasterMailboxId`), `/check`, `/disable`, `/catch-all` (`mailboxId`); `/mailboxes`, `/mailboxes/{id}`, `/mailboxes/{id}/delete`, `/mailboxes/{id}/access` (`userId`, `read`, `write`, `sendAs`); `/aliases`, `/aliases/{id}`, `/aliases/{id}/delete`; `/users`, `/users/{id}`; `/settings` (with its `version`). No endpoint returns senders, subjects or content.
+
 ## Refusal codes
 
 Every refused `/api/admin` request answers with its HTTP status and a JSON body holding only `code` (`invalid_template` adds a position and the two `*_template_variable` codes a variable name), for example `{"code":"dns_record_missing"}`. No server text is returned. Codes are stable; clients choose their own wording and should fall back on the status for a code they do not know. Answers produced by the edge proxy (its own 429, 413 or 5xx) carry no code.
@@ -253,6 +257,14 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `throttled` | 429 | Too many attempts; see Retry-After |
 | `unexpected` | 500+ | Server error |
 | `dns_unavailable` | 503 | DNS could not be reached; nothing changed |
+| `mail_address_invalid` | 400 | Not a usable mailbox or alias name |
+| `mail_address_reserved` | 409 | Deleted less than 30 days ago; confirm to reuse it |
+| `mail_domain_in_use` | 409 | The domain has mailboxes or aliases and cannot be released |
+| `mail_host_missing` | 409 | `MailPlatform:MxHostName` is not set |
+| `mail_mailbox_held` | 409 | The mailbox is on hold |
+| `mail_mailbox_in_use` | 409 | The mailbox answers postmaster or is the catch-all |
+| `mail_mx_not_ready` | 409 | The MX records do not name only this platform |
+| `mail_postmaster_required` | 400 | Choose the mailbox that answers postmaster |
 
 ## Identifiers and proof expiry
 

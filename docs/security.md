@@ -258,3 +258,19 @@ The `mx` role of MailHost is the first part of the platform that accepts connect
 - **No content in logs.** Session IDs, reply classes and fixed reason words only.
 
 Open: no independent human security review (an AI review was done), no external open-relay or smuggling scan, no Postfix peer lab, no DMARC or SPF check of reports, no complaint (ARF) processing.
+
+## Mailboxes and Full inbound mail (specifications 004 and 008, ADR 0270)
+
+Both are off by default. Details: [mailboxes](mailboxes.md), [inbound mail](inbound-smtp.md).
+
+- **No open relay, no backscatter.** Accepted recipients are report addresses and addresses of active receiving domains. Nothing is forwarded; no bounce or automatic reply is generated; every refusal happens in the session.
+- **Success only after commit.** `250` follows the encrypted write and one transaction that files the message in every mailbox.
+- **Encrypted before storage.** A data key per object, authenticated chunks bound to organization, object and position, wrapped by an operator key held outside database and storage.
+- **Malware policy.** Required by default; an unavailable scanner or an exceeded limit is a temporary refusal, an infected message a permanent one, and nothing of it is stored.
+- **Tenant and mailbox isolation.** Row security by organization on every mail table and by mailbox on content tables; the store checks rights in every transaction; one organization per SMTP message.
+- **Administrators do not read mail.** The administration role has no grant on folders, messages, search text or content.
+- **Bounded.** MIME structure is checked before parsing; size, rate, concurrency, connection and lookup limits apply to unauthenticated senders.
+- **Least privilege.** The listener reads no table. Store and maintenance have their own roles with exact grants.
+- **No content in logs.** No address, subject, body or signature name is logged; covered by a test on successful and failed deliveries.
+
+The search text in PostgreSQL is message content in clear for the database: protect the database and its backups accordingly. Open: no independent security review, no open-relay or smuggling scan of `Full` mode, no load test of it, no greylisting, quarantine or ARC, and listener readiness does not check the scanner.

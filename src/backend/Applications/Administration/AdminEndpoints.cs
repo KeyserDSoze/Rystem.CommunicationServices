@@ -40,6 +40,7 @@ public static class AdminEndpoints
         app.MapMessageAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();
         app.MapSenderReadinessEndpoints();
+        if (app.Configuration.GetValue<bool>(Mail.MailConfiguration.Enabled)) Mail.MailAdminEndpoints.MapMailAdminEndpoints(app);
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

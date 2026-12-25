@@ -7,5 +7,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
     <ProjectReference Include="../../../src/backend/Applications/Applications.csproj" />
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The scripted DNS of the listener tests. -->
+    <Compile Include="../MailHost.Tests/FakeDns.cs" Link="Shared/FakeDns.cs" />
   </ItemGroup>
 </Project>

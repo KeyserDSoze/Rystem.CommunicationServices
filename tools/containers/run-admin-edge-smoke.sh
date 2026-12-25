@@ -252,6 +252,21 @@ require_headers 413 --data-binary @"$work/draft-oversize" "$templates/$id/previe
 require_headers 413 --data-binary @"$work/oversize" "$templates/$id/test-send"
 require_headers 413 --data-binary @"$work/oversize" "$templates/$id/draft/publish"
 require_headers 413 --data-binary @"$work/oversize" "$templates"
+# Mailbox administration: exact reads and changes, nothing else.
+mail="$url/api/admin/mail"
+for path in "$mail/domains" "$mail/mailboxes" "$mail/mailboxes/$id" "$mail/aliases" "$mail/users" "$mail/settings"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$path")" = 200
+done
+for path in "$mail/mailboxes" "$mail/mailboxes/$id" "$mail/mailboxes/$id/delete" "$mail/mailboxes/$id/access" \
+  "$mail/aliases" "$mail/aliases/$id" "$mail/aliases/$id/delete" "$mail/users" "$mail/users/$id" "$mail/settings" \
+  "$mail/domains/$id/enable" "$mail/domains/$id/check" "$mail/domains/$id/disable" "$mail/domains/$id/catch-all"; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$path")" = 200
+done
+for path in "$mail/mailboxes/$id/delete" "$mail/mailboxes/$id/messages" "$mail/domains/$id/enable"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$path")" = 404
+done
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$mail/domains")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$mail/mailboxes?tenant=synthetic")" = 400
 # A fixed synthetic flood: it is still refused, and rejections carry the same headers and when to retry.
 for i in $(seq 1 300); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &

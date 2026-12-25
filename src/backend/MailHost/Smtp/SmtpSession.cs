@@ -193,7 +193,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 return;
             }
             transactions++;
-            var envelope = new InboundEnvelope(id, client, hello, secured, command.Path!.Address);
+            var envelope = new InboundEnvelope(id, client, hello, secured, command.Path!.Address, command.Size);
             var started = await TryAsync(() => owner.Handler.BeginAsync(envelope, lifetime.Token),
                 new InboundStart(Failure, null));
             if (started.Reply.IsSuccess) transaction = started.Transaction;

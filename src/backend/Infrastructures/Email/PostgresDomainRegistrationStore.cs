@@ -142,7 +142,9 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
             """, scope.Connection, scope.Transaction);
         update.Parameters.AddWithValue("tenant", actor.TenantId);
         update.Parameters.AddWithValue("id", id);
-        await update.ExecuteNonQueryAsync(ct);
+        // Mailboxes or aliases at the domain keep it (008-FR-011).
+        try { await update.ExecuteNonQueryAsync(ct); }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.RestrictViolation) { return DomainStatus.InUse; }
         await AuditAsync(scope, actor, id, "domain.released", ct);
         await scope.Transaction.CommitAsync(ct);
         return DomainStatus.Success;

@@ -20,7 +20,7 @@ test("the platform administrator has every section for its own organization",asy
    return route.fulfill({json:[]});
  });
  await page.goto("/");
- for(const name of ["Overview","Organizations","Membership","Domains","DNS connections","Platform DNS zones","Senders","Sender groups","API keys","Templates","Suppressions","Audit","Account"])
+ for(const name of ["Overview","Organizations","Membership","Domains","DNS connections","Platform DNS zones","Senders","Sender groups","API keys","Templates","Suppressions","Receiving domains","Mailboxes","Aliases","Mailbox users","Receiving settings","Audit","Account"])
    await expect(page.getByRole("button",{name:name+" section",exact:true})).toBeVisible();
  for(const [section,load] of [["Domains","Refresh domains"],["Senders","Refresh senders"],["Sender groups","Refresh sender groups"],["API keys","Refresh API keys"],["Templates","Refresh templates"],["Membership","Refresh administrators"]]){
    await page.getByRole("button",{name:section+" section",exact:true}).click();

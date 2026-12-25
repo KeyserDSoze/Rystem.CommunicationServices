@@ -15,7 +15,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_auth", "rystem_tenant", "rystem_api_key_ingress", "rystem_api_key_auth", "rystem_api_key_send",
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
-        "rystem_dns_provisioning", "rystem_delivery", "rystem_mx"
+        "rystem_dns_provisioning", "rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -92,6 +92,23 @@ public sealed class DeploymentRoleProvisioningTests
             // The bounce listener.
             await using var mx = new PostgresReturnPathStore(As("rystem_mx"));
             await mx.ValidateAsync(Ct);
+
+            // Mailboxes (008): the store and its maintenance.
+            await using var access = NpgsqlDataSource.Create(As("rystem_mail_access"));
+            await PostgresMailRoleGuard.ValidateAccessAsync(access, Ct);
+            await using var maintenance = NpgsqlDataSource.Create(As("rystem_mail_maintenance"));
+            await PostgresMailRoleGuard.ValidateMaintenanceAsync(maintenance, Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMailRoleGuard.ValidateAccessAsync(maintenance, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMailRoleGuard.ValidateMaintenanceAsync(access, Ct));
+
+            // Full inbound mail (004) adds the mailbox functions to the listener, and neither mode accepts the other.
+            await using var listener = NpgsqlDataSource.Create(As("rystem_mx"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMxRoleGuard.ValidateAsync(listener, true, Ct));
+            await Execute(inside.ConnectionString, await File.ReadAllTextAsync(
+                Path.Combine(GrantFolder(), "..", "optional", "mx_mailboxes.sql"), Ct));
+            await PostgresMxRoleGuard.ValidateAsync(listener, true, Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMxRoleGuard.ValidateAsync(listener, false, Ct));
+            await RuntimeDatabaseGuard.ValidateAsync(runtime, tenant, Ct);
 
             // With email templates enabled, one more file is applied on top (provision.sh grant).
             await Execute(inside.ConnectionString, await File.ReadAllTextAsync(

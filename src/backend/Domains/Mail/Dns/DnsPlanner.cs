@@ -121,7 +121,9 @@ public static class DnsPlanner
 
         if (record.Type == DnsRecordType.Mx)
         {
-            if (values.Contains(value, StringComparer.OrdinalIgnoreCase)) return Result(DnsChangeKind.Satisfied);
+            // An inbound domain may not keep another exchanger beside this one.
+            if (values.Contains(value, StringComparer.OrdinalIgnoreCase) && (record.Purpose != DnsPurpose.Inbound || values.Length == 1))
+                return Result(DnsChangeKind.Satisfied);
             return values.Length == 0 ? Add() : Result(DnsChangeKind.Replace, add: [value], remove: values, approval: true);
         }
         switch (record.Purpose)

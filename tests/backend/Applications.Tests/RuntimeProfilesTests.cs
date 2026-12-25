@@ -134,4 +134,33 @@ public sealed class RuntimeProfilesTests
         config[key]=value;
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
     }
+
+    [Theory]
+    [InlineData("EmailApi")]
+    [InlineData("Dispatch")]
+    [InlineData("DnsRefresh")]
+    [InlineData("Retention")]
+    [InlineData("DnsProvisioning")]
+    public void MailboxesBelongToTheAdministration(string profile)
+    {
+        foreach(var flag in new[]{"Mail:Enabled","Mail:MaintenanceEnabled"})
+        {
+            var config=Config(profile);
+            config[flag]="true";
+            Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+        }
+    }
+
+    [Fact]
+    public void AdministrationMayOfferMailboxesAndRunTheirMaintenance()
+    {
+        var config=Config("Administration");
+        config["Mail:Enabled"]="true";
+        config["Mail:MaintenanceEnabled"]="true";
+        Assert.Equal(RuntimeProfile.Administration,RuntimeProfiles.Read(config,true));
+        var health=Config("HealthOnly");
+        health["Administration:Enabled"]="false";
+        health["Mail:MaintenanceEnabled"]="true";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(health,true));
+    }
 }

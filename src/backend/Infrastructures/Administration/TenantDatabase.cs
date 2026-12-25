@@ -38,11 +38,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 36 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 45 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations', 'email_templates', 'email_template_versions', 'email_template_contents', 'email_template_senders', 'email_template_keys', 'email_template_audit')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations', 'email_templates', 'email_template_versions', 'email_template_contents', 'email_template_senders', 'email_template_keys', 'email_template_audit', 'mail_settings', 'mail_principals', 'mail_mailboxes', 'mail_aliases', 'mail_alias_targets', 'mail_addresses', 'mail_grants', 'mail_inbound_domains', 'mail_audit')
                 )
                 AND NOT has_column_privilege(current_user,'tenants','active','UPDATE')
                 AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
@@ -50,7 +50,7 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_column_privilege(current_user,'email_domains','dkim_proof_floor','UPDATE')
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate','rystem_api_key_suppression_add','rystem_api_key_suppression_list','rystem_api_key_suppression_release','rystem_api_key_bounce_hold_status','rystem_api_key_bounce_hold_reconcile','rystem_readiness','rystem_transport_read','rystem_transport_save','rystem_transport_secret','rystem_transport_selection','rystem_transport_test_reserve','rystem_admin_message_list','rystem_admin_test_sender','rystem_admin_outbox_test_enqueue','rystem_admin_outbox_template_test_enqueue','rystem_transport_direct_dns','rystem_transport_readiness','rystem_transport_readiness_save')
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate','rystem_api_key_suppression_add','rystem_api_key_suppression_list','rystem_api_key_suppression_release','rystem_api_key_bounce_hold_status','rystem_api_key_bounce_hold_reconcile','rystem_readiness','rystem_transport_read','rystem_transport_save','rystem_transport_secret','rystem_transport_selection','rystem_transport_test_reserve','rystem_admin_message_list','rystem_admin_test_sender','rystem_admin_outbox_test_enqueue','rystem_admin_outbox_template_test_enqueue','rystem_transport_direct_dns','rystem_transport_readiness','rystem_transport_readiness_save','rystem_mail_admin_mailbox')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
                 AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
@@ -76,12 +76,12 @@ public sealed class TenantDatabase : IAsyncDisposable
                         OR (p.proname='rystem_admin_outbox_template_test_enqueue' AND p.pronargs=15))), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname IN ('rystem_admin_message_list','rystem_admin_test_sender','rystem_admin_outbox_test_enqueue','rystem_admin_outbox_template_test_enqueue'))
-                AND (SELECT count(*) = 29 AND COALESCE(bool_and(
+                AND (SELECT count(*) = 36 AND COALESCE(bool_and(
                     NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                     AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                     AND NOT has_any_column_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox','email_recipient_suppressions','email_recipient_bounces','email_bounce_holds','email_suppression_release_audit','email_bounce_overflow','email_bounce_hold_audit','admin_devices','admin_mfa','admin_recovery_codes','email_transport_policies','email_transport_configurations','email_platform_relay','email_transport_audit','email_transport_test_windows','email_outbox_deliveries','email_outbox_recipients','email_direct_settings','email_direct_addresses','email_delivery_nodes','email_delivery_preflights','email_direct_attempts','email_direct_cooldowns','email_sender_readiness'))
+                    WHERE n.nspname = current_schema() AND c.relname IN ('email_dns_global_budget','email_api_key_auth_budget','email_send_tenant_budget','email_send_key_budget','email_api_key_ingress_budget','email_outbox','email_recipient_suppressions','email_recipient_bounces','email_bounce_holds','email_suppression_release_audit','email_bounce_overflow','email_bounce_hold_audit','admin_devices','admin_mfa','admin_recovery_codes','email_transport_policies','email_transport_configurations','email_platform_relay','email_transport_audit','email_transport_test_windows','email_outbox_deliveries','email_outbox_recipients','email_direct_settings','email_direct_addresses','email_delivery_nodes','email_delivery_preflights','email_direct_attempts','email_direct_cooldowns','email_sender_readiness','mail_folders','mail_content','mail_entries','mail_search_text','mail_tombstones','mail_inbound_log','mail_inbound_rate'))
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'envelope', 'SELECT')
                 AND NOT has_column_privilege(current_user, 'email_dkim_keys', 'wrapping_key_id', 'SELECT')
                 AND NOT has_table_privilege(current_user, 'email_dkim_keys', 'UPDATE,DELETE,TRUNCATE')
@@ -200,6 +200,19 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_table_privilege(current_user, 'email_template_audit', 'UPDATE,DELETE,TRUNCATE')
                 AND NOT has_any_column_privilege(current_user, 'email_template_audit', 'UPDATE')
                 AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
+                -- Mailbox counters and identifiers belong to the store and its triggers; nothing is erased here.
+                AND NOT has_table_privilege(current_user, 'mail_mailboxes', 'UPDATE,DELETE,TRUNCATE')
+                AND NOT has_column_privilege(current_user, 'mail_mailboxes', 'used_bytes', 'UPDATE')
+                AND NOT has_column_privilege(current_user, 'mail_mailboxes', 'message_count', 'UPDATE')
+                AND NOT has_column_privilege(current_user, 'mail_mailboxes', 'modseq', 'UPDATE')
+                AND NOT has_column_privilege(current_user, 'mail_mailboxes', 'used_bytes', 'INSERT')
+                AND NOT has_table_privilege(current_user, 'mail_principals', 'DELETE,TRUNCATE')
+                AND NOT has_table_privilege(current_user, 'mail_audit', 'UPDATE,DELETE,TRUNCATE')
+                AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 2
+                    AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
+                    AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema() AND p.proname = 'rystem_mail_admin_mailbox')
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname=current_schema() AND c.relname IN ('email_api_keys','email_api_key_grants','email_api_key_audit')

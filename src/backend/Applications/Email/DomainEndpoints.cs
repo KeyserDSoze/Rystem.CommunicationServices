@@ -129,6 +129,7 @@ public static class DomainEndpoints
         DomainStatus.Forbidden => Results.Forbid(),
         DomainStatus.NotFound => Results.NotFound(),
         DomainStatus.Conflict => Results.Conflict(),
+        DomainStatus.InUse => AdminError.Result(StatusCodes.Status409Conflict, AdminError.MailDomainInUse),
         _ => Results.BadRequest()
     };
 

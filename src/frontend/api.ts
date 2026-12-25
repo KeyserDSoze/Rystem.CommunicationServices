@@ -12,6 +12,8 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","idempotency_conflict","invalid_credentials",
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
+  "mail_address_invalid","mail_address_reserved","mail_domain_in_use","mail_host_missing","mail_mailbox_held","mail_mailbox_in_use",
+  "mail_mx_not_ready","mail_postmaster_required",
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
@@ -639,7 +641,7 @@ export async function testPlatformRelay():Promise<RelayTestResult>{
 }
 
 // The answer of DnsProvisioningEndpoints.cs.
-export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc"|"return_path";
+export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc"|"return_path"|"inbound";
 export type DnsStatus="published"|"missing"|"different"|"conflict"|"unavailable"|"not_configured";
 const dnsReasons=["not_found","value_mismatch","multiple_records","cname_conflict","name_doubled","quoted_value","dns_unavailable",
   "not_configured","spf_include_missing","spf_invalid","spf_redirect","spf_too_many_lookups","spf_allows_all","dmarc_invalid"] as const;
@@ -669,8 +671,8 @@ function dnsRecord(value:unknown,domainName:string):DnsRecord{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsRecord>,key=x.key;
  // Only names of this domain are ever shown as records to create.
- if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path"] as const)||!text(x.name,253)||
-   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!==(x.purpose==="return_path"?"MX":"TXT")||
+ if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound"] as const)||!text(x.name,253)||
+   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!==(x.purpose==="return_path"||x.purpose==="inbound"?"MX":"TXT")||
    !(x.value===null||text(x.value,4096))||typeof x.ttl!=="number"||!Number.isSafeInteger(x.ttl)||x.ttl<1||
    !oneOf(x.requirement,["required","recommended"] as const)||
    !(key===null||!!key&&nonemptyId(key.id)&&oneOf(key.status,["pending","active","retiring"] as const)&&typeof key.publicationVerified==="boolean"))
@@ -829,7 +831,7 @@ const values=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(
 function dnsChange(value:unknown):DnsChange{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsChange>;
- if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path"] as const)||!text(x.name,253)||!text(x.type,8)||
+ if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound"] as const)||!text(x.name,253)||!text(x.type,8)||
    !oneOf(x.kind,["create","add_value","satisfied","replace","remove","manual","blocked"] as const)||
    !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean"||
    !(x.reason===null||text(x.reason,64)))throw new ApiFailure(0);
@@ -1146,3 +1148,125 @@ export async function checkSenderReadiness(domainId:string):Promise<SenderReadin
  if(!nonemptyId(domainId))throw new ApiFailure(400);
  return senderReadiness(await request(readinessPath+"/"+domainId+"/check","POST",{},await token()));
 }
+
+// Mailboxes, aliases, mailbox users and receiving domains (MailAdminEndpoints.cs). Never message content.
+export type MailDomainState="disabled"|"pending_mx"|"active";
+export interface MailDomain {domainId:string;name:string;verified:boolean;state:MailDomainState;
+  postmasterMailboxId:string|null;catchAllMailboxId:string|null;mxCheckedAt:string|null}
+export interface Mailbox {id:string;kind:"user"|"shared";address:string;displayName:string;ownerUserId:string|null;enabled:boolean;hold:boolean;
+  usedBytes:number;quotaBytes:number;messages:number;quotaMessages:number;retentionDays:number|null}
+export interface MailAccess {userId:string;read:boolean;write:boolean;sendAs:boolean}
+export const mailFolders=["inbox","drafts","sent","trash","junk","archive",""] as const;
+export interface MailArrival {receivedAt:string;size:number;junk:boolean;spf:string;dkim:string;dmarc:string;scanned:boolean}
+export interface MailboxDetail {mailbox:Mailbox;grants:MailAccess[];folders:{folder:typeof mailFolders[number];messages:number;unread:number}[];recent:MailArrival[]}
+export interface MailAlias {id:string;address:string;enabled:boolean;mailboxIds:string[]}
+export interface MailUser {id:string;login:string;displayName:string;enabled:boolean}
+export interface MailSettings {malwareScanRequired:boolean;maxMessageBytes:number;dmarcRejectToJunk:boolean;allowedSenders:string[];
+  blockedSenders:string[];defaultQuotaBytes:number;defaultQuotaMessages:number;trashJunkDays:number;retentionDays:number|null;
+  acceptPerMinute:number;version:number}
+const count=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;
+const optionalId=(x:unknown):x is string|null=>x===null||nonemptyId(x);
+const list=<T>(x:unknown,maximum:number,read:(entry:unknown)=>T):T[]=>{
+  if(!Array.isArray(x)||x.length>maximum)throw new ApiFailure(0);
+  return x.map(read);
+};
+const object=<T>(x:unknown):Partial<T>=>{
+  if(!x||typeof x!=="object")throw new ApiFailure(0);
+  return x as Partial<T>;
+};
+function mailDomain(value:unknown):MailDomain{
+  const x=object<MailDomain>(value);
+  if(!nonemptyId(x.domainId)||!text(x.name,253)||typeof x.verified!=="boolean"||!oneOf(x.state,["disabled","pending_mx","active"] as const)||
+    !optionalId(x.postmasterMailboxId)||!optionalId(x.catchAllMailboxId)||!(x.mxCheckedAt===null||validDate(x.mxCheckedAt)))throw new ApiFailure(0);
+  return {domainId:x.domainId,name:x.name,verified:x.verified,state:x.state,postmasterMailboxId:x.postmasterMailboxId,
+    catchAllMailboxId:x.catchAllMailboxId,mxCheckedAt:x.mxCheckedAt};
+}
+function mailbox(value:unknown):Mailbox{
+  const x=object<Mailbox>(value);
+  if(!nonemptyId(x.id)||!oneOf(x.kind,["user","shared"] as const)||!text(x.address,254)||!text(x.displayName,100)||!optionalId(x.ownerUserId)||
+    typeof x.enabled!=="boolean"||typeof x.hold!=="boolean"||!count(x.usedBytes)||!count(x.quotaBytes)||!count(x.messages)||
+    !count(x.quotaMessages)||!(x.retentionDays===null||count(x.retentionDays)))throw new ApiFailure(0);
+  return {id:x.id,kind:x.kind,address:x.address,displayName:x.displayName,ownerUserId:x.ownerUserId,enabled:x.enabled,hold:x.hold,
+    usedBytes:x.usedBytes,quotaBytes:x.quotaBytes,messages:x.messages,quotaMessages:x.quotaMessages,retentionDays:x.retentionDays};
+}
+function mailboxDetail(value:unknown):MailboxDetail{
+  const x=object<MailboxDetail>(value);
+  return {mailbox:mailbox(x.mailbox),
+    grants:list(x.grants,100,entry=>{
+      const g=object<MailAccess>(entry);
+      if(!nonemptyId(g.userId)||typeof g.read!=="boolean"||typeof g.write!=="boolean"||typeof g.sendAs!=="boolean")throw new ApiFailure(0);
+      return {userId:g.userId,read:g.read,write:g.write,sendAs:g.sendAs};
+    }),
+    folders:list(x.folders,1000,entry=>{
+      const f=object<MailboxDetail["folders"][number]>(entry);
+      if(!oneOf(f.folder,mailFolders)||!count(f.messages)||!count(f.unread))throw new ApiFailure(0);
+      return {folder:f.folder,messages:f.messages,unread:f.unread};
+    }),
+    recent:list(x.recent,100,entry=>{
+      const r=object<MailArrival>(entry);
+      if(!validDate(r.receivedAt)||!count(r.size)||typeof r.junk!=="boolean"||!text(r.spf,16)||!text(r.dkim,16)||!text(r.dmarc,16)||
+        typeof r.scanned!=="boolean")throw new ApiFailure(0);
+      return {receivedAt:r.receivedAt,size:r.size,junk:r.junk,spf:r.spf,dkim:r.dkim,dmarc:r.dmarc,scanned:r.scanned};
+    })};
+}
+function mailAlias(value:unknown):MailAlias{
+  const x=object<MailAlias>(value);
+  if(!nonemptyId(x.id)||!text(x.address,254)||typeof x.enabled!=="boolean")throw new ApiFailure(0);
+  return {id:x.id,address:x.address,enabled:x.enabled,mailboxIds:list(x.mailboxIds,100,id=>{if(!nonemptyId(id))throw new ApiFailure(0);return id;})};
+}
+function mailUser(value:unknown):MailUser{
+  const x=object<MailUser>(value);
+  if(!nonemptyId(x.id)||!text(x.login,128)||!text(x.displayName,100)||typeof x.enabled!=="boolean")throw new ApiFailure(0);
+  return {id:x.id,login:x.login,displayName:x.displayName,enabled:x.enabled};
+}
+function mailSettings(value:unknown):MailSettings{
+  const x=object<MailSettings>(value);
+  const rules=(v:unknown)=>list(v,100,entry=>{if(!text(entry,254))throw new ApiFailure(0);return entry;});
+  if(typeof x.malwareScanRequired!=="boolean"||!count(x.maxMessageBytes)||typeof x.dmarcRejectToJunk!=="boolean"||!count(x.defaultQuotaBytes)||
+    !count(x.defaultQuotaMessages)||!count(x.trashJunkDays)||!(x.retentionDays===null||count(x.retentionDays))||!count(x.acceptPerMinute)||
+    !count(x.version))throw new ApiFailure(0);
+  return {malwareScanRequired:x.malwareScanRequired,maxMessageBytes:x.maxMessageBytes,dmarcRejectToJunk:x.dmarcRejectToJunk,
+    allowedSenders:rules(x.allowedSenders),blockedSenders:rules(x.blockedSenders),defaultQuotaBytes:x.defaultQuotaBytes,
+    defaultQuotaMessages:x.defaultQuotaMessages,trashJunkDays:x.trashJunkDays,retentionDays:x.retentionDays,
+    acceptPerMinute:x.acceptPerMinute,version:x.version};
+}
+const mail="/api/admin/mail";
+const mailId=(id:string)=>{if(!nonemptyId(id))throw new ApiFailure(400);return id;};
+const mailPost=async(path:string,body:unknown)=>request(mail+path,"POST",body,await token());
+const created=(value:unknown)=>{const x=object<{id:string}>(value);if(!nonemptyId(x.id))throw new ApiFailure(0);return x.id;};
+export async function listMailDomains():Promise<{mxHost:string|null;domains:MailDomain[]}>{
+  const x=object<{mxHost:unknown;domains:unknown}>(await request(mail+"/domains","GET"));
+  if(!(x.mxHost===null||text(x.mxHost,253)))throw new ApiFailure(0);
+  return {mxHost:x.mxHost,domains:list(x.domains,1000,mailDomain)};
+}
+export async function enableMailDomain(id:string,postmasterMailboxId:string){await mailPost("/domains/"+mailId(id)+"/enable",{postmasterMailboxId});}
+export async function checkMailDomain(id:string){await mailPost("/domains/"+mailId(id)+"/check",{});}
+export async function disableMailDomain(id:string){await mailPost("/domains/"+mailId(id)+"/disable",{});}
+export async function setCatchAll(id:string,mailboxId:string|null){await mailPost("/domains/"+mailId(id)+"/catch-all",{mailboxId});}
+export async function listMailboxes():Promise<Mailbox[]>{
+  return list(object<{mailboxes:unknown}>(await request(mail+"/mailboxes","GET")).mailboxes,10000,mailbox);
+}
+export async function readMailbox(id:string):Promise<MailboxDetail>{return mailboxDetail(await request(mail+"/mailboxes/"+mailId(id),"GET"));}
+export interface NewMailbox {domainId:string;localPart:string;kind:"user"|"shared";displayName:string;ownerUserId:string|null;
+  quotaBytes:number|null;reuseDeletedAddress:boolean}
+export async function createMailbox(value:NewMailbox){return created(await mailPost("/mailboxes",value));}
+export interface MailboxChanges {displayName:string;enabled:boolean;hold:boolean;quotaBytes:number;quotaMessages:number;
+  retentionDays:number|null;ownerUserId:string|null}
+export async function updateMailbox(id:string,value:MailboxChanges){await mailPost("/mailboxes/"+mailId(id),value);}
+export async function deleteMailbox(id:string){await mailPost("/mailboxes/"+mailId(id)+"/delete",{});}
+export async function setMailboxAccess(id:string,value:MailAccess){await mailPost("/mailboxes/"+mailId(id)+"/access",value);}
+export async function listAliases():Promise<MailAlias[]>{
+  return list(object<{aliases:unknown}>(await request(mail+"/aliases","GET")).aliases,10000,mailAlias);
+}
+export async function createAlias(value:{domainId:string;localPart:string;mailboxIds:string[];reuseDeletedAddress:boolean}){
+  return created(await mailPost("/aliases",value));
+}
+export async function updateAlias(id:string,enabled:boolean,mailboxIds:string[]){await mailPost("/aliases/"+mailId(id),{enabled,mailboxIds});}
+export async function deleteAlias(id:string){await mailPost("/aliases/"+mailId(id)+"/delete",{});}
+export async function listMailUsers():Promise<MailUser[]>{
+  return list(object<{users:unknown}>(await request(mail+"/users","GET")).users,10000,mailUser);
+}
+export async function createMailUser(login:string,displayName:string){return created(await mailPost("/users",{login,displayName}));}
+export async function updateMailUser(id:string,displayName:string,enabled:boolean){await mailPost("/users/"+mailId(id),{displayName,enabled});}
+export async function readMailSettings():Promise<MailSettings>{return mailSettings(await request(mail+"/settings","GET"));}
+export async function saveMailSettings(value:MailSettings){await mailPost("/settings",value);}

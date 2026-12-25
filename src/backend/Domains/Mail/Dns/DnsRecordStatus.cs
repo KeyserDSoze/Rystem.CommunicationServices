@@ -63,8 +63,8 @@ public static class DnsRecordStatus
                 if (values.Count == 0) return Missing();
                 return values[0] == expected ? Result(DnsRecordState.Published, DnsRecordReason.None, values)
                     : Result(DnsRecordState.Different, Quoted(values[0]) ? DnsRecordReason.QuotedValue : DnsRecordReason.ValueMismatch, values);
-            case DnsPurpose.ReturnPath:
-                // Any preference will do, but no other host may take the reports.
+            case DnsPurpose.ReturnPath or DnsPurpose.Inbound:
+                // Any preference will do, but no other host may take the mail.
                 var exchange = Exchange(expected);
                 if (values.Count == 0) return Missing();
                 if (!values.Any(x => Exchange(x) == exchange))
@@ -108,7 +108,7 @@ public static class DnsRecordStatus
 
     // Only what concerns this record is compared and shown: never the other TXT values of the name.
     private static IReadOnlyList<string> Relevant(DesiredDnsRecord record, IReadOnlyList<string> values) =>
-        record.Purpose is DnsPurpose.Dkim or DnsPurpose.ReturnPath ? values : values.Where(value =>
+        record.Purpose is DnsPurpose.Dkim or DnsPurpose.ReturnPath or DnsPurpose.Inbound ? values : values.Where(value =>
         {
             var text = Quoted(value) ? value[1..^1] : value;
             return record.Purpose switch

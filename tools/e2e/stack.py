@@ -51,6 +51,7 @@ def new_secrets():
     values["DKIM_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     values["CREDENTIAL_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     values["DNS_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    values["CONTENT_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     return values
 
 

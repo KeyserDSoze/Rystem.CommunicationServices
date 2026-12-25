@@ -30,12 +30,13 @@ services:
   state-init:
     profiles: [tools]
     image: postgres:17-alpine
-    entrypoint: [chown, "1654:1654", /state]
+    entrypoint: [chown, "1654:1654", /state, /content]
     network_mode: none
     cap_drop: [ALL]
     cap_add: [CHOWN]
     volumes:
       - application-state:/state
+      - content:/content
 
   provision:
     profiles: [tools]
@@ -63,8 +64,11 @@ services:
       RYSTEM_BOUNCE_FEEDBACK_PASSWORD: ${RYSTEM_BOUNCE_FEEDBACK_PASSWORD:?}
       RYSTEM_DNS_PROVISIONING_PASSWORD: ${RYSTEM_DNS_PROVISIONING_PASSWORD:?}
       RYSTEM_MX_PASSWORD: ${RYSTEM_MX_PASSWORD:?}
+      RYSTEM_MAIL_ACCESS_PASSWORD: ${RYSTEM_MAIL_ACCESS_PASSWORD:?}
+      RYSTEM_MAIL_MAINTENANCE_PASSWORD: ${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
+      RYSTEM_INBOUND_MAIL: "true"
     volumes:
       - ./database:/database:ro
     networks: [stack]
@@ -118,6 +122,15 @@ services:
       EmailDns__ResolverPort: "5353"
       # What the DNS records screen asks organizations on the platform relay to include in SPF.
       MailPlatform__SpfInclude: spf.mail.example.test
+      # Mailboxes: administered here, received by the listener below, kept encrypted on a volume both use.
+      Mail__Enabled: "true"
+      Mail__MaintenanceEnabled: "true"
+      MailPlatform__MxHostName: mx.rystem-e2e-bounce.org
+      ContentStorage__Mode: Local
+      ContentStorage__Local__Path: /content
+      ContentStorage__Local__AllowInProduction: "true"
+      ContentStorage__Encryption__ActiveKeyId: local
+      ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
       # One-click apply against the stand-in; the managed identity ID is not a real identity.
       EmailDns__Provisioning__Enabled: "true"
       EmailDns__Provisioning__AzureDns__Enabled: "true"
@@ -142,10 +155,12 @@ services:
       ConnectionStrings__PostgresOutboxWorker: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_outbox_worker;Password=${RYSTEM_OUTBOX_WORKER_PASSWORD:?}"
       ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
       ConnectionStrings__PostgresDnsProvisioning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_dns_provisioning;Password=${RYSTEM_DNS_PROVISIONING_PASSWORD:?}"
+      ConnectionStrings__PostgresMailMaintenance: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_mail_maintenance;Password=${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/application.pfx:/tls/application.pfx:ro
       - ${RYSTEM_STATE:?}/tls/relay.crt:/tls/relay.crt:ro
       - application-state:/state
+      - content:/content
     networks:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.10
@@ -294,8 +309,9 @@ services:
         ipv4_address: ${RYSTEM_SUBNET:?}.15
     restart: unless-stopped
 
-  # The bounce host of direct delivery: the platform's own listener, as it runs in production. Only its port
-  # differs (the delivery host's check dials the lab port).
+  # The platform's own listener, as it runs in production, for delivery reports (002) and for mail to the
+  # mailboxes (004 Full mode). Only its port differs (the delivery host's check dials the lab port). No virus
+  # scanner runs here: mail is deferred until an organization turns the virus check off.
   mx:
     <<: *hardening
     image: rystem-e2e-mailhost:local
@@ -305,7 +321,14 @@ services:
       ASPNETCORE_HTTP_PORTS: ""
       MailHost__Role: mx
       Mx__Enabled: "true"
-      Mx__Mode: FeedbackOnly
+      Mx__Mode: Full
+      ContentStorage__Mode: Local
+      ContentStorage__Local__Path: /content
+      ContentStorage__Local__AllowInProduction: "true"
+      ContentStorage__Encryption__ActiveKeyId: local
+      ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
+      EmailDns__ResolverAddress: ${RYSTEM_SUBNET:?}.13
+      EmailDns__ResolverPort: "5353"
       Mx__Port: "1025"
       MailPlatform__MxHostName: mx.rystem-e2e-bounce.org
       Certificates__Enabled: "true"
@@ -318,6 +341,7 @@ services:
     volumes:
       - ${RYSTEM_STATE:?}/tls/mx.crt:/certificates/fullchain.pem:ro
       - ${RYSTEM_STATE:?}/tls/mx.key:/certificates/privkey.pem:ro
+      - content:/content
     healthcheck:
       test: [CMD, dotnet, MailHost.dll, --health-probe]
       interval: 2s
@@ -342,6 +366,25 @@ services:
       - ${RYSTEM_STATE:?}/dns:/records:ro
       - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
     networks: [stack]
+
+  # Plays another organization's mail server writing to a mailbox, used by the end-to-end test.
+  sender:
+    <<: *hardening
+    profiles: [tools]
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/send_mail.py, --records, /records/records.json, --ca, /tls/ca.crt, --port, "1025"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/send_mail.py:/tools/send_mail.py:ro
+      - ../tools/e2e/bounce_back.py:/tools/bounce_back.py:ro
+      - ../tools/e2e/dns_stub.py:/tools/dns_stub.py:ro
+      - ${RYSTEM_STATE:?}/dns:/records:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.17
 
   # Tells the delivery host which address its connections come from, as a public echo service would.
   egress:
@@ -382,3 +425,4 @@ networks:
 volumes:
   database:
   application-state:
+  content:

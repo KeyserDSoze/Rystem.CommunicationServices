@@ -122,14 +122,14 @@ class Compose(unittest.TestCase):
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
-                     "delivery", "receiver", "egress", "mx", "bouncer"):
+                     "delivery", "receiver", "egress", "mx", "bouncer", "sender"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress", "mx", "bouncer"):
+                     "egress", "mx", "bouncer", "sender"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
@@ -157,7 +157,7 @@ class Compose(unittest.TestCase):
         settings = listener["environment"]
         self.assertEqual(self.services["delivery"]["image"], listener["image"])
         self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
-        self.assertEqual(("mx", "true", "FeedbackOnly"),
+        self.assertEqual(("mx", "true", "Full"),
                          (settings["MailHost__Role"], settings["Mx__Enabled"], settings["Mx__Mode"]))
         self.assertEqual("Mx", settings["Certificates__Hosts__0__Usages"])
         self.assertIn("Username=rystem_mx;", settings["ConnectionStrings__PostgresMx"])
@@ -166,6 +166,25 @@ class Compose(unittest.TestCase):
         self.assertFalse(listener.get("ports"))
         self.assertEqual("10.213.0.16", listener["networks"]["stack"]["ipv4_address"])
         self.assertEqual(["tools"], self.services["bouncer"]["profiles"])
+
+    def test_mail_is_received_for_mailboxes_and_kept_encrypted(self):
+        application, listener = self.services["application"], self.services["mx"]
+        for service in (application, listener):
+            settings = service["environment"]
+            self.assertEqual(("Local", "/content", "true"), (settings["ContentStorage__Mode"],
+                settings["ContentStorage__Local__Path"], settings["ContentStorage__Local__AllowInProduction"]))
+            self.assertEqual(self.secrets["CONTENT_KEY"], settings["ContentStorage__Encryption__Keys__local"])
+            self.assertIn("/content", [volume["target"] for volume in service["volumes"]])
+        settings = application["environment"]
+        self.assertEqual(("true", "true", "mx.rystem-e2e-bounce.org"), (settings["Mail__Enabled"],
+            settings["Mail__MaintenanceEnabled"], settings["MailPlatform__MxHostName"]))
+        self.assertIn("Username=rystem_mail_maintenance;", settings["ConnectionStrings__PostgresMailMaintenance"])
+        self.assertEqual("10.213.0.13", listener["environment"]["EmailDns__ResolverAddress"])
+        # No virus scanner runs here: the stack shows what happens without one.
+        self.assertFalse([key for key in listener["environment"] if key.startswith("ContentScanner")])
+        self.assertEqual("true", self.services["provision"]["environment"]["RYSTEM_INBOUND_MAIL"])
+        self.assertEqual(["tools"], self.services["sender"]["profiles"])
+        self.assertEqual("10.213.0.17", self.services["sender"]["networks"]["stack"]["ipv4_address"])
 
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]

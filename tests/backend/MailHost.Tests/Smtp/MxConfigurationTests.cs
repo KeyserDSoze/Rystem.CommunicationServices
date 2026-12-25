@@ -46,10 +46,31 @@ public sealed class MxConfigurationTests
         Assert.Equal([IPNetwork.Parse("10.0.0.4/32"), IPNetwork.Parse("10.1.0.0/16")], proxied.Proxy!.TrustedPeers);
     }
 
+    [Fact]
+    public void Full_mode_takes_large_messages_on_fewer_connections()
+    {
+        var options = Read("Production", Enabled(("Mx:Mode", "full")));
+        Assert.Equal((MxMode.Full, 100, 75_497_472L, (string?)null), (options.Mode, options.Limits.Total,
+            options.MaximumMessageBytes, options.PostmasterAddress));
+        Assert.Empty(options.BlockLists);
+        options = Read("Production", Enabled(("Mx:Mode", "Full"), ("Mx:MaximumMessageBytes", "26214400"),
+            ("Mx:PostmasterAddress", "Postmaster@Mail.Test"), ("Mx:BlockLists:0", "bl.example.org"),
+            ("Mx:MaximumConnections", "20")));
+        Assert.Equal((20, 26_214_400L, "postmaster@mail.test"), (options.Limits.Total, options.MaximumMessageBytes,
+            options.PostmasterAddress));
+        Assert.Equal(["bl.example.org"], options.BlockLists);
+    }
+
+    [Theory]
+    [InlineData("Mx:PostmasterAddress", "nobody")]
+    [InlineData("Mx:BlockLists:0", "not a zone")]
+    [InlineData("Mx:MaximumMessageBytes", "100")]
+    public void Full_mode_settings_are_checked(string key, string value) =>
+        Assert.Throws<InvalidOperationException>(() => Read("Production", Enabled(("Mx:Mode", "Full"), (key, value))));
+
     [Theory]
     [InlineData("MailHost:Role", "delivery")]
     [InlineData("Mx:Mode", null)]
-    [InlineData("Mx:Mode", "Full")]
     [InlineData("Mx:Mode", "Everything")]
     [InlineData("Mx:Mode", "1")]
     [InlineData("MailPlatform:MxHostName", null)]

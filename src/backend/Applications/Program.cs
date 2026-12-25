@@ -1,3 +1,5 @@
+using Rystem.CommunicationServices.Applications.Mail;
+using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Domains.Email;
 using System.Net;
 using Rystem.CommunicationServices.Business.Email;
@@ -163,7 +165,7 @@ builder.Services.AddSingleton<IDnsLookup>(sp =>
 });
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
-builder.Services.AddSingleton<IDomainMailCapabilities, NoDomainMailCapabilities>();
+builder.Services.AddMail();
 builder.Services.AddSingleton<DnsRecordsService>();
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp.GetRequiredService<IConfiguration>()));
 // Null without a configured key: service principal secrets are then neither saved nor used.
@@ -356,6 +358,7 @@ if(RuntimeProfiles.MapsAdministration(runtimeProfile))
     KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
 
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
+if (app.Configuration.GetValue<bool>(MailConfiguration.Enabled)) _ = app.Services.GetRequiredService<MailHostSettings>();
 if (enabled && !app.Services.GetRequiredService<SecondFactorPolicy>().Required &&
     !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
     throw new InvalidOperationException("Administration:RequireMfa can be false only in Development or Testing.");

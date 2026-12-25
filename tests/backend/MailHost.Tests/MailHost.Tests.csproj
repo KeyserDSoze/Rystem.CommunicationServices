@@ -13,6 +13,8 @@
     <Compile Include="../Applications.Tests/Mail/FakeSmtpPeer.cs" Link="Shared/FakeSmtpPeer.cs" />
     <Compile Include="../Applications.Tests/Mail/SyntheticDsn.cs" Link="Shared/SyntheticDsn.cs" />
     <Compile Include="../Applications.Tests/Mail/SyntheticMail.cs" Link="Shared/SyntheticMail.cs" />
+    <Compile Include="../Applications.Tests/Mail/MailLab.cs" Link="Shared/MailLab.cs" />
+    <Compile Include="../Applications.Tests/Mail/FakeClamd.cs" Link="Shared/FakeClamd.cs" />
     <Compile Include="../Applications.Tests/SyntheticCertificates.cs" Link="Shared/SyntheticCertificates.cs" />
   </ItemGroup>
 </Project>

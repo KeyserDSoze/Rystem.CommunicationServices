@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Domains.Mail.Mailboxes;
 using Rystem.CommunicationServices.MailHost.Hosting;
 
 namespace Rystem.CommunicationServices.MailHost.Inbound;
@@ -12,7 +13,14 @@ public sealed record MxOptions(bool Enabled, MxMode Mode, IPAddress ListenAddres
     string HostName, ProxyProtocolSettings? Proxy, ConnectionLimits Limits, TimeSpan Drain, string BufferDirectory,
     bool RequireCertificate)
 {
+    public long MaximumMessageBytes { get; init; }
+    /// <summary>Who receives mail for "&lt;Postmaster&gt;" without a domain; default postmaster at this host.</summary>
+    public string? PostmasterAddress { get; init; }
+    public IReadOnlyList<string> BlockLists { get; init; } = [];
+
     public const int DefaultPort = 2525, DefaultHealthPort = 8081;
+    /// <summary>The composed MIME ceiling of 001 (004-FR-009).</summary>
+    public const int PlatformMessageBytes = 75_497_472;
 
     public static MxOptions Read(IConfiguration configuration, IHostEnvironment environment)
     {
@@ -26,8 +34,7 @@ public sealed record MxOptions(bool Enabled, MxMode Mode, IPAddress ListenAddres
         var mode = configuration["Mx:Mode"] switch
         {
             var x when string.Equals(x, nameof(MxMode.FeedbackOnly), StringComparison.OrdinalIgnoreCase) => MxMode.FeedbackOnly,
-            var x when string.Equals(x, nameof(MxMode.Full), StringComparison.OrdinalIgnoreCase) =>
-                throw new InvalidOperationException("Mx:Mode Full is not released yet."),
+            var x when string.Equals(x, nameof(MxMode.Full), StringComparison.OrdinalIgnoreCase) => MxMode.Full,
             _ => throw new InvalidOperationException("Mx:Enabled needs Mx:Mode, which is FeedbackOnly or Full.")
         };
         var host = Domains.Mail.HostName.Normalize(configuration["MailPlatform:MxHostName"])
@@ -35,14 +42,35 @@ public sealed record MxOptions(bool Enabled, MxMode Mode, IPAddress ListenAddres
         var address = Socket.OSSupportsIPv6 ? IPAddress.IPv6Any : IPAddress.Any;
         if (configuration["Mx:ListenAddress"] is { Length: > 0 } listen && !IPAddress.TryParse(listen, out address!))
             throw new InvalidOperationException("Mx:ListenAddress is an IP address.");
-        var limits = new ConnectionLimits(Number(configuration, "Mx:MaximumConnections", 500, 1, 10_000),
+        var full = mode == MxMode.Full;
+        // A Full listener can hold that many large messages at once: its temporary space is sized for it.
+        var limits = new ConnectionLimits(Number(configuration, "Mx:MaximumConnections", full ? 100 : 500, 1, 10_000),
             Number(configuration, "Mx:MaximumConnectionsPerSource", 10, 1, 1000),
             Number(configuration, "Mx:ConnectionsPerMinutePerSource", 60, 1, 10_000));
-        return new(true, mode, address, Number(configuration, "Mx:Port", DefaultPort, testing ? 0 : 1, 65535), healthPort,
-            host, ProxySettings(configuration), limits,
+        var options = new MxOptions(true, mode, address,
+            Number(configuration, "Mx:Port", DefaultPort, testing ? 0 : 1, 65535), healthPort, host,
+            ProxySettings(configuration), limits,
             TimeSpan.FromSeconds(Number(configuration, "Mx:DrainSeconds", 120, 1, 600)),
             configuration["Mx:BufferDirectory"] is { Length: > 0 } directory ? directory : Path.GetTempPath(),
             !testing);
+        return !full ? options : options with
+        {
+            MaximumMessageBytes = Number(configuration, "Mx:MaximumMessageBytes", PlatformMessageBytes, 1_048_576, PlatformMessageBytes),
+            PostmasterAddress = configuration["Mx:PostmasterAddress"] is { Length: > 0 } postmaster
+                ? RecipientAddress.TryParse(postmaster)?.Value
+                    ?? throw new InvalidOperationException("Mx:PostmasterAddress is an e-mail address.")
+                : null,
+            BlockLists = Values(configuration, "Mx:BlockLists").Select(x => Domains.Mail.HostName.Normalize(x)
+                ?? throw new InvalidOperationException("Mx:BlockLists names DNS zones.")).ToArray()
+        };
+    }
+
+    private static string[] Values(IConfiguration configuration, string key)
+    {
+        var section = configuration.GetSection(key);
+        var values = section.Value is { Length: > 0 } text ? [text] : section.GetChildren().Select(x => x.Value ?? "").ToArray();
+        return values.SelectMany(x => x.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToArray();
     }
 
     private static int Number(IConfiguration configuration, string key, int fallback, int minimum, int maximum)
@@ -59,10 +87,7 @@ public sealed record MxOptions(bool Enabled, MxMode Mode, IPAddress ListenAddres
         if (string.IsNullOrEmpty(mode) || mode.Equals("Off", StringComparison.OrdinalIgnoreCase)) return null;
         if (!mode.Equals("Required", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("MailHost:ProxyProtocol:Mode is Off or Required.");
-        var section = configuration.GetSection("MailHost:ProxyProtocol:TrustedPeers");
-        var values = section.Value is { } text ? [text] : section.GetChildren().Select(x => x.Value ?? "").ToArray();
-        var peers = values.SelectMany(x => x.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Select(Network).ToArray();
+        var peers = Values(configuration, "MailHost:ProxyProtocol:TrustedPeers").Select(Network).ToArray();
         return peers.Length > 0 ? new(peers)
             : throw new InvalidOperationException("MailHost:ProxyProtocol:Mode Required needs TrustedPeers.");
     }

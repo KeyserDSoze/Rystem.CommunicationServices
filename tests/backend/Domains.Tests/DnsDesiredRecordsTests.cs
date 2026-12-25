@@ -91,4 +91,23 @@ public sealed class DnsDesiredRecordsTests
     [InlineData("other.net", "acme.org", "other.net")]
     public void Names_are_also_given_relative_to_the_zone(string name, string zone, string expected) =>
         Assert.Equal(expected, DesiredDnsRecords.RelativeName(name, zone));
+
+    [Fact]
+    public void A_receiving_domain_asks_for_one_mail_exchanger_that_may_not_share_the_name()
+    {
+        var records = DesiredDnsRecords.Compose(Domain(), [], SenderDnsRequirements.ForRelay(Name, "spf.relay.net"),
+            new DomainMailCapabilities(Inbound: true, InboundHost: "mx.platform.test"));
+        var inbound = Assert.Single(records, x => x.Purpose == DnsPurpose.Inbound);
+        Assert.Equal(("inbound_mx", Name, DnsRecordType.Mx, "10 mx.platform.test", DnsRequirement.Required),
+            (inbound.Id, inbound.Name, inbound.Type, inbound.Value, inbound.Requirement));
+        DnsRecordCheck Check(params string[] values) =>
+            DnsRecordStatus.Evaluate(inbound, new DnsObservation(true, values));
+        Assert.Equal(DnsRecordState.Published, Check("5 MX.platform.test.").State);
+        Assert.Equal(DnsRecordState.Conflict, Check("10 mx.platform.test", "20 old.example.org").State);
+        Assert.Equal(DnsRecordState.Different, Check("10 old.example.org").State);
+        Assert.Equal(DnsRecordState.Missing, Check().State);
+        // Replacing someone else's mail server needs a person's approval.
+        var change = Assert.Single(DnsPlanner.Plan([inbound], [new(Name, DnsRecordType.Mx, ["10 old.example.org"])], []));
+        Assert.Equal((DnsChangeKind.Replace, true), (change.Kind, change.RequiresApproval));
+    }
 }
