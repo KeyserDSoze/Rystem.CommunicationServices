@@ -45,7 +45,7 @@ Specifications must reuse these names and owners instead of defining parallel on
 
 ## MVP and delivery order
 
-Amended 2026-12-24 by the product owner. This replaces "Docker/on-premises and Kubernetes first" in ADR 0250.
+Amended 2026-12-24 by the product owner, and on 2026-12-25 by ADR 0267, which adds the full mail server to the first release and changes the order. This replaces "Docker/on-premises and Kubernetes first" in ADR 0250.
 
 The first release (MVP) is: the administrative portal for domains, DNS, senders, templates and configuration; the REST send API; relay and direct-MX delivery, both, selected per tenant; bounce reception only for inbound mail; installation on Azure. It must be secure and authenticate as legitimate mail (SPF, DKIM, DMARC, aligned return path, TLS). Attachments, mailboxes, IMAP, submission, webhooks, the client SDK, Kubernetes, AWS and Google Cloud follow. Docker Compose remains the development and test environment.
 

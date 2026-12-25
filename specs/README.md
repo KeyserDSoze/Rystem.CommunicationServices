@@ -6,19 +6,19 @@ Specs describe expected behavior. `evidenze.md` records observed verification; a
 
 ## Feature specifications
 
-The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-servers-and-platform-decisions.md): administrative portal, send API with templates, relay and direct-MX delivery, bounce reception, on Azure. Each spec marks its MVP phases.
+The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-servers-and-platform-decisions.md): administrative portal, send API with templates, relay and direct-MX delivery, bounce reception, on Azure. [ADR 0267](../adr/0267-full-mail-server-before-the-remaining-relay-work.md) adds the full mail server: inbound SMTP, mailboxes, IMAP and submission. Each spec marks its MVP phases.
 
 | Specification | Scope | In the MVP | Status |
 |---|---|---|---|
 | [001 · Outbound content](001-outbound-content/spec.md) | HTML, Cc, Bcc, Reply-To, display name, OpenAPI; later attachments. | Yes, except attachments | HTML implemented; rest specified |
 | [002 · Tenant delivery](002-tenant-delivery/spec.md) | Relay or direct-MX per tenant, return path, unsubscribe, message list, test send, bounces. | Yes | Specified |
 | [003 · Events and webhooks](003-events-webhooks/spec.md) | Event outbox and status polling; later signed webhooks. | Events and polling | Specified |
-| [004 · Inbound SMTP](004-inbound-smtp/spec.md) | Bounce listener; later the full mail server. | Bounce listener only | Specified |
+| [004 · Inbound SMTP](004-inbound-smtp/spec.md) | Bounce listener; later the full mail server. | Yes, full server (ADR 0267) | Specified |
 | [005 · DNS provisioning](005-dns-provisioning/spec.md) | Guided setup, verification, one-click apply. | Manual and Azure DNS | Manual setup and Azure DNS apply implemented; not verified against Azure |
 | [006 · TLS and ACME](006-tls-acme/spec.md) | Certificates for web and mail hosts. | Key Vault and operator files | Specified |
 | [007 · Deployment](007-deployment/spec.md) | Azure, development stack, later Kubernetes and clouds. | Azure | Specified |
-| [008 · Mailboxes](008-mailboxes/spec.md) | Mailboxes, aliases, shared, catch-all, folders, quota, search, retention. | No | Specified |
-| [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | No | Specified |
+| [008 · Mailboxes](008-mailboxes/spec.md) | Mailboxes, aliases, shared, catch-all, folders, quota, search, retention. | Yes (ADR 0267) | Specified |
+| [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | Yes (ADR 0267) | Specified |
 | [010 · .NET client SDK](010-client-sdk/spec.md) | Typed client with safe retries. | No | Specified |
 | [011 · Email templates](011-email-templates/spec.md) | Versioned templates and variables in the send API. | Yes | Specified |
 | [012 · Portal security and onboarding](012-portal-security-onboarding/spec.md) | MFA, hardening, first-run guide and real end-to-end tests. | Yes | Specified |
