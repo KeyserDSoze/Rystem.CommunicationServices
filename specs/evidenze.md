@@ -438,3 +438,16 @@ CI for `cbdbdad` on tag `test-20261224-preinstall`: `CI` 51684897966, `Frontend 
 | End to end | 5/5. A test sent from the portal reached the local relay DKIM-signed; with a wrong relay password the screen named the refusal and, after the repair, the same message was accepted on its retry. |
 | Tools and smoke | `tools/containers` 62 (10 skipped), `backup` 2, `e2e` 35, `azure` 74; `run-smoke`, `run-admin-edge-smoke`, `run-edge-smoke` passed (the last failed once with a 502, then passed twice). `check-compose.sh` fails with `KeyError: 'create_host_path'` here, also on unchanged `HEAD` (local Compose 2.40.3). |
 | Open | Event timeline of 002-AC-27 (needs the 003 event outbox). CI not run. No Azure access or real relay or mailbox; upgrade from schema 55 with data was not rehearsed. Chromium only. |
+
+## Upgrade from schema 55 to 56 with data, offline, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revisions | `22ca9ea` (schema 55) upgraded to `071a934` (schema 56), images built from the commits as the installer stages them. |
+| Method | Local Docker rehearsal: jobs and applications taken from each revision's Terraform plan (mock provider), fake identity and Key Vault, Azurite, PostgreSQL 17 with TLS, capture relay. |
+| Data at 55 | Two organizations; messages accepted, partly refused, refused, content removed by retention, in handoff when the delivery process was killed, waiting for a retry, never attempted, recipient suppressed and API key revoked while waiting. |
+| Upgrade | `seed`, `db-prepare`, `db-migrate`, `db-grant` passed with the old applications running (they answered 503), then the new applications became ready. The planned `GRANT_SQL` differs by the three new functions; the tenant role had none before and all three after. Stored rows were unchanged by the migration. A second run of the jobs passed. |
+| Result | Old messages list with their states, only to their own organization. The retried and never-attempted ones were accepted once; suppressed and revoked ones ended `failed`; the one in handoff ended `uncertain` and was not sent again. Portal test sends from both organizations, the status of an old message, the replay of an old request and a new API request worked. No duplicate reached the relay. |
+| Not exercised | No Azure access; `install.py` itself was not run (its job order was followed). The old delivery process was stopped during the upgrade, so its behaviour on schema 56 was not observed. |
+
+No defect was found; no code changed.

@@ -79,7 +79,7 @@ export async function setUpSending(page:Page,domain:string,displayName:string):P
   await expect(page.getByRole("alert").filter({hasText:"DNS record not found"})).toBeVisible();
   publish(await copied(page,"TXT record name"),await copied(page,"TXT record value"));
   await button(page,"Verify DNS").click();
-  await expect(page.getByText("Verified · Enabled")).toBeVisible();
+  await expect(page.getByText("Verified · Enabled",{exact:true})).toBeVisible();
 
   await button(page,"Generate pending DKIM key").click();
   await expect(page.getByRole("button",{name:"Copy DKIM TXT value"})).toBeVisible();
