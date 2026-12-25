@@ -79,6 +79,7 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
             7 => new(TemplatedSendStatus.TransportNotConfigured),
             8 => new(TemplatedSendStatus.Unavailable),
             9 => new(TemplatedSendStatus.New),
+            10 => new(TemplatedSendStatus.SenderDomainNotReady),
             _ => new(TemplatedSendStatus.Denied)
         };
     }

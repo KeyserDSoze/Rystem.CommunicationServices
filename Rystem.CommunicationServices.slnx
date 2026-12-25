@@ -4,11 +4,13 @@
     <Project Path="src/backend/Business/Business.csproj" />
     <Project Path="src/backend/Infrastructures/Infrastructures.csproj" />
     <Project Path="src/backend/Applications/Applications.csproj" />
+    <Project Path="src/backend/MailHost/MailHost.csproj" />
     <Project Path="src/backend/DsnCollector/DsnCollector.csproj" />
     <Project Path="src/backend/PostfixLedgerAdmin/PostfixLedgerAdmin.csproj" />
   </Folder>
   <Folder Name="/tests/backend/">
     <Project Path="tests/backend/Domains.Tests/Domains.Tests.csproj" />
     <Project Path="tests/backend/Applications.Tests/Applications.Tests.csproj" />
+    <Project Path="tests/backend/MailHost.Tests/MailHost.Tests.csproj" />
   </Folder>
 </Solution>

@@ -58,7 +58,7 @@ public abstract class DnsApplyFixture : DnsPersistenceFixture
         var keys = new PostgresDkimKeyStore(database, policy);
         var records = new DnsRecordsService(new PostgresDomainDnsStore(database), keys,
             new PostgresTransportConfigurationStore(database), lookup, new NoDomainMailCapabilities(), policy, recordSettings,
-            TimeProvider.System);
+            new PostgresSenderReadinessStore(database), TimeProvider.System);
         var opener = new DnsZoneOpener(zones, new PostgresDnsZoneGrantStore(source, database), Settings);
         return new(records, new PostgresDnsConnectionStore(database), new PostgresDnsOperationStore(database), opener, lookup,
             keys, recordSettings, Settings);

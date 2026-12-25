@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Templates;
 public enum TemplatedSendStatus
 {
     Denied, New, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured,
-    Unavailable, InvalidVariables, MissingVariable, InvalidVariable, RenderedTooLarge, RenderedEmpty, InvalidSubject
+    Unavailable, InvalidVariables, MissingVariable, InvalidVariable, RenderedTooLarge, RenderedEmpty, InvalidSubject, SenderDomainNotReady
 }
 
 /// <summary>Variable is a name path of the template, never a value.</summary>

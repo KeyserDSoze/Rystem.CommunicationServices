@@ -27,6 +27,8 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(beginHandoff);
+        // A unit reserved for direct delivery is never handed to a relay.
+        if(request.Direct is not null) return Unsent(request,RecipientState.Deferred,"not_configured");
         var bytes=request.Email.CopyMime();
         try
         {
@@ -160,7 +162,7 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
     };
 
     // Only the exact composed and signed representation is offered to a relay.
-    private static MimeMessage? Load(byte[] bytes,FormatOptions format,DeliveryRequest request)
+    internal static MimeMessage? Load(byte[] bytes,FormatOptions format,DeliveryRequest request)
     {
         var envelope=request.Email.Envelope;
         if(request.Recipients.Count==0 || request.Recipients.Any(x=>!envelope.Recipients.Contains(x,StringComparer.Ordinal)) ||
@@ -183,11 +185,11 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
         return null;
     }
 
-    private sealed class NoRecipientAcceptedException : Exception;
+    internal sealed class NoRecipientAcceptedException : Exception;
 
     // MailKit's SMTP extension hooks are intentionally scoped to this one client and send.
     // The envelope identifier is separate from Message-ID and never inserted into signed MIME headers.
-    private sealed class SessionClient(IProtocolLogger logger) : SmtpClient(logger)
+    internal sealed class SessionClient(IProtocolLogger logger) : SmtpClient(logger)
     {
         public Guid? EnvelopeId {get;set;}
         public Dictionary<MailboxAddress,(RecipientState State,int Code,string? Enhanced)> Refused {get;}=
@@ -210,7 +212,7 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
     }
 
     // Nothing is stored or written anywhere: it only notices that the server asked for the message data.
-    private sealed class DataBoundary : IProtocolLogger
+    internal sealed class DataBoundary : IProtocolLogger
     {
         private readonly LinePrefix ready=new("354"),chunk=new("BDAT ");
         public bool Started {get;private set;}

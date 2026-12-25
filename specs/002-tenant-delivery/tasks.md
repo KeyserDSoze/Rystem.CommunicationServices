@@ -71,24 +71,24 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 ## Phase 6 — MailHost delivery role with relay transports (002-US-01)
 
-- [ ] T027 [P] Create `tests/backend/MailHost.Tests/MailHost.Tests.csproj` (or extend it) with role, disabled-by-default, kind filter and database capability tests in `DeliveryHostTests.cs`.
-- [ ] T028 [P] Add `tests/backend/MailHost.Tests/ScriptedSmtpPeer.cs` and relay tests: partial `RCPT` rejection, auth failure, disconnect before and after data, no fallback (002-AC-01, 002-AC-03).
-- [ ] T029 Create or extend `src/backend/MailHost/{MailHost.csproj,Program.cs,MailHostRole.cs}`; add to `Rystem.CommunicationServices.slnx` and `.github/workflows/ci.yml`.
-- [ ] T030 Implement `src/backend/MailHost/Delivery/RelayDeliveryTransport.cs`, `DeliveryConfiguration.cs`, `DeliveryHostedService.cs`; add the `mailhost` stage to `deploy/Dockerfile` and `deploy/compose.delivery.yml`.
+- [x] T027 [P] Create `tests/backend/MailHost.Tests/MailHost.Tests.csproj` (or extend it) with role, disabled-by-default, kind filter and database capability tests in `DeliveryHostTests.cs`. Database capabilities are in `Applications.Tests/Mail/DirectDeliveryStoreTests.cs`.
+- [x] T028 [P] Add `tests/backend/MailHost.Tests/ScriptedSmtpPeer.cs` and relay tests: partial `RCPT` rejection, auth failure, disconnect before and after data, no fallback (002-AC-01, 002-AC-03). The peer is the existing `FakeSmtpPeer`; the relay cases are in `Applications.Tests/Mail/RelayDeliveryTransportTests.cs` against the transport the host reuses, and `MailHost.Tests/DeliveryHostTests.cs` runs a host for relays.
+- [x] T029 Create or extend `src/backend/MailHost/{MailHost.csproj,Program.cs,MailHostRole.cs}`; add to `Rystem.CommunicationServices.slnx` and `.github/workflows/ci.yml`.
+- [x] T030 Implement `src/backend/MailHost/Delivery/RelayDeliveryTransport.cs`, `DeliveryConfiguration.cs`, `DeliveryHostedService.cs`; add the `mailhost` stage to `deploy/Dockerfile` and `deploy/compose.delivery.yml`. No `RelayDeliveryTransport`: relays reuse `MailKitEmailTransport` ([ADR 0268](../../adr/0268-direct-mx-delivery.md)).
 
 ## Phase 7 — Return path, sender readiness and headers (002-US-05)
 
 ### Tests first
 
-- [ ] T031 [P] Add return-path codec and DNS requirement matrix tests in `tests/backend/Domains.Tests/Mail/ReturnPathAddressTests.cs` and `SenderDnsRequirementsTests.cs` (002-AC-22).
-- [ ] T032 [P] Add readiness, staleness, `sender_domain_not_ready` and handoff recheck tests in `tests/backend/Applications.Tests/Mail/SenderReadinessTests.cs`, extending 005's `tests/backend/Applications.Tests/DnsLookupTests.cs` for A/AAAA/PTR and no-data versus non-existent results (002-AC-23).
-- [ ] T033 [P] Add envelope sender per mode, header set and DKIM coverage tests in `tests/backend/Applications.Tests/Mail/SenderAlignmentTests.cs` (002-AC-24).
+- [x] T031 [P] Add return-path codec and DNS requirement matrix tests in `tests/backend/Domains.Tests/Mail/ReturnPathAddressTests.cs` and `SenderDnsRequirementsTests.cs` (002-AC-22).
+- [x] T032 [P] Add readiness, staleness, `sender_domain_not_ready` and handoff recheck tests in `tests/backend/Applications.Tests/Mail/SenderReadinessTests.cs`, extending 005's `tests/backend/Applications.Tests/DnsLookupTests.cs` for A/AAAA/PTR and no-data versus non-existent results (002-AC-23). In `Mail/SenderReadiness{Service,Store}Tests.cs` and `DirectDeliveryStoreTests.cs`; A, AAAA, PTR and no-data were already covered by `DnsLookupTests.cs`.
+- [ ] T033 [P] Add envelope sender per mode, header set and DKIM coverage tests in `tests/backend/Applications.Tests/Mail/SenderAlignmentTests.cs` (002-AC-24). Open: direct envelope sender and DKIM are covered by `DirectDeliveryTests.cs` and the end-to-end test; relay return-path modes and the header set are not.
 
 ### Implementation
 
-- [ ] T034 Implement `ReturnPathAddress.cs`, `SenderDnsRequirements.cs` and `SenderReadinessService.cs` (over 005's `IDnsLookup`) with its migration.
-- [ ] T035 Apply return-path modes in the relay transport and dispatch path.
-- [ ] T036 Implement `SenderReadinessEndpoints.cs`; extend `src/frontend/tests/delivery.spec.ts`, then `DeliveryPanel.tsx` and `SenderPanel.tsx`.
+- [x] T034 Implement `ReturnPathAddress.cs`, `SenderDnsRequirements.cs` and `SenderReadinessService.cs` (over 005's `IDnsLookup`) with its migration. Schema 61.
+- [ ] T035 Apply return-path modes in the relay transport and dispatch path. Open: relays keep the From address as envelope sender.
+- [ ] T036 Implement `SenderReadinessEndpoints.cs`; extend `src/frontend/tests/delivery.spec.ts`, then `DeliveryPanel.tsx` and `SenderPanel.tsx`. Open: the endpoints and the Delivery section cover direct delivery (`tests/direct-delivery.spec.ts`); relay warnings and `SenderPanel.tsx` are not done.
 
 ## Phase 8 — Unsubscribe headers (002-US-05)
 
@@ -103,31 +103,33 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 ### Tests first
 
-- [ ] T041 [P] Add fault injection at every phase of the ambiguity table, including process loss around the fence, in `tests/backend/MailHost.Tests/AmbiguityBoundaryTests.cs` (002-AC-09).
-- [ ] T042 [P] Add MX ordering, implicit MX, null MX, NXDOMAIN, SERVFAIL, bounds and family tests in `tests/backend/Domains.Tests/Mail/MxPlanTests.cs` (002-AC-06, 002-AC-10).
-- [ ] T043 [P] Add direct delivery tests: next-host fallback, STARTTLS present/absent/failed, injection before TLS, oversized reply, timeouts, `SIZE`, `4xx`/`5xx`, `5.1.1` suppression, non-public MX in `tests/backend/MailHost.Tests/DirectDeliveryTests.cs` (002-AC-06–08).
+- [x] T041 [P] Add fault injection at every phase of the ambiguity table, including process loss around the fence, in `tests/backend/MailHost.Tests/AmbiguityBoundaryTests.cs` (002-AC-09). Process loss around the fence is the lease recovery of `Applications.Tests/Mail/DeliveryStoreTests.cs`.
+- [x] T042 [P] Add MX ordering, implicit MX, null MX, NXDOMAIN, SERVFAIL, bounds and family tests in `tests/backend/Domains.Tests/Mail/MxPlanTests.cs` (002-AC-06, 002-AC-10).
+- [x] T043 [P] Add direct delivery tests: next-host fallback, STARTTLS present/absent/failed, injection before TLS, oversized reply, timeouts, `SIZE`, `4xx`/`5xx`, `5.1.1` suppression, non-public MX in `tests/backend/MailHost.Tests/DirectDeliveryTests.cs` (002-AC-06–08).
 
 ### Implementation
 
-- [ ] T044 Implement `src/backend/Domains/Mail/MxPlan.cs` over `IDnsLookup`.
-- [ ] T045 Implement `src/backend/MailHost/Delivery/DirectDeliveryTransport.cs` with per-attempt DKIM signing and aligned envelope sender.
+- [x] T044 Implement `src/backend/Domains/Mail/MxPlan.cs` over `IDnsLookup`.
+- [x] T045 Implement `src/backend/MailHost/Delivery/DirectDeliveryTransport.cs` with per-attempt DKIM signing and aligned envelope sender.
 
 ## Phase 10 — Preflight, sending addresses and limits (002-US-03)
 
 ### Tests first
 
-- [ ] T046 [P] Add tests for each preflight check, inconclusive results, freshness, enablement refusal and recheck in `tests/backend/MailHost.Tests/PreflightTests.cs` with fake DNS, echo endpoint and peer (002-AC-13, 002-AC-20).
-- [ ] T047 [P] Add pool, warm-up, pause and node ownership tests in `tests/backend/Domains.Tests/Mail/WarmupScheduleTests.cs` and `tests/backend/Applications.Tests/Mail/IpPoolPersistenceTests.cs` (002-AC-12, 002-AC-15).
-- [ ] T048 [P] Add shared limit, cool-down, no-attempt-consumed and two-node kind filter tests in `tests/backend/MailHost.Tests/DeliveryLimitTests.cs` (002-AC-14, 002-AC-21).
-- [ ] T049 Add platform HTTP tests for settings, preflight, pools and addresses in `tests/backend/Applications.Tests/Mail/DeliveryPlatformHttpTests.cs`.
+- [x] T046 [P] Add tests for each preflight check, inconclusive results, freshness, enablement refusal and recheck in `tests/backend/MailHost.Tests/PreflightTests.cs` with fake DNS, echo endpoint and peer (002-AC-13, 002-AC-20).
+- [x] T047 [P] Add pool, warm-up, pause and node ownership tests in `tests/backend/Domains.Tests/Mail/WarmupScheduleTests.cs` and `tests/backend/Applications.Tests/Mail/IpPoolPersistenceTests.cs` (002-AC-12, 002-AC-15). The shared pool is every enabled address; there are no pool entities. Tests are in `WarmupScheduleTests.cs` and `DirectDeliveryStoreTests.cs`.
+- [x] T048 [P] Add shared limit, cool-down, no-attempt-consumed and two-node kind filter tests in `tests/backend/MailHost.Tests/DeliveryLimitTests.cs` (002-AC-14, 002-AC-21). In `DirectDeliveryStoreTests.cs` and `DeliveryHostTests.cs`.
+- [x] T049 Add platform HTTP tests for settings, preflight, pools and addresses in `tests/backend/Applications.Tests/Mail/DeliveryPlatformHttpTests.cs`. In `Mail/DirectAdminHttpTests.cs`; pools are not built.
 
 ### Implementation
 
-- [ ] T050 Add the pool, node, preflight and limit migration; implement `PostgresIpPoolStore.cs`, `PostgresPreflightStore.cs`, `PostgresDeliveryLimiter.cs`.
-- [ ] T051 Implement `src/backend/MailHost/Delivery/PreflightRunner.cs`, source binding, EHLO, warm-up, pause and aggregate telemetry.
-- [ ] T052 Complete `DeliveryPlatformEndpoints.cs`; extend `src/frontend/tests/delivery-platform.spec.ts`, then `DeliveryPlatformPanel.tsx` (preflight results, addresses, static-address confirmation, enable).
+- [x] T050 Add the pool, node, preflight and limit migration; implement `PostgresIpPoolStore.cs`, `PostgresPreflightStore.cs`, `PostgresDeliveryLimiter.cs`. In schema 61, `PostgresDirectPlatformStore.cs` and `PostgresDeliveryStore.cs`; no separate pool, preflight and limiter classes.
+- [ ] T051 Implement `src/backend/MailHost/Delivery/PreflightRunner.cs`, source binding, EHLO, warm-up, pause and aggregate telemetry. Open: the delivery host logs aggregate outcomes but exports no metrics; the rest is done.
+- [x] T052 Complete `DeliveryPlatformEndpoints.cs`; extend `src/frontend/tests/delivery-platform.spec.ts`, then `DeliveryPlatformPanel.tsx` (preflight results, addresses, static-address confirmation, enable). In `DirectPlatformPanel.tsx` with `tests/direct-delivery.spec.ts`.
 
 ## Phase 11 — Bounce recording (002-US-04)
+
+Direct delivery cannot be enabled in production with this platform alone until this phase and the 004 listener exist: the bounce host check needs a server that accepts delivery reports.
 
 - [ ] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18).
 - [ ] T054 Implement `Business/Mail/IFeedbackReportHandler.cs`, `FeedbackReportService.cs`, `Infrastructures/Mail/PostgresReturnPathStore.cs` and the restricted functions.
@@ -135,9 +137,9 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 ## Phase 12 — MVP lab, verification and documentation
 
-- [ ] T056 Add `tools/smtp/run-direct-lab.sh` and fixtures under `tools/smtp/postfix/` (TLS, DKIM verification, deferred then accepted, permanent failure, DSN) and run it in CI (002-SC-005).
-- [ ] T057 Verify tenant isolation and redaction of payload, credentials, tokens and replies across API, portal, logs and metrics (002-SC-004).
-- [ ] T058 Write `docs/tenant-delivery.md` and `docs/direct-mx-operations.md` (Azure port 25, external host, PTR, SPF, preflight, warm-up, abuse, rollback); update `docs/public-email-api.md`, `docs/database-isolation.md`; add the delivery ADR.
+- [ ] T056 Add `tools/smtp/run-direct-lab.sh` and fixtures under `tools/smtp/postfix/` (TLS, DKIM verification, deferred then accepted, permanent failure, DSN) and run it in CI (002-SC-005). Open: `tools/e2e` delivers directly to a local capture with TLS and DKIM verification; no Postfix lab with deferral, permanent failure and DSN.
+- [ ] T057 Verify tenant isolation and redaction of payload, credentials, tokens and replies across API, portal, logs and metrics (002-SC-004). Open: isolation is tested per endpoint; there is no dedicated redaction test of logs.
+- [x] T058 Write `docs/tenant-delivery.md` and `docs/direct-mx-operations.md` (Azure port 25, external host, PTR, SPF, preflight, warm-up, abuse, rollback); update `docs/public-email-api.md`, `docs/database-isolation.md`; add the delivery ADR. [ADR 0268](../../adr/0268-direct-mx-delivery.md).
 
 ## External acceptance — MVP (real infrastructure; keep open until evidence is recorded)
 

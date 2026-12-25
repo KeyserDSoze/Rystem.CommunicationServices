@@ -18,11 +18,16 @@ public enum DispatchCycleResult
 /// </summary>
 public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer composer, IOutboxDkimSigner signer,
     IDeliveryTransport transport, DomainAdmissionPolicy policy, TimeProvider clock,
-    ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null)
+    ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null,
+    IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null)
 {
     public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(10);
+    /// <summary>Direct delivery may try several hosts before the fence, and waits longer for their answers after it
+    /// (RFC 5321 asks minutes). Both stay inside the leases of the claim and of the handoff.</summary>
+    public static readonly TimeSpan DirectFenceBudget = TimeSpan.FromSeconds(80);
+    public static readonly TimeSpan DirectSessionBudget = TimeSpan.FromMinutes(6);
     private static readonly TransportKind[] Kinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
     private readonly RelayDestinationRules rules = destinations ?? new();
     private readonly Func<double> sample = jitter ?? Random.Shared.NextDouble;
@@ -33,11 +38,44 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         DeliveryLease? lease;
         using (var claim = Linked(PreparationBudget, stoppingToken))
         {
-            try { lease = await store.ClaimAsync(Kinds, claim.Token); }
+            try { lease = await store.ClaimAsync(claimed ?? Kinds, claim.Token); }
             catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
         }
         if (lease is null) return DispatchCycleResult.Idle;
+        if (lease.Kind != TransportKind.Direct) return await AttemptAsync(lease, null, stoppingToken);
+        if (direct is null || node is null)
+            return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "not_configured");
 
+        DirectReservation? reservation;
+        using (var reserving = Linked(PreparationBudget, stoppingToken))
+        {
+            try { reservation = await direct.ReserveAsync(lease.Reference, node, reserving.Token); }
+            catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
+        }
+        // Without an address the unit was given back to wait: nothing was attempted.
+        if (reservation?.Route is not { } sending) return DispatchCycleResult.NotStarted;
+        var session = new SessionReport();
+        try { return await AttemptAsync(lease, sending, stoppingToken, session); }
+        finally { await ReleaseAddressAsync(lease, session); }
+    }
+
+    private sealed class SessionReport
+    {
+        public TlsLevel? Tls { get; set; }
+        public bool Throttled { get; set; }
+    }
+
+    // A reservation that cannot be released expires by itself.
+    private async Task ReleaseAddressAsync(DeliveryLease lease, SessionReport session)
+    {
+        using var deadline = new CancellationTokenSource(CompletionBudget);
+        try { await direct!.FinishAsync(lease.Reference, session.Tls, session.Throttled, deadline.Token); }
+        catch (Exception) { }
+    }
+
+    private async Task<DispatchCycleResult> AttemptAsync(DeliveryLease lease, DirectRoute? sending,
+        CancellationToken stoppingToken, SessionReport? session = null)
+    {
         DeliveryRoute route;
         RelayEndpoint? relay;
         SignedOutboundEmail? signed = null;
@@ -45,7 +83,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         {
             var expected = OutboundEnvelope.TryCreate(lease.Message, policy);
             OutboundEmail? unsigned = null;
-            try { unsigned = expected is null ? null : composer.Compose(lease.Message, clock.GetUtcNow()); }
+            // A directly delivered message keeps the date of its acceptance at every attempt.
+            try { unsigned = expected is null ? null : composer.Compose(lease.Message, sending?.AcceptedAt ?? clock.GetUtcNow()); }
             catch (Exception) { }
             if (expected is null || unsigned is null || !expected.Matches(unsigned.Envelope))
                 return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
@@ -87,12 +126,13 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         var ambiguous = false;
         // The monotonic budget starts before the fence and is shorter than the lease it renews.
         var started = Stopwatch.GetTimestamp();
-        using var handoff = Linked(HandoffBudget, stoppingToken);
+        var budget = sending is null ? HandoffBudget : DirectFenceBudget;
+        using var handoff = Linked(budget, stoppingToken);
 
         async Task<HandoffGrant?> BeginAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (Stopwatch.GetElapsedTime(started) >= HandoffBudget || !IsEligible(lease, current.Revision))
+            if (Stopwatch.GetElapsedTime(started) >= budget || !IsEligible(lease, current.Revision))
             {
                 refused = true;
                 return null;
@@ -106,6 +146,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 refused = true;
                 return null;
             }
+            if (sending is not null) handoff.CancelAfter(DirectSessionBudget);
             return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
         }
 
@@ -113,9 +154,14 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         try
         {
             result = await transport.DeliverAsync(new(signed.Email, relay,
-                lease.Ordinals.Select(x => recipients[x - 1]).ToArray()), BeginAsync, handoff.Token);
+                lease.Ordinals.Select(x => recipients[x - 1]).ToArray(), sending), BeginAsync, handoff.Token);
         }
         catch (Exception) { }
+        if (session is not null && result is not null)
+        {
+            session.Tls = result.Tls;
+            session.Throttled = result.Throttled;
+        }
         // Never send or ask for a retry on an ambiguous fence; lease recovery decides from the durable state.
         if (ambiguous) return DispatchCycleResult.RecoveryRequired;
 
@@ -146,7 +192,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     private bool TryOpen(DeliveryLease lease, DeliveryRoute route, out RelayEndpoint? relay)
     {
         relay = null;
-        if (route.Relay is not { } saved) return lease.Kind == TransportKind.PlatformRelay;
+        if (route.Relay is not { } saved) return lease.Kind is TransportKind.PlatformRelay or TransportKind.Direct;
         if (protector is null) return false;
         var tenant = lease.Kind == TransportKind.TenantRelay;
         var settings = saved.Relay;

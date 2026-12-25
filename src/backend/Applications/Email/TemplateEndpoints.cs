@@ -149,6 +149,7 @@ public static class TemplateEndpoints
             case TemplateTestStatus.RecipientInvalid:
                 return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.RecipientInvalid);
             case TemplateTestStatus.SenderNotReady: return Conflict(AdminError.SenderNotReady);
+            case TemplateTestStatus.SenderDomainNotReady: return Conflict(AdminError.SenderDomainNotReady);
             case TemplateTestStatus.SenderNotAllowed: return Conflict(AdminError.TemplateSenderNotAllowed);
             case TemplateTestStatus.TemplateUnavailable: return Conflict(AdminError.TemplateUnavailable);
             case TemplateTestStatus.VersionConflict: return Conflict(AdminError.VersionConflict);

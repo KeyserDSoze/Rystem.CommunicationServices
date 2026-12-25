@@ -6,11 +6,11 @@ export const state=process.env.RYSTEM_E2E_STATE??"";
 if(!state)throw new Error("Set RYSTEM_E2E_STATE, or run tools/e2e/run-portal-e2e.sh.");
 const root=resolve(__dirname,"../../..");
 export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
-  {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;mailPassword:string;spkiPin:string};
+  {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;receiverPort:number;subnet:string;mailPassword:string;spkiPin:string};
 
-/** Publishes a TXT record in the stack's DNS stub. */
-export function publish(name:string,value:string){
-  execFileSync("python3",[root+"/tools/e2e/dns_stub.py","add","--records",state+"/dns/records.json",name,value]);
+/** Publishes a record in the stack's DNS stub; an MX value is "preference host". */
+export function publish(name:string,value:string,type:"TXT"|"MX"|"A"|"PTR"="TXT"){
+  execFileSync("python3",[root+"/tools/e2e/dns_stub.py","add","--records",state+"/dns/records.json","--type",type,name,value]);
 }
 /** Removes every record of a name from the stub, as replacing a record does. */
 export function unpublish(name:string){

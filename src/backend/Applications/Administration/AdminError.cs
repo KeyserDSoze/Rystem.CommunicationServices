@@ -9,6 +9,7 @@ public static class AdminError
     public const string ConsentRequired="consent_required";
     public const string CsrfInvalid="csrf_invalid";
     public const string DirectUnavailable="direct_unavailable";
+    public const string DirectPreflightRequired="direct_preflight_required";
     public const string DnsApplyBlocked="dns_apply_blocked";
     public const string DnsConnectionUnusable="dns_connection_unusable";
     public const string DnsNotReversible="dns_not_reversible";
@@ -49,6 +50,7 @@ public static class AdminError
     public const string RequestTooLarge="request_too_large";
     public const string ReturnPathUnavailable="return_path_unavailable";
     public const string SenderAddressInvalid="sender_address_invalid";
+    public const string SenderDomainNotReady="sender_domain_not_ready";
     public const string SenderNotReady="sender_not_ready";
     public const string SendingOnHold="sending_on_hold";
     public const string TemplateRenderedEmpty="template_rendered_empty";

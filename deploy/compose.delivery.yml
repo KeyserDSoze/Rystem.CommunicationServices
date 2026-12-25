@@ -1,0 +1,30 @@
+# The direct delivery host (MailHost), for a server of its own with a fixed public address, outbound port 25
+# open and reverse DNS pointing to its EHLO name: docs/direct-mx-operations.md. Run from the repository root with
+# docker compose --env-file <private paths file> -f deploy/compose.delivery.yml up -d delivery
+services:
+  delivery:
+    image: ${RYSTEM_MAILHOST_IMAGE:?reviewed mail host image required}
+    env_file:
+      - path: ${RYSTEM_DELIVERY_ENV:?private delivery environment file required}
+        required: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: ""
+      ASPNETCORE_URLS: http://127.0.0.1:${RYSTEM_DELIVERY_HEALTH_PORT:-8081}
+      MailHost__Role: delivery
+      EmailDelivery__Enabled: "true"
+      EmailDelivery__Kinds: direct
+      # An HTTPS service that answers with the address it sees: it confirms the public address mail leaves from.
+      EmailDelivery__EgressCheckUrl: ${RYSTEM_EGRESS_CHECK_URL:?HTTPS address echo service required}
+      EmailDkim__Enabled: "true"
+    # Mail leaves from the server's own addresses, without translation by Docker.
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    # Attempts in flight get two minutes to finish before what may have left is recorded as uncertain.
+    stop_grace_period: 150s
+    restart: "no"

@@ -204,4 +204,11 @@ public sealed class DnsPlannerTests
         Expect(Undo(Applied(Mx, added: ["10 mx.platform.net"]), [zone], Owned(Mx, "10 mx.platform.net")),
             DnsChangeKind.Remove, true, remove: ["10 MX.platform.net"]);
     }
+
+    // The return-path host of a sender domain holds both a mail server and an SPF record.
+    [Theory]
+    [InlineData("bounce.acme.org", DnsRecordType.Mx, DnsPurpose.ReturnPath)]
+    [InlineData("bounce.acme.org", DnsRecordType.Txt, DnsPurpose.Spf)]
+    public void What_the_platform_wrote_is_told_by_its_name_and_type(string name, DnsRecordType type, DnsPurpose purpose) =>
+        Assert.Equal(purpose, DnsPlanner.PurposeOf(name, type));
 }

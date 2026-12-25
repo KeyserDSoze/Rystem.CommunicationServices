@@ -1,5 +1,6 @@
 using Npgsql;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 
@@ -10,6 +11,7 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
 {
     private DomainRefreshService? refresh;
     private DkimRefreshService? dkimRefresh;
+    private ReadinessRefreshService? readiness;
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -27,6 +29,8 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
             services.GetRequiredService<TenantDatabase>(), cancellationToken);
         refresh = new DomainRefreshService(store, services.GetRequiredService<IDomainDns>(),
             services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
+        // Claims nothing until direct delivery is set up and an organization is allowed to use it.
+        readiness = new ReadinessRefreshService(store, services.GetRequiredService<SenderReadinessService>());
         if (RefreshDkimPublication(configuration))
             dkimRefresh = new DkimRefreshService(store, services.GetRequiredService<IDomainDns>(),
                 services.GetRequiredService<Rystem.CommunicationServices.Domains.Email.DomainAdmissionPolicy>());
@@ -53,8 +57,10 @@ public sealed class DnsRefreshHostedService(IConfiguration configuration, IServi
             {
                 var domainWorked = await refresh.RunOnceAsync(stoppingToken);
                 var dkimWorked = dkimRefresh is not null && await dkimRefresh.RunOnceAsync(stoppingToken);
-                cycle.Complete(domainWorked || dkimWorked?WorkerOutcome.Worked:WorkerOutcome.Idle);
-                if (domainWorked || dkimWorked) delay = TimeSpan.FromSeconds(1);
+                var readinessWorked = await readiness!.RunOnceAsync(stoppingToken);
+                var worked = domainWorked || dkimWorked || readinessWorked;
+                cycle.Complete(worked?WorkerOutcome.Worked:WorkerOutcome.Idle);
+                if (worked) delay = TimeSpan.FromSeconds(1);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch (Exception)

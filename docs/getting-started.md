@@ -27,11 +27,13 @@ It builds what it needs, keeps running and prints the addresses, a **temporary a
    python3 tools/e2e/stack.py down
    ```
 
+The stack also runs a [delivery host](direct-mx-operations.md) and a second mail capture that stands for recipients' servers (`http://127.0.0.1:9446`). Direct delivery is off, as everywhere; `src/frontend/e2e/direct.spec.ts` shows the settings and records that turn it on against the DNS stub (`stack.py dns --type MX|A|PTR NAME VALUE`).
+
 `stack.py status` prints the addresses again; a lost temporary password means `down` and `up`. If a port is taken, another one is chosen and printed. On a remote machine, forward the three ports first, for example `ssh -L 9443:127.0.0.1:9443 -L 9444:127.0.0.1:9444 -L 9445:127.0.0.1:9445 user@host`.
 
 Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.
 
-`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, the guided DNS setup of a second organization and one-click apply for a third) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
+`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, the guided DNS setup of a second organization, one-click apply for a third, and direct delivery to the local receiving server) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
 
 ## Before you begin (platform operator)
 
@@ -50,7 +52,7 @@ Secrets and certificates are generated for each run and kept in `~/.local/state/
 4. **DKIM.** Create the DKIM key, publish its TXT record, press *Check again* and turn on signing. Keep this record too. Publish SPF and DMARC as the screen shows.
 5. **Sender.** In *Senders*, create an address at that domain.
 6. **API key.** In *API keys*, issue a key that may use the sender, directly or through a sender group. The secret is shown only once; store it where your application keeps its secrets.
-7. **Delivery method.** In *Delivery*, choose the platform relay or your own SMTP relay and save. Messages are refused until you do. The platform administrator can save the platform relay and decide what each organization may use in *Platform delivery*.
+7. **Delivery method.** In *Delivery*, choose the platform relay, your own SMTP relay or, where the operator allows it, [direct delivery](tenant-delivery.md), and save. Messages are refused until you do. The platform administrator can save the platform relay and decide what each organization may use in *Platform delivery*.
 8. **Test message.** In *Messages*, choose the sender, enter an address you can read and press *Send test email*; the screen follows it until the mail relay accepts or refuses it. To check your API key too, use the example `curl` request of the Overview: replace `YOUR_API_KEY` and the recipient; `202` means the message is queued. The step is done once the mail relay has accepted either message.
 
 The platform administrator does all of this for the platform's own organization without creating another one. *Organizations* is only for giving other organizations their own administrators; nobody can see another organization's domains, senders or keys.

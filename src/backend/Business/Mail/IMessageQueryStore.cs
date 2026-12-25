@@ -10,13 +10,14 @@ public static class MessageStates
 
 /// <param name="Address">Null once the content has been removed by retention.</param>
 public sealed record MessageRecipient(string? Address, string Kind,
-    string State, int? ReplyCode, string? EnhancedStatus, DateTimeOffset UpdatedAt, string? Bounce)
+    string State, int? ReplyCode, string? EnhancedStatus, DateTimeOffset UpdatedAt, string? Bounce, string? Tls = null)
 {
     public override string ToString() => "MessageRecipient [redacted]";
 }
 
 public sealed record MessageDelivery(string Transport, string State, int Attempts, DateTimeOffset? NextAttemptAt,
-    DateTimeOffset ExpiresAt, string? Reason, int? ReplyCode, string? EnhancedStatus, DateTimeOffset? CompletedAt);
+    DateTimeOffset ExpiresAt, string? Reason, int? ReplyCode, string? EnhancedStatus, DateTimeOffset? CompletedAt,
+    string? Tls = null);
 
 /// <summary>A message as its organization sees it: never a body. Subject and addresses only while retained.</summary>
 public sealed record MessageView(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt, string Origin, string State,

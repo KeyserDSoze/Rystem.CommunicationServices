@@ -60,6 +60,7 @@ public sealed class PostgresTemplateTestSendStore(TenantDatabase database) : ITe
             12 => TemplateTestStatus.VersionConflict,
             13 => TemplateTestStatus.RequestReused,
             14 => TemplateTestStatus.NotFound,
+            15 => TemplateTestStatus.SenderDomainNotReady,
             _ => TemplateTestStatus.Forbidden
         }, message, retry);
     }

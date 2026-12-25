@@ -688,3 +688,9 @@ TO rystem_outbox_enqueue;
 To switch them off, unset the setting, revoke those three functions (`provision.sh grant` without the variable does) and restart. Accepted messages are still delivered. Do not drop the tables or columns. Returning to an older build needs the backup.
 
 The Azure installation does all of this through the installer: `"email_templates": true` in its settings adds the optional file to the grant job and switches the portal and the API on with the next release ([Azure installation](azure-install.md#email-templates)). With `deploy/compose.yml`, one variable does both ([container deployment](container-deployment.md#email-templates)).
+
+### Schema 61: direct delivery (ADR 0268)
+
+Stop the application and the workers, take a backup, run the initialization of section 1, then apply the grants (`provision.sh grant`, after `provision.sh prepare` with `RYSTEM_DELIVERY_PASSWORD` for the new login), copy the updated `admin-nginx.conf` and start. Queued mail is kept and direct delivery stays off.
+
+By hand: `rystem_tenant`, `rystem_auth` and `rystem_dns_worker` get new functions, listed in their files under `deploy/database/roles/`. Startup refuses a role without its set. The new login `rystem_delivery` is needed only on a delivery host ([running direct delivery](direct-mx-operations.md)); it gets exactly `deploy/database/roles/rystem_delivery.sql` and no table privilege. That host also uses the signing login.

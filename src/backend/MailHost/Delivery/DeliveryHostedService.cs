@@ -1,0 +1,183 @@
+using Npgsql;
+using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Infrastructures.Mail;
+
+namespace Rystem.CommunicationServices.MailHost.Delivery;
+
+/// <summary>Claims and delivers queued units, and keeps the checks of this host's sending addresses current. On
+/// shutdown it claims nothing more and lets the attempts in flight finish.</summary>
+public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvider services,
+    ILogger<DeliveryHostedService> logger) : IHostedService, IAsyncDisposable
+{
+    public static readonly TimeSpan DrainTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan BusyDelay = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RecoveryDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CheckDelay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HeartbeatPeriod = TimeSpan.FromSeconds(30);
+
+    private readonly CancellationTokenSource stopping = new();
+    private readonly CancellationTokenSource draining = new();
+    private readonly TaskCompletionSource checkedOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly List<IAsyncDisposable> owned = [];
+    private readonly List<Task> running = [];
+    private QueuedSigner? signer;
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!options.Enabled)
+        {
+            logger.LogInformation("Delivery is not enabled on this host.");
+            return;
+        }
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var environment = services.GetRequiredService<IHostEnvironment>();
+        if (configuration["DatabaseAuthentication:Mode"] is not (null or "Password"))
+            throw new InvalidOperationException("A delivery host supports password database authentication only.");
+        if (!configuration.GetValue<bool>("EmailDkim:Enabled"))
+            throw new InvalidOperationException("Delivery requires enabled DKIM.");
+        var protector = DkimConfiguration.Create(configuration);
+
+        var database = Source(configuration, "PostgresDelivery");
+        var keys = Source(configuration, "PostgresDkimSigning");
+        var store = new PostgresDeliveryStore(database);
+        owned.Add(store);
+        var signing = new PostgresDkimSigningStore(keys);
+        owned.Add(signing);
+        await store.ValidateHostAsync(keys, cancellationToken);
+        await signing.ValidateHostAsync(database, cancellationToken);
+
+        var policy = services.GetRequiredService<DomainAdmissionPolicy>();
+        signer = new QueuedSigner(new CurrentDkimSigner(signing, new DkimMimeSigner(protector), policy));
+        var lookup = services.GetRequiredService<IDnsLookup>();
+        var own = new OwnAddresses(options.LocalAddresses);
+        var network = new DirectNetwork(options.Port, options.Lab, own, DirectTimeouts.Default);
+        var trust = services.GetService<SmtpAdditionalTrust>();
+        var transport = new Router(Relay(configuration, environment, trust), new DirectDeliveryTransport(lookup, network, trust));
+        var credentials = EmailDeliveryConfiguration.CreateProtector(configuration);
+        var node = new DeliveryNode(options.NodeName, options.LocalAddresses);
+        var delivery = new DeliveryService(store, new MimeKitEmailComposer(policy), signer, transport, policy,
+            TimeProvider.System, credentials, EmailDeliveryConfiguration.Destinations(configuration, environment),
+            null, store, node, options.Kinds);
+        var direct = options.Kinds.Contains(TransportKind.Direct);
+        var preflight = new PreflightRunner(lookup, network, new DeliveryPreflightEnvironment(options.EgressCheckUrl, signer));
+
+        await store.HeartbeatAsync(node, options.Kinds, cancellationToken);
+        if (direct) running.Add(Task.Run(() => CheckAsync(store, node, preflight, own), CancellationToken.None));
+        else
+        {
+            checkedOnce.TrySetResult();
+            running.Add(Task.Run(() => CheckAsync(store, node, null, own), CancellationToken.None));
+        }
+        for (var i = 0; i < options.MaxConcurrency; i++)
+            running.Add(Task.Run(() => DeliverAsync(delivery), CancellationToken.None));
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await stopping.CancelAsync();
+        var all = Task.WhenAll(running);
+        try { await all.WaitAsync(DrainTimeout, cancellationToken); }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // What is still in flight is recorded as it stands: uncertain when data may have left.
+            logger.LogWarning("Delivery attempts did not finish in time and are being cut off.");
+            await draining.CancelAsync();
+            await all.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken.None);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        signer?.Dispose();
+        foreach (var item in owned) await item.DisposeAsync();
+        stopping.Dispose();
+        draining.Dispose();
+    }
+
+    private static NpgsqlDataSource Source(IConfiguration configuration, string name) =>
+        configuration.GetConnectionString(name) is { Length: > 0 } connection
+            ? NpgsqlDataSource.Create(connection)
+            : throw new InvalidOperationException("Required database capability is missing.");
+
+    private IDeliveryTransport Relay(IConfiguration configuration, IHostEnvironment environment, SmtpAdditionalTrust? trust)
+    {
+        SmtpRelayOptions? relay = null;
+        if (options.Kinds.Contains(TransportKind.PlatformRelay) && !string.IsNullOrEmpty(configuration["EmailSmtp:Host"]))
+            relay = SmtpRelayConfiguration.Create(configuration,
+                requireAuthentication: !environment.IsDevelopment() && !environment.IsEnvironment("Testing"));
+        return new MailKitEmailTransport(relay, new SafeSocketConnector(new SystemHostResolver()), trust);
+    }
+
+    private async Task CheckAsync(PostgresDeliveryStore store, DeliveryNode node, PreflightRunner? preflight, OwnAddresses own)
+    {
+        var heartbeat = DateTimeOffset.UtcNow;
+        while (!stopping.IsCancellationRequested)
+        {
+            try
+            {
+                if (DateTimeOffset.UtcNow - heartbeat >= HeartbeatPeriod)
+                {
+                    await store.HeartbeatAsync(node, options.Kinds, stopping.Token);
+                    heartbeat = DateTimeOffset.UtcNow;
+                }
+                if (preflight is not null)
+                    foreach (var assignment in await store.ClaimPreflightAsync(node, stopping.Token))
+                    {
+                        own.Add(assignment.PublicAddress);
+                        var results = await preflight.RunAsync(assignment, stopping.Token);
+                        if (await store.CompletePreflightAsync(node, assignment, results, stopping.Token))
+                            logger.LogInformation("Sending address checks completed: {Outcome}.",
+                                PreflightRules.Passed(results) ? "passed" : "not passed");
+                    }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
+            catch (Exception) { logger.LogWarning("Delivery host checks failed; they are tried again."); }
+            checkedOnce.TrySetResult();
+            try { await Task.Delay(CheckDelay, stopping.Token); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private async Task DeliverAsync(DeliveryService delivery)
+    {
+        // Mail queued before a restart would otherwise be put back before the addresses were checked.
+        try { await checkedOnce.Task.WaitAsync(stopping.Token); }
+        catch (OperationCanceledException) { return; }
+        while (!stopping.IsCancellationRequested)
+        {
+            var delay = RecoveryDelay;
+            try
+            {
+                var result = await delivery.RunOnceAsync(draining.Token);
+                delay = result switch
+                {
+                    DispatchCycleResult.Idle => IdleDelay,
+                    DispatchCycleResult.RecoveryRequired => RecoveryDelay,
+                    _ => BusyDelay
+                };
+                if (result == DispatchCycleResult.RecoveryRequired)
+                    logger.LogWarning("A delivery requires durable lease recovery.");
+                else if (result != DispatchCycleResult.Idle)
+                    logger.LogInformation("Delivery cycle outcome: {Outcome}.", result);
+            }
+            catch (OperationCanceledException) when (draining.IsCancellationRequested) { break; }
+            // No exception objects, message identifiers, payload, credentials or SMTP replies.
+            catch (Exception) { logger.LogWarning("A delivery cycle failed; durable recovery applies."); }
+            try { await Task.Delay(delay, stopping.Token); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private sealed class Router(IDeliveryTransport relay, IDeliveryTransport direct) : IDeliveryTransport
+    {
+        public Task<DeliveryResult> DeliverAsync(DeliveryRequest request,
+            Func<CancellationToken, Task<HandoffGrant?>> beginHandoff, CancellationToken ct) =>
+            (request.Direct is null ? relay : direct).DeliverAsync(request, beginHandoff, ct);
+    }
+}

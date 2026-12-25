@@ -471,6 +471,22 @@ public sealed class TemplateSendHttpTests : PostgresHostFixture, IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_direct_send_from_a_domain_without_its_records_is_refused_with_its_code()
+    {
+        var id = await Published("Direct", "Subject", null, "Body");
+        await Execute($"""
+            UPDATE email_direct_settings SET enabled=true;
+            UPDATE email_transport_configurations SET selected_kind=3 WHERE tenant_id='{actor.TenantId}';
+            INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,allow_tenant_relay,allow_direct,revision)
+                VALUES ('{actor.TenantId}',true,true,true,1)
+            """);
+        var expected = (HttpStatusCode.Conflict, """{"code":"sender_domain_not_ready"}""");
+        Assert.Equal(expected, await Send(Inline(), "unready-inline", secretA));
+        Assert.Equal(expected, await Send(Templated(id, null), "unready-template", secretA));
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM email_outbox"));
+    }
+
+    [Fact]
     public async Task With_templates_disabled_the_template_form_is_unavailable_and_inline_mail_is_unchanged()
     {
         var id = await Published("Off", "Subject", null, "Body");

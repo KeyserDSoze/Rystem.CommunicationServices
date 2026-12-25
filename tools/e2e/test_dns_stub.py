@@ -52,6 +52,10 @@ class CommandLine(unittest.TestCase):
                                  capture_output=True, text=True)
             self.assertEqual(0, run.returncode, run.stderr)
             self.assertEqual({"_a.example.org": ["v=1"]}, dns_stub.load(Path(records)))
+            run = subprocess.run([sys.executable, script, "add", "--records", records, "--type", "A", "a.example.org", "10.0.0.1"],
+                                 capture_output=True, text=True)
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertEqual(["10.0.0.1"], dns_stub.load(Path(records))["A a.example.org"])
 
 
 class Records(unittest.TestCase):
@@ -114,6 +118,36 @@ class Records(unittest.TestCase):
         self.assertEqual([[b"ns1", b"simulated", b"test"], [b"ns2", b"simulated", b"test"]],
                          [[part for part in strings if part] for _, _, strings in answers])
         self.assertEqual((3, []), (parse(dns_stub.answer(asked, {}, 512))[1] & 0x000F, parse(dns_stub.answer(asked, {}, 512))[2]))
+
+    def test_mail_address_and_reverse_records_are_answered_by_their_type(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "records.json"
+            dns_stub.add(path, "Mail.Example-E2E.org", "10 mx.example-e2e.org", "MX")
+            dns_stub.add(path, "mx.example-e2e.org", "10.213.0.15", "A")
+            dns_stub.add(path, "mx.example-e2e.org", "fd00::15", "AAAA")
+            dns_stub.add(path, "14.0.213.10.in-addr.arpa", "out.example-e2e.org", "PTR")
+            records = dns_stub.load(path)
+        expected = {("mail.example-e2e.org", 15): struct.pack("!H", 10) + b"\2mx\x0bexample-e2e\3org\0",
+                    ("mx.example-e2e.org", 1): socket.inet_aton("10.213.0.15"),
+                    ("mx.example-e2e.org", 28): socket.inet_pton(socket.AF_INET6, "fd00::15"),
+                    ("14.0.213.10.in-addr.arpa", 12): b"\3out\x0bexample-e2e\3org\0"}
+        for (name, kind), data in expected.items():
+            reply = dns_stub.answer(question(name, kind), records, 512)
+            self.assertEqual(0, struct.unpack("!H", reply[2:4])[0] & 0x000F, name)
+            self.assertEqual(1, struct.unpack("!H", reply[6:8])[0], name)
+            self.assertTrue(reply.endswith(struct.pack("!2HIH", kind, 1, 0, len(data)) + data), name)
+        # A name with records of another type exists; one with none does not.
+        _, flags, answers = parse(dns_stub.answer(question("mx.example-e2e.org"), records, 512))
+        self.assertEqual((0, []), (flags & 0x000F, answers))
+        self.assertEqual(3, parse(dns_stub.answer(question("other.example-e2e.org", A), records, 512))[1] & 0x000F)
+
+    def test_unusable_typed_values_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "records.json"
+            for value, kind in (("mx.example-e2e.org", "MX"), ("ten mx.example-e2e.org", "MX"), ("10.0.0", "A"),
+                                ("10.0.0.1", "AAAA"), ("a..b", "PTR"), ("x", "SRV")):
+                with self.assertRaises(ValueError):
+                    dns_stub.add(path, "example-e2e.org", value, kind)
 
     def test_nonsense_is_ignored(self):
         for packet in (b"", b"short", question("a.org")[:-3], struct.pack("!6H", 1, 0x8000, 1, 0, 0, 0) + b"\0\0\x10\0\1"):

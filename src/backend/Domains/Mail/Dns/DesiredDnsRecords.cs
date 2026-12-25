@@ -9,6 +9,7 @@ public sealed record DkimDnsKey(Guid Id, string Name, string Value, string State
 public static class DesiredDnsRecords
 {
     private const string DmarcDefault = "v=DMARC1; p=none";
+    private const string ReturnPathPreference = "10";
 
     /// <remarks>Capabilities add no record yet: inbound and mailbox records come with features 004 and 009.</remarks>
     public static IReadOnlyList<DesiredDnsRecord> Compose(DomainRegistration domain, IReadOnlyList<DkimDnsKey> keys,
@@ -22,15 +23,21 @@ public static class DesiredDnsRecords
         foreach (var key in keys.Where(x => x.State is "pending" or "active" or "retiring"))
             records.Add(new("dkim:" + key.Id, DnsPurpose.Dkim, key.Name, DnsRecordType.Txt, key.Value,
                 key.State == "retiring" ? DnsRequirement.Recommended : DnsRequirement.Required, Key: new(key.Id, key.State)));
-        foreach (var need in sending)
-        {
-            var requirement = need.Required ? DnsRequirement.Required : DnsRequirement.Recommended;
-            records.Add(need.Kind == SenderDnsRequirementKind.Spf
-                ? new("spf", DnsPurpose.Spf, need.Name, DnsRecordType.Txt,
-                    need.SpfInclude is null ? null : SpfRecord.Default(need.SpfInclude), requirement, SpfInclude: need.SpfInclude)
-                : new("dmarc", DnsPurpose.Dmarc, need.Name, DnsRecordType.Txt, DmarcDefault, requirement));
-        }
+        records.AddRange(sending.Select(ForSending));
         return records;
+    }
+
+    public static DesiredDnsRecord ForSending(SenderDnsRequirement need)
+    {
+        var requirement = need.Required ? DnsRequirement.Required : DnsRequirement.Recommended;
+        return need.Kind switch
+        {
+            SenderDnsRequirementKind.ReturnPathMx => new("return_mx", DnsPurpose.ReturnPath, need.Name, DnsRecordType.Mx,
+                need.Host is null ? null : ReturnPathPreference + " " + need.Host, requirement),
+            SenderDnsRequirementKind.Spf => new("spf", DnsPurpose.Spf, need.Name, DnsRecordType.Txt,
+                need.SpfInclude is null ? null : SpfRecord.Default(need.SpfInclude), requirement, SpfInclude: need.SpfInclude),
+            _ => new("dmarc", DnsPurpose.Dmarc, need.Name, DnsRecordType.Txt, DmarcDefault, requirement)
+        };
     }
 
     /// <summary>The name to type where the DNS service appends the zone: "@" for the zone itself.</summary>

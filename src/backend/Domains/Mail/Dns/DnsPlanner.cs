@@ -51,7 +51,9 @@ public static class DnsPlanner
     public static DnsPurpose PurposeOf(string name, DnsRecordType type) =>
         name.Contains("._domainkey.", StringComparison.Ordinal) ? DnsPurpose.Dkim
         : name.StartsWith("_dmarc.", StringComparison.Ordinal) ? DnsPurpose.Dmarc
-        : name.StartsWith("_rystem-verification.", StringComparison.Ordinal) ? DnsPurpose.Ownership : DnsPurpose.Spf;
+        : name.StartsWith("_rystem-verification.", StringComparison.Ordinal) ? DnsPurpose.Ownership
+        // Besides the ownership, key and policy names, only the return path has a mail server.
+        : type == DnsRecordType.Mx ? DnsPurpose.ReturnPath : DnsPurpose.Spf;
 
     public static StringComparer Comparer(DnsRecordType type) =>
         type == DnsRecordType.Mx ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

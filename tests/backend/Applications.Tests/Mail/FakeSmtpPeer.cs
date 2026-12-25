@@ -23,10 +23,13 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
     private readonly List<string> commands = [];
     private readonly List<byte[]> messages = [];
 
-    public FakeSmtpPeer(bool implicitTls = false)
+    private readonly List<IPEndPoint> clients = [];
+
+    /// <param name="listen">Another loopback address lets two hosts share a port.</param>
+    public FakeSmtpPeer(bool implicitTls = false, IPAddress? listen = null, int port = 0)
     {
         ImplicitTls = implicitTls;
-        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener = new TcpListener(listen ?? IPAddress.Loopback, port);
         listener.Start();
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         accepting = AcceptAsync();
@@ -38,6 +41,12 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
     public bool OfferDsn { get; set; }
     public bool OfferPipelining { get; set; }
     public PeerDrop Drop { get; set; }
+    /// <summary>Where the peer stops answering without closing.</summary>
+    public PeerDrop Stall { get; set; }
+    public long? Size { get; set; }
+    public TimeSpan FinalReplyDelay { get; set; }
+    /// <summary>Who connected, one for each connection.</summary>
+    public IReadOnlyList<IPEndPoint> Clients { get { lock (clients) return clients.ToArray(); } }
     /// <summary>Replies by verb (GREETING, EHLO, AUTH, MAIL, RCPT, DATA, END) or "RCPT:address".</summary>
     public Dictionary<string, string> Replies { get; } = new(StringComparer.OrdinalIgnoreCase);
     public int Connections { get; private set; }
@@ -55,6 +64,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
             {
                 var peer = await listener.AcceptTcpClientAsync(stopping.Token);
                 Connections++;
+                lock (clients) clients.Add((IPEndPoint)peer.Client.RemoteEndPoint!);
                 sessions.Add(ServeAsync(peer));
             }
         }
@@ -70,6 +80,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
             Stream stream = client.GetStream();
             if (ImplicitTls) stream = await SecureAsync(stream);
             if (Drop == PeerDrop.Greeting) return;
+            await HoldAsync(PeerDrop.Greeting);
             var greeting = Replies.GetValueOrDefault("GREETING", "220 localhost ESMTP");
             await WriteAsync(stream, greeting);
             var secured = ImplicitTls;
@@ -83,18 +94,22 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                     case "EHLO":
                     case "HELO":
                         if (Drop == PeerDrop.Ehlo) return;
+                        await HoldAsync(PeerDrop.Ehlo);
                         var extensions = new List<string> { "localhost" };
                         if (!secured && OfferStartTls) extensions.Add("STARTTLS");
                         if (secured) extensions.Add("AUTH PLAIN");
                         if (secured && OfferDsn) extensions.Add("DSN");
                         if (OfferPipelining) extensions.Add("PIPELINING");
+                        if (Size is { } size) extensions.Add("SIZE " + size);
                         extensions.Add("ENHANCEDSTATUSCODES");
                         await WriteAsync(stream, Replies.GetValueOrDefault("EHLO", string.Join("\r\n",
                             extensions.Select((x, i) => (i == extensions.Count - 1 ? "250 " : "250-") + x))));
                         break;
                     case "STARTTLS":
                         if (Drop == PeerDrop.StartTls) return;
-                        await WriteAsync(stream, "220 2.0.0 Ready");
+                        var start = Replies.GetValueOrDefault("STARTTLS", "220 2.0.0 Ready");
+                        await WriteAsync(stream, start);
+                        if (!start.StartsWith('2')) break;
                         stream = await SecureAsync(stream);
                         secured = true;
                         break;
@@ -104,11 +119,13 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                         break;
                     case "MAIL":
                         if (Drop == PeerDrop.Mail) return;
+                        await HoldAsync(PeerDrop.Mail);
                         accepted = 0;
                         await WriteAsync(stream, Replies.GetValueOrDefault("MAIL", "250 2.1.0 Ok"));
                         break;
                     case "RCPT":
                         if (Drop == PeerDrop.Rcpt) return;
+                        await HoldAsync(PeerDrop.Rcpt);
                         var address = line[(line.IndexOf('<') + 1)..line.IndexOf('>')];
                         var reply = Replies.GetValueOrDefault("RCPT:" + address,
                             Replies.GetValueOrDefault("RCPT", "250 2.1.5 Ok"));
@@ -117,6 +134,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                         break;
                     case "DATA":
                         if (Drop == PeerDrop.Data) return;
+                        await HoldAsync(PeerDrop.Data);
                         var ready = Replies.GetValueOrDefault("DATA", accepted > 0 ? "354 Go ahead" : "554 5.5.1 No valid recipients");
                         await WriteAsync(stream, ready);
                         if (!ready.StartsWith('3')) break;
@@ -126,6 +144,8 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                             data.Write(Encoding.ASCII.GetBytes((body.StartsWith("..", StringComparison.Ordinal) ? body[1..] : body) + "\r\n"));
                         lock (messages) messages.Add(data.ToArray());
                         if (Drop == PeerDrop.FinalReply) return;
+                        await HoldAsync(PeerDrop.FinalReply);
+                        await Task.Delay(FinalReplyDelay, stopping.Token);
                         await WriteAsync(stream, Replies.GetValueOrDefault("END", "250 2.0.0 Ok: queued"));
                         if (Drop == PeerDrop.AfterFinalReply) return;
                         break;
@@ -145,6 +165,9 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
         // A client that refuses the certificate or gives up closes the connection.
         catch (Exception ex) when (ex is IOException or AuthenticationException or SocketException or OperationCanceledException) { }
     }
+
+    private Task HoldAsync(PeerDrop phase) =>
+        Stall == phase ? Task.Delay(Timeout.Infinite, stopping.Token) : Task.CompletedTask;
 
     private async Task<SslStream> SecureAsync(Stream stream)
     {

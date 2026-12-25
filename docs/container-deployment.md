@@ -178,3 +178,7 @@ For separated administration and email API workloads, extend `tools/containers/v
 ## Public email edge release review (#257)
 
 Before considering public ingress, use the [offline email edge release review](email-edge-release.md). It verifies exact rendered context/receipt, strict single DNS SAN and independent trust anchor certificates, but does not bind the built digest to source or prove DNS ownership. No exposure or issuance is performed.
+
+## Delivery host
+
+`deploy/compose.delivery.yml` runs the direct delivery host (image target `mailhost`) on a server of its own. It is not needed for relay delivery. Requirements, settings and checks are in [running direct delivery](direct-mx-operations.md).

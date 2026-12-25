@@ -78,6 +78,12 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
         const keys=await api.listDkimKeys(domain);
         for(const key of keys.filter(k=>published.some(x=>x.key?.id===k.id))){recorded=true;await api.verifyDkimKey(domain,key);}
       }
+      const direct=checked.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="dkim");
+      if(checked.transport==="direct"&&direct.some(x=>x.purpose==="return_path")&&direct.every(x=>x.check?.status==="published")){
+        // Sending is accepted at once rather than at the next scheduled check, which also covers a failure here.
+        try{await api.checkSenderReadiness(domain.id);}
+        catch(failure){if(!(failure instanceof api.ApiFailure)||failure.status===401)throw failure;}
+      }
     }finally{if(recorded)await reload(checked);}
   };
   const load=async()=>{
@@ -117,7 +123,9 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
     ready:false
   };
   const order=Object.keys(titles) as StepId[];
-  done.ready=order.slice(0,-1).every(id=>done[id])&&view.transport!==null;
+  // Direct delivery refuses a domain that lacks one of its required records.
+  done.ready=order.slice(0,-1).every(id=>done[id])&&view.transport!==null&&(view.transport!=="direct"||
+    view.records.every(x=>x.purpose==="ownership"||x.requirement!=="required"||x.check?.status==="published"));
   const current=order.find(id=>!done[id]);
 
   // What the last check found wrong, and what it could not tell.
@@ -126,7 +134,8 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const named=(records:api.DnsRecord[])=>[...new Set(records.map(x=>recordNames[x.purpose]||t("itemOwnershipRecord")))];
   const published=view.records.filter(x=>x.purpose!=="ownership");
   const toComplete=named(published.filter(wrong)),toCheck=named(published.filter(unknown));
-  const trust=toComplete.filter(x=>x==="SPF"||x==="DMARC");
+  // Only where mail leaves without them; direct delivery requires them.
+  const trust=named(published.filter(x=>wrong(x)&&x.requirement==="recommended")).filter(x=>x==="SPF"||x==="DMARC");
   const missing=[
     ...(done.ownership?named(view.records.filter(x=>x.purpose==="ownership"&&wrong(x))):[t("itemOwnership")]),
     ...(done.key?[]:[t("itemKey")]),

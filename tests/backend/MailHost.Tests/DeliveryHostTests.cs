@@ -1,0 +1,261 @@
+using System.Diagnostics;
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.MailHost.Delivery;
+using Rystem.CommunicationServices.Tests.Mail;
+using Xunit;
+
+namespace Rystem.CommunicationServices.MailHost.Tests;
+
+/// <summary>The delivery role as a process: its settings, its database roles, the checks and deliveries it runs by
+/// itself, and how it stops.</summary>
+[Collection("DKIM signing")]
+public sealed class DeliveryHostTests : IAsyncLifetime
+{
+    private const string Public = "93.184.215.14";
+    private readonly string schema = "test_" + Guid.NewGuid().ToString("N");
+    private readonly string connection = Environment.GetEnvironmentVariable("TEST_POSTGRES")
+        ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
+    private string Scoped => new NpgsqlConnectionStringBuilder(connection) { SearchPath = schema }.ConnectionString;
+
+    public Task InitializeAsync() => ExecuteAsync($"CREATE SCHEMA {schema}");
+
+    public async Task DisposeAsync()
+    {
+        await using (var scoped = new NpgsqlConnection(Scoped)) NpgsqlConnection.ClearPool(scoped);
+        await ExecuteAsync($"DROP SCHEMA IF EXISTS {schema} CASCADE");
+    }
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, db);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private sealed class Environment_(string name) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+        public string ApplicationName { get; set; } = "MailHost";
+        public string ContentRootPath { get; set; } = "";
+        public IFileProvider ContentRootFileProvider { get; set; } = null!;
+    }
+
+    private static DeliveryOptions Read(string environment, params (string, string?)[] values) =>
+        DeliveryOptions.Read(new ConfigurationBuilder().AddInMemoryCollection(
+            values.Select(x => KeyValuePair.Create(x.Item1, x.Item2))).Build(), new Environment_(environment));
+
+    private static (string, string?)[] Direct(params (string, string?)[] more) =>
+    [
+        ("MailHost:Role", "delivery"), ("EmailDelivery:Enabled", "true"), ("EmailDelivery:NodeName", "node-1"),
+        ("EmailDelivery:LocalAddresses", "203.0.113.5, 2001:db8::5"), .. more
+    ];
+
+    [Fact]
+    public void Delivery_is_off_until_enabled_and_direct_by_default()
+    {
+        var off = Read("Production", ("MailHost:Role", "delivery"));
+        Assert.False(off.Enabled);
+
+        var on = Read("Production", Direct(("EmailDelivery:EgressCheckUrl", "https://echo.example/ip")));
+        Assert.True(on.Enabled);
+        Assert.Equal([TransportKind.Direct], on.Kinds);
+        Assert.Equal([IPAddress.Parse("203.0.113.5"), IPAddress.Parse("2001:db8::5")], on.LocalAddresses);
+        Assert.Equal(("node-1", 25, false, 4), (on.NodeName, on.Port, on.Lab, on.MaxConcurrency));
+    }
+
+    [Theory]
+    [InlineData("MailHost:Role", null)]
+    [InlineData("MailHost:Role", "inbound")]
+    [InlineData("EmailDelivery:Kinds", "direct,pigeon")]
+    [InlineData("EmailDelivery:LocalAddresses", null)]
+    [InlineData("EmailDelivery:LocalAddresses", "mail.example")]
+    [InlineData("EmailDelivery:LocalAddresses", "0.0.0.0")]
+    [InlineData("EmailDelivery:NodeName", "Not A Node")]
+    [InlineData("EmailDelivery:MaxConcurrency", "0")]
+    [InlineData("EmailDelivery:EgressCheckUrl", "http://echo.example/ip")]
+    [InlineData("EmailDelivery:LabAllowPrivateDestinations", "true")]
+    [InlineData("EmailDelivery:LabPort", "2525")]
+    public void A_wrong_or_unsafe_setting_stops_the_host(string key, string? value)
+    {
+        var values = Direct().Where(x => x.Item1 != key).Append((key, value)).ToArray();
+        Assert.Throws<InvalidOperationException>(() => Read("Production", values));
+    }
+
+    [Fact]
+    public void The_lab_settings_work_only_in_test_and_development()
+    {
+        var lab = Read("Testing", Direct(("EmailDelivery:LabAllowPrivateDestinations", "true"),
+            ("EmailDelivery:LabPort", "2525"), ("EmailDelivery:EgressCheckUrl", "http://echo.test/ip")));
+        Assert.Equal((2525, true), (lab.Port, lab.Lab));
+    }
+
+    /// <summary>The lab organization, and everything outside it that a delivery host talks to.</summary>
+    private sealed class World(DirectLab direct, FakeSmtpPeer peer, WebApplication echo, FakeDns dns) : IAsyncDisposable
+    {
+        public DirectLab Direct => direct;
+        public DeliveryLab Lab => direct.Lab;
+        public FakeSmtpPeer Peer => peer;
+        public FakeDns Dns => dns;
+
+        public WebApplicationFactory<Program> Host(bool enabled = true, string kinds = "direct") =>
+            new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                foreach (var (key, value) in new Dictionary<string, string?>
+                {
+                    ["MailHost:Role"] = "delivery",
+                    ["EmailDelivery:Enabled"] = enabled ? "true" : "false",
+                    ["EmailDelivery:NodeName"] = "node-1",
+                    ["EmailDelivery:Kinds"] = kinds,
+                    ["EmailDelivery:CredentialKeyId"] = "relay-test-v1",
+                    ["EmailDelivery:CredentialKey"] = Convert.ToBase64String(Enumerable.Range(64, 32).Select(x => (byte)x).ToArray()),
+                    ["EmailDelivery:LocalAddresses"] = "127.0.0.1",
+                    ["EmailDelivery:EgressCheckUrl"] = echo.Urls.Single() + "/ip",
+                    ["EmailDelivery:LabAllowPrivateDestinations"] = "true",
+                    ["EmailDelivery:LabPort"] = peer.Port.ToString(),
+                    ["EmailDkim:Enabled"] = "true",
+                    ["EmailDkim:WrappingKeyId"] = "synthetic",
+                    ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(direct.Lab.WrappingKey),
+                    ["ConnectionStrings:PostgresDelivery"] = direct.HostConnection,
+                    ["ConnectionStrings:PostgresDkimSigning"] = direct.Lab.SigningConnection
+                })
+                    builder.UseSetting(key, value);
+                builder.ConfigureTestServices(services => services.AddSingleton<IDnsLookup>(dns).AddSingleton(peer.Trust));
+            });
+
+        public async ValueTask DisposeAsync()
+        {
+            await direct.DisposeAsync();
+            await peer.DisposeAsync();
+            await echo.DisposeAsync();
+        }
+    }
+
+    private async Task<World> WorldAsync()
+    {
+        var direct = await DirectLab.CreateAsync(Scoped, schema, checkedAddress: false);
+        await direct.Lab.ExecuteAsync($"""
+            UPDATE email_direct_addresses SET local_address='127.0.0.1', public_address='{Public}',
+                checks_revision=checks_revision+1;
+            UPDATE email_direct_settings SET probe_domains=ARRAY['probe.test'], blocklists=ARRAY['bl.test']
+            """);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var echo = builder.Build();
+        echo.MapGet("/ip", () => Public);
+        await echo.StartAsync();
+        var dns = new FakeDns()
+            .Mx("probe.test", 10, "localhost").A("localhost", "127.0.0.1")
+            .Ptr("14.215.184.93.in-addr.arpa", DirectLab.Ehlo).A(DirectLab.Ehlo, Public)
+            .A("mx.platform.test", "127.0.0.1").Txt("spf.platform.test", $"v=spf1 ip4:{Public} -all")
+            .Mx("example.org", 10, "localhost").Mx("example.net", 10, "localhost");
+        return new(direct, new FakeSmtpPeer(), echo, dns);
+    }
+
+    private static async Task UntilAsync(Func<Task<bool>> done)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!await done())
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(40), "The expected state was not reached in time.");
+            await Task.Delay(100);
+        }
+    }
+
+    private static Task<bool> PassedAsync(World world) => world.Lab.ScalarAsync<bool>(
+        "SELECT EXISTS (SELECT 1 FROM email_delivery_preflights WHERE passed)");
+
+    private static Task<string> UnitsAsync(World world) => world.Lab.ScalarAsync<string>(
+        "SELECT string_agg(concat_ws(':',state,attempts,reason),' ' ORDER BY state) FROM email_outbox_deliveries");
+
+    [Fact]
+    public async Task The_host_checks_its_address_and_then_delivers_what_is_queued()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("one", "first@example.org", "second@example.org", "third@example.net");
+        await using var host = world.Host();
+        using var client = host.CreateClient();
+
+        await UntilAsync(() => PassedAsync(world));
+        await UntilAsync(async () => (await UnitsAsync(world)) == "accepted:1 accepted:1 accepted:1");
+
+        Assert.Equal(3, world.Peer.Messages.Count);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health")).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_address_that_fails_a_check_delivers_nothing()
+    {
+        await using var world = await WorldAsync();
+        world.Dns.Remove("14.215.184.93.in-addr.arpa", Domains.Mail.Dns.DnsRecordType.Ptr);
+        await world.Lab.EnqueueAsync("held", "first@example.org");
+        await using var host = world.Host();
+        using var client = host.CreateClient();
+
+        await UntilAsync(() => world.Lab.ScalarAsync<bool>(
+            "SELECT EXISTS (SELECT 1 FROM email_delivery_preflights WHERE checked_at IS NOT NULL AND NOT passed)"));
+        await UntilAsync(async () => (await UnitsAsync(world)) == "pending:0:no_sending_address");
+
+        Assert.Empty(world.Peer.Messages);
+    }
+
+    [Fact]
+    public async Task A_host_for_relays_delivers_them_and_leaves_direct_mail_queued()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("direct", "first@example.org");
+        await world.Lab.SaveTenantRelayAsync(world.Peer.Port);
+        await world.Lab.EnqueueAsync("relay", "second@example.org");
+        await using var host = world.Host(kinds: "tenant_relay");
+        using var client = host.CreateClient();
+
+        await UntilAsync(async () => (await UnitsAsync(world)) == "accepted:1 pending:0");
+
+        Assert.Single(world.Peer.Messages);
+        Assert.Contains(world.Peer.Commands, x => x.StartsWith("AUTH", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_disabled_host_touches_nothing()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("off", "first@example.org");
+        await using var host = world.Host(enabled: false);
+        using var client = host.CreateClient();
+
+        await Task.Delay(TimeSpan.FromSeconds(2));
+
+        Assert.Equal("pending:0", await UnitsAsync(world));
+        Assert.Equal(0L, await world.Lab.ScalarAsync<long>("SELECT count(*) FROM email_delivery_nodes"));
+        Assert.Equal(0, world.Peer.Connections);
+    }
+
+    [Fact]
+    public async Task Stopping_lets_the_attempt_in_flight_finish()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("drain", "first@example.org");
+        world.Peer.FinalReplyDelay = TimeSpan.FromSeconds(3);
+        var host = world.Host();
+        using (host.CreateClient())
+        {
+            await UntilAsync(() => Task.FromResult(world.Peer.Messages.Count == 1));
+            await host.DisposeAsync();
+        }
+
+        Assert.Equal("accepted:1", await UnitsAsync(world));
+        Assert.Single(world.Peer.Messages);
+    }
+}

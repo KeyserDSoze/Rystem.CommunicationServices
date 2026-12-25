@@ -39,9 +39,9 @@ public sealed class TransportConfigurationTests
     [InlineData(TransportKind.TenantRelay, true, true, false, true, TransportSelectionStatus.Selected)]
     [InlineData(TransportKind.TenantRelay, true, true, false, false, TransportSelectionStatus.NotConfigured)]
     [InlineData(TransportKind.TenantRelay, true, false, false, true, TransportSelectionStatus.NotAllowed)]
-    // Direct-MX is refused to a tenant not allowed to use it (002-AC-04), and until its engine exists.
+    // Direct-MX is refused to a tenant not allowed to use it (002-AC-04).
     [InlineData(TransportKind.Direct, true, true, false, true, TransportSelectionStatus.NotAllowed)]
-    [InlineData(TransportKind.Direct, true, true, true, true, TransportSelectionStatus.Unavailable)]
+    [InlineData(TransportKind.Direct, true, true, true, false, TransportSelectionStatus.Selected)]
     public void Only_an_allowed_and_configured_kind_is_selected(TransportKind? kind, bool platform, bool tenant,
         bool direct, bool relaySaved, TransportSelectionStatus expected) =>
         Assert.Equal(expected, TransportRules.Evaluate(kind, new(platform, tenant, direct), relaySaved));

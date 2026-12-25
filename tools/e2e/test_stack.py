@@ -84,7 +84,7 @@ class Compose(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.secrets = stack.new_secrets()
         environment = stack.environment(Path(folder.name), cls.secrets,
-            {"admin": 9443, "api": 9444, "mail": 9445}, "10.213.0", "rystem.localhost")
+            {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446}, "10.213.0", "rystem.localhost")
         env = Path(folder.name) / "env"
         env.write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
         output = subprocess.run(["docker", "compose", "--env-file", str(env), "-f", str(stack.COMPOSE),
@@ -95,7 +95,8 @@ class Compose(unittest.TestCase):
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}
-        self.assertEqual({"admin-portal", "email-edge", "mailpit"}, {name for name, ports in published.items() if ports})
+        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver"},
+                         {name for name, ports in published.items() if ports})
         self.assertEqual({"127.0.0.1"}, {ip for ports in published.values() for ip in ports})
 
     def test_no_secret_is_written_in_the_file(self):
@@ -120,16 +121,36 @@ class Compose(unittest.TestCase):
         self.assertEqual("true", settings["EmailDelivery__AllowPrivatePlatformRelay"])
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
-        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify"):
+        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
+                     "delivery", "receiver", "egress"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
-        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify"):
+        for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
+                     "egress"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
+
+    def test_the_delivery_host_delivers_only_to_the_local_receiver(self):
+        delivery = self.services["delivery"]
+        settings = delivery["environment"]
+        self.assertEqual("mailhost", delivery["build"]["target"])
+        # Private destinations are a test-only setting that the host refuses in Production.
+        self.assertEqual("Testing", settings["ASPNETCORE_ENVIRONMENT"])
+        self.assertEqual("true", settings["EmailDelivery__LabAllowPrivateDestinations"])
+        self.assertEqual("direct", settings["EmailDelivery__Kinds"])
+        self.assertEqual("10.213.0.13", settings["EmailDns__ResolverAddress"])
+        self.assertEqual("10.213.0.14", settings["EmailDelivery__LocalAddresses"])
+        self.assertFalse(delivery.get("ports"))
+        self.assertIn("Username=rystem_delivery;", settings["ConnectionStrings__PostgresDelivery"])
+        self.assertIn("Username=rystem_signing;", settings["ConnectionStrings__PostgresDkimSigning"])
+        self.assertNotIn("ConnectionStrings__Postgres", settings)
+        self.assertEqual("10.213.0.15", self.services["receiver"]["networks"]["stack"]["ipv4_address"])
+        application = self.services["application"]["environment"]
+        self.assertFalse([key for key in application if key.startswith("EmailDelivery__Lab")])
 
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]
@@ -143,6 +164,43 @@ class Compose(unittest.TestCase):
             text = path.read_text(errors="ignore")
             self.assertNotIn("SIMULATED_PROVIDERS", text, path)
             self.assertNotIn("SimulatorUrl", text, path)
+
+
+class DeliveryHostCompose(unittest.TestCase):
+    """deploy/compose.delivery.yml: the direct delivery host an operator runs on a server of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        runtime = Path(folder.name) / "delivery.env"
+        runtime.write_text("")
+        env = Path(folder.name) / "paths.env"
+        env.write_text(f"RYSTEM_MAILHOST_IMAGE=example.invalid/mailhost:reviewed\nRYSTEM_DELIVERY_ENV={runtime}\n"
+            "RYSTEM_EGRESS_CHECK_URL=https://echo.example.invalid/ip\n")
+        output = subprocess.run(["docker", "compose", "--env-file", str(env), "-f",
+            str(stack.ROOT / "deploy/compose.delivery.yml"), "config", "--format", "json"], capture_output=True, text=True)
+        if output.returncode:
+            raise AssertionError(output.stderr)
+        cls.services = json.loads(output.stdout)["services"]
+
+    def test_the_host_is_hardened_and_never_in_a_lab_mode(self):
+        [(name, service)] = self.services.items()
+        self.assertEqual("delivery", name)
+        self.assertEqual(["ALL"], service["cap_drop"])
+        self.assertTrue(service["read_only"])
+        self.assertEqual("host", service["network_mode"])
+        # Attempts in flight finish before the process is stopped.
+        self.assertEqual("2m30s", service["stop_grace_period"])
+        settings = service["environment"]
+        self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
+        self.assertEqual("delivery", settings["MailHost__Role"])
+        self.assertEqual("direct", settings["EmailDelivery__Kinds"])
+        self.assertTrue(settings["ASPNETCORE_URLS"].startswith("http://127.0.0.1:"))
+        # Without it the public address is never verified and direct delivery cannot be enabled.
+        self.assertEqual("https://echo.example.invalid/ip", settings["EmailDelivery__EgressCheckUrl"])
+        text = (stack.ROOT / "deploy/compose.delivery.yml").read_text()
+        self.assertNotIn("EmailDelivery__Lab", text)
 
 
 if __name__ == "__main__":

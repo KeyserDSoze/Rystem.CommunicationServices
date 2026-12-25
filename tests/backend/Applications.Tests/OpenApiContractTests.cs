@@ -437,6 +437,14 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         await Post(await Submit(blocked, "blocked"), HttpStatusCode.Conflict);
         await Execute("DELETE FROM email_transport_configurations");
         await Post(await Submit(Request(), "unconfigured"), HttpStatusCode.Conflict);
+        await Execute("""
+            UPDATE email_direct_settings SET enabled=true;
+            INSERT INTO email_transport_configurations(tenant_id,selected_kind) SELECT tenant_id,3 FROM administrators WHERE username='contract';
+            INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,allow_tenant_relay,allow_direct,revision)
+                SELECT tenant_id,true,true,true,1 FROM administrators WHERE username='contract'
+            """);
+        await Post(await Submit(Request(), "unready"), HttpStatusCode.Conflict);
+        await Execute("DELETE FROM email_transport_configurations; DELETE FROM email_transport_policies");
         await Execute("INSERT INTO email_transport_configurations(tenant_id,selected_kind) SELECT tenant_id,1 FROM administrators WHERE username='contract'");
         await Post(await Send(client, HttpMethod.Post, Messages, secret, "large",
             new StringContent(new string(' ', PublicEmailEndpoints.MaximumRequestBytes + 1), Encoding.UTF8, "application/json")), HttpStatusCode.RequestEntityTooLarge);

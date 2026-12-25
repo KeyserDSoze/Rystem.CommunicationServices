@@ -169,10 +169,19 @@ public sealed class SendReadinessTests : PostgresHostFixture
         var readiness = await ReadAsync(browser);
         Assert.Equal(("blocked", "blocked:transport_not_allowed"), (readiness.State, readiness["transport"]));
 
-        // Direct delivery does not exist yet, so choosing it sends nothing.
+        // Allowed for the organization, but the platform has not turned direct delivery on.
         await ExecuteAsync("UPDATE email_transport_policies SET allow_platform_relay=true, allow_direct=true");
         await ExecuteAsync("UPDATE email_transport_configurations SET selected_kind=3");
-        Assert.Equal("blocked:no_transport", (await ReadAsync(browser))["transport"]);
+        Assert.Equal("blocked:transport_not_allowed", (await ReadAsync(browser))["transport"]);
+
+        // Turned on, it still sends nothing until a sender domain has the records direct delivery requires.
+        await ExecuteAsync("UPDATE email_direct_settings SET enabled=true");
+        Assert.Equal("blocked:sender_domain_not_ready", (await ReadAsync(browser))["transport"]);
+        await ExecuteAsync("""
+            INSERT INTO email_sender_readiness(tenant_id,domain_id,checked_at,checks_revision)
+                SELECT d.tenant_id,d.id,clock_timestamp(),s.checks_revision FROM email_domains d, email_direct_settings s
+            """);
+        Assert.Equal("ok", (await ReadAsync(browser))["transport"]);
     }
 
     [Fact]

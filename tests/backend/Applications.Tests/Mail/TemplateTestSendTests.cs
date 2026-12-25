@@ -6,6 +6,7 @@ using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Templates;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Mail;
@@ -82,6 +83,22 @@ public sealed class TemplateTestSendTests : PostgresHostFixture
         Assert.Contains("Hello Ada & Co", delivered.TextBody);
         Assert.Equal(Recipient, Assert.Single(delivered.To.Mailboxes).Address);
         Assert.Contains("d=mail.test", delivered.Headers["DKIM-Signature"]);
+    }
+
+    [Fact]
+    public async Task A_direct_test_waits_for_the_records_of_the_sender_domain()
+    {
+        await using var lab = await LabAsync();
+        var template = await TemplateAsync(lab);
+        await lab.ExecuteAsync($"""
+            UPDATE email_direct_settings SET enabled=true;
+            INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,allow_tenant_relay,allow_direct,revision)
+                VALUES ('{lab.TenantId}',true,true,true,1)
+            """);
+        await lab.SelectAsync(TransportKind.Direct);
+
+        Assert.Equal(TemplateTestStatus.SenderDomainNotReady, (await SendAsync(lab, template)).Status);
+        Assert.Equal(0L, await CountAsync(lab));
     }
 
     [Fact]

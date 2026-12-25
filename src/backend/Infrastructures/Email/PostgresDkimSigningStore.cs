@@ -34,6 +34,26 @@ public sealed class PostgresDkimSigningStore(NpgsqlDataSource dataSource) : IDki
             identity.Database != authIdentity.Database || identity.Schema != authIdentity.Schema ||
             identity.Database != scoped.Database || identity.Schema != scoped.Schema)
             throw new InvalidOperationException("DKIM signing role must use a distinct role in the same database/schema.");
+        await RequireOnlySigningAsync(connection, ct);
+        validated = true;
+    }
+
+    /// <summary>A delivery host has no administration roles: signing only has to differ from the delivery one.</summary>
+    public async Task ValidateHostAsync(NpgsqlDataSource delivery, CancellationToken ct)
+    {
+        validated = false;
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var other = await delivery.OpenConnectionAsync(ct);
+        var identity = await RuntimeDatabaseGuard.IdentityAsync(connection, ct);
+        var host = await RuntimeDatabaseGuard.IdentityAsync(other, ct);
+        if (identity.Role == host.Role || identity.Database != host.Database || identity.Schema != host.Schema)
+            throw new InvalidOperationException("DKIM signing role must use a distinct role in the same database/schema.");
+        await RequireOnlySigningAsync(connection, ct);
+        validated = true;
+    }
+
+    private static async Task RequireOnlySigningAsync(NpgsqlConnection connection, CancellationToken ct)
+    {
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
@@ -60,7 +80,6 @@ public sealed class PostgresDkimSigningStore(NpgsqlDataSource dataSource) : IDki
             """, connection);
         if (await command.ExecuteScalarAsync(ct) is not true)
             throw new InvalidOperationException("DKIM signing role requires only the two restricted signing functions and no table privileges.");
-        validated = true;
     }
 
 

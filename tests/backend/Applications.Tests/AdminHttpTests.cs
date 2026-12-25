@@ -2133,7 +2133,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT ON organization_audit TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
-                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
                 CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
@@ -2244,6 +2244,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_mfa_read(uuid, uuid), rystem_mfa_start(uuid, uuid, bigint, bytea), rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]), rystem_mfa_use_step(uuid, uuid, bytea, bigint), rystem_mfa_use_recovery(uuid, uuid, bytea), rystem_mfa_failed(uuid, uuid), rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_platform_transport_policy_read(uuid,uuid,bigint,uuid), rystem_platform_transport_policy_save(uuid,uuid,bigint,uuid,boolean,boolean,boolean,bigint), rystem_platform_relay_read(uuid,uuid,bigint), rystem_platform_relay_save(uuid,uuid,bigint,text,integer,smallint,text,bytea,text,smallint,bigint), rystem_platform_relay_secret(uuid,uuid,bigint), rystem_platform_relay_test_reserve(uuid,uuid,bigint) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_platform_dns_grant_list(uuid,uuid,bigint), rystem_platform_dns_grant_create(uuid,uuid,bigint,uuid,uuid,text,text), rystem_platform_dns_grant_revoke(uuid,uuid,bigint,uuid) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_platform_direct_read(uuid,uuid,bigint), rystem_platform_direct_settings_save(uuid,uuid,bigint,bigint,text,text,text,text[],text[],integer,integer,integer,integer,integer,integer[]), rystem_platform_direct_enable(uuid,uuid,bigint,bigint,boolean), rystem_platform_direct_address_save(uuid,uuid,bigint,uuid,text,text,text,boolean,boolean,boolean,boolean,bigint), rystem_platform_direct_preflight_request(uuid,uuid,bigint), rystem_platform_direct_pause(uuid,uuid,bigint,uuid,boolean) TO {runtime};
                 GRANT SELECT, UPDATE(name) ON tenants TO {scoped};
                 GRANT SELECT, INSERT, UPDATE(enabled, version) ON administrators TO {scoped};
                 GRANT SELECT, DELETE ON admin_sessions TO {scoped};
@@ -2254,7 +2255,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON email_domain_query_windows TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_dns_reserve_manual() TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {scoped};
-                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
                 GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {scoped};
@@ -3209,7 +3210,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
         {
             await using (var setup = new NpgsqlCommand($"""
                 GRANT USAGE ON SCHEMA {schema} TO {role};
-                GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid, uuid, uuid, bigint, integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[]) TO {role};
                 """, owner))
                 await setup.ExecuteNonQueryAsync();
             var workerConnection = new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password }.ConnectionString;
@@ -4004,7 +4005,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
             GRANT USAGE ON SCHEMA {schema} TO {role};
             GRANT EXECUTE ON FUNCTION rystem_dns_claim(), rystem_dns_complete(uuid,uuid,uuid,bigint,integer),
-                rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO {role};
+                rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[]) TO {role};
             """, db))
             await setup.ExecuteNonQueryAsync();
         try

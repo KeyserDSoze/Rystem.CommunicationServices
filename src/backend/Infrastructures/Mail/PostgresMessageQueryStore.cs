@@ -77,6 +77,7 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
             7 => TestSendStatus.Throttled,
             8 => TestSendStatus.CapacityExceeded,
             9 => TestSendStatus.RecipientInvalid,
+            15 => TestSendStatus.SenderDomainNotReady,
             _ => TestSendStatus.Forbidden
         }, message, retry);
     }

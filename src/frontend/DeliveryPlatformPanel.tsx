@@ -4,10 +4,13 @@ import {Action,Card,Subtitle} from "./ui";
 import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {transportTexts} from "./DeliveryPanel";
+import {DirectPlatformPanel} from "./DirectPlatformPanel";
 import {Language,TextKey,translate} from "./i18n";
 import {RelayFields,testText,useRelayForm} from "./RelayFields";
 
-/** Platform administrator only: the platform relay and what each organization may use. */
+const allowTexts:Record<api.TransportKind,TextKey>={platform_relay:"allowPlatform",tenant_relay:"allowTenant",direct:"allowDirect"};
+
+/** Platform administrator only: the platform relay, direct delivery and what each organization may use. */
 export function DeliveryPlatformPanel({language,dark,busy,perform}:{
  language:Language;dark:boolean;busy:boolean;perform:(action:()=>Promise<void>,authenticated?:boolean)=>Promise<void>;
 }){
@@ -46,17 +49,21 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
        {result&&<Paragraph>{t(testText(result))}</Paragraph>}
      </YStack>}
    </Card>}
+   <DirectPlatformPanel language={language} dark={dark} busy={busy} perform={perform}/>
    <Subtitle>{t("organizationDelivery")}</Subtitle>
    <Action disabled={busy} onPress={()=>void perform(()=>loadOrganizations(),true)}>{t("loadOrganizations")}</Action>
    {items?.length===0&&<Paragraph>{t("noOrganizations")}</Paragraph>}
-   {items?.map(x=><Card key={x.id}>
+   {items?.map(x=><Card key={x.id} testID={"organization-"+x.name}>
      <Paragraph fontWeight="600">{x.name}</Paragraph>
      {policy?.organizationId===x.id?<>
        <Paragraph>{t("selectedByOrganization")}: {t(policy.selected?transportTexts[policy.selected]:"noSelection")}</Paragraph>
-       {(["platform_relay","tenant_relay"] as const).map(kind=><Action key={kind} disabled={busy} pressed={allowed.includes(kind)}
-         onPress={()=>toggle(kind)}>{t(kind==="platform_relay"?"allowPlatform":"allowTenant")+(allowed.includes(kind)?" ✓":"")}</Action>)}
+       {api.transportKinds.map(kind=><Action key={kind} disabled={busy} pressed={allowed.includes(kind)}
+         onPress={()=>toggle(kind)}>{t(allowTexts[kind])+(allowed.includes(kind)?" ✓":"")}</Action>)}
        <Action kind="primary" disabled={busy} onPress={()=>void perform(async()=>{setOptionsSaved(false);showPolicy(await api.saveDeliveryPolicy(x.id,allowed,policy.revision));setOptionsSaved(true);},true)}>{t("saveOptions")}</Action>
        {optionsSaved&&<Paragraph>{t("optionsSaved")}</Paragraph>}
+       {(policy.allowed.includes("direct")||policy.directPaused)&&<Action disabled={busy}
+         onPress={()=>void perform(async()=>setPolicy(await api.pauseDirect(x.id,!policy.directPaused)),true)}>{t(policy.directPaused?"directResumeOrg":"directPauseOrg")}</Action>}
+       {policy.directPaused&&<Paragraph>{t("directPausedOrg")}</Paragraph>}
      </>:<Action disabled={busy} onPress={()=>void perform(async()=>{setPolicy(null);setOptionsSaved(false);showPolicy(await api.readDeliveryPolicy(x.id));},true)}>{t("deliveryOptions")}</Action>}
    </Card>)}
    {items?.length===50&&<Action disabled={busy} onPress={()=>void perform(()=>loadOrganizations(items[49].id),true)}>{t("nextPage")}</Action>}

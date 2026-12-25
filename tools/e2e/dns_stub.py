@@ -1,13 +1,16 @@
-"""TXT records for the local end-to-end stack, standing in for the domain's DNS. Not a DNS server
+"""DNS records for the local end-to-end stack, standing in for the domains' DNS. Not a DNS server
 for anything else: it answers only what was added to its record file, and the name servers it is
 given for the simulated DNS provider.
 
     dns_stub.py serve  --records FILE [--address A --port N] [--name-server HOST ...]
-    dns_stub.py add    --records FILE NAME VALUE
+    dns_stub.py add    --records FILE [--type TXT|MX|A|AAAA|PTR] NAME VALUE
     dns_stub.py remove --records FILE NAME
     dns_stub.py list   --records FILE
+
+An MX value is "preference host". The file maps a name to its TXT values and "TYPE name" to the others.
 """
 import argparse
+import ipaddress
 import json
 import os
 import socketserver
@@ -17,6 +20,8 @@ import threading
 from pathlib import Path
 
 NS, TXT, OPT = 2, 16, 41
+TYPES = {1: "A", 12: "PTR", 15: "MX", 28: "AAAA"}
+KINDS = ("TXT", *TYPES.values())
 NXDOMAIN, TRUNCATED = 3, 0x0200
 MAXIMUM_VALUE = 4096
 
@@ -46,11 +51,39 @@ def save(path, records):
     os.replace(temporary, path)
 
 
-def add(path, name, value):
-    if not 0 < len(value.encode()) <= MAXIMUM_VALUE:
-        raise ValueError("A TXT value needs 1 to 4096 bytes.")
+def encode_name(name):
+    return b"".join(bytes([len(label)]) + label.encode() for label in name.split(".")) + b"\0"
+
+
+def data_of(kind, value):
+    """The wire form of one value of a type other than TXT."""
+    if kind == "A":
+        return ipaddress.IPv4Address(value).packed
+    if kind == "AAAA":
+        return ipaddress.IPv6Address(value).packed
+    if kind == "PTR":
+        return encode_name(normalize(value))
+    preference, host = value.split(" ")
+    return struct.pack("!H", int(preference)) + encode_name(normalize(host))
+
+
+def key_of(name, kind):
+    return normalize(name) if kind == "TXT" else f"{kind} {normalize(name)}"
+
+
+def add(path, name, value, kind="TXT"):
+    if kind not in KINDS:
+        raise ValueError("The types are " + ", ".join(KINDS) + ".")
+    if kind == "TXT":
+        if not 0 < len(value.encode()) <= MAXIMUM_VALUE:
+            raise ValueError("A TXT value needs 1 to 4096 bytes.")
+    else:
+        try:
+            data_of(kind, value)
+        except (struct.error, ipaddress.AddressValueError) as error:
+            raise ValueError(f"Not a {kind} value.") from error
     records = load(path)
-    values = records.setdefault(normalize(name), [])
+    values = records.setdefault(key_of(name, kind), [])
     if value not in values:
         values.append(value)
     save(path, records)
@@ -58,8 +91,16 @@ def add(path, name, value):
 
 def remove(path, name):
     records = load(path)
-    records.pop(normalize(name), None)
+    for kind in KINDS:
+        records.pop(key_of(name, kind), None)
     save(path, records)
+
+
+def lines(records):
+    for key, values in sorted(records.items()):
+        kind, _, name = key.rpartition(" ")
+        for value in values:
+            yield f"{name}  {kind or 'TXT'}  {value}"
 
 
 def read_question(packet):
@@ -91,6 +132,7 @@ def answer(packet, records, limit=None, name_servers=()):
         return None
     limit = size if limit is None else limit
     values = records.get(name)
+    exists = values is not None or any(f"{other} {name}" in records for other in TYPES.values())
     body, count = b"", 0
     if kind == TXT:
         for value in values or []:
@@ -98,14 +140,18 @@ def answer(packet, records, limit=None, name_servers=()):
             strings = b"".join(bytes([len(data[i:i + 255])]) + data[i:i + 255] for i in range(0, len(data), 255))
             body += b"\xc0\x0c" + struct.pack("!2HIH", TXT, 1, 0, len(strings)) + strings
             count += 1
+    for value in records.get(f"{TYPES[kind]} {name}", []) if kind in TYPES else []:
+        data = data_of(TYPES[kind], value)
+        body += b"\xc0\x0c" + struct.pack("!2HIH", kind, 1, 0, len(data)) + data
+        count += 1
     if kind == NS and name_servers:
-        values = values or []
+        exists = True
         for server in name_servers:
-            data = b"".join(bytes([len(label)]) + label.encode() for label in server.split(".")) + b"\0"
+            data = encode_name(server)
             body += b"\xc0\x0c" + struct.pack("!2HIH", NS, 1, 0, len(data)) + data
             count += 1
     # Response, authoritative, recursion available; the caller's recursion bit is echoed.
-    reply = 0x8480 | (flags & 0x0100) | (NXDOMAIN if values is None else 0)
+    reply = 0x8480 | (flags & 0x0100) | (0 if exists else NXDOMAIN)
     if 12 + len(question) + len(body) > limit:
         reply, body, count = reply | TRUNCATED, b"", 0
     return struct.pack("!6H", identifier, reply, 1, count, 0, 0) + question + body
@@ -162,6 +208,7 @@ def main():
     parser.add_argument("--address", default="0.0.0.0")
     parser.add_argument("--port", default=5353, type=int)
     parser.add_argument("--name-server", action="append", default=[], type=normalize)
+    parser.add_argument("--type", default="TXT", choices=KINDS)
     options = parser.parse_intermixed_args()
     expected = {"serve": 0, "add": 2, "remove": 1, "list": 0}[options.command]
     if len(options.values) != expected:
@@ -169,13 +216,12 @@ def main():
     if options.command == "serve":
         serve(options.records, options.address, options.port, options.name_server)
     elif options.command == "add":
-        add(options.records, *options.values)
+        add(options.records, *options.values, options.type)
     elif options.command == "remove":
         remove(options.records, *options.values)
     else:
-        for name, values in sorted(load(options.records).items()):
-            for value in values:
-                print(f"{name}  TXT  {value}")
+        for line in lines(load(options.records)):
+            print(line)
 
 
 if __name__ == "__main__":

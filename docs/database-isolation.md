@@ -26,3 +26,5 @@ This increment deliberately retains the original privileged connection for migra
 CI tests use a genuine non-owner login and verify cross-tenant isolation, transaction/pool reset and HTTP membership operations.
 
 Update (#20): the dedicated role is now mandatory outside Development/Testing; authentication/provisioning uses an EXECUTE-only role and migrations run offline. Follow the current [restricted runtime guide](database-runtime.md) rather than the transitional startup procedure above.
+
+Direct delivery (schema 61) adds no table privilege: its tables are reached only through functions, and the delivery host has a login of its own ([database runtime](database-runtime.md#schema-61-direct-delivery-adr-0268)).

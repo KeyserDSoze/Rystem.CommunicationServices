@@ -48,6 +48,7 @@ public static class MessageAdminEndpoints
             case TestSendStatus.RecipientInvalid:
                 return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.RecipientInvalid);
             case TestSendStatus.SenderNotReady: return Conflict(AdminError.SenderNotReady);
+            case TestSendStatus.SenderDomainNotReady: return Conflict(AdminError.SenderDomainNotReady);
             case TestSendStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
             case TestSendStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
             case TestSendStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);

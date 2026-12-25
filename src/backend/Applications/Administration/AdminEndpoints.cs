@@ -39,6 +39,7 @@ public static class AdminEndpoints
         app.MapTransportEndpoints();
         app.MapMessageAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();
+        app.MapSenderReadinessEndpoints();
     }
 
     internal static async ValueTask<object?> ValidateCsrf(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

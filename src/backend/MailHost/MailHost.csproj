@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <InternalsVisibleTo Include="MailHost.Tests" />
+    <ProjectReference Include="../Business/Business.csproj" />
+    <ProjectReference Include="../Infrastructures/Infrastructures.csproj" />
+    <!-- The same settings are read the same way as in the web application, without depending on its host. -->
+    <Compile Include="../Applications/Email/DkimConfiguration.cs" Link="Shared/DkimConfiguration.cs" />
+    <Compile Include="../Applications/Email/DnsResolverConfiguration.cs" Link="Shared/DnsResolverConfiguration.cs" />
+    <Compile Include="../Applications/Email/EmailDeliveryConfiguration.cs" Link="Shared/EmailDeliveryConfiguration.cs" />
+    <Compile Include="../Applications/Email/SmtpRelayConfiguration.cs" Link="Shared/SmtpRelayConfiguration.cs" />
+  </ItemGroup>
+</Project>

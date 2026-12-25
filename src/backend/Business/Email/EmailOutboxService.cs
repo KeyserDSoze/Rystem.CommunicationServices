@@ -2,7 +2,7 @@ using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Business.Email;
 
-public enum OutboxEnqueueStatus { Denied, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured }
+public enum OutboxEnqueueStatus { Denied, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured, SenderDomainNotReady }
 public sealed record OutboxEnqueueResult(OutboxEnqueueStatus Status, Guid? MessageId = null);
 
 public interface IEmailOutboxStore

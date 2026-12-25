@@ -41,7 +41,8 @@ public sealed record TransportPolicy(bool AllowPlatformRelay, bool AllowTenantRe
     };
 }
 
-/// <summary>The rule the enqueue function applies in SQL; a change here needs the same change there.</summary>
+/// <summary>The rule the enqueue function applies in SQL; a change here needs the same change there. For direct-MX
+/// the policy read by an organization allows it only while the platform has enabled direct delivery.</summary>
 public static class TransportRules
 {
     public static readonly TimeSpan MaximumRetryWindow = TimeSpan.FromHours(120);
@@ -51,8 +52,6 @@ public static class TransportRules
         {
             null => TransportSelectionStatus.NotConfigured,
             { } selected when !policy.Allows(selected) => TransportSelectionStatus.NotAllowed,
-            // No delivery engine for direct-MX yet: it is never selectable.
-            TransportKind.Direct => TransportSelectionStatus.Unavailable,
             TransportKind.TenantRelay when !tenantRelayConfigured => TransportSelectionStatus.NotConfigured,
             _ => TransportSelectionStatus.Selected
         };

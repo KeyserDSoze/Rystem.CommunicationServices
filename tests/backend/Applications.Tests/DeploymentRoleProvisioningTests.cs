@@ -15,7 +15,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_auth", "rystem_tenant", "rystem_api_key_ingress", "rystem_api_key_auth", "rystem_api_key_send",
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
-        "rystem_dns_provisioning"
+        "rystem_dns_provisioning", "rystem_delivery"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -80,6 +80,10 @@ public sealed class DeploymentRoleProvisioningTests
             await worker.ValidateAsync(runtime, tenant, Ct);
             await using var signing = new PostgresDkimSigningStore(As("rystem_signing"));
             await signing.ValidateAsync(runtime, tenant, Ct);
+            // A delivery host: its own role, plus the signing one.
+            await using var hostKeys = NpgsqlDataSource.Create(As("rystem_signing"));
+            await using var host = new PostgresDeliveryStore(As("rystem_delivery"));
+            await host.ValidateHostAsync(hostKeys, Ct);
             await using var correlation = new PostgresFeedbackCorrelationStore(As("rystem_feedback_correlation"));
             await correlation.ValidateAsync(runtime, tenant, Ct);
             await using var bounce = new PostgresRecipientBounceStore(As("rystem_bounce_feedback"));

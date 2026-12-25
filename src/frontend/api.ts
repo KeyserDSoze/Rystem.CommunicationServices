@@ -8,13 +8,13 @@ export interface Session {
   mfaVerified?: boolean;
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
-export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_unavailable","dns_record_missing","dns_unavailable",
+export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_preflight_required","direct_unavailable","dns_record_missing","dns_unavailable",
   "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","idempotency_conflict","invalid_credentials",
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
-  "request_too_large","return_path_unavailable","sender_address_invalid","sender_not_ready","sending_on_hold",
+  "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
   "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
   "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
   "unexpected","version_conflict"] as const;
@@ -559,7 +559,7 @@ export interface Transport {selected:TransportKind|null;status:DeliveryStatus;al
 export const relayTestResults=["ok","not_configured","dns_failed","address_not_allowed","connect_failed","tls_failed",
   "authentication_failed","timeout","failed"] as const;
 export type RelayTestResult=typeof relayTestResults[number];
-export interface DeliveryPolicy {organizationId:string;allowed:TransportKind[];selected:TransportKind|null;revision:number}
+export interface DeliveryPolicy {organizationId:string;allowed:TransportKind[];selected:TransportKind|null;revision:number;directPaused:boolean}
 export interface PlatformRelay {relay:Relay|null;returnPathMode:"sender"|"aligned";revision:number;source:"portal"|"deployment"}
 
 function record(value:unknown):Record<string,unknown>{
@@ -611,8 +611,9 @@ export async function testTransport():Promise<RelayTestResult>{
 const delivery="/api/admin/email/delivery";
 function deliveryPolicy(value:unknown,organizationId:string):DeliveryPolicy{
  const x=record(value);
- if(x.organizationId!==organizationId||!(x.selected===null||kind(x.selected))||!nonnegative(x.revision))throw new ApiFailure(0);
- return {organizationId,allowed:kinds(x.allowed),selected:x.selected,revision:x.revision};
+ if(x.organizationId!==organizationId||!(x.selected===null||kind(x.selected))||!nonnegative(x.revision)||
+   !["boolean","undefined"].includes(typeof x.directPaused))throw new ApiFailure(0);
+ return {organizationId,allowed:kinds(x.allowed),selected:x.selected,revision:x.revision,directPaused:x.directPaused===true};
 }
 export async function readDeliveryPolicy(organizationId:string):Promise<DeliveryPolicy>{
  if(!nonemptyId(organizationId))throw new ApiFailure(400);
@@ -638,13 +639,13 @@ export async function testPlatformRelay():Promise<RelayTestResult>{
 }
 
 // The answer of DnsProvisioningEndpoints.cs.
-export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc";
+export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc"|"return_path";
 export type DnsStatus="published"|"missing"|"different"|"conflict"|"unavailable"|"not_configured";
 const dnsReasons=["not_found","value_mismatch","multiple_records","cname_conflict","name_doubled","quoted_value","dns_unavailable",
   "not_configured","spf_include_missing","spf_invalid","spf_redirect","spf_too_many_lookups","spf_allows_all","dmarc_invalid"] as const;
 export type DnsReason=typeof dnsReasons[number];
 export interface DnsCheck {status:DnsStatus;reason:DnsReason|null;observed:string[];suggestedValue:string|null}
-export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT";value:string|null;ttl:number;
+export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT"|"MX";value:string|null;ttl:number;
   requirement:"required"|"recommended";key:{id:string;status:"pending"|"active"|"retiring";publicationVerified:boolean}|null;check:DnsCheck|null}
 export type DnsDriftState="missing"|"changed"|"not_published";
 /** What the scheduled comparison found about records the portal published. */
@@ -668,13 +669,13 @@ function dnsRecord(value:unknown,domainName:string):DnsRecord{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsRecord>,key=x.key;
  // Only names of this domain are ever shown as records to create.
- if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc"] as const)||!text(x.name,253)||
-   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!=="TXT"||
+ if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path"] as const)||!text(x.name,253)||
+   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!==(x.purpose==="return_path"?"MX":"TXT")||
    !(x.value===null||text(x.value,4096))||typeof x.ttl!=="number"||!Number.isSafeInteger(x.ttl)||x.ttl<1||
    !oneOf(x.requirement,["required","recommended"] as const)||
    !(key===null||!!key&&nonemptyId(key.id)&&oneOf(key.status,["pending","active","retiring"] as const)&&typeof key.publicationVerified==="boolean"))
    throw new ApiFailure(0);
- return {id:x.id,purpose:x.purpose,name:x.name,relativeName:x.relativeName,type:x.type,value:x.value,ttl:x.ttl,requirement:x.requirement,
+ return {id:x.id,purpose:x.purpose,name:x.name,relativeName:x.relativeName,type:x.type as DnsRecord["type"],value:x.value,ttl:x.ttl,requirement:x.requirement,
    key:key?{id:key.id,status:key.status,publicationVerified:key.publicationVerified}:null,check:dnsCheck(x.check)};
 }
 const providerChecks=["success","unauthorized","zone_not_found","conflict","rate_limited","unavailable","uncertain"] as const;
@@ -828,7 +829,7 @@ const values=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(
 function dnsChange(value:unknown):DnsChange{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsChange>;
- if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc"] as const)||!text(x.name,253)||!text(x.type,8)||
+ if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path"] as const)||!text(x.name,253)||!text(x.type,8)||
    !oneOf(x.kind,["create","add_value","satisfied","replace","remove","manual","blocked"] as const)||
    !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean"||
    !(x.reason===null||text(x.reason,64)))throw new ApiFailure(0);
@@ -885,8 +886,11 @@ export type RecipientState=typeof recipientStates[number];
 const unitStates=["pending","leased","handing_off","accepted","rejected","uncertain","expired","failed"] as const;
 export interface MessageRecipient {address:string|null;kind:"to"|"cc"|"bcc";state:RecipientState;replyCode:number|null;
   enhancedStatus:string|null;bounce:"bounced"|"delayed"|null}
+/** How a unit delivered directly was encrypted. */
+export const encryptions=["none","unverified","verified"] as const;
+export type Encryption=typeof encryptions[number];
 export interface MessageDelivery {transport:TransportKind;state:typeof unitStates[number];attempts:number;nextAttemptAt:string|null;
-  expiresAt:string;reason:string|null}
+  expiresAt:string;reason:string|null;tls:Encryption|null}
 export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test";state:MessageState;failure:string|null;
   from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[]}
 export interface MessagePage {items:Message[];next:string|null}
@@ -907,8 +911,10 @@ function messageDelivery(value:unknown):MessageDelivery{
   if(!value||typeof value!=="object")throw new ApiFailure(0);
   const x=value as Partial<MessageDelivery>;
   if(!kind(x.transport)||!oneOf(x.state,unitStates)||typeof x.attempts!=="number"||!Number.isSafeInteger(x.attempts)||x.attempts<0||
-    !instantOrNull(x.nextAttemptAt)||!validDate(x.expiresAt)||!(x.reason===null||code(x.reason)))throw new ApiFailure(0);
-  return {transport:x.transport,state:x.state,attempts:x.attempts,nextAttemptAt:x.nextAttemptAt,expiresAt:x.expiresAt,reason:x.reason};
+    !instantOrNull(x.nextAttemptAt)||!validDate(x.expiresAt)||!(x.reason===null||code(x.reason))||
+    !(x.tls===null||x.tls===undefined||oneOf(x.tls,encryptions)))throw new ApiFailure(0);
+  return {transport:x.transport,state:x.state,attempts:x.attempts,nextAttemptAt:x.nextAttemptAt,expiresAt:x.expiresAt,reason:x.reason,
+    tls:x.tls??null};
 }
 function message(value:unknown):Message{
   if(!value||typeof value!=="object")throw new ApiFailure(0);
@@ -1039,4 +1045,104 @@ export async function testTemplate(id:string,version:number,senderId:string,reci
   const sent=(v as {messageId?:unknown}|null)?.messageId;
   if(!nonemptyId(sent))throw new ApiFailure(0);
   return sent;
+}
+
+// Direct delivery, platform side (DeliveryPlatformEndpoints.cs).
+export interface DirectLimits {destinationSessions:number;destinationPerMinute:number;addressSessions:number;tenantConcurrent:number;tenantPerMinute:number}
+export const preflightChecks=["outbound_port","egress_address","reverse_dns","blocklist","bounce_host","spf","keys"] as const;
+export type PreflightCheck=typeof preflightChecks[number];
+export interface PreflightResult {check:PreflightCheck;outcome:"passed"|"failed"|"inconclusive";code:string}
+export interface DirectCheck {node:string;checkedAt:string;passed:boolean;current:boolean;results:PreflightResult[]}
+export interface DirectAddress {id:string;publicAddress:string;localAddress:string;ehloName:string;enabled:boolean;paused:boolean;
+  staticConfirmed:boolean;revision:number;warmupStartedOn:string|null;warmupDay:number|null;sentToday:number;usable:boolean;checks:DirectCheck[]}
+export interface DirectNode {name:string;localAddresses:string[]}
+export interface DirectSettings {enabled:boolean;bounceHost:string|null;spfInclude:string|null;returnPathLabel:string;probeDomains:string[];
+  blocklists:string[];limits:DirectLimits;warmupCaps:number[];revision:number;preflightRequestedAt:string|null;
+  addresses:DirectAddress[];nodes:DirectNode[]}
+export type DirectSettingsInput=Pick<DirectSettings,"bounceHost"|"spfInclude"|"returnPathLabel"|"probeDomains"|"blocklists"|"limits"|"warmupCaps">
+  &{expectedRevision:number};
+export interface DirectAddressInput {id?:string;publicAddress:string;localAddress:string;ehloName:string;enabled:boolean;paused:boolean;
+  staticConfirmed:boolean;warmup:boolean;expectedRevision:number}
+
+const nameOrNull=(x:unknown):x is string|null=>x===null||text(x,253);
+const hostNames=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(y=>text(y,253));
+function directAddress(value:unknown):DirectAddress{
+ const x=record(value);
+ if(!nonemptyId(x.id)||!text(x.publicAddress,64)||!text(x.localAddress,64)||!text(x.ehloName,253)||typeof x.enabled!=="boolean"||
+   typeof x.paused!=="boolean"||typeof x.staticConfirmed!=="boolean"||!nonnegative(x.revision)||
+   !(x.warmupStartedOn===null||text(x.warmupStartedOn,10))||!(x.warmupDay===null||typeof x.warmupDay==="number"&&Number.isSafeInteger(x.warmupDay))||
+   !nonnegative(x.sentToday)||typeof x.usable!=="boolean"||!Array.isArray(x.checks)||x.checks.length>100)throw new ApiFailure(0);
+ return {id:x.id,publicAddress:x.publicAddress,localAddress:x.localAddress,ehloName:x.ehloName,enabled:x.enabled,paused:x.paused,
+   staticConfirmed:x.staticConfirmed,revision:x.revision,warmupStartedOn:x.warmupStartedOn,warmupDay:x.warmupDay,sentToday:x.sentToday,
+   usable:x.usable,checks:x.checks.map(directCheck)};
+}
+function directCheck(value:unknown):DirectCheck{
+ const x=record(value);
+ if(!text(x.node,63)||!validDate(x.checkedAt)||typeof x.passed!=="boolean"||typeof x.current!=="boolean"||
+   !Array.isArray(x.results)||x.results.length>20)throw new ApiFailure(0);
+ return {node:x.node,checkedAt:x.checkedAt as string,passed:x.passed,current:x.current,results:x.results.map(item=>{
+   const r=record(item);
+   if(!oneOf(r.check,preflightChecks)||!oneOf(r.outcome,["passed","failed","inconclusive"] as const)||!code(r.code))throw new ApiFailure(0);
+   return {check:r.check,outcome:r.outcome,code:r.code};
+ })};
+}
+function directSettings(value:unknown):DirectSettings{
+ const x=record(value),limits=record(x.limits);
+ const count=(key:keyof DirectLimits)=>{const n=limits[key];if(!nonnegative(n))throw new ApiFailure(0);return n;};
+ if(typeof x.enabled!=="boolean"||!nameOrNull(x.bounceHost)||!nameOrNull(x.spfInclude)||!text(x.returnPathLabel,63)||
+   !hostNames(x.probeDomains)||!hostNames(x.blocklists)||!Array.isArray(x.warmupCaps)||!x.warmupCaps.every(nonnegative)||
+   !nonnegative(x.revision)||!(x.preflightRequestedAt===null||validDate(x.preflightRequestedAt))||
+   !Array.isArray(x.addresses)||x.addresses.length>50||!Array.isArray(x.nodes)||x.nodes.length>100)throw new ApiFailure(0);
+ return {enabled:x.enabled,bounceHost:x.bounceHost,spfInclude:x.spfInclude,returnPathLabel:x.returnPathLabel,probeDomains:x.probeDomains,
+   blocklists:x.blocklists,limits:{destinationSessions:count("destinationSessions"),destinationPerMinute:count("destinationPerMinute"),
+     addressSessions:count("addressSessions"),tenantConcurrent:count("tenantConcurrent"),tenantPerMinute:count("tenantPerMinute")},
+   warmupCaps:x.warmupCaps,revision:x.revision,preflightRequestedAt:x.preflightRequestedAt as string|null,
+   addresses:x.addresses.map(directAddress),nodes:x.nodes.map(item=>{
+     const n=record(item);
+     if(!text(n.name,63)||!hostNames(n.localAddresses))throw new ApiFailure(0);
+     return {name:n.name,localAddresses:n.localAddresses};
+   })};
+}
+async function directPost(path:string,body:unknown):Promise<DirectSettings>{
+ return directSettings(await request(delivery+path,"POST",body,await token()));
+}
+export async function readDirectSettings():Promise<DirectSettings>{return directSettings(await request(delivery+"/settings","GET"));}
+export const saveDirectSettings=(input:DirectSettingsInput)=>directPost("/settings",input);
+export const enableDirect=(enabled:boolean,expectedRevision:number)=>directPost("/settings/enabled",{enabled,expectedRevision});
+export const saveDirectAddress=(input:DirectAddressInput)=>directPost("/addresses",input);
+export const requestPreflight=()=>directPost("/preflight",{});
+export async function pauseDirect(organizationId:string,paused:boolean):Promise<DeliveryPolicy>{
+ if(!nonemptyId(organizationId))throw new ApiFailure(400);
+ return deliveryPolicy(await request(delivery+"/organizations/"+organizationId+"/pause","POST",{paused},await token()),organizationId);
+}
+
+// What the organization's sender domains need for direct delivery (SenderReadinessEndpoints.cs).
+export const readinessRecords=["return_mx","spf","dmarc","dkim"] as const;
+export type ReadinessRecord=typeof readinessRecords[number];
+export interface SenderRecord {id:ReadinessRecord;name:string;type:"TXT"|"MX";value:string|null}
+export interface SenderDomainReadiness {domainId:string;domain:string;ready:boolean;missing:ReadinessRecord[];checkedAt:string|null;records:SenderRecord[]}
+export interface SenderReadinessView {bounceHost:string|null;spfInclude:string|null;returnPathLabel:string;domains:SenderDomainReadiness[]}
+function senderReadiness(value:unknown):SenderReadinessView{
+ const x=record(value);
+ if(!nameOrNull(x.bounceHost)||!nameOrNull(x.spfInclude)||!text(x.returnPathLabel,63)||!Array.isArray(x.domains)||x.domains.length>1000)
+   throw new ApiFailure(0);
+ return {bounceHost:x.bounceHost,spfInclude:x.spfInclude,returnPathLabel:x.returnPathLabel,domains:x.domains.map(item=>{
+   const d=record(item);
+   if(!nonemptyId(d.domainId)||!text(d.domain,253)||typeof d.ready!=="boolean"||!Array.isArray(d.missing)||
+     !d.missing.every(m=>oneOf(m,readinessRecords))||!(d.checkedAt===null||validDate(d.checkedAt))||
+     !Array.isArray(d.records)||d.records.length>10)throw new ApiFailure(0);
+   return {domainId:d.domainId,domain:d.domain,ready:d.ready,missing:d.missing as ReadinessRecord[],checkedAt:d.checkedAt as string|null,
+     records:d.records.map(entry=>{
+       const r=record(entry);
+       if(!oneOf(r.id,readinessRecords)||!text(r.name,253)||!oneOf(r.type,["TXT","MX"] as const)||!(r.value===null||text(r.value,4096)))
+         throw new ApiFailure(0);
+       return {id:r.id,name:r.name,type:r.type,value:r.value};
+     })};
+ })};
+}
+const readinessPath="/api/admin/email/sender-readiness";
+export async function readSenderReadiness():Promise<SenderReadinessView>{return senderReadiness(await request(readinessPath,"GET"));}
+export async function checkSenderReadiness(domainId:string):Promise<SenderReadinessView>{
+ if(!nonemptyId(domainId))throw new ApiFailure(400);
+ return senderReadiness(await request(readinessPath+"/"+domainId+"/check","POST",{},await token()));
 }

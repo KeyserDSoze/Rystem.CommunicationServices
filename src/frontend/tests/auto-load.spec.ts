@@ -18,6 +18,8 @@ async function portal(page:Page,platform=false){
     if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
     if(path.endsWith("/email/transport"))return json({selected:"platform_relay",status:"selected",allowed:["platform_relay"],relay:null,returnPathMode:"sender",retryWindowHours:24,revision:1});
     if(path.endsWith("/platform-relay"))return json({relay:null,returnPathMode:"sender",revision:0,source:"deployment"});
+    if(path.endsWith("/delivery/settings"))return json({enabled:false,bounceHost:null,spfInclude:null,returnPathLabel:"bounce",probeDomains:[],blocklists:["zen.spamhaus.org"],
+      limits:{destinationSessions:2,destinationPerMinute:30,addressSessions:20,tenantConcurrent:10,tenantPerMinute:100},warmupCaps:[50],revision:1,preflightRequestedAt:null,addresses:[],nodes:[]});
     if(path.endsWith("/organizations"))return json([{id:tenantId,name:"Platform",createdAt:at,active:true}]);
     if(path.endsWith("/organizations/current"))return json({id:tenantId,name:"Example",createdAt:at});
     if(path.endsWith("/administrators"))return json([{id,tenantId,username:"owner",enabled:true,mustChangePassword:false,isPlatformAdministrator:platform}]);
@@ -69,7 +71,7 @@ test("platform sections load when opened",async({page})=>{
   await expect(page.getByText("No relay is saved here",{exact:false})).toBeVisible();
   await expect(button(page,"Delivery options")).toBeVisible();
   await page.waitForTimeout(300);
-  expect([...calls].sort()).toEqual(["GET email/delivery/platform-relay","GET organizations"]);
+  expect([...calls].sort()).toEqual(["GET email/delivery/platform-relay","GET email/delivery/settings","GET organizations"]);
 });
 
 test("a failed automatic load is not retried by itself",async({page})=>{

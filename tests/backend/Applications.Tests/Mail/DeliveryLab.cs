@@ -21,6 +21,9 @@ internal sealed class DeliveryLab : IAsyncDisposable
         + "rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint), "
         + "rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision), "
         + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision)";
+    public const string HostFunctions = WorkerFunctions + ", rystem_delivery_reserve(uuid,uuid,uuid,uuid,text,text[]), "
+        + "rystem_delivery_finish(uuid,uuid,uuid,uuid,text,boolean), rystem_delivery_heartbeat(text,text[],integer[]), "
+        + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb)";
     public const string RelayPassword = "synthetic-relay-password";
     private readonly List<string> roles = [];
     private readonly List<IAsyncDisposable> stores = [];
@@ -42,6 +45,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
     public Guid DomainId { get; } = Guid.NewGuid();
     public Guid DkimKeyId { get; } = Guid.NewGuid();
     public MembershipActor Actor => new(TenantId, AdminId, 0);
+    public byte[] WrappingKey { get; } = RandomNumberGenerator.GetBytes(32);
     public TransportCredentialProtector Credentials { get; } =
         new("relay-test-v1", Enumerable.Range(64, 32).Select(x => (byte)x).ToArray());
     public PostgresDeliveryStore Store { get; private set; } = null!;
@@ -49,6 +53,9 @@ internal sealed class DeliveryLab : IAsyncDisposable
     public PostgresApiKeyStore Keys { get; private set; } = null!;
     public Guid ApiKey => apiKey;
     public string WorkerConnection { get; private set; } = "";
+    public string SigningConnection { get; private set; } = "";
+    public string ScopedConnection => scoped;
+    public DomainAdmissionPolicy Policy => policy;
     public TenantDatabase Database => database;
     public NpgsqlDataSource Source => source;
 
@@ -64,7 +71,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         source = NpgsqlDataSource.Create(scoped);
         await new PostgresAdministratorStore(source).MigrateAsync();
         database = new TenantDatabase(source, null);
-        dkim = new DkimKeyProtector("synthetic", RandomNumberGenerator.GetBytes(32));
+        dkim = new DkimKeyProtector("synthetic", WrappingKey);
         var key = dkim.Generate(new DkimKeyIdentity(TenantId, DomainId, DkimKeyId, "mail.test"));
         await ExecuteAsync($"""
             INSERT INTO tenants(id,name) VALUES ('{TenantId}','Synthetic');
@@ -101,6 +108,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         var enqueue = Track(new PostgresEmailOutboxStore(enqueueRole));
         Store = Track(new PostgresDeliveryStore(WorkerConnection));
         SecondStore = Track(new PostgresDeliveryStore(WorkerConnection));
+        SigningConnection = signingRole;
         var signing = Track(new PostgresDkimSigningStore(signingRole));
         await authorization.ValidateAsync(source, database, Ct);
         await enqueue.ValidateAsync(source, database, Ct);

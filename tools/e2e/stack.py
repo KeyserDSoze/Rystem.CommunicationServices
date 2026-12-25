@@ -2,7 +2,7 @@
 """Start and stop the disposable local stack (deploy/compose.e2e.yml).
 
     stack.py up                  build and start, print the address and the temporary password
-    stack.py dns NAME VALUE      publish a TXT record in the stack's DNS stub
+    stack.py dns NAME VALUE      publish a record in the stack's DNS stub (TXT, or --type MX, A, AAAA, PTR)
     stack.py dns                 list the published records
     stack.py status              print the addresses again (never the initial password)
     stack.py down                stop and remove containers, volumes, network and secrets
@@ -31,8 +31,10 @@ import dns_stub
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "compose.e2e.yml"
-PORTS = {"admin": 9443, "api": 9444, "mail": 9445}
+PORTS = {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446}
 MARKER = "stack.json"
+# The MX of the recipient domain the end-to-end test delivers to.
+RECEIVER_HOST = "mx.rystem-e2e-receiver.org"
 
 
 class StackError(Exception):
@@ -104,7 +106,8 @@ def free_subnet(used):
 
 def environment(state, values, ports, subnet, host):
     return {**values, "RYSTEM_STATE": str(state), "RYSTEM_SUBNET": subnet, "RYSTEM_HOST": host,
-            "RYSTEM_ADMIN_PORT": ports["admin"], "RYSTEM_API_PORT": ports["api"], "RYSTEM_MAIL_PORT": ports["mail"]}
+            "RYSTEM_ADMIN_PORT": ports["admin"], "RYSTEM_API_PORT": ports["api"], "RYSTEM_MAIL_PORT": ports["mail"],
+            "RYSTEM_RECEIVER_PORT": ports["receiver"]}
 
 
 def run(*command, cwd=ROOT, env=None, what=None):
@@ -158,6 +161,9 @@ def certificates(folder, host):
     # The capture server's own certificate, trusted by the application alone.
     key_and("-x509", "-days", "30", "-subj", "/CN=mailpit", "-addext", "subjectAltName=DNS:mailpit",
             "-keyout", "relay.key", "-out", "relay.crt")
+    # The receiving server of direct delivery, trusted by the delivery host alone.
+    key_and("-x509", "-days", "30", "-subj", "/CN=" + RECEIVER_HOST, "-addext", "subjectAltName=DNS:" + RECEIVER_HOST,
+            "-keyout", "receiver.key", "-out", "receiver.crt")
     return openssl
 
 
@@ -203,7 +209,8 @@ def wait_until_ready(info, state):
     probes = {
         "Portal": lambda: get(info["adminPort"], "/api/admin/auth/csrf", context, {"Host": info["host"]}),
         "Public API": lambda: get(info["apiPort"], "/api/email/openapi.json", context, {"Host": info["host"]}),
-        "Mail capture": lambda: get(info["mailPort"], "/api/v1/info", headers={"Authorization": authorization})
+        "Mail capture": lambda: get(info["mailPort"], "/api/v1/info", headers={"Authorization": authorization}),
+        "Receiving server": lambda: get(info["receiverPort"], "/api/v1/info", headers={"Authorization": authorization})
     }
     deadline = time.monotonic() + 120
     for name, probe in probes.items():
@@ -232,6 +239,7 @@ def describe(info, state):
   Portal         https://{host}:{info['adminPort']}
   Sign in as     admin   (leave the organization ID empty)
   Captured mail  http://127.0.0.1:{info['mailPort']}   user rystem   password {info['mailPassword']}
+  Direct mail    http://127.0.0.1:{info['receiverPort']}   same user and password (docs/getting-started.md)
   Public API     https://{host}:{info['apiPort']}
   Certificate    {ca}
                  For this run only and not installed anywhere: accept the browser warning, and for curl
@@ -275,24 +283,25 @@ def up(project, state, host):
         step("Building the portal")
         build_portal(state / "portal")
         step("Building the application image (slow the first time)")
-        compose(project, state, "build", "application", "verify", what="Application image build")
+        compose(project, state, "build", "application", "verify", "delivery", what="Image build")
         step("Starting PostgreSQL, DNS stub, simulated Azure DNS and mail capture")
-        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit")
+        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit", "receiver", "egress")
         step("Creating database roles, migrating and granting")
         compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
         compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")
         compose(project, state, "run", "--rm", "-T", "migrate", what="Migration")
         compose(project, state, "run", "--rm", "-T", "provision", "grant", what="Grants")
         step("Starting the application and the edges")
-        compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge")
+        compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge", "delivery")
         info = {"project": project, "host": host, "adminPort": ports["admin"], "apiPort": ports["api"],
-                "mailPort": ports["mail"], "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
+                "mailPort": ports["mail"], "receiverPort": ports["receiver"], "subnet": subnet,
+                "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
                 "option": "" if project == "rystem-try" else f" --project {project} --state {state}"}
         wait_until_ready(info, state)
     except BaseException:
         if (state / "env").exists():
             try:
-                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal"))
+                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "delivery"))
             except StackError:
                 pass
         down(project, state)
@@ -323,6 +332,7 @@ def main(arguments=None):
     parser.add_argument("--state", type=Path, help="private folder for secrets and certificates")
     parser.add_argument("--host", default="rystem.localhost", help="browser host name (default: %(default)s)")
     parser.add_argument("--password-file", type=Path, help="up: also write the temporary password here (mode 0600)")
+    parser.add_argument("--type", default="TXT", choices=dns_stub.KINDS, help="dns: record type (default: %(default)s)")
     options = parser.parse_intermixed_args(arguments)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", options.project):
         parser.error("a project name has lower case letters, digits, - and _")
@@ -345,12 +355,11 @@ def main(arguments=None):
             read_info(state)
             records = state / "dns" / "records.json"
             if options.values:
-                dns_stub.add(records, *options.values)
+                dns_stub.add(records, *options.values, options.type)
                 print("Published.")
             else:
-                for name, values in sorted(dns_stub.load(records).items()):
-                    for value in values:
-                        print(f"{name}  TXT  {value}")
+                for line in dns_stub.lines(dns_stub.load(records)):
+                    print(line)
     except (StackError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

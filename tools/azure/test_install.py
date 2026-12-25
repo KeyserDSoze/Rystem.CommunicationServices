@@ -457,7 +457,8 @@ class DatabaseContractTests(unittest.TestCase):
         import prepare_sql_principals
         roles = {path.stem for path in (ROOT / "deploy" / "database" / "roles").glob("*.sql")}
         identities = (ROOT / "infra" / "azure" / "install" / "identities.tf").read_text(encoding="utf-8")
-        self.assertEqual(roles, set(prepare_sql_principals.ROLES.values()))
+        # A delivery host is not packaged for Azure yet: its role exists only in password-authenticated databases.
+        self.assertEqual(roles - {"rystem_delivery"}, set(prepare_sql_principals.ROLES.values()))
         for capability, role in prepare_sql_principals.ROLES.items():
             self.assertRegex(identities, rf'\b{capability}\s+= "{role}"')
 

@@ -83,6 +83,7 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             5 => new(OutboxEnqueueStatus.CapacityExceeded),
             6 => new(OutboxEnqueueStatus.RecipientSuppressed),
             7 => new(OutboxEnqueueStatus.TransportNotConfigured),
+            10 => new(OutboxEnqueueStatus.SenderDomainNotReady),
             _ => new(OutboxEnqueueStatus.Denied)
         };
     }

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Mail;
@@ -16,15 +18,24 @@ public static class DeliveryPlatformEndpoints
         group.MapGet("/platform-relay", ReadRelay);
         group.MapPost("/platform-relay", SaveRelay).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/platform-relay/test", TestRelay).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/organizations/{id:guid}/pause", Pause).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/settings", ReadDirect);
+        group.MapPost("/settings", SaveDirect).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/settings/enabled", EnableDirect).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/addresses", SaveAddress).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/preflight", RequestPreflight).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static async Task<IResult> ReadPolicy(Guid id, HttpContext http, TransportConfigurationService service,
-        CancellationToken ct)
+        DirectPlatformService direct, CancellationToken ct)
     {
         var (outcome, policy) = await service.ReadPolicyAsync(TransportEndpoints.Actor(http), id, ct);
-        return outcome != TransportOutcome.Success ? TransportEndpoints.Failure(http, outcome) : Results.Ok(new
+        if (outcome != TransportOutcome.Success) return TransportEndpoints.Failure(http, outcome);
+        var (pause, paused) = await direct.PauseAsync(TransportEndpoints.Actor(http), id, null, ct);
+        return pause != DirectOutcome.Success ? Failure(pause) : Results.Ok(new
         {
             organizationId = id,
+            directPaused = paused,
             allowed = TransportEndpoints.Allowed(policy!.Policy),
             selected = policy.Selected is { } kind ? TransportKinds.Name(kind) : null,
             revision = policy.Revision
@@ -32,11 +43,91 @@ public static class DeliveryPlatformEndpoints
     }
 
     private static async Task<IResult> SavePolicy(Guid id, PolicyRequest request, HttpContext http,
-        TransportConfigurationService service, CancellationToken ct)
+        TransportConfigurationService service, DirectPlatformService direct, CancellationToken ct)
     {
         var outcome = await service.SavePolicyAsync(TransportEndpoints.Actor(http), id, request.Allowed, request.ExpectedRevision, ct);
-        return outcome == TransportOutcome.Success ? await ReadPolicy(id, http, service, ct) : TransportEndpoints.Failure(http, outcome);
+        return outcome == TransportOutcome.Success ? await ReadPolicy(id, http, service, direct, ct)
+            : TransportEndpoints.Failure(http, outcome);
     }
+
+    private static async Task<IResult> Pause(Guid id, PauseRequest request, HttpContext http,
+        TransportConfigurationService service, DirectPlatformService direct, CancellationToken ct)
+    {
+        if (request.Paused is not { } paused) return Failure(DirectOutcome.Invalid);
+        var (outcome, _) = await direct.PauseAsync(TransportEndpoints.Actor(http), id, paused, ct);
+        return outcome == DirectOutcome.Success ? await ReadPolicy(id, http, service, direct, ct) : Failure(outcome);
+    }
+
+    private static async Task<IResult> ReadDirect(HttpContext http, DirectPlatformService direct, CancellationToken ct)
+    {
+        if (await direct.ReadAsync(TransportEndpoints.Actor(http), ct) is not { } stored) return Results.Forbid();
+        var view = JsonNode.Parse(stored.GetRawText())!;
+        // Stored by number; named for readers.
+        foreach (var result in view["addresses"]!.AsArray().SelectMany(address => address!["checks"]!.AsArray())
+            .SelectMany(checks => checks!["results"]?.AsArray() ?? []))
+            result!["check"] = JsonNamingPolicy.SnakeCaseLower.ConvertName(((PreflightCheck)result["check"]!.GetValue<int>()).ToString());
+        return Results.Ok(view);
+    }
+
+    private static async Task<IResult> SaveDirect(SettingsRequest request, HttpContext http, DirectPlatformService direct,
+        CancellationToken ct)
+    {
+        var limits = request.Limits;
+        var outcome = await direct.SaveSettingsAsync(TransportEndpoints.Actor(http), new(request.BounceHost, request.SpfInclude,
+            request.ReturnPathLabel, request.ProbeDomains, request.Blocklists,
+            limits is null ? null : new(limits.DestinationSessions, limits.DestinationPerMinute, limits.AddressSessions,
+                limits.TenantConcurrent, limits.TenantPerMinute), request.WarmupCaps, request.ExpectedRevision), ct);
+        return outcome == DirectOutcome.Success ? await ReadDirect(http, direct, ct) : Failure(outcome);
+    }
+
+    private static async Task<IResult> EnableDirect(EnableRequest request, HttpContext http, DirectPlatformService direct,
+        CancellationToken ct)
+    {
+        var outcome = await direct.EnableAsync(TransportEndpoints.Actor(http), request.Enabled, request.ExpectedRevision, ct);
+        return outcome == DirectOutcome.Success ? await ReadDirect(http, direct, ct) : Failure(outcome);
+    }
+
+    private static async Task<IResult> SaveAddress(AddressRequest request, HttpContext http, DirectPlatformService direct,
+        CancellationToken ct)
+    {
+        var outcome = await direct.SaveAddressAsync(TransportEndpoints.Actor(http), new(request.Id, request.PublicAddress,
+            request.LocalAddress, request.EhloName, request.Enabled, request.Paused, request.StaticConfirmed, request.Warmup,
+            request.ExpectedRevision), ct);
+        return outcome == DirectOutcome.Success ? await ReadDirect(http, direct, ct) : Failure(outcome);
+    }
+
+    private static async Task<IResult> RequestPreflight(HttpContext http, DirectPlatformService direct, CancellationToken ct)
+    {
+        var outcome = await direct.RequestPreflightAsync(TransportEndpoints.Actor(http), ct);
+        return outcome == DirectOutcome.Success ? await ReadDirect(http, direct, ct) : Failure(outcome);
+    }
+
+    private static IResult Failure(DirectOutcome outcome) => outcome switch
+    {
+        DirectOutcome.Forbidden => Results.Forbid(),
+        DirectOutcome.NotFound => AdminError.Result(StatusCodes.Status404NotFound, AdminError.NotFound),
+        DirectOutcome.VersionConflict => AdminError.Result(StatusCodes.Status409Conflict, AdminError.VersionConflict),
+        DirectOutcome.PreflightRequired => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DirectPreflightRequired),
+        _ => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest)
+    };
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record PauseRequest(bool? Paused);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record LimitsRequest(int? DestinationSessions, int? DestinationPerMinute, int? AddressSessions,
+        int? TenantConcurrent, int? TenantPerMinute);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record SettingsRequest(string? BounceHost, string? SpfInclude, string? ReturnPathLabel,
+        string?[]? ProbeDomains, string?[]? Blocklists, LimitsRequest? Limits, int[]? WarmupCaps, long? ExpectedRevision);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record EnableRequest(bool? Enabled, long? ExpectedRevision);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record AddressRequest(Guid? Id, string? PublicAddress, string? LocalAddress, string? EhloName, bool? Enabled,
+        bool? Paused, bool? StaticConfirmed, bool? Warmup, long? ExpectedRevision);
 
     private static async Task<IResult> ReadRelay(HttpContext http, TransportConfigurationService service, CancellationToken ct) =>
         await service.ReadPlatformRelayAsync(TransportEndpoints.Actor(http), ct) is not { } settings ? Results.Forbid() : Results.Ok(new

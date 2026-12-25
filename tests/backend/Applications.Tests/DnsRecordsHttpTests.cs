@@ -117,6 +117,45 @@ public sealed class DnsRecordsHttpTests : TransportFixture
     }
 
     [Fact]
+    public async Task With_direct_delivery_the_return_path_records_are_asked_and_checked_by_their_type()
+    {
+        await using var host = DnsHost();
+        using var browser = await PlatformAsync(host);
+        var domain = await RegisterAsync(browser);
+        await VerifyOwnershipAsync(browser, domain);
+        await ExecuteAsync("""
+            UPDATE email_direct_settings SET enabled=true, bounce_host='mx.platform.rystem.com',
+                spf_include='direct.platform.rystem.com';
+            INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,allow_tenant_relay,allow_direct,revision)
+                SELECT id,true,true,true,1 FROM tenants
+            """);
+        await SelectAsync(browser, "direct");
+        var bounce = "bounce." + Name;
+
+        var view = await ReadAsync(browser, Dns(domain));
+        Assert.Equal(("direct", "direct.platform.rystem.com"),
+            (Text(view, "transport"), Text(view.GetProperty("spfInclude"), "value")));
+        Assert.Equal(["ownership", "return_path", "spf", "dmarc"], Ids(view).Where(x => x != "dkim"));
+        var mx = Record(view, "return_mx");
+        Assert.Equal((bounce, "MX", "10 mx.platform.rystem.com", "required"),
+            (Text(mx, "name"), Text(mx, "type"), Text(mx, "value"), Text(mx, "requirement")));
+        Assert.Equal((bounce, "required"), (Text(Record(view, "spf"), "name"), Text(Record(view, "spf"), "requirement")));
+        Assert.Equal("required", Text(Record(view, "dmarc"), "requirement"));
+
+        view = await CheckAsync(browser, domain);
+        Assert.Equal(("missing", "not_found"), Status(view, "return_mx"));
+        lock (zone)
+            zone[bounce] =
+            [
+                LoopbackRecord.Mx(bounce, 10, "mx.platform.rystem.com"),
+                LoopbackRecord.Txt(bounce, "v=spf1 include:direct.platform.rystem.com -all")
+            ];
+        view = await CheckAsync(browser, domain);
+        Assert.Equal("published", Status(view, "return_mx").Item1);
+        Assert.Equal("published", Status(view, "spf").Item1);
+    }
+
+    [Fact]
     public async Task A_check_reports_what_is_published_without_recording_a_proof()
     {
         await using var host = DnsHost();

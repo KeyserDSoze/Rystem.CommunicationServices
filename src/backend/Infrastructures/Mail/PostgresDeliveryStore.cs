@@ -1,4 +1,6 @@
+using System.Net;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Email;
@@ -9,8 +11,10 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-/// <summary>The delivery role: five restricted functions and no table privilege.</summary>
-public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDeliveryStore, IAsyncDisposable
+/// <summary>The delivery role: restricted functions and no table privilege. The dispatcher of the web application
+/// holds five functions; a delivery host also reserves sending addresses and runs their checks.</summary>
+public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
+    : IDeliveryStore, IDirectRouteStore, IPreflightStore, IAsyncDisposable
 {
     // Ownership transfers to the store; callers must not share this pool.
     private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
@@ -18,6 +22,18 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDelive
     public PostgresDeliveryStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
+    private static readonly (string Name, int Arguments)[] Dispatcher =
+    [
+        ("rystem_delivery_claim", 1), ("rystem_delivery_route", 4), ("rystem_delivery_begin", 8),
+        ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5)
+    ];
+    private static readonly (string Name, int Arguments)[] DeliveryHost =
+    [
+        .. Dispatcher, ("rystem_delivery_reserve", 6), ("rystem_delivery_finish", 6), ("rystem_delivery_heartbeat", 3),
+        ("rystem_delivery_preflight_claim", 2), ("rystem_delivery_preflight_complete", 5)
+    ];
+
+    /// <summary>The dispatcher inside the web application, whose other database roles it must differ from.</summary>
     public async Task ValidateAsync(NpgsqlDataSource authSource, TenantDatabase tenant, CancellationToken ct = default)
     {
         validated = false;
@@ -30,6 +46,27 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDelive
             identity.Database != admin.Database || identity.Schema != admin.Schema ||
             identity.Database != scoped.Database || identity.Schema != scoped.Schema)
             throw new InvalidOperationException("Delivery requires a distinct role in the same database/schema.");
+        await RequireOnlyAsync(connection, Dispatcher, ct);
+        validated = true;
+    }
+
+    /// <summary>A delivery host holds only this capability and the DKIM signing one, which must be another role.</summary>
+    public async Task ValidateHostAsync(NpgsqlDataSource signing, CancellationToken ct = default)
+    {
+        validated = false;
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var other = await signing.OpenConnectionAsync(ct);
+        var identity = await RuntimeDatabaseGuard.IdentityAsync(connection, ct);
+        var keys = await RuntimeDatabaseGuard.IdentityAsync(other, ct);
+        if (identity.Role == keys.Role || identity.Database != keys.Database || identity.Schema != keys.Schema)
+            throw new InvalidOperationException("Delivery and signing need distinct roles in the same database/schema.");
+        await RequireOnlyAsync(connection, DeliveryHost, ct);
+        validated = true;
+    }
+
+    private static async Task RequireOnlyAsync(NpgsqlConnection connection, (string Name, int Arguments)[] functions,
+        CancellationToken ct)
+    {
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
                 AND NOT has_schema_privilege(current_user,current_schema(),'CREATE')
@@ -41,26 +78,21 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDelive
                         OR CASE WHEN c.relkind='S' THEN has_sequence_privilege(current_user,c.oid,'USAGE,SELECT,UPDATE')
                             ELSE has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                                 OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END))
-                AND (SELECT count(*)=5 AND COALESCE(bool_and(p.prosecdef
+                AND (SELECT count(*)=cardinality(@names) AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
-                    AND ((p.proname='rystem_delivery_claim' AND p.pronargs=1)
-                        OR (p.proname='rystem_delivery_route' AND p.pronargs=4)
-                        OR (p.proname='rystem_delivery_begin' AND p.pronargs=8)
-                        OR (p.proname='rystem_delivery_complete' AND p.pronargs=10)
-                        OR (p.proname='rystem_delivery_release' AND p.pronargs=5))),false)
+                    AND p.pronargs=(@arguments)[array_position(@names,p.proname::text)]),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname IN ('rystem_delivery_claim','rystem_delivery_route',
-                        'rystem_delivery_begin','rystem_delivery_complete','rystem_delivery_release'))
+                    WHERE n.nspname=current_schema() AND p.proname::text=ANY(@names))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                    WHERE n.nspname=current_schema() AND p.proname NOT IN ('rystem_delivery_claim','rystem_delivery_route',
-                        'rystem_delivery_begin','rystem_delivery_complete','rystem_delivery_release')
+                    WHERE n.nspname=current_schema() AND NOT p.proname::text=ANY(@names)
                     AND has_function_privilege(current_user,p.oid,'EXECUTE'))
             FROM pg_roles r WHERE r.rolname=current_user
             """, connection);
+        command.Parameters.AddWithValue("names", functions.Select(x => x.Name).ToArray());
+        command.Parameters.AddWithValue("arguments", functions.Select(x => x.Arguments).ToArray());
         if (await command.ExecuteScalarAsync(ct) is not true)
             throw new InvalidOperationException("Delivery role requires only the restricted delivery functions and no table privileges.");
-        validated = true;
     }
 
     public async Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct)
@@ -173,6 +205,81 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDelive
         Bind(command, reference);
         command.Parameters.AddWithValue("delay", delay.TotalSeconds);
         return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    public async Task<DirectReservation?> ReserveAsync(DeliveryReference reference, DeliveryNode node, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand(
+            "SELECT * FROM rystem_delivery_reserve(@tenant,@message,@delivery,@lease,@node,@addresses)");
+        Bind(command, reference);
+        Bind(command, node);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        return reader.GetInt32(0) != 0 ? new(null) : new(new(reader.GetGuid(1), IPAddress.Parse(reader.GetString(2)),
+            IPAddress.Parse(reader.GetString(3)), reader.GetString(4), reader.GetString(5),
+            reader.GetFieldValue<DateTimeOffset>(6)));
+    }
+
+    public async Task<bool> FinishAsync(DeliveryReference reference, TlsLevel? tls, bool throttled, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand(
+            "SELECT rystem_delivery_finish(@tenant,@message,@delivery,@lease,@tls,@throttled)");
+        Bind(command, reference);
+        command.Parameters.AddWithValue("tls", NpgsqlDbType.Text,
+            (object?)tls?.ToString().ToLowerInvariant() ?? DBNull.Value);
+        command.Parameters.AddWithValue("throttled", throttled);
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    public async Task HeartbeatAsync(DeliveryNode node, IReadOnlyCollection<TransportKind> kinds, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT rystem_delivery_heartbeat(@node,@addresses,@kinds)");
+        Bind(command, node);
+        command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<PreflightAssignment>> ClaimPreflightAsync(DeliveryNode node, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT * FROM rystem_delivery_preflight_claim(@node,@addresses)");
+        Bind(command, node);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var result = new List<PreflightAssignment>();
+        while (await reader.ReadAsync(ct))
+            result.Add(new(reader.GetGuid(0), reader.GetInt64(1), reader.GetInt64(2), IPAddress.Parse(reader.GetString(3)),
+                IPAddress.Parse(reader.GetString(4)), reader.GetString(5), reader.GetBoolean(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.GetString(9), reader.GetFieldValue<string[]>(10), reader.GetFieldValue<string[]>(11),
+                reader.IsDBNull(12) ? null : new(reader.GetGuid(12), reader.GetGuid(13), reader.GetString(14))));
+        return result;
+    }
+
+    public async Task<bool> CompletePreflightAsync(DeliveryNode node, PreflightAssignment assignment,
+        IReadOnlyList<PreflightResult> results, CancellationToken ct)
+    {
+        EnsureValidated();
+        var checks = JsonSerializer.Serialize(results.Select(x => new
+        {
+            check = (int)x.Check, outcome = x.Outcome.ToString().ToLowerInvariant(), code = x.Code
+        }));
+        await using var command = source.CreateCommand(
+            "SELECT rystem_delivery_preflight_complete(@node,@address,@address_revision,@checks_revision,@checks)");
+        command.Parameters.AddWithValue("node", node.Name);
+        command.Parameters.AddWithValue("address", assignment.AddressId);
+        command.Parameters.AddWithValue("address_revision", assignment.AddressRevision);
+        command.Parameters.AddWithValue("checks_revision", assignment.ChecksRevision);
+        command.Parameters.AddWithValue("checks", NpgsqlDbType.Jsonb, checks);
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    private static void Bind(NpgsqlCommand command, DeliveryNode node)
+    {
+        command.Parameters.AddWithValue("node", node.Name);
+        command.Parameters.AddWithValue("addresses", node.LocalAddresses.Select(x => x.ToString()).ToArray());
     }
 
     private static void Bind(NpgsqlCommand command, DeliveryReference reference)

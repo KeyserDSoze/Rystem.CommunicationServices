@@ -11,6 +11,7 @@ ARG SIMULATED_PROVIDERS=false
 RUN dotnet publish src/backend/Applications/Applications.csproj -c Release --no-self-contained -o /publish/application -p:RystemSimulatedProviders=$SIMULATED_PROVIDERS
 RUN dotnet publish src/backend/DsnCollector/DsnCollector.csproj -c Release --no-self-contained -o /publish/collector
 RUN dotnet publish src/backend/PostfixLedgerAdmin/PostfixLedgerAdmin.csproj -c Release --no-self-contained -o /publish/ledger-admin
+RUN dotnet publish src/backend/MailHost/MailHost.csproj -c Release --no-self-contained -o /publish/mailhost
 
 FROM ${DOTNET_ASPNET_IMAGE} AS application
 WORKDIR /app
@@ -28,3 +29,11 @@ COPY --from=publish /publish/ledger-admin/ /app/ledger-admin/
 ENV DOTNET_EnableDiagnostics=0
 USER $APP_UID
 ENTRYPOINT ["/app/collector/DsnCollector"]
+
+# The delivery host of direct delivery (deploy/compose.delivery.yml).
+FROM ${DOTNET_ASPNET_IMAGE} AS mailhost
+WORKDIR /app
+COPY --from=publish /publish/mailhost/ ./
+ENV ASPNETCORE_HTTP_PORTS=8080 DOTNET_EnableDiagnostics=0
+USER $APP_UID
+ENTRYPOINT ["dotnet","MailHost.dll"]

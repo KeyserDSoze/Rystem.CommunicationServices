@@ -26,7 +26,7 @@ public sealed record DnsRecordsResult(DomainStatus Status, DomainDnsView? View =
 /// never record a proof: the domain and DKIM verifications do.</summary>
 public sealed class DnsRecordsService(IDomainDnsStore store, IDkimKeyStore keys, ITransportConfigurationStore transports,
     IDnsLookup lookup, IDomainMailCapabilities capabilities, DomainAdmissionPolicy policy, DnsRecordsSettings settings,
-    TimeProvider clock)
+    ISenderReadinessStore readiness, TimeProvider clock)
 {
     private const int CheckAttempts = 2;
     private const int MaximumLookups = 10;
@@ -89,6 +89,13 @@ public sealed class DnsRecordsService(IDomainDnsStore store, IDkimKeyStore keys,
         var entered = tenantRelay && string.Equals(state.RelayHost, transport.Relay?.Host, StringComparison.OrdinalIgnoreCase)
             ? state.SpfInclude : null;
         var include = SenderDnsRequirements.RelayInclude(kind, settings.Platform.SpfInclude, entered);
+        DirectDns? direct = null;
+        if (kind == TransportKind.Direct)
+        {
+            direct = await readiness.ReadDirectDnsAsync(actor, ct);
+            if (direct is null) return new(DomainStatus.Forbidden);
+            include = direct.SpfInclude;
+        }
 
         IReadOnlyList<PendingDkimKey> current = [];
         if (settings.DkimEnabled)
@@ -99,7 +106,8 @@ public sealed class DnsRecordsService(IDomainDnsStore store, IDkimKeyStore keys,
         }
         var records = DesiredDnsRecords.Compose(domain,
             current.Select(x => new DkimDnsKey(x.Id, x.TxtName, x.TxtValue, x.Status)).ToArray(),
-            SenderDnsRequirements.ForRelay(domain.Name, include),
+            direct is null ? SenderDnsRequirements.ForRelay(domain.Name, include)
+                : SenderDnsRequirements.ForDirect(domain.Name, direct.ReturnPathLabel, direct.BounceHost, direct.SpfInclude),
             await capabilities.ReadAsync(actor.TenantId, domainId, ct));
         var zone = policy.RegistrableDomain(domain.Name);
         var views = records.Select(record => new DnsRecordView(record, DesiredDnsRecords.RelativeName(record.Name, zone),
@@ -116,24 +124,24 @@ public sealed class DnsRecordsService(IDomainDnsStore store, IDkimKeyStore keys,
     private async Task<DnsRecordCheck[]> ObserveAsync(DomainDnsView view, CancellationToken ct)
     {
         var records = view.Records.Select(x => x.Record).ToArray();
-        var observed = await Task.WhenAll(records.Select(x => ObserveAsync(x.Name, ct)));
+        var observed = await Task.WhenAll(records.Select(x => ObserveAsync(x.Name, x.Type, ct)));
         var checks = records.Select((x, i) => DnsRecordStatus.Evaluate(x, observed[i])).ToArray();
         // A record that is missing may have been entered with the zone appended again.
         var missing = Enumerable.Range(0, records.Length)
             .Where(i => checks[i].State == DnsRecordState.Missing && records[i].Name.Length + view.Zone.Length < 253)
             .Take(Math.Max(0, MaximumLookups - records.Length)).ToArray();
-        var doubled = await Task.WhenAll(missing.Select(i => ObserveAsync(records[i].Name + "." + view.Zone, ct)));
+        var doubled = await Task.WhenAll(missing.Select(i => ObserveAsync(records[i].Name + "." + view.Zone, records[i].Type, ct)));
         for (var i = 0; i < missing.Length; i++)
             checks[missing[i]] = DnsRecordStatus.Evaluate(records[missing[i]], observed[missing[i]], doubled[i]);
         return checks;
     }
 
-    private async Task<DnsObservation> ObserveAsync(string name, CancellationToken ct)
+    private async Task<DnsObservation> ObserveAsync(string name, DnsRecordType type, CancellationToken ct)
     {
-        var result = await lookup.LookupAsync(name, DnsRecordType.Txt, ct);
+        var result = await lookup.LookupAsync(name, type, ct);
         if (result.Status == DnsLookupStatus.Unavailable || settings.RequireAuthenticatedData && !result.Authenticated)
             return new(false, []);
-        return new(true, result.Answers.Select(x => x.Value).ToArray(),
+        return new(true, result.Answers.Select(x => type == DnsRecordType.Mx ? x.Preference + " " + x.Value : x.Value).ToArray(),
             result.CanonicalName == name ? null : result.CanonicalName);
     }
 }

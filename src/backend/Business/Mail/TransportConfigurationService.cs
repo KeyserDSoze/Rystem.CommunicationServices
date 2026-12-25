@@ -29,8 +29,6 @@ public sealed class TransportConfigurationService(ITransportConfigurationStore s
             ParseReturnPath(input.ReturnPathMode) is not { } returnPath)
             return TransportOutcome.Invalid;
         if (!TransportRules.IsAvailable(returnPath)) return TransportOutcome.ReturnPathUnavailable;
-        // No delivery engine for direct-MX yet, whatever the policy says.
-        if (selected == TransportKind.Direct) return TransportOutcome.NotAllowed;
 
         RelaySettings? settings = null;
         if (input.Relay is not null)
@@ -65,9 +63,11 @@ public sealed class TransportConfigurationService(ITransportConfigurationStore s
         if (allowed is null || expectedRevision is not (>= 0 and < long.MaxValue)) return TransportOutcome.Invalid;
         var kinds = allowed.Select(TransportKinds.Parse).ToArray();
         if (kinds.Any(kind => kind is null) || kinds.Distinct().Count() != kinds.Length) return TransportOutcome.Invalid;
-        if (kinds.Contains(TransportKind.Direct)) return TransportOutcome.DirectUnavailable;
-        return await platform.SavePolicyAsync(actor, organization,
-            new(kinds.Contains(TransportKind.PlatformRelay), kinds.Contains(TransportKind.TenantRelay)), expectedRevision.Value, ct);
+        var outcome = await platform.SavePolicyAsync(actor, organization,
+            new(kinds.Contains(TransportKind.PlatformRelay), kinds.Contains(TransportKind.TenantRelay),
+                kinds.Contains(TransportKind.Direct)), expectedRevision.Value, ct);
+        // Refused only when direct delivery is newly allowed while the platform has it off.
+        return outcome == TransportOutcome.NotAllowed ? TransportOutcome.DirectUnavailable : outcome;
     }
 
     public Task<PlatformRelaySettings?> ReadPlatformRelayAsync(MembershipActor actor, CancellationToken ct) =>

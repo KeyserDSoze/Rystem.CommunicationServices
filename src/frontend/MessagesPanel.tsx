@@ -32,6 +32,16 @@ const reasons:Record<string,TextKey>={authorization_denied:"whyAuthorizationDeni
 // Problems with the relay itself: whoever owns that relay can repair them.
 const relayReasons=["credential_unavailable","connection_lost","relay_reply","dns_failed","address_not_allowed","tls_failed",
   "auth_failed","connect_failed","timeout","dsn_unsupported"];
+// The same words mean something else when there is no relay between the platform and the recipient.
+const directReasons:Record<string,TextKey>={direct_disabled:"whyDirectDisabled",direct_paused:"whyDirectPaused",
+  no_sending_address:"whyNoSendingAddress",sender_domain_not_ready:"whySenderDomainNotReady",rate_limited:"whyRateLimited",
+  warmup_limit:"whyWarmup",destination_cooldown:"whyCooldown",null_mx:"whyNullMx",no_such_domain:"whyNoSuchDomain",
+  no_public_address:"whyNoPublicAddress",dns_failed:"whyDirectDns",address_family:"whyAddressFamily",message_too_large:"whyTooLarge",
+  reply_too_large:"whyReplyTooLarge",tls_failed:"whyDirectTls",connect_failed:"whyDirectConnect",timeout:"whyDirectTimeout",
+  connection_lost:"whyDirectLost"};
+// What the platform operator can repair for direct delivery.
+const operatorReasons=["direct_disabled","direct_paused","no_sending_address"];
+const encryptionNames:Record<api.Encryption,TextKey>={verified:"tlsVerified",unverified:"tlsUnverified",none:"tlsNone"};
 const domains:Link={section:"domains",label:"openDomains"},suppressions:Link={section:"suppressions",label:"openSuppressions"},
   delivery:Link={section:"delivery",label:"openDelivery"},guide:Link={section:"overview",label:"openGuide"};
 
@@ -47,23 +57,31 @@ function outcome(message:api.Message):{title:TextKey;help?:TextKey;tone:"good"|"
     case "uncertain": return {title:"msgUncertain",help:"msgUncertainHelp",tone:"warn"};
   }
 }
+// A message delivered directly was handed to the recipient's own server.
+const directly=(message:api.Message)=>message.deliveries.length>0&&message.deliveries.every(x=>x.transport==="direct");
 const finished=(message:api.Message)=>message.state!=="pending"&&message.state!=="sending";
 
 /** Why the last attempt did not end in acceptance, and where that can be solved. */
-function problem(message:api.Message,platform:boolean):{text:TextKey;code?:string;links:Link[];ask?:boolean}|null{
+function problem(message:api.Message,platform:boolean):{text:TextKey;code?:string;links:Link[];ask?:TextKey}|null{
   if(message.state==="uncertain")return null;
   const unit=message.deliveries.find(x=>x.reason);
   const reason=unit?.reason??message.failure;
   if(!reason||message.state==="accepted_by_transport"&&!relayReasons.includes(reason))return null;
-  const text=reasons[reason];
+  const direct=unit?.transport==="direct";
+  const text=(direct?directReasons[reason]:undefined)??reasons[reason];
   if(!text)return {text:"whyOther",code:reason,links:[guide]};
   if(reason==="authorization_denied")return {text,links:[{section:"senders",label:"openSenders"},guide]};
   if(reason==="recipient_suppressed")return {text,links:[suppressions]};
   if(reason==="signing_unavailable")return {text,links:[domains,guide]};
   if(reason==="not_configured"||reason==="transport_not_allowed")return {text,links:[delivery]};
+  if(direct){
+    if(reason==="sender_domain_not_ready")return {text,links:[domains,delivery]};
+    if(!operatorReasons.includes(reason))return {text,links:[]};
+    return platform?{text,links:[{section:"deliveryPlatform",label:"openDeliveryPlatform"}]}:{text,links:[],ask:"askPlatformDirect"};
+  }
   if(relayReasons.includes(reason)){
     if(unit?.transport!=="platform_relay")return {text,links:[delivery]};
-    return platform?{text,links:[{section:"deliveryPlatform",label:"openDeliveryPlatform"}]}:{text,links:[],ask:true};
+    return platform?{text,links:[{section:"deliveryPlatform",label:"openDeliveryPlatform"}]}:{text,links:[],ask:"askPlatformRelay"};
   }
   return {text,links:[guide]};
 }
@@ -75,11 +93,13 @@ function Links({links,busy,t,onSelect}:{links:Link[]}&Pick<Words,"busy"|"t"|"onS
 }
 export function Headline({message,t}:{message:api.Message;t:Words["t"]}){
   const c=useColors(),found=outcome(message);
-  return <Paragraph fontSize={16} fontWeight="700" color={(found.tone==="muted"?c.text:c[found.tone]) as never}>{t(found.title)}</Paragraph>;
+  const title:TextKey=!directly(message)?found.title:found.title==="msgAccepted"?"msgAcceptedDirect":
+    found.title==="msgAcceptedPartly"?"msgAcceptedDirectPartly":found.title;
+  return <Paragraph fontSize={16} fontWeight="700" color={(found.tone==="muted"?c.text:c[found.tone]) as never}>{t(title)}</Paragraph>;
 }
 function Recipients({message,t}:{message:api.Message;t:Words["t"]}){
   return <YStack>{message.recipients.map((x,index)=><Paragraph key={index} fontSize={14} style={{wordBreak:"break-word"}}>
-    {x.kind==="to"?"":x.kind==="cc"?"Cc ":"Bcc "}{x.address??t("addressGone")} — {t(recipientNames[x.state])}
+    {x.kind==="to"?"":x.kind==="cc"?"Cc ":"Bcc "}{x.address??t("addressGone")} — {t(x.state==="accepted"&&directly(message)?"rcptAcceptedDirect":recipientNames[x.state])}
     {x.bounce?" · "+t(x.bounce==="bounced"?"bounceHard":"bounceDelayed"):""}
   </Paragraph>)}</YStack>;
 }
@@ -92,12 +112,13 @@ function Facts({message,words}:{message:api.Message;words:Words}){
     {help&&<Paragraph fontSize={14} lineHeight={21}>{t(help)}</Paragraph>}
     {why&&<YStack gap="$2">
       <Paragraph fontSize={14} fontWeight="600">{t(why.text)}{why.code?" "+why.code:""}</Paragraph>
-      {why.ask&&<Paragraph fontSize={14}>{t("askPlatformRelay")}</Paragraph>}
+      {why.ask&&<Paragraph fontSize={14}>{t(why.ask)}</Paragraph>}
       <Links links={why.links} busy={busy} t={t} onSelect={onSelect}/>
     </YStack>}
     {replies.map((x,index)=><Muted key={index}>{t("serverReply")} {x.replyCode} {x.enhancedStatus??""}{replies.length>1?" — "+(x.address??t("addressGone")):""}</Muted>)}
     {message.deliveries.map((x,index)=><YStack key={index}>
       <Muted>{t("deliveryVia")} {t(transportNames[x.transport])} · {t("attemptsLabel")} {x.attempts}</Muted>
+      {x.tls&&<Muted>{t("encryption")} {t(encryptionNames[x.tls])}</Muted>}
       {x.state==="pending"&&x.attempts>0&&x.nextAttemptAt&&<Muted>{t("nextAttemptAt")} {when(x.nextAttemptAt)}. {t("retriesStop")} {when(x.expiresAt)}.</Muted>}
     </YStack>)}
     <Muted>{t("createdLabel")} {when(message.createdAt)}</Muted>
@@ -146,6 +167,7 @@ function refusalOf(failure:unknown):Refusal|null{
     case "recipient_invalid": return {text:errorKey(failure),links:[]};
     case "recipient_suppressed": case "sending_on_hold": return {text:errorKey(failure),links:[suppressions]};
     case "sender_not_ready": return {text:errorKey(failure),links:[domains,guide]};
+    case "sender_domain_not_ready": return {text:errorKey(failure),links:[domains,delivery]};
     case "transport_not_configured": return {text:errorKey(failure),links:[delivery]};
     case "test_limit_reached": return failure.retryAfter
       ?{text:"testLimit",minutes:Math.ceil(failure.retryAfter/60),links:[]}:{text:errorKey(failure),links:[]};

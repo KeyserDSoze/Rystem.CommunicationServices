@@ -296,7 +296,7 @@ public sealed class DnsRefreshSendFenceTests : PostgresHostFixture
             var enqueueRole = await RoleAsync("rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[])");
             var workerRole = await RoleAsync(Mail.DeliveryLab.WorkerFunctions);
             var signingRole = await RoleAsync("rystem_dkim_signing_snapshot(uuid,uuid), rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint)");
-            var dnsRole = await RoleAsync("rystem_dns_claim(), rystem_dns_complete(uuid,uuid,uuid,bigint,integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer)");
+            var dnsRole = await RoleAsync("rystem_dns_claim(), rystem_dns_complete(uuid,uuid,uuid,bigint,integer), rystem_dns_dkim_claim(), rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[])");
 
             authorization = Track(new PostgresApiKeySendAuthorizationStore(sendRole));
             var enqueue = Track(new PostgresEmailOutboxStore(enqueueRole));

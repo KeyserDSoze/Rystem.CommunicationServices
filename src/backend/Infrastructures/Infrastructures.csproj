@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="Applications.Tests" />
+    <InternalsVisibleTo Include="MailHost" />
+    <InternalsVisibleTo Include="MailHost.Tests" />
     <ProjectReference Include="../Business/Business.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="AWSSDK.S3" Version="4.0.104.3" />

@@ -212,6 +212,22 @@ test "$(request -o /dev/null -w '%{http_code}' "$messages/$id?limit=1")" = 400
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages/test")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$messages/test")" = 404
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages")" = 404
+# Direct delivery: platform settings, addresses, checks and pause; sender readiness of the organization.
+platform="$url/api/admin/email/delivery"
+test "$(request -o /dev/null -w '%{http_code}' "$platform/settings")" = 200
+for path in "$platform/settings" "$platform/settings/enabled" "$platform/addresses" "$platform/preflight" \
+  "$platform/organizations/$id/pause"; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$path")" = 200
+done
+for path in "$platform/settings/enabled" "$platform/addresses" "$platform/preflight" "$platform/organizations/$id/pause"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$path")" = 404
+done
+readiness="$url/api/admin/email/sender-readiness"
+test "$(request -o /dev/null -w '%{http_code}' "$readiness")" = 200
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$readiness/$id/check")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$readiness/$id/check")" = 404
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$readiness")" = 404
+test "$(request -o /dev/null -w '%{http_code}' "$readiness?tenant=synthetic")" = 400
 # Templates: reads, writes and versions are exact, and only saving and previewing a draft accept a larger body.
 templates="$url/api/admin/email/templates"
 for path in "$templates" "$templates?limit=25&after=$id" "$templates/$id" "$templates/$id/versions/12"; do

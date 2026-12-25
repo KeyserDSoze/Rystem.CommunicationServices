@@ -136,6 +136,8 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="recipient_suppressed"});
             case OutboxEnqueueStatus.TransportNotConfigured:
                 return Results.Conflict(new {code="transport_not_configured"});
+            case OutboxEnqueueStatus.SenderDomainNotReady:
+                return Results.Conflict(new {code="sender_domain_not_ready"});
             case OutboxEnqueueStatus.Throttled:
                 http.Response.Headers.RetryAfter="60";
                 return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -180,6 +182,7 @@ public static class PublicEmailEndpoints
                     TemplatedSendStatus.Conflict=>OutboxEnqueueStatus.Conflict,
                     TemplatedSendStatus.RecipientSuppressed=>OutboxEnqueueStatus.RecipientSuppressed,
                     TemplatedSendStatus.TransportNotConfigured=>OutboxEnqueueStatus.TransportNotConfigured,
+                    TemplatedSendStatus.SenderDomainNotReady=>OutboxEnqueueStatus.SenderDomainNotReady,
                     TemplatedSendStatus.Throttled=>OutboxEnqueueStatus.Throttled,
                     TemplatedSendStatus.CapacityExceeded=>OutboxEnqueueStatus.CapacityExceeded,
                     _=>OutboxEnqueueStatus.Denied

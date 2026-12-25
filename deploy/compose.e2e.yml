@@ -1,6 +1,7 @@
 # Disposable local stack: real backend, portal edge, public API edge, PostgreSQL, a DNS stub, a
-# simulated Azure DNS over the stub's records and a mail capture. Loopback only, secrets generated for each
-# run, no mail leaves the machine and nothing reaches Azure.
+# simulated Azure DNS over the stub's records, a mail capture, and a delivery host with a receiving server
+# for direct delivery. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
+# reaches Azure.
 # Not for production. Start and stop it with tools/e2e/stack.py (docs/getting-started.md).
 x-connection: &connection Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8
 x-hardening: &hardening
@@ -57,6 +58,7 @@ services:
       RYSTEM_OUTBOX_RETENTION_PASSWORD: ${RYSTEM_OUTBOX_RETENTION_PASSWORD:?}
       RYSTEM_OUTBOX_WORKER_PASSWORD: ${RYSTEM_OUTBOX_WORKER_PASSWORD:?}
       RYSTEM_SIGNING_PASSWORD: ${RYSTEM_SIGNING_PASSWORD:?}
+      RYSTEM_DELIVERY_PASSWORD: ${RYSTEM_DELIVERY_PASSWORD:?}
       RYSTEM_FEEDBACK_CORRELATION_PASSWORD: ${RYSTEM_FEEDBACK_CORRELATION_PASSWORD:?}
       RYSTEM_BOUNCE_FEEDBACK_PASSWORD: ${RYSTEM_BOUNCE_FEEDBACK_PASSWORD:?}
       RYSTEM_DNS_PROVISIONING_PASSWORD: ${RYSTEM_DNS_PROVISIONING_PASSWORD:?}
@@ -232,6 +234,75 @@ services:
     volumes:
       - ${RYSTEM_STATE:?}/tls/relay.crt:/tls/relay.crt:ro
       - ${RYSTEM_STATE:?}/tls/relay.key:/tls/relay.key:ro
+    networks: [stack]
+    restart: unless-stopped
+
+  # Direct delivery to the receiving server below, through the DNS stub. The lab settings are refused outside
+  # Testing and Development.
+  delivery:
+    <<: *hardening
+    image: rystem-e2e-mailhost:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: mailhost
+    environment:
+      ASPNETCORE_ENVIRONMENT: Testing
+      DOTNET_ENVIRONMENT: Testing
+      MailHost__Role: delivery
+      EmailDelivery__Enabled: "true"
+      EmailDelivery__Kinds: direct
+      EmailDelivery__NodeName: mail-1
+      EmailDelivery__LocalAddresses: ${RYSTEM_SUBNET:?}.14
+      EmailDelivery__LabAllowPrivateDestinations: "true"
+      EmailDelivery__LabPort: "1025"
+      EmailDelivery__EgressCheckUrl: http://egress:8080/
+      EmailDkim__Enabled: "true"
+      EmailDkim__WrappingKeyId: local-stack
+      EmailDkim__WrappingKeyBase64: ${DKIM_KEY:?}
+      EmailDns__ResolverAddress: ${RYSTEM_SUBNET:?}.13
+      EmailDns__ResolverPort: "5353"
+      # The receiving server's certificate, so that its encryption is recorded as verified.
+      SSL_CERT_FILE: /tls/receiver.crt
+      ConnectionStrings__PostgresDelivery: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_delivery;Password=${RYSTEM_DELIVERY_PASSWORD:?}"
+      ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/receiver.crt:/tls/receiver.crt:ro
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.14
+    restart: unless-stopped
+
+  # The recipients' mail server and the bounce host of direct delivery: it keeps everything it is given.
+  receiver:
+    <<: *hardening
+    image: axllent/mailpit:v1.27
+    user: "65534:65534"
+    environment:
+      MP_SMTP_TLS_CERT: /tls/receiver.crt
+      MP_SMTP_TLS_KEY: /tls/receiver.key
+      MP_UI_AUTH: "rystem:${MAIL_UI_PASSWORD:?}"
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports:
+      - "127.0.0.1:${RYSTEM_RECEIVER_PORT:?}:8025"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/receiver.crt:/tls/receiver.crt:ro
+      - ${RYSTEM_STATE:?}/tls/receiver.key:/tls/receiver.key:ro
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.15
+    restart: unless-stopped
+
+  # Tells the delivery host which address its connections come from, as a public echo service would.
+  egress:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/egress_echo.py]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/egress_echo.py:/tools/egress_echo.py:ro
     networks: [stack]
     restart: unless-stopped
 

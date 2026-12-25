@@ -15,5 +15,7 @@ export default defineConfig({
   projects:[{name:"portal",testMatch:/portal\.spec\.ts/},
     {name:"send",testMatch:/send\.spec\.ts/,dependencies:["portal"]},
     {name:"setup",testMatch:/setup\.spec\.ts/,dependencies:["portal"]},
-    {name:"apply",testMatch:/dns-apply\.spec\.ts/,dependencies:["portal"]}]
+    {name:"apply",testMatch:/dns-apply\.spec\.ts/,dependencies:["portal"]},
+    // Last: it moves the platform organization from the relay to direct delivery.
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply"]}]
 });

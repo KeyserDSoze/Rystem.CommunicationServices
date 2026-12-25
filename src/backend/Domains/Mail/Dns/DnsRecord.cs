@@ -1,6 +1,6 @@
 namespace Rystem.CommunicationServices.Domains.Mail.Dns;
 
-public enum DnsPurpose { Ownership, Dkim, Spf, Dmarc }
+public enum DnsPurpose { Ownership, Dkim, Spf, Dmarc, ReturnPath }
 public enum DnsRequirement { Required, Recommended }
 
 /// <summary>A DKIM key behind a selector record: pending, active or retiring.</summary>

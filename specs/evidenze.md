@@ -502,3 +502,20 @@ No defect was found; no code changed.
 CI for `faf4972`: `Frontend CI` 51722657053 and `Azure Terraform validation` 51722657139 passed; `CI` 51722657161 failed as above.
 
 CI for `bb9168a` on tag `test-20261225-deadlock`: `CI` 51725359222, `Frontend CI` 51725359264 and `Azure Terraform validation` 51725359235 passed.
+
+## Direct-MX delivery, specification 002 phases 6, 9 and 10, 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `0ca8885` (schema 60), not committed. Adds schema 61, the `MailHost` project and its test project. |
+| Built | `MailHost` delivery role (direct and relay kinds), direct-MX transport, preflight of sending addresses, limits, warm-up and pause, sender readiness, direct DNS records, admin API and portal (English and Italian), `rystem_delivery` role, `mailhost` image stage, `deploy/compose.delivery.yml`, a delivery host and receiving server in `tools/e2e` ([ADR 0268](../adr/0268-direct-mx-delivery.md)). Direct delivery is off by default. |
+| Red, backend | Tests seen failing before the code: domain rules 53 (and host names 4, record purpose 1), persistence 29 (and 1), readiness 6 (worker 1, readiness home 1, DNS records 1), direct transport 51, preflight 28, host 16, admin HTTP 8. |
+| Red, portal and tools | 5 of 5 new direct delivery Playwright tests, then two wording cases (accepted by the recipient's server, missing address check service); the admin edge smoke additions; DNS stub and compose tests. |
+| Added after the code | A host for relays leaves direct mail queued (seen failing with its routing broken), the organization limit across two hosts (seen failing with the limit raised), and `e2e/direct.spec.ts`, which passed on its first run against the real stack and has no red run. The "Sent today" wording was corrected after its test. |
+| Green, backend | Release, PostgreSQL 17: `Domains.Tests` 648/648, `Applications.Tests` 1310 passed, 2 skipped, `MailHost.Tests` 97/97. |
+| Green, frontend | Node 22: typecheck, build, `npm test` 193/193, `npm run test:dev` 8/8. |
+| End to end | `run-portal-e2e.sh` 6/6. The new journey: platform settings, sending address, all seven checks passing, organization allowed, sender records published in the DNS stub, test message delivered to a local server with verified TLS, aligned return path and a DKIM signature checked independently; an unknown recipient domain refused. |
+| Tools and smoke | `tools/containers` 62 (10 skipped), `azure` 79, `e2e` 41, `psl` 11, `smtp` 6, `backup` 2; OpenAPI validation, `run-smoke` and `run-admin-edge-smoke` passed. `run-edge-smoke` failed twice with a 502 on its first upstream request, then passed 5 times; none of its files changed. `check-compose.sh` still fails with `KeyError: 'create_host_path'` (local Compose 2.40.3); a temporary copy tolerating that key passed. |
+| Screens | Italian, desktop and narrow, from the real stack (`direct-v1-*`). |
+| Not exercised | No real recipient, provider, public DNS, blocklist or address service; no mail left the machine. `compose.delivery.yml` only as configuration, never started. IPv6 delivery over a network; no Postfix lab for direct delivery (T056); no upgrade of a real installation beyond the automated test from schema 60. CI not run. |
+| Open | The bounce host check needs a listener the platform lacks until 004. Events wait for the 003 outbox. Relay return-path modes (T035), metrics of the delivery host, Azure packaging. |

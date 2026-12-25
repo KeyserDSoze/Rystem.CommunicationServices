@@ -6,6 +6,7 @@ import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {RelayFields,testText,useRelayForm} from "./RelayFields";
+import {SenderReadinessPanel} from "./SenderReadinessPanel";
 
 export const transportTexts:Record<api.TransportKind,TextKey>={platform_relay:"transportPlatform",tenant_relay:"transportTenant",direct:"transportDirect"};
 
@@ -44,6 +45,7 @@ export function DeliveryPanel({language,dark,busy,perform}:{
      <XStack flexWrap="wrap" gap="$2">{view.allowed.map(kind=><Action key={kind} disabled={busy} pressed={choice===kind} onPress={()=>{setChoice(kind);setSaved(false);}}>{t(transportTexts[kind])}</Action>)}</XStack>
      {choice==="platform_relay"&&<Paragraph>{t("transportPlatformHelp")}</Paragraph>}
      {choice==="tenant_relay"&&<><Paragraph>{t("transportTenantHelp")}</Paragraph><RelayFields form={form} language={language} dark={dark} busy={busy}/></>}
+     {choice==="direct"&&<Paragraph>{t("transportDirectHelp")}</Paragraph>}
      <AdminField label={t("retryWindow")} value={hours} onChange={setHours} dark={dark} busy={busy} maxLength={3}/>
      <Action kind="primary" disabled={busy||!choice||!window||(choice==="tenant_relay"&&!form.valid)} onPress={save}>{t("saveDelivery")}</Action>
      {saved&&<Paragraph>{t("deliverySaved")}</Paragraph>}
@@ -53,6 +55,7 @@ export function DeliveryPanel({language,dark,busy,perform}:{
        <Action disabled={busy} onPress={()=>void perform(async()=>{setResult(null);setResult(await api.testTransport());},true)}>{t("testConnection")}</Action>
        {result&&<Paragraph>{t(testText(result))}</Paragraph>}
      </Card>}
+     {choice==="direct"&&<SenderReadinessPanel language={language} busy={busy} perform={perform}/>}
    </>}
  </YStack>;
 }

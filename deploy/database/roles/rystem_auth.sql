@@ -32,5 +32,11 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_platform_relay_test_reserve(uuid, uuid, bigint),
     rystem.rystem_platform_dns_grant_list(uuid, uuid, bigint),
     rystem.rystem_platform_dns_grant_create(uuid, uuid, bigint, uuid, uuid, text, text),
-    rystem.rystem_platform_dns_grant_revoke(uuid, uuid, bigint, uuid)
+    rystem.rystem_platform_dns_grant_revoke(uuid, uuid, bigint, uuid),
+    rystem.rystem_platform_direct_read(uuid, uuid, bigint),
+    rystem.rystem_platform_direct_settings_save(uuid, uuid, bigint, bigint, text, text, text, text[], text[], integer, integer, integer, integer, integer, integer[]),
+    rystem.rystem_platform_direct_enable(uuid, uuid, bigint, bigint, boolean),
+    rystem.rystem_platform_direct_address_save(uuid, uuid, bigint, uuid, text, text, text, boolean, boolean, boolean, boolean, bigint),
+    rystem.rystem_platform_direct_preflight_request(uuid, uuid, bigint),
+    rystem.rystem_platform_direct_pause(uuid, uuid, bigint, uuid, boolean)
 TO rystem_auth;

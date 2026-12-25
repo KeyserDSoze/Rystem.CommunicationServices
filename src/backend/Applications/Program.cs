@@ -237,6 +237,11 @@ builder.Services.AddSingleton<PostgresTransportConfigurationStore>();
 builder.Services.AddSingleton<ITransportConfigurationStore>(sp => sp.GetRequiredService<PostgresTransportConfigurationStore>());
 builder.Services.AddSingleton<ITransportSelector>(sp => sp.GetRequiredService<PostgresTransportConfigurationStore>());
 builder.Services.AddSingleton<IPlatformDeliveryStore, PostgresPlatformDeliveryStore>();
+builder.Services.AddSingleton<ISenderReadinessStore, PostgresSenderReadinessStore>();
+builder.Services.AddSingleton<IDirectPlatformStore, PostgresDirectPlatformStore>();
+builder.Services.AddSingleton<DirectPlatformService>();
+builder.Services.AddSingleton(sp => new SenderReadinessService(sp.GetRequiredService<IDnsLookup>(),
+    sp.GetRequiredService<IConfiguration>().GetValue<bool>("EmailDns:RequireAuthenticatedData")));
 builder.Services.AddSingleton<SafeSocketConnector>();
 builder.Services.AddSingleton<IRelayProbe>(sp => new SmtpRelayProbe(sp.GetRequiredService<SafeSocketConnector>(),
     sp.GetService<SmtpAdditionalTrust>()));

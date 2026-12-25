@@ -6,6 +6,9 @@ using Npgsql;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -41,7 +44,7 @@ public sealed class EmailWorkerDefaultsTests : PostgresHostFixture
             await Execute(owner, $"""
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_retention() TO {retention};
                 GRANT EXECUTE ON FUNCTION rystem_dns_claim(),rystem_dns_complete(uuid,uuid,uuid,bigint,integer),
-                    rystem_dns_dkim_claim(),rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO {dns};
+                    rystem_dns_dkim_claim(),rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[]) TO {dns};
                 """);
             string ConnectionFor(string role) => new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password, Pooling = false }.ConnectionString;
             var log = new Log();
@@ -69,6 +72,51 @@ public sealed class EmailWorkerDefaultsTests : PostgresHostFixture
             foreach (var role in new[] { retention, dns })
                 await Execute(owner, $"DROP OWNED BY {role}; DROP ROLE {role}");
         }
+    }
+
+    [Fact]
+    public async Task Dns_refresh_checks_the_sender_domains_of_organizations_allowed_to_deliver_directly()
+    {
+        await using var owner = NpgsqlDataSource.Create(ScopedConnection);
+        await new PostgresAdministratorStore(owner).MigrateAsync();
+        var tenant = Guid.NewGuid();
+        var domain = Guid.NewGuid();
+        await Execute(owner, $"""
+            INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic direct');
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
+            UPDATE email_direct_settings SET enabled=true,bounce_host='mx.platform.test',spf_include='spf.platform.test';
+            INSERT INTO email_transport_policies(tenant_id,allow_platform_relay,allow_tenant_relay,allow_direct,revision)
+                VALUES ('{tenant}',true,true,true,1);
+            """);
+        var password = Guid.NewGuid().ToString("N");
+        var dns = "dns_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await Execute(owner, $"""
+                CREATE ROLE {dns} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {dns};
+                GRANT EXECUTE ON FUNCTION rystem_dns_claim(),rystem_dns_complete(uuid,uuid,uuid,bigint,integer),
+                    rystem_dns_dkim_claim(),rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[]) TO {dns};
+                """);
+            var log = new Log();
+            await using var services = Services(log, new()
+            {
+                ["EmailPublicApi:Enabled"] = "true",
+                ["ConnectionStrings:PostgresDnsWorker"] = new NpgsqlConnectionStringBuilder(ScopedConnection)
+                    { Username = dns, Password = password, Pooling = false }.ConnectionString
+            });
+            var worker = Workers(services, log)[1];
+            await worker.StartAsync(CancellationToken.None);
+            try
+            {
+                // The scripted resolver has no record: the domain is checked and reported as lacking all three.
+                await Eventually(owner, $"SELECT EXISTS (SELECT 1 FROM email_sender_readiness WHERE domain_id='{domain}' AND checked_at IS NOT NULL AND missing=ARRAY['return_mx','spf','dmarc'])");
+            }
+            finally { await worker.StopAsync(CancellationToken.None); }
+            Assert.Empty(log.Warnings);
+        }
+        finally { await Execute(owner, $"DROP OWNED BY {dns}; DROP ROLE {dns}"); }
     }
 
     [Theory]
@@ -105,7 +153,7 @@ public sealed class EmailWorkerDefaultsTests : PostgresHostFixture
                 CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_dns_claim(),rystem_dns_complete(uuid,uuid,uuid,bigint,integer),
-                    rystem_dns_dkim_claim(),rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer) TO {role};
+                    rystem_dns_dkim_claim(),rystem_dns_dkim_complete(uuid,uuid,uuid,bigint,bigint,integer), rystem_dns_readiness_claim(), rystem_dns_readiness_complete(uuid,uuid,uuid,text[]) TO {role};
                 """);
             services.GetRequiredService<IConfiguration>()["ConnectionStrings:PostgresDnsWorker"] =
                 new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = role, Password = password, Pooling = false }.ConnectionString;
@@ -183,6 +231,7 @@ public sealed class EmailWorkerDefaultsTests : PostgresHostFixture
         services.AddSingleton(sp => new PostgresDnsRefreshStore(DatabaseSources.Create(sp, "PostgresDnsWorker")));
         services.AddSingleton(dns ?? (_ => new Proof()));
         services.AddSingleton(new DomainAdmissionPolicy(allowTestDomains: true));
+        services.AddSingleton(new SenderReadinessService(new NothingPublished()));
         return services.BuildServiceProvider();
     }
 
@@ -232,6 +281,12 @@ public sealed class EmailWorkerDefaultsTests : PostgresHostFixture
             await Task.Delay(100);
         }
         Assert.Fail("The worker did not reach the expected state: " + condition);
+    }
+
+    private sealed class NothingPublished : IDnsLookup
+    {
+        public Task<DnsLookupResult> LookupAsync(string name, DnsRecordType type, CancellationToken ct) =>
+            Task.FromResult(new DnsLookupResult(DnsLookupStatus.NxDomain, [], name, false));
     }
 
     private sealed class Proof : IDomainDns

@@ -7,9 +7,11 @@ import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
 import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 
-export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC"};
-export const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle"};
-const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy"};
+export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC",return_path:"MX"};
+export const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle",
+  return_path:"dnsReturnTitle"};
+const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy",
+  return_path:"dnsReturnWhy"};
 const statuses:Record<api.DnsStatus,{label:TextKey;mark:string;tone?:"good"|"warn"|"bad"}>={
   published:{label:"dnsPublished",mark:"✓",tone:"good"},missing:{label:"dnsMissing",mark:"✕",tone:"bad"},
   different:{label:"dnsDifferent",mark:"!",tone:"warn"},conflict:{label:"dnsConflict",mark:"!",tone:"bad"},
@@ -26,10 +28,16 @@ function remedy(record:api.DnsRecord,view:api.DnsView):TextKey|null{
   if(check.status==="published")return record.purpose==="dmarc"?"dnsDmarcKept":"dnsOk";
   if(check.reason===null)return null;
   if(check.reason==="not_configured")return view.transport===null?"dnsChooseDelivery":
-    view.transport==="tenant_relay"?"dnsEnterInclude":view.transport==="direct"?"directUnavailable":"dnsAskOperator";
+    view.transport==="tenant_relay"?"dnsEnterInclude":view.transport==="direct"?"readinessOperator":"dnsAskOperator";
   if(check.reason==="multiple_records")return record.purpose==="spf"?(check.suggestedValue?"dnsSpfMultiple":"dnsSpfMultipleManual"):
     record.purpose==="dmarc"?"dnsDmarcMultiple":"dnsMultiple";
   return remedies[check.reason];
+}
+
+// A mail server value is "10 host"; DNS services ask for the two parts apart.
+export function mailExchange(value:string):{priority:string;host:string}{
+  const space=value.indexOf(" ");
+  return {priority:value.slice(0,space),host:value.slice(space+1)};
 }
 
 // What to copy. An SPF record that exists is extended or left to its owner, never joined by a second one.
@@ -58,6 +66,7 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
   const explanation=remedy(record,view);
   const {value,addTerm}=shownValue(record);
   const spf=record.purpose==="spf",done=record.check?.status==="published";
+  const mail=record.type==="MX"&&value!==null?mailExchange(value):null;
   // A correct record needs no work: only its status is shown until asked for.
   const open=!done||expanded;
   const tone=status?.tone?c[status.tone]:c.text;
@@ -86,7 +95,8 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
       <YStack gap="$2" paddingTop="$2" borderTopWidth={1} borderColor={c.border as never}>
         <CopyField language={language} label={t("dnsType")} value={record.type} block/>
         <CopyField language={language} label={t("dnsName")} value={record.relativeName} block/>
-        {value!==null&&<CopyField language={language} label={t("dnsValue")} value={value} block/>}
+        {mail&&<CopyField language={language} label={t("dnsPriority")} value={mail.priority} block/>}
+        {value!==null&&<CopyField language={language} label={t("dnsValue")} value={mail?mail.host:value} block/>}
         {addTerm&&view.spfInclude.value&&<CopyField language={language} label={t("dnsSpfAdd")} value={"include:"+view.spfInclude.value} block/>}
         {narrow&&<Action kind="quiet" expanded={detailed} label={t(detailed?"fewerDetails":"moreDetails")+": "+t(titles[record.purpose])}
           onPress={()=>setDetailed(!detailed)}>{t(detailed?"fewerDetails":"moreDetails")}</Action>}

@@ -2,11 +2,11 @@ using Rystem.CommunicationServices.Domains.Mail.Dns;
 
 namespace Rystem.CommunicationServices.Domains.Mail;
 
-/// <summary>What sending needs in the sender's domain. Only a relay keeping the From address as envelope sender
-/// exists today; feature 002 phase 7 adds the return-path host and direct delivery here.</summary>
-public enum SenderDnsRequirementKind { Spf, Dmarc }
+/// <summary>What sending needs in the sender's domain, for a relay keeping the From address as envelope sender and
+/// for direct delivery.</summary>
+public enum SenderDnsRequirementKind { Spf, Dmarc, ReturnPathMx }
 
-public sealed record SenderDnsRequirement(SenderDnsRequirementKind Kind, string Name, bool Required, string? SpfInclude = null);
+public sealed record SenderDnsRequirement(SenderDnsRequirementKind Kind, string Name, bool Required, string? SpfInclude = null, string? Host = null);
 
 public static class SenderDnsRequirements
 {
@@ -23,5 +23,16 @@ public static class SenderDnsRequirements
     [
         new(SenderDnsRequirementKind.Spf, domain, false, spfInclude),
         new(SenderDnsRequirementKind.Dmarc, "_dmarc." + domain, false)
+    ];
+
+
+    /// <summary>Direct delivery sends from the return-path host of the domain, so that SPF aligns and reports come
+    /// back to the platform; all three are required (002-FR-041). DKIM is required as for every transport.</summary>
+    public static IReadOnlyList<SenderDnsRequirement> ForDirect(string domain, string label, string? bounceHost,
+        string? spfInclude) =>
+    [
+        new(SenderDnsRequirementKind.ReturnPathMx, label + "." + domain, true, Host: bounceHost),
+        new(SenderDnsRequirementKind.Spf, label + "." + domain, true, spfInclude),
+        new(SenderDnsRequirementKind.Dmarc, "_dmarc." + domain, true)
     ];
 }

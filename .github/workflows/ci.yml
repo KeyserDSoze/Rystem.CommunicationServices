@@ -93,7 +93,8 @@ jobs:
         timeout-minutes: 3
         run: python3 tools/dsn-collector/run-ledger-admin.py src/backend/PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-dkim
-      - run: dotnet test Rystem.CommunicationServices.slnx --no-build --configuration Release --logger trx
+      # One test project at a time: each opens its own pools on the same database server.
+      - run: dotnet test Rystem.CommunicationServices.slnx --no-build --configuration Release --logger trx -m:1
         env:
           DKIM_FIXTURE_DIR: ${{ runner.temp }}/dkim-fixtures
           RESTORE_VERIFY_APPHOST: ${{ github.workspace }}/src/backend/Applications/bin/Release/net11.0/Applications
