@@ -500,3 +500,5 @@ No defect was found; no code changed.
 | Green | Migration 060 takes the organization first. Release suite: 562 domain tests and 1262 application tests passed, 2 skipped. |
 
 CI for `faf4972`: `Frontend CI` 51722657053 and `Azure Terraform validation` 51722657139 passed; `CI` 51722657161 failed as above.
+
+CI for `bb9168a` on tag `test-20261225-deadlock`: `CI` 51725359222, `Frontend CI` 51725359264 and `Azure Terraform validation` 51725359235 passed.
