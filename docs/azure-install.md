@@ -133,6 +133,7 @@ The portal keeps Azure's host name: a managed certificate is [neither issued nor
 2. Set a new password, sign in again and enroll the second factor. Store the recovery codes.
 3. Under *Platform delivery*, save your mail relay and test it.
 4. Follow the [steps](getting-started.md#steps): domain, DNS records, DKIM, sender, API key, delivery method, test message.
+5. To check delivery end to end, send a test from *Messages* to a mailbox you can read, confirm that it arrived (also look in spam), and send one request with your API key to check the public address.
 
 ## Update
 
@@ -160,6 +161,7 @@ The same lines are kept for 30 days in the Log Analytics workspace `acme-mail-lo
 
 - **Portal refuses you (403):** your public address is not in `operator_ip_ranges`. Change it and run the installer again.
 - **Managed certificate fails:** check both DNS records and CAA, then run the installer again.
+- **A test message stays in *Waiting*** with no attempt: the delivery worker is not running; read the logs of the applications. **Waiting to try again** or **Not sent**: the *Messages* screen names the reason ([what to do](getting-started.md#following-messages)).
 - **Registry build fails** with `TasksOperationsNotAllowed` or `toomanyrequests`: run with `--local-build`.
 - **PostgreSQL or the environment cannot be created** in the region: choose another region (with a new name if resources already exist) or request quota.
 

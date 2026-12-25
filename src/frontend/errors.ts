@@ -17,6 +17,9 @@ const messages: Record<ErrorCode, TextKey> = {
   invalid_request: "invalid", last_administrator: "lastAdministrator", limit_reached: "limitReached",
   method_not_allowed: "invalid", mfa_invalid: "mfaInvalid", mfa_required: "mfaRequired", not_found: "notFound", password_rejected: "passwordRejected",
   request_too_large: "requestTooLarge", sender_address_invalid: "senderAddressInvalid", throttled: "throttled",
+  recipient_invalid: "testRecipientInvalid", recipient_suppressed: "testRecipientSuppressed",
+  sender_not_ready: "testSenderNotReady", sending_on_hold: "testSendingOnHold", test_limit_reached: "testLimitShort",
+  transport_not_configured: "testTransportNotConfigured",
   unauthorized: "sessionEnded", unexpected: "unavailable", version_conflict: "versionConflict"
 };
 // Answers without a known code, for example from the edge. No response text is ever shown.

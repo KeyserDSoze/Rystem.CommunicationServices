@@ -3,8 +3,10 @@ using Rystem.CommunicationServices.Domains.Email;
 namespace Rystem.CommunicationServices.Business.Email;
 
 // Trusted internal snapshot, not an externally supplied permit. Null GroupId/GroupVersion means direct grant.
+// PortalTest marks a message an administrator sent from the portal: it has no API key, so KeyId is empty.
 public sealed record ApiKeySendFence(Guid TenantId, Guid KeyId, Guid SenderId, Guid DomainId, string Address,
-    string DomainName, long TenantVersion, long SenderVersion, long DomainVersion, Guid? GroupId, long? GroupVersion);
+    string DomainName, long TenantVersion, long SenderVersion, long DomainVersion, Guid? GroupId, long? GroupVersion,
+    bool PortalTest = false);
 
 public interface IApiKeySendAuthorizationStore
 {
@@ -29,7 +31,8 @@ public sealed class ApiKeySendAuthorizationService(IApiKeySendAuthorizationStore
         fence is not null && IsEligible(fence,policy) ? store.IsCurrentAsync(fence,ct) : Task.FromResult(false);
 
     internal static bool IsEligible(ApiKeySendFence fence, DomainAdmissionPolicy policy) =>
-        fence.TenantId!=Guid.Empty && fence.KeyId!=Guid.Empty && fence.SenderId!=Guid.Empty && fence.DomainId!=Guid.Empty &&
+        fence.TenantId!=Guid.Empty && (fence.PortalTest ? fence.KeyId==Guid.Empty && fence.GroupId is null : fence.KeyId!=Guid.Empty) &&
+        fence.SenderId!=Guid.Empty && fence.DomainId!=Guid.Empty &&
         fence.TenantVersion>=0 && fence.SenderVersion>=0 && fence.DomainVersion>=0 &&
         (fence.GroupId is null && fence.GroupVersion is null ||
             fence.GroupId is { } group && group!=Guid.Empty && fence.GroupVersion is >=0) &&

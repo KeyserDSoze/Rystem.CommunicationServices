@@ -33,6 +33,8 @@ public static class AdminError
     public const string MfaRequired="mfa_required";
     public const string NotFound="not_found";
     public const string PasswordRejected="password_rejected";
+    public const string RecipientInvalid="recipient_invalid";
+    public const string RecipientSuppressed="recipient_suppressed";
     public const string RelayAddressNotAllowed="relay_address_not_allowed";
     public const string RelayHostInvalid="relay_host_invalid";
     public const string RelayPasswordRequired="relay_password_required";
@@ -41,8 +43,12 @@ public static class AdminError
     public const string RequestTooLarge="request_too_large";
     public const string ReturnPathUnavailable="return_path_unavailable";
     public const string SenderAddressInvalid="sender_address_invalid";
+    public const string SenderNotReady="sender_not_ready";
+    public const string SendingOnHold="sending_on_hold";
+    public const string TestLimitReached="test_limit_reached";
     public const string Throttled="throttled";
     public const string TransportNotAllowed="transport_not_allowed";
+    public const string TransportNotConfigured="transport_not_configured";
     public const string Unauthorized="unauthorized";
     public const string Unexpected="unexpected";
     public const string VersionConflict="version_conflict";

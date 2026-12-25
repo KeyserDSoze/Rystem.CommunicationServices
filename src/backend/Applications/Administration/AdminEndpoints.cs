@@ -36,6 +36,7 @@ public static class AdminEndpoints
         app.MapApiKeyEndpoints();
         app.MapRecipientSuppressionEndpoints();
         app.MapTransportEndpoints();
+        app.MapMessageAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();
     }
 

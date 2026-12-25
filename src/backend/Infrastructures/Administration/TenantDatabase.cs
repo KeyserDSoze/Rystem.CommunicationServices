@@ -50,7 +50,7 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_column_privilege(current_user,'email_domains','dkim_proof_floor','UPDATE')
                 AND NOT has_schema_privilege(current_user, current_schema(), 'CREATE')
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate','rystem_api_key_suppression_add','rystem_api_key_suppression_list','rystem_api_key_suppression_release','rystem_api_key_bounce_hold_status','rystem_api_key_bounce_hold_reconcile','rystem_readiness','rystem_transport_read','rystem_transport_save','rystem_transport_secret','rystem_transport_selection','rystem_transport_test_reserve')
+                    WHERE n.nspname = current_schema() AND p.proname LIKE 'rystem_%' AND p.proname NOT IN ('rystem_dns_reserve_manual','rystem_api_key_issue','rystem_api_key_revoke','rystem_api_key_rotate','rystem_api_key_suppression_add','rystem_api_key_suppression_list','rystem_api_key_suppression_release','rystem_api_key_bounce_hold_status','rystem_api_key_bounce_hold_reconcile','rystem_readiness','rystem_transport_read','rystem_transport_save','rystem_transport_secret','rystem_transport_selection','rystem_transport_test_reserve','rystem_admin_message_list','rystem_admin_test_sender','rystem_admin_outbox_test_enqueue')
                         AND has_function_privilege(current_user, p.oid, 'EXECUTE'))
                 AND (SELECT count(*) = 1 AND COALESCE(bool_and(p.prosecdef AND p.pronargs = 0
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
@@ -67,6 +67,14 @@ public sealed class TenantDatabase : IAsyncDisposable
                     AND has_function_privilege(current_user, p.oid, 'EXECUTE')), false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                     WHERE n.nspname = current_schema() AND p.proname IN ('rystem_transport_read','rystem_transport_save','rystem_transport_secret','rystem_transport_selection','rystem_transport_test_reserve'))
+                AND (SELECT count(*) = 3 AND COALESCE(bool_and(p.prosecdef
+                    AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
+                    AND has_function_privilege(current_user, p.oid, 'EXECUTE')
+                    AND ((p.proname='rystem_admin_message_list' AND p.pronargs=10)
+                        OR (p.proname='rystem_admin_test_sender' AND p.pronargs=4)
+                        OR (p.proname='rystem_admin_outbox_test_enqueue' AND p.pronargs=10))), false)
+                    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema() AND p.proname IN ('rystem_admin_message_list','rystem_admin_test_sender','rystem_admin_outbox_test_enqueue'))
                 AND (SELECT count(*) = 22 AND COALESCE(bool_and(
                     NOT pg_has_role(current_user, c.relowner, 'MEMBER')
                     AND NOT has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

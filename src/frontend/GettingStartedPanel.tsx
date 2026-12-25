@@ -9,7 +9,7 @@ import {Section} from "./PortalNavigation";
 
 type Code=api.ReadinessCode;
 type Link={section:Section;label:TextKey};
-const links:Partial<Record<Section,TextKey>>={domains:"openDomains",senders:"openSenders",keys:"openKeys",delivery:"openDelivery",suppressions:"openSuppressions"};
+const links:Partial<Record<Section,TextKey>>={domains:"openDomains",senders:"openSenders",keys:"openKeys",delivery:"openDelivery",suppressions:"openSuppressions",messages:"openMessages"};
 const names:Record<Code,TextKey>={domain_verified:"checkDomain",dns_proof:"checkProof",dkim_active:"checkDkim",sender_enabled:"checkSender",
  api_key:"checkKey",transport:"checkTransport",queue:"checkQueue",retention:"checkRetention",public_api:"checkPublicApi",test_message:"checkTest"};
 
@@ -31,7 +31,7 @@ function advice(check:api.ReadinessCheck):{text:TextKey;section?:Section}|null{
    case "delayed": return {text:"reasonQueueDelayed"};
    case "overdue": return {text:"reasonRetentionOverdue"};
    case "no_url": return {text:"reasonNoPublicUrl"};
-   case "none_recent": return {text:"reasonNoTest"};
+   case "none_recent": return {text:"reasonNoTest",section:"messages"};
    // Waiting for an earlier step, which is reported by its own check.
    default: return null;
  }

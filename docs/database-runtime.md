@@ -584,6 +584,22 @@ The key encrypts the stored passwords: losing it means entering them again. With
 
 Delivery is retried until the organization's retry window (1–120 hours, default 120) ends; there is no attempt limit. Messages queued before the upgrade keep at least 24 hours. No table privilege is added to any role.
 
+### Schema 56: messages in the portal and test messages (ADR 0265)
+
+Stop the application and the workers, run the initialization of section 1, then grant the new functions to the tenant role only:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer),
+    rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
+    rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text)
+TO rystem_tenant;
+```
+
+Startup refuses a tenant role without them, and an auth role with them. Copy the updated `admin-nginx.conf`, then start the processes together.
+
+The migration adds `email_outbox.origin` (`api_key` or `portal_test`; existing messages are `api_key`), lets `key_id` be null for tests, adds an index for the list and records `message.test_sent` with the message ID, without an address, in the transport audit. No table privilege is added to any role. Rolling back means restoring the backup.
+
 ### Capability pool composition (#206)
 
 Host-created auth, tenant and worker/public capability pools now use `DatabaseSources`; each store owns its dedicated pool and disposes it. Missing optional capabilities still fail without privileged fallback, and the legacy tenant fallback remains non-dedicated and rejected by existing production guards. String constructors remain for direct callers/tests. No change to SQL grants or schema. See ADR 0177.

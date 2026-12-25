@@ -196,6 +196,22 @@ done
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness")" = 200
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/readiness")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness?tenant=synthetic")" = 400
+# Messages: only the list filters are admitted, in one order, and never an address; the test send is POST only.
+messages="$url/api/admin/email/messages"
+id=00000000-0000-0000-0000-000000000001
+for query in '' '?limit=25' "?limit=25&after=$id&state=sending&sender=$id&from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z" \
+  '?limit=25&state=accepted_by_transport'; do
+  test "$(request -o /dev/null -w '%{http_code}' "$messages$query")" = 200
+done
+for query in 'state=failed' 'limit=101' 'limit=25&recipient=owner@example.org' 'limit=25&state=delivered' 'limit=25&from=2026-01-01' \
+  "limit=25&sender=$id&state=failed" 'limit=25&limit=25'; do
+  test "$(request -o /dev/null -w '%{http_code}' "$messages?$query")" = 400
+done
+test "$(request -o /dev/null -w '%{http_code}' "$messages/$id")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$messages/$id?limit=1")" = 400
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages/test")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$messages/test")" = 404
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages")" = 404
 # A fixed synthetic flood: it is still refused, and rejections carry the same headers and when to retry.
 for i in $(seq 1 300); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &

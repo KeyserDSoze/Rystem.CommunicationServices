@@ -51,9 +51,23 @@ Secrets and certificates are generated for each run and kept in `~/.local/state/
 5. **Sender.** In *Senders*, create an address at that domain.
 6. **API key.** In *API keys*, issue a key that may use the sender, directly or through a sender group. The secret is shown only once; store it where your application keeps its secrets.
 7. **Delivery method.** In *Delivery*, choose the platform relay or your own SMTP relay and save. Messages are refused until you do. The platform administrator can save the platform relay and decide what each organization may use in *Platform delivery*.
-8. **Test message.** The Overview offers an example `curl` request with your sender. Replace `YOUR_API_KEY` and the recipient. `202` means the message is queued. The step is done once the mail relay has accepted a message.
+8. **Test message.** In *Messages*, choose the sender, enter an address you can read and press *Send test email*; the screen follows it until the mail relay accepts or refuses it. To check your API key too, use the example `curl` request of the Overview: replace `YOUR_API_KEY` and the recipient; `202` means the message is queued. The step is done once the mail relay has accepted either message.
 
 The platform administrator does all of this for the platform's own organization without creating another one. *Organizations* is only for giving other organizations their own administrators; nobody can see another organization's domains, senders or keys.
+
+## Following messages
+
+*Messages* lists what the organization sent through the API and as tests, newest first, with the state of every recipient, attempts, mail server replies, the next retry and the delivery option used. Message texts are never shown.
+
+| Shown as | What to do |
+|---|---|
+| Waiting to be sent | Usually a few seconds. If nothing is attempted, check the queue item of the Overview: the delivery worker may not be running |
+| Waiting to try again | Read the reason, repair it where the screen points; the same message is retried by itself |
+| Accepted by the mail relay | Check the inbox and spam folder: acceptance by the relay does not prove arrival |
+| Not sent | Read the reason, repair it, then send a new message |
+| Unknown: it may have been sent | Check the inbox before sending again; it is not retried, to avoid duplicates |
+
+Ten test messages can be sent in an hour.
 
 ## Reading the send state
 

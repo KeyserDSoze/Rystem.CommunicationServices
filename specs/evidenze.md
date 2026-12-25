@@ -426,3 +426,15 @@ CI for `58a8483` on tag `test-20261224-fieldlock`: `CI` 51677235805, `Frontend C
 | Not exercised | No Azure access. Ingress restrictions and certificates, private endpoints, managed identities and role propagation, Entra database roles and `CREATE DATABASE` by the administrator, the answers of the permission and PostgreSQL offer checks, registry builds, real DNS providers. One unconfirmed [report](https://github.com/microsoft/azure-container-apps/issues/1804) says Container Apps jobs cannot read secrets of a vault behind a private endpoint; `db-migrate` reads one. No gate passed; CI not run. |
 
 CI for `cbdbdad` on tag `test-20261224-preinstall`: `CI` 51684897966, `Frontend CI` 51684897996 and `Azure Terraform validation` 51684898008 passed. No Azure access; no gate passed.
+
+## Portal message list and test send (002 phase 5), 2026-12-25
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `22ca9ea`, not committed. Schema 56, ADR 0265. |
+| Red phase | Backend: 10/10 new tests failed on assertions (`Expected: Enqueued, Actual: Forbidden`, `Expected: OK, Actual: NotFound`). NGINX route contract: 3 failures. `messages.spec.ts`: 8/8 failed (no Messages section); the later "coming back to a waiting test" case failed (no status card) before its change. The restricted-role test was added afterwards and was not seen failing. |
+| Green, backend | Release, PostgreSQL 17: `Domains.Tests` 443/443, `Applications.Tests` 1075 passed, 2 skipped. |
+| Green, frontend | Node 22: typecheck, build, `npm test` 169, `npm run test:dev` 8. |
+| End to end | 5/5. A test sent from the portal reached the local relay DKIM-signed; with a wrong relay password the screen named the refusal and, after the repair, the same message was accepted on its retry. |
+| Tools and smoke | `tools/containers` 62 (10 skipped), `backup` 2, `e2e` 35, `azure` 74; `run-smoke`, `run-admin-edge-smoke`, `run-edge-smoke` passed (the last failed once with a 502, then passed twice). `check-compose.sh` fails with `KeyError: 'create_host_path'` here, also on unchanged `HEAD` (local Compose 2.40.3). |
+| Open | Event timeline of 002-AC-27 (needs the 003 event outbox). CI not run. No Azure access or real relay or mailbox; upgrade from schema 55 with data was not rehearsed. Chromium only. |

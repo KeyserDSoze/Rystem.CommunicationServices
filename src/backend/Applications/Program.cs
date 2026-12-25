@@ -221,6 +221,10 @@ builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppr
 builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();
 builder.Services.AddSingleton(sp => ReadinessConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<SendReadinessService>();
+builder.Services.AddSingleton<PostgresMessageQueryStore>();
+builder.Services.AddSingleton<IMessageQueryStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
+builder.Services.AddSingleton<IPortalTestSendStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
+builder.Services.AddSingleton<PortalTestSendService>();
 builder.Services.TryAddSingleton<IHostResolver, SystemHostResolver>();
 // Null without a configured key: relay passwords are then neither saved nor used.
 builder.Services.AddSingleton<ITransportCredentialProtector>(sp =>

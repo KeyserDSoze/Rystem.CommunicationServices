@@ -162,6 +162,43 @@ Specification 002 ([ADR 0261](../adr/0261-relay-delivery-units.md)). An organiza
 
 The platform relay saved in the portal replaces the deployment's `EmailSmtp` settings, with no fallback to them.
 
+## Messages
+
+Specification 002 ([ADR 0265](../adr/0265-portal-messages-and-test-send.md)). For a current administrator of the organization. No answer holds a message body.
+
+| Request | Answer |
+|---|---|
+| `GET email/messages` | `items`, newest first, and `next` (pass it as `after`, or null) |
+| `GET email/messages/{id}` | one message, or `404` |
+| `POST email/messages/test` | `202` with `id` for `{"senderId":"…","recipient":"…"}` |
+
+The list takes `limit` (1–100, default 25), `after`, `state`, `sender` (sender ID), `from` (inclusive) and `to` (exclusive), both as `yyyy-MM-ddTHH:mm:ssZ`. The edge proxy admits these parameters only in that order.
+
+A message has `id`, `createdAt`, `completedAt`, `origin` (`api_key` or `portal_test`), `state`, `failure`, `senderId`, `from`, `subject`, `retained`, `recipients` and `deliveries`. A recipient has `address`, `kind` (`to`, `cc`, `bcc`), `state` (`pending`, `deferred`, `accepted`, `rejected`, `expired`, `failed`, `uncertain`), `replyCode`, `enhancedStatus`, `updatedAt` and `bounce` (`bounced`, `delayed` or null). A delivery has `transport`, `state`, `attempts`, `nextAttemptAt`, `expiresAt`, `reason`, `replyCode`, `enhancedStatus` and `completedAt`. `subject` and addresses are null once the content is removed, 30 days after the message finished. There is no event timeline yet (it needs the specification 003 event outbox).
+
+| State | Meaning |
+|---|---|
+| `pending` | Waiting to be sent, or to be tried again |
+| `sending` | An attempt is running |
+| `accepted_by_transport` | The mail relay accepted it. This does not prove that it reached a mailbox |
+| `failed` | Not sent and not tried again |
+| `uncertain` | The connection broke during the handoff: it may have been sent and is not sent again |
+
+A test message has a fixed English subject and text written by the server, takes the same authorization, suppression, signing and delivery path as API mail, and counts against the organization's 200 messages a minute. At most ten are accepted in any hour. It needs an enabled sender on a verified domain and a usable delivery option, but no API key, and no API key can read its status. A refused test stores nothing:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `recipient_invalid` | 400 | Not one complete address |
+| `sender_not_ready` | 409 | The sender or its domain cannot send now |
+| `transport_not_configured` | 409 | No usable delivery option is selected |
+| `recipient_suppressed` | 409 | The address is on the suppression list |
+| `sending_on_hold` | 409 | Sending is held after repeated bounces |
+| `test_limit_reached` | 429 | Ten tests in the last hour; see Retry-After |
+| `throttled` | 429 | The organization's minute budget is used up |
+| `limit_reached` | 409 | Too many messages are waiting |
+
+A test for a domain whose DKIM signature is not ready is accepted like API mail and then waits with reason `signing_unavailable`.
+
 ## Refusal codes
 
 Every refused `/api/admin` request answers with its HTTP status and a JSON body holding only `code`, for example `{"code":"dns_record_missing"}`. No server text is returned. Codes are stable; clients choose their own wording and should fall back on the status for a code they do not know. Answers produced by the edge proxy (its own 429, 413 or 5xx) carry no code.

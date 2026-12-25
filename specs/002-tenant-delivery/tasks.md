@@ -61,11 +61,13 @@ The HTML dispatch fix (tasks T002–T003 of the first draft of this list) is don
 
 ## Phase 5 — Message list, status and test send (002-US-06)
 
-- [ ] T022 [P] Add list filtering, paging, detail redaction, isolation and event tests in `tests/backend/Applications.Tests/Mail/MessageAdminHttpTests.cs` (002-AC-26, 002-AC-27).
-- [ ] T023 [P] Add test-send authorization, suppression, quota, rate limit, audit and same-pipeline tests in `tests/backend/Applications.Tests/Mail/PortalTestSendTests.cs` (002-AC-28).
-- [ ] T024 Add the query functions and test-send origin migration; implement `IMessageQueryStore.cs`, `PortalTestSendService.cs`, `PostgresMessageQueryStore.cs`.
-- [ ] T025 Implement `src/backend/Applications/Email/MessageAdminEndpoints.cs`.
-- [ ] T026 Add `src/frontend/tests/messages.spec.ts`, then implement `src/frontend/MessagesPanel.tsx` with navigation and EN/IT.
+- [ ] T022 [P] Add list filtering, paging, detail redaction, isolation and event tests in `tests/backend/Applications.Tests/Mail/MessageAdminHttpTests.cs` (002-AC-26, 002-AC-27). Open: event tests wait for the 003 mail event outbox; filtering, paging, redaction and isolation are covered.
+- [x] T023 [P] Add test-send authorization, suppression, quota, rate limit, audit and same-pipeline tests in `tests/backend/Applications.Tests/Mail/PortalTestSendTests.cs` (002-AC-28).
+- [x] T024 Add the query functions and test-send origin migration; implement `IMessageQueryStore.cs`, `PortalTestSendService.cs`, `PostgresMessageQueryStore.cs`. Delivered in schema 56 ([ADR 0265](../../adr/0265-portal-messages-and-test-send.md)).
+- [x] T025 Implement `src/backend/Applications/Email/MessageAdminEndpoints.cs`.
+- [x] T026 Add `src/frontend/tests/messages.spec.ts`, then implement `src/frontend/MessagesPanel.tsx` with navigation and EN/IT.
+
+Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until specification 003, so detail shows what delivery units and recipients record.
 
 ## Phase 6 — MailHost delivery role with relay transports (002-US-01)
 

@@ -39,7 +39,7 @@ def ingress_rules():
     for line in block.splitlines():
         if not line.strip() or line.strip()=="default denied;":
             continue
-        match=re.fullmatch(r'\s*"~(\^.+\$)"\s+(read|write|list|audit);\s*',line)
+        match=re.fullmatch(r'\s*"~(\^.+\$)"\s+(read|write|list|audit|messages);\s*',line)
         if not match:
             raise ValueError("Unsupported ingress map rule")
         result.append((re.compile(match[1]),match[2]))

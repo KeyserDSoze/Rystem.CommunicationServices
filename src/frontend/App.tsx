@@ -20,6 +20,7 @@ import { GroupPanel } from "./GroupPanel";
 import { SuppressionPanel } from "./SuppressionPanel";
 import { KeyPanel } from "./KeyPanel";
 import { DeliveryPanel } from "./DeliveryPanel";
+import { MessagesPanel } from "./MessagesPanel";
 import { DeliveryPlatformPanel } from "./DeliveryPlatformPanel";
 import { Language, TextKey, translate } from "./i18n";
 import { errorKey } from "./errors";
@@ -176,6 +177,7 @@ export default function App() {
             {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="messages"&&<MessagesPanel key={"messages-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}

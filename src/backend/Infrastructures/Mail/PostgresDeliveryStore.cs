@@ -76,9 +76,12 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource) : IDelive
             if (!await reader.ReadAsync(ct)) return null;
             reference = new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
             ordinals = reader.GetFieldValue<int[]>(7);
-            var fence = new ApiKeySendFence(reference.TenantId, reader.GetGuid(8), reader.GetGuid(9), reader.GetGuid(10),
-                reader.GetString(11), reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14), reader.GetInt64(15),
-                reader.IsDBNull(16) ? null : reader.GetGuid(16), reader.IsDBNull(17) ? null : reader.GetInt64(17));
+            // Only a portal test has no key; the database enforces it.
+            var portalTest = reader.IsDBNull(8);
+            var fence = new ApiKeySendFence(reference.TenantId, portalTest ? Guid.Empty : reader.GetGuid(8), reader.GetGuid(9),
+                reader.GetGuid(10), reader.GetString(11), reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14),
+                reader.GetInt64(15), reader.IsDBNull(16) ? null : reader.GetGuid(16),
+                reader.IsDBNull(17) ? null : reader.GetInt64(17), portalTest);
             var recipients = reader.GetFieldValue<string[]>(20);
             var subject = reader.GetString(21);
             var body = reader.IsDBNull(22) ? null : reader.GetString(22);

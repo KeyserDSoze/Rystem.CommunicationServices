@@ -12,8 +12,10 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","invalid_credentials",
   "invalid_request","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","not_found","password_rejected",
+  "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
-  "request_too_large","return_path_unavailable","sender_address_invalid","throttled","transport_not_allowed","unauthorized",
+  "request_too_large","return_path_unavailable","sender_address_invalid","sender_not_ready","sending_on_hold",
+  "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
   "unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
 export class ApiFailure extends Error {
@@ -861,4 +863,72 @@ export async function applyDnsPlan(domainId:string,planId:string,approvedChangeI
 export async function readDnsOperation(domainId:string,operationId:string):Promise<DnsOperation>{
  if(!nonemptyId(operationId))throw new ApiFailure(400);
  return dnsOperation(await request(dnsPath(domainId)+"/operations/"+operationId,"GET"));
+}
+
+// Messages of the organization (MessageAdminEndpoints.cs). Never a body.
+export const messageStates=["pending","sending","accepted_by_transport","failed","uncertain"] as const;
+export type MessageState=typeof messageStates[number];
+export const recipientStates=["pending","deferred","accepted","rejected","expired","failed","uncertain"] as const;
+export type RecipientState=typeof recipientStates[number];
+const unitStates=["pending","leased","handing_off","accepted","rejected","uncertain","expired","failed"] as const;
+export interface MessageRecipient {address:string|null;kind:"to"|"cc"|"bcc";state:RecipientState;replyCode:number|null;
+  enhancedStatus:string|null;bounce:"bounced"|"delayed"|null}
+export interface MessageDelivery {transport:TransportKind;state:typeof unitStates[number];attempts:number;nextAttemptAt:string|null;
+  expiresAt:string;reason:string|null}
+export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test";state:MessageState;failure:string|null;
+  from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[]}
+export interface MessagePage {items:Message[];next:string|null}
+export interface MessageFilter {state:MessageState|"";sender:string;from:string;after:string}
+
+const code=(x:unknown):x is string=>typeof x==="string"&&/^[a-z_]{1,64}$/.test(x);
+const instantOrNull=(x:unknown):x is string|null=>x===null||validDate(x);
+function messageRecipient(value:unknown):MessageRecipient{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<MessageRecipient>;
+  if(!(x.address===null||validAddress(x.address))||!oneOf(x.kind,["to","cc","bcc"] as const)||!oneOf(x.state,recipientStates)||
+    !(x.replyCode===null||typeof x.replyCode==="number"&&Number.isInteger(x.replyCode)&&x.replyCode>=200&&x.replyCode<600)||
+    !(x.enhancedStatus===null||typeof x.enhancedStatus==="string"&&/^[245]\.\d{1,3}\.\d{1,3}$/.test(x.enhancedStatus))||
+    !(x.bounce===null||oneOf(x.bounce,["bounced","delayed"] as const)))throw new ApiFailure(0);
+  return {address:x.address,kind:x.kind,state:x.state,replyCode:x.replyCode,enhancedStatus:x.enhancedStatus,bounce:x.bounce};
+}
+function messageDelivery(value:unknown):MessageDelivery{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<MessageDelivery>;
+  if(!kind(x.transport)||!oneOf(x.state,unitStates)||typeof x.attempts!=="number"||!Number.isSafeInteger(x.attempts)||x.attempts<0||
+    !instantOrNull(x.nextAttemptAt)||!validDate(x.expiresAt)||!(x.reason===null||code(x.reason)))throw new ApiFailure(0);
+  return {transport:x.transport,state:x.state,attempts:x.attempts,nextAttemptAt:x.nextAttemptAt,expiresAt:x.expiresAt,reason:x.reason};
+}
+function message(value:unknown):Message{
+  if(!value||typeof value!=="object")throw new ApiFailure(0);
+  const x=value as Partial<Message>;
+  if(!nonemptyId(x.id)||!validDate(x.createdAt)||!oneOf(x.origin,["api_key","portal_test"] as const)||!oneOf(x.state,messageStates)||
+    !(x.failure===null||code(x.failure))||!validAddress(x.from)||!(x.subject===null||typeof x.subject==="string"&&x.subject.length<=200)||
+    typeof x.retained!=="boolean"||!Array.isArray(x.recipients)||x.recipients.length>20||
+    !Array.isArray(x.deliveries)||x.deliveries.length>20)throw new ApiFailure(0);
+  return {id:x.id,createdAt:x.createdAt,origin:x.origin,state:x.state,failure:x.failure,from:x.from,subject:x.subject,
+    retained:x.retained,recipients:x.recipients.map(messageRecipient),deliveries:x.deliveries.map(messageDelivery)};
+}
+const messages="/api/admin/email/messages";
+export const messagePageSize=25;
+export async function listMessages(filter:MessageFilter):Promise<MessagePage>{
+  if(filter.after&&!nonemptyId(filter.after)||filter.sender&&!nonemptyId(filter.sender))throw new ApiFailure(400);
+  // The edge admits these parameters only, in this order.
+  const query="?limit="+messagePageSize+(filter.after?"&after="+filter.after:"")+(filter.state?"&state="+filter.state:"")+
+    (filter.sender?"&sender="+filter.sender:"")+(filter.from?"&from="+filter.from:"");
+  const v=await request(messages+query,"GET");
+  if(!v||typeof v!=="object")throw new ApiFailure(0);
+  const x=v as Partial<MessagePage>;
+  if(!Array.isArray(x.items)||x.items.length>messagePageSize||!(x.next===null||nonemptyId(x.next)))throw new ApiFailure(0);
+  return {items:x.items.map(message),next:x.next};
+}
+export async function readMessage(id:string):Promise<Message>{
+  if(!nonemptyId(id))throw new ApiFailure(400);
+  return message(await request(messages+"/"+id,"GET"));
+}
+export async function sendTestMessage(senderId:string,recipient:string):Promise<string>{
+  if(!nonemptyId(senderId))throw new ApiFailure(400);
+  const v=await request(messages+"/test","POST",{senderId,recipient},await token());
+  const id=(v as {id?:unknown}|null)?.id;
+  if(!nonemptyId(id))throw new ApiFailure(0);
+  return id;
 }

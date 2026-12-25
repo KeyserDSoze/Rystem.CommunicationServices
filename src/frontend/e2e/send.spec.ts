@@ -21,6 +21,8 @@ const shell=(command:string,key:string)=>execFileSync("bash",["-c",command],{enc
   env:{...process.env,CURL_CA_BUNDLE:state+"/tls/ca.crt",RYSTEM_KEY:key,NO_PROXY:"*"}});
 
 test("the platform organization reaches ready by sending the portal's example request",async({page,request})=>{
+  // Includes one real retry of a test message, a minute after its first attempt.
+  test.setTimeout(360000);
   const seen=await watch(page);
   await page.goto("/");
   await expect(page.getByTestId("sending-state")).toContainText("Sending: blocked");
@@ -87,6 +89,43 @@ test("the platform organization reaches ready by sending the portal's example re
   await button(page,"Check again").click();
   await expect(page.getByTestId("sending-state")).toContainText("Sending: ready");
   await expect(page.getByTestId("step-test")).toContainText("Done");
+
+  // 002-US-06: the API message is listed with its recipient, and a test sent from the portal takes the same path.
+  await button(page,"Messages section").click();
+  const listed=page.getByTestId("message-"+message.messageId);
+  await expect(listed).toContainText("Accepted by the mail relay");
+  await expect(listed).toContainText("recipient@example.org — Accepted by the relay");
+  const form=page.getByTestId("test-form"),followed=page.getByTestId("test-status");
+  await field(page,"Send to").fill("owner@example.org");
+  await form.getByRole("button",{name:"Send test email",exact:true}).click();
+  await expect(followed).toContainText("Accepted by the mail relay",{timeout:60000});
+  await expect(followed).toContainText("This does not yet prove that it reached the mailbox.");
+  const after=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
+  expect(after.messages).toHaveLength(2);
+  const sent=after.messages.find(x=>x.To[0].Address==="owner@example.org")!;
+  expect(sent.Subject).toBe("Test message from your email portal");
+  expect(sent.From).toEqual({Name:"Rystem platform",Address:sender});
+  expect(verifyDkim(await (await request.get(mailbox+"message/"+sent.ID+"/raw",{headers:authorization})).text()).verified).toBe(true);
+
+  // A relay that refuses the password: said in plain words, and the same test leaves once it is repaired.
+  const savePlatformRelay=async(password:string)=>{
+    await button(page,"Platform delivery section").click();
+    await field(page,"Relay password").fill(password);
+    await button(page,"Save platform relay").click();
+    await expect(page.getByText("Platform relay saved.",{exact:true})).toBeVisible();
+    await button(page,"Messages section").click();
+  };
+  await savePlatformRelay("wrong-synthetic-password");
+  await field(page,"Send to").fill("repaired@example.org");
+  await form.getByRole("button",{name:"Send test email",exact:true}).click();
+  await expect(followed).toContainText("The mail relay refused the user name or password.",{timeout:60000});
+  await expect(followed).toContainText("Waiting to try again");
+  await savePlatformRelay(relayPassword());
+  // The screen follows the waiting test again, and its retry is accepted without reloading.
+  await expect(followed).toContainText("Accepted by the mail relay",{timeout:180000});
+  await expect(followed).toContainText("repaired@example.org");
+  const repaired=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
+  expect(repaired.messages.filter(x=>x.To[0].Address==="repaired@example.org")).toHaveLength(1);
   expect(seen.problems).toEqual([]);
   expect(seen.refused.map(x=>x.replace(/domains\/[0-9a-f-]{36}/,"domains/{id}")))
     .toEqual(["422 POST /api/admin/email/domains/{id}/verify","400 POST /api/admin/email/transport"]);
