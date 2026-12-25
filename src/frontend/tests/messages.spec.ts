@@ -190,6 +190,42 @@ test("the screen is in Italian too",async({page})=>{
   await expect(page.getByTestId("message-"+testId)).toContainText("Accettato dal relay di posta");
 });
 
+test("a message sent from a mail program is listed without its subject",async({page})=>{
+  await portal(page,{list:[message(purgedId,"accepted_by_transport",{origin:"mailbox",from:"anna@example.com",subject:null}),accepted]});
+  const sent=page.getByTestId("message-"+purgedId);
+  await expect(sent).toContainText("Subject not shown");
+  await expect(sent).toContainText("Mail program");
+  await expect(sent).toContainText("anna@example.com");
+  await expect(sent).not.toContainText("no longer kept");
+  await expect(page.getByTestId("message-"+testId)).toContainText("Test message from your email portal");
+  await button(page,"Italiano").click();
+  await expect(sent).toContainText("Oggetto non mostrato");
+  await expect(sent).toContainText("Programma di posta");
+});
+
+test("a message from a mail program that cannot leave says why in plain words",async({page})=>{
+  const stuck=(id:string,reason:string)=>message(id,"pending",{origin:"mailbox",subject:null,recipients:[recipient("deferred")],
+    deliveries:[unit("pending",{attempts:1,reason,nextAttemptAt:"2026-12-24T09:01:00+00:00"})]});
+  const refused=(id:string,failure:string)=>message(id,"failed",{origin:"mailbox",subject:null,failure,recipients:[recipient("failed")],
+    deliveries:[unit("failed",{attempts:1,reason:failure})]});
+  const deniedId="99999999-9999-4999-8999-999999999999";
+  const list=[stuck(testId,"content_unavailable"),stuck(failedId,"content_unreadable"),refused(purgedId,"encoding_unsupported"),
+    refused(deniedId,"authorization_denied")];
+  await portal(page,{list});
+  await page.route("**/api/admin/email/messages/*",route=>route.fulfill({json:list.find(x=>route.request().url().endsWith(x.id))}));
+  const opened=async(id:string)=>{
+    const card=page.getByTestId("message-"+id);
+    await card.getByRole("button",{name:"Details",exact:true}).click();
+    return card;
+  };
+  await expect(await opened(testId)).toContainText("cannot reach the stored message right now");
+  await expect(await opened(failedId)).toContainText("cannot be read back");
+  await expect(await opened(purgedId)).toContainText("accented letters or symbols");
+  const denied=await opened(deniedId);
+  await expect(denied).toContainText("permission to send");
+  await expect(denied).not.toContainText("API key");
+});
+
 test("an answer that is not the contract is not shown",async({page})=>{
   await portal(page,{list:[{...accepted,state:"delivered"}]});
   await expect(page.getByRole("alert")).toHaveText("Service unavailable. Try again.");

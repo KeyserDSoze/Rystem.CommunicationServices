@@ -22,6 +22,13 @@ public static class MailConfiguration
             return new MailHostSettings(HostName.Normalize(configured)
                 ?? throw new InvalidOperationException("MailPlatform:MxHostName is the name of the inbound mail server."));
         });
+        services.AddSingleton(sp =>
+        {
+            var configuration = sp.GetRequiredService<IConfiguration>();
+            string? Name(string key) => configuration[key] is { Length: > 0 } configured
+                ? HostName.Normalize(configured) ?? throw new InvalidOperationException(key + " is a host name.") : null;
+            return new MailClientHosts(Name("MailPlatform:ImapHostName"), Name("MailPlatform:SubmissionHostName"));
+        });
         services.AddSingleton<IMailDirectory, PostgresMailDirectory>();
         services.AddSingleton<MailDomainActivation>();
         services.AddSingleton<IDomainMailCapabilities>(sp => sp.GetRequiredService<IConfiguration>().GetValue<bool>(Enabled)

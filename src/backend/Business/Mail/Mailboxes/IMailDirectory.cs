@@ -1,5 +1,6 @@
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 using Rystem.CommunicationServices.Domains.Mail.Dns;
 
 namespace Rystem.CommunicationServices.Business.Mail.Mailboxes;
@@ -50,8 +51,18 @@ public sealed record MailboxChanges(string? DisplayName, bool Enabled, bool Hold
 
 public sealed record NewAlias(Guid DomainId, string? LocalPart, IReadOnlyList<Guid> MailboxIds, bool ReuseDeletedAddress);
 
+/// <summary>An app password without anything that could be used as one.</summary>
+public sealed record MailAppPasswordView(Guid Id, string Name, IReadOnlyList<string> Scopes, DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt, string? LastUsedProtocol);
+
 public interface IMailDirectory
 {
+    Task<(MailOutcome Outcome, IReadOnlyList<MailAppPasswordView> Passwords)> ListAppPasswordsAsync(MembershipActor actor,
+        Guid principalId, CancellationToken ct);
+    /// <summary>Returns the password once; only its digest is kept (009-FR-002).</summary>
+    Task<(MailOutcome Outcome, Guid Id, string? Password)> CreateAppPasswordAsync(MembershipActor actor, Guid principalId,
+        string? name, MailScopes scopes, int? expiresInDays, CancellationToken ct);
+    Task<MailOutcome> RevokeAppPasswordAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<(MailOutcome Outcome, IReadOnlyList<MailDomainView> Domains)> ListDomainsAsync(MembershipActor actor, CancellationToken ct);
     /// <summary>Waiting for the MX record: nothing is received yet.</summary>
     Task<MailOutcome> EnableDomainAsync(MembershipActor actor, Guid domainId, Guid postmasterMailboxId, CancellationToken ct);
@@ -99,3 +110,6 @@ public sealed class MailDomainActivation(IMailDirectory directory, IDnsLookup lo
 
 /// <param name="MxHostName">MailPlatform:MxHostName, the name of the inbound mail server; null when not set.</param>
 public sealed record MailHostSettings(string? MxHostName);
+
+/// <summary>What a mail program is told to connect to; null while the operator has not set the name.</summary>
+public sealed record MailClientHosts(string? ImapHostName, string? SubmissionHostName);

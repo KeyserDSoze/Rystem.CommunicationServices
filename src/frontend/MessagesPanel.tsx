@@ -28,7 +28,9 @@ const reasons:Record<string,TextKey>={authorization_denied:"whyAuthorizationDeni
   not_configured:"whyNotConfigured",credential_unavailable:"whyCredentialUnavailable",signing_unavailable:"whySigningUnavailable",
   not_started:"whyNotStarted",connection_lost:"whyConnectionLost",relay_reply:"whyRelayReply",invalid_message:"whyInvalidMessage",
   dns_failed:"whyDnsFailed",address_not_allowed:"whyAddressNotAllowed",tls_failed:"whyTlsFailed",auth_failed:"whyAuthFailed",
-  connect_failed:"whyConnectFailed",timeout:"whyTimeout",dsn_unsupported:"whyDsnUnsupported"};
+  connect_failed:"whyConnectFailed",timeout:"whyTimeout",dsn_unsupported:"whyDsnUnsupported",
+  // Messages sent from mail programs, which are kept in the content store until they leave.
+  content_unavailable:"whyContentUnavailable",content_unreadable:"whyContentUnreadable",encoding_unsupported:"whyEncodingUnsupported"};
 // Problems with the relay itself: whoever owns that relay can repair them.
 const relayReasons=["credential_unavailable","connection_lost","relay_reply","dns_failed","address_not_allowed","tls_failed",
   "auth_failed","connect_failed","timeout","dsn_unsupported"];
@@ -72,7 +74,7 @@ function problem(message:api.Message,platform:boolean):{text:TextKey;code?:strin
   const direct=unit?.transport==="direct";
   const text=(direct?directReasons[reason]:undefined)??reasons[reason];
   if(!text)return {text:"whyOther",code:reason,links:[guide]};
-  if(reason==="authorization_denied")return {text,links:[{section:"senders",label:"openSenders"},guide]};
+  if(reason==="authorization_denied")return {text:message.origin==="mailbox"?"whyMailboxDenied":text,links:[{section:"senders",label:"openSenders"},guide]};
   if(reason==="recipient_suppressed")return {text,links:[suppressions]};
   if(reason==="signing_unavailable")return {text,links:[domains,guide]};
   if(reason==="not_configured"||reason==="transport_not_allowed")return {text,links:[delivery]};
@@ -304,8 +306,8 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
       {page.items.length===0&&<Paragraph>{t("noMessages")}</Paragraph>}
       {page.items.map(x=><Card key={x.id} testID={"message-"+x.id} gap="$2">
         <XStack flexWrap="wrap" alignItems="center" justifyContent="space-between" gap="$2">
-          <Paragraph fontWeight="700" flexShrink={1} style={{wordBreak:"break-word"}}>{x.subject??t("subjectGone")}</Paragraph>
-          <Muted>{t(x.origin==="portal_test"?"originTest":"originApi")} · {words.when(x.createdAt)}</Muted>
+          <Paragraph fontWeight="700" flexShrink={1} style={{wordBreak:"break-word"}}>{x.subject??t(x.origin==="mailbox"?"subjectPrivate":"subjectGone")}</Paragraph>
+          <Muted>{t(x.origin==="portal_test"?"originTest":x.origin==="mailbox"?"originMailbox":"originApi")} · {words.when(x.createdAt)}</Muted>
         </XStack>
         <Headline message={x} t={t}/>
         <Muted>{t("fromLabel")} {x.from}</Muted>

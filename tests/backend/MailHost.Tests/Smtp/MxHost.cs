@@ -36,6 +36,9 @@ public abstract class MxHostFixture : IAsyncLifetime
 
     internal Task<DirectLab> LabAsync() => DirectLab.CreateAsync(Scoped, schema);
     internal Task<MailLab> MailLabAsync() => MailLab.CreateAsync(Scoped, schema);
+    internal Task<SubmissionLab> SubmissionLabAsync() => SubmissionLab.CreateAsync(Scoped, schema);
+    internal Task<SubmissionLab> SubmissionLabAsync(DirectLab direct) =>
+        SubmissionLab.CreateAsync(direct.Lab, Scoped, schema, ownsDelivery: false);
 
     internal static Dictionary<string, string?> Settings(string? database) => new()
     {

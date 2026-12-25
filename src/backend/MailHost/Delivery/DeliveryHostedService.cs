@@ -6,6 +6,7 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Storage;
 
 namespace Rystem.CommunicationServices.MailHost.Delivery;
 
@@ -61,9 +62,11 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         var transport = new Router(Relay(configuration, environment, trust), new DirectDeliveryTransport(lookup, network, trust));
         var credentials = EmailDeliveryConfiguration.CreateProtector(configuration);
         var node = new DeliveryNode(options.NodeName, options.LocalAddresses);
+        // Without content storage, submitted messages wait for a host that has it.
+        var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction());
         var delivery = new DeliveryService(store, new MimeKitEmailComposer(policy), signer, transport, policy,
             TimeProvider.System, credentials, EmailDeliveryConfiguration.Destinations(configuration, environment),
-            null, store, node, options.Kinds);
+            null, store, node, options.Kinds, new PostgresSubmittedContentReader(store, content));
         var direct = options.Kinds.Contains(TransportKind.Direct);
         var preflight = new PreflightRunner(lookup, network, new DeliveryPreflightEnvironment(options.EgressCheckUrl, signer));
 

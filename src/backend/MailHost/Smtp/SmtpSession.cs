@@ -4,8 +4,10 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Text;
 using Rystem.CommunicationServices.Business.Mail.Certificates;
 using Rystem.CommunicationServices.Business.Mail.Inbound;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 using Rystem.CommunicationServices.Domains.Mail.Smtp;
 using Rystem.CommunicationServices.Infrastructures.Certificates;
 
@@ -17,12 +19,14 @@ internal static class SmtpMetrics
     private static readonly Meter Meter = new("Rystem.CommunicationServices.MailHost");
     public static readonly Counter<long> Sessions = Meter.CreateCounter<long>("rystem.smtp.sessions");
     public static readonly Counter<long> Messages = Meter.CreateCounter<long>("rystem.smtp.messages");
+    public static readonly Counter<long> Authentications = Meter.CreateCounter<long>("rystem.smtp.authentications");
 }
 
 /// <summary>The SMTP server side of one connection (004). Only CR LF ends a line, every read has a deadline, nothing
-/// sent too early is ever interpreted, and success is answered only after the handler has finished.</summary>
-public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler, ICertificateSource certificates,
-    TimeProvider time, ILogger logger)
+/// sent too early is ever interpreted, and success is answered only after the handler has finished. With sign-in it
+/// is a submission server: the handler is the signed-in user's, and before it no mail is taken.</summary>
+public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handler, ICertificateSource certificates,
+    TimeProvider time, ILogger logger, ISmtpAuthentication? authentication = null)
 {
     public Task RunAsync(Socket socket, IPAddress client, CancellationToken draining, CancellationToken abort) =>
         new Conversation(this, socket, client, draining, abort).RunAsync();
@@ -46,7 +50,16 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
         private bool secured;
         private string? hello;
         private IInboundTransaction? transaction;
-        private int recipients, transactions, errors, unknown, idle;
+        private int recipients, transactions, errors, unknown, idle, signInFailures;
+        private IInboundMailHandler? handler = owner.Handler;
+        private IDisposable? signedIn;
+        private Func<IDisposable?>? room;
+        private long connected;
+        // Cancelled once the signed-in user may not go on: whatever is being waited for from the client is given up.
+        private readonly CancellationTokenSource withdrawn = new();
+        private SmtpReply? withdrawal;
+        private Task watching = Task.CompletedTask;
+        private bool Submission => owner.Authentication is not null;
 
         public async Task RunAsync()
         {
@@ -54,8 +67,10 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             lifetime = CancellationTokenSource.CreateLinkedTokenSource(abort, expiry.Token);
             stream = new NetworkStream(socket, ownsSocket: false);
             var reason = "closed";
+            connected = owner.Time.GetTimestamp();
             try
             {
+                if (profile.ImplicitTls) await SecureAsync();
                 await GreetAsync();
                 while (await CommandAsync()) { }
                 reason = "quit";
@@ -76,6 +91,10 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             }
             finally
             {
+                await lifetime.CancelAsync();
+                await watching;
+                signedIn?.Dispose();
+                withdrawn.Dispose();
                 lifetime.Dispose();
                 await stream.DisposeAsync();
                 SmtpMetrics.Sessions.Add(1, new KeyValuePair<string, object?>("ended", reason));
@@ -101,7 +120,10 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
 
         private async Task<bool> CommandAsync()
         {
-            var parsed = SmtpCommandParser.Parse(await LineAsync());
+            var line = await LineAsync();
+            var parsed = SmtpCommandParser.Parse(line, Submission);
+            // It may carry a password.
+            if (Submission) line.AsSpan().Clear();
             if (parsed.Error is { } error)
             {
                 await ProtocolErrorAsync(error);
@@ -112,6 +134,13 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             if (command.Verb is SmtpVerb.Helo or SmtpVerb.Ehlo or SmtpVerb.Noop or SmtpVerb.Rset or SmtpVerb.Vrfy
                     or SmtpVerb.Help && ++idle > profile.MaximumIdleCommands)
                 throw new Ending("idle_commands", new(421, "4.7.0", "Too many commands without a message"));
+            if (Submission && signedIn is null && command.Verb is SmtpVerb.Mail or SmtpVerb.Rcpt or SmtpVerb.Data)
+            {
+                await ProtocolErrorAsync(secured
+                    ? new(530, "5.7.0", "Authentication required")
+                    : new(530, "5.7.0", "Must issue a STARTTLS command first"));
+                return true;
+            }
             switch (command.Verb)
             {
                 case SmtpVerb.Helo:
@@ -152,6 +181,9 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 case SmtpVerb.StartTls:
                     await StartTlsAsync();
                     break;
+                case SmtpVerb.Auth when Submission:
+                    await AuthenticateAsync(command.Argument);
+                    break;
                 case SmtpVerb.Bdat:
                     // The chunk behind it must never be read as commands.
                     throw new Ending("chunking", new(502, "5.5.1", "Command not implemented"));
@@ -169,6 +201,8 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 profile.HostName, "SIZE " + profile.MaximumMessageBytes, "PIPELINING", "8BITMIME", "ENHANCEDSTATUSCODES"
             };
             if (!secured && owner.Certificates.Select(profile.Certificate, null) is not null) lines.Add("STARTTLS");
+            // Never offered where the password would cross the network in the clear.
+            if (Submission && secured && signedIn is null) lines.Add("AUTH PLAIN LOGIN");
             return new(250, null, lines.ToArray());
         }
 
@@ -194,10 +228,10 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             }
             transactions++;
             var envelope = new InboundEnvelope(id, client, hello, secured, command.Path!.Address, command.Size);
-            var started = await TryAsync(() => owner.Handler.BeginAsync(envelope, lifetime.Token),
+            var started = await TryAsync(() => handler!.BeginAsync(envelope, lifetime.Token),
                 new InboundStart(Failure, null));
             if (started.Reply.IsSuccess) transaction = started.Transaction;
-            await SendAsync(started.Reply);
+            await AnswerAsync(started.Reply);
         }
 
         private static SmtpReply TooLarge => new(552, "5.3.4", "Message too large");
@@ -225,7 +259,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 if (unknown > profile.UnknownRecipientsBeforeDelay)
                     await Task.Delay(profile.UnknownRecipientDelay, owner.Time, lifetime.Token);
             }
-            await SendAsync(reply);
+            await AnswerAsync(reply);
         }
 
         private async Task DataAsync()
@@ -241,19 +275,30 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 return;
             }
             if (Early()) throw new Ending("early_data", new(554, "5.5.1", "Wait before sending the data"));
-            await SendAsync(new(354, null, "End data with <CR><LF>.<CR><LF>"));
             var current = transaction;
             Forget();
-            using var message = new MessageBuffer(profile.MemoryBufferBytes, profile.BufferDirectory);
-            var reply = await ReadDataAsync(message) ?? await TryAsync(async () =>
+            var promised = room?.Invoke();
+            if (room is not null && promised is null)
             {
-                await using var content = message.OpenRead();
-                return await current.AcceptAsync(content, lifetime.Token);
-            }, Failure);
+                await SendAsync(new(451, "4.3.1", "Too many messages at once, try again later"));
+                return;
+            }
+            SmtpReply reply;
+            // The room is free again before the sender is told how its message went.
+            using (promised)
+            {
+                await SendAsync(new(354, null, "End data with <CR><LF>.<CR><LF>"));
+                using var message = new MessageBuffer(profile.MemoryBufferBytes, profile.BufferDirectory);
+                reply = await ReadDataAsync(message) ?? await TryAsync(async () =>
+                {
+                    await using var content = message.OpenRead();
+                    return await current.AcceptAsync(content, lifetime.Token);
+                }, Failure);
+            }
             idle = 0;
             SmtpMetrics.Messages.Add(1, new KeyValuePair<string, object?>("reply", reply.Code / 100 + "xx"));
             owner.Logger.LogInformation("SMTP session {Session}: message answered {Code}.", id, reply.Code);
-            await SendAsync(reply);
+            await AnswerAsync(reply);
         }
 
         /// <returns>Null when the message is complete and within its limits, otherwise the refusal.</returns>
@@ -263,9 +308,10 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             // Beyond this the sender is not listening to the size limit; the rest is not read.
             var abandon = profile.MaximumMessageBytes + 65536;
             using var expiry = new CancellationTokenSource(profile.DataDeadline, owner.Time);
-            using var whole = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, expiry.Token);
+            using var whole = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, expiry.Token, withdrawn.Token);
             while (true)
             {
+                if (withdrawn.IsCancellationRequested) throw Withdrawn;
                 if (expiry.IsCancellationRequested) throw new Ending("timeout", TimedOut);
                 if (start == end && !await FillAsync(profile.DataTimeout, whole.Token))
                     throw new Ending("closed_in_data");
@@ -287,6 +333,162 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             };
         }
 
+        /// <summary>What a signed-in user's handler answers. 421 closes the connection (RFC 5321).</summary>
+        private Task AnswerAsync(SmtpReply reply) =>
+            Submission && reply.Code == 421 ? throw new Ending("refused", reply) : SendAsync(reply);
+
+        private const int MaximumSasl = 1024;
+
+        private async Task AuthenticateAsync(string argument)
+        {
+            if (!secured)
+            {
+                await ProtocolErrorAsync(new(538, "5.7.11", "Encryption required"));
+                return;
+            }
+            if (hello is null || signedIn is not null || transaction is not null)
+            {
+                await ProtocolErrorAsync(OutOfOrder);
+                return;
+            }
+            var parts = argument.Split(' ');
+            if (argument.Length == 0 || parts.Length > 2)
+            {
+                await ProtocolErrorAsync(new(501, "5.5.4", "Syntax error in parameters"));
+                return;
+            }
+            var initial = parts.Length == 2 ? parts[1] : null;
+            SaslCredentials? credentials;
+            switch (parts[0].ToUpperInvariant())
+            {
+                case "PLAIN":
+                {
+                    if (await ResponseAsync(initial, "") is not { } message) return;
+                    credentials = SaslPlain.Parse(message);
+                    CryptographicOperations.ZeroMemory(message);
+                    break;
+                }
+                case "LOGIN":
+                {
+                    // "Username:" and "Password:".
+                    if (await ResponseAsync(initial, "VXNlcm5hbWU6") is not { } user) return;
+                    if (await ResponseAsync(null, "UGFzc3dvcmQ6") is not { } secret) return;
+                    // The same rules as PLAIN for what a name and a password may hold.
+                    byte[] message = [0, .. user, 0, .. secret];
+                    credentials = SaslPlain.Parse(message);
+                    CryptographicOperations.ZeroMemory(message);
+                    CryptographicOperations.ZeroMemory(secret);
+                    break;
+                }
+                default:
+                    await ProtocolErrorAsync(new(504, "5.5.4", "Unrecognized authentication type"));
+                    return;
+            }
+            var signIn = credentials is null ? new(SmtpSignInResult.Failed) : await SignInAsync(credentials);
+            SmtpMetrics.Authentications.Add(1,
+                new KeyValuePair<string, object?>("result", signIn.Result.ToString().ToLowerInvariant()));
+            switch (signIn.Result)
+            {
+                case SmtpSignInResult.Success:
+                    (handler, signedIn, room) = (signIn.Handler, signIn.Lease, signIn.Room);
+                    if (signIn.Current is { } current) watching = WatchAsync(current);
+                    await SendAsync(new(235, "2.7.0", "Authentication successful"));
+                    break;
+                case SmtpSignInResult.Failed or SmtpSignInResult.Throttled:
+                    // Guessing is slowed down and then sent away; every node also counts (009-FR-008).
+                    signInFailures++;
+                    await Task.Delay(profile.SignInFailureDelay * signInFailures, owner.Time, lifetime.Token);
+                    await SendAsync(signIn.Result == SmtpSignInResult.Failed
+                        ? new(535, "5.7.8", "Authentication failed")
+                        : new(454, "4.7.0", "Too many attempts, try again later"));
+                    if (signInFailures >= profile.MaximumSignInFailures)
+                        throw new Ending("authentication_failures", new(421, "4.7.0", "Too many failures"));
+                    break;
+                case SmtpSignInResult.TooManyConnections:
+                    throw new Ending("principal_connections", new(421, "4.7.0", "Too many connections"));
+                default:
+                    await SendAsync(new(454, "4.7.0", "Temporary authentication failure"));
+                    break;
+            }
+        }
+
+        private async Task<SmtpSignIn> SignInAsync(SaslCredentials credentials)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            try { return await owner.Authentication!.SignInAsync(credentials.User, credentials.Secret, client, deadline.Token); }
+            catch (Exception ex) when (!lifetime.IsCancellationRequested)
+            {
+                owner.Logger.LogWarning("SMTP session {Session}: authentication is unavailable: {Error}.", id, ex.GetType().Name);
+                return new(SmtpSignInResult.Unavailable);
+            }
+        }
+
+        /// <summary>Looks again from time to time at what allowed the sign-in, however little the client says
+        /// (009-AC-04). A check that cannot be made is repeated, and after too long the session ends.</summary>
+        private async Task WatchAsync(Func<CancellationToken, Task<bool>> current)
+        {
+            var retry = profile.Revalidate < TimeSpan.FromSeconds(5) ? profile.Revalidate : TimeSpan.FromSeconds(5);
+            var (checkedAt, pause) = (owner.Time.GetTimestamp(), profile.Revalidate);
+            while (!lifetime.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(pause, owner.Time, lifetime.Token);
+                    var asked = owner.Time.GetTimestamp();
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                    if (!await current(deadline.Token))
+                    {
+                        await WithdrawAsync(new(421, "4.7.0", "This session may not send any more"));
+                        return;
+                    }
+                    (checkedAt, pause) = (asked, profile.Revalidate);
+                }
+                catch (Exception ex) when (!lifetime.IsCancellationRequested)
+                {
+                    owner.Logger.LogWarning("SMTP session {Session} could not be checked: {Error}.", id, ex.GetType().Name);
+                    if (owner.Time.GetElapsedTime(checkedAt) >= profile.UncheckedGrace)
+                    {
+                        await WithdrawAsync(Failure with { Code = 421 });
+                        return;
+                    }
+                    pause = retry;
+                }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+
+        private Task WithdrawAsync(SmtpReply reply)
+        {
+            withdrawal = reply;
+            return withdrawn.CancelAsync();
+        }
+
+        private Ending Withdrawn => new("withdrawn", withdrawal);
+
+        /// <summary>One SASL response: the initial one, or the line answering the challenge.</summary>
+        /// <returns>Null when the exchange was already refused.</returns>
+        private async Task<byte[]?> ResponseAsync(string? initial, string challenge)
+        {
+            var text = initial;
+            if (text is null)
+            {
+                await SendAsync(new(334, null, challenge));
+                var line = await LineAsync();
+                text = Encoding.Latin1.GetString(line);
+                line.AsSpan().Clear();
+            }
+            if (text == "*")
+            {
+                await ProtocolErrorAsync(new(501, "5.7.0", "Authentication cancelled"));
+                return null;
+            }
+            var response = SaslText.Decode(text, MaximumSasl);
+            if (response is null) await ProtocolErrorAsync(new(501, "5.5.2", "Cannot decode the response"));
+            return response;
+        }
+
         private async Task StartTlsAsync()
         {
             if (secured)
@@ -302,6 +504,15 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             // Plaintext after the command would be read as if it came encrypted: it ends the connection.
             if (Early()) throw new Ending("starttls_injection");
             await SendAsync(new(220, "2.0.0", "Ready to start TLS"));
+            await SecureAsync();
+            hello = null;
+            Forget();
+            start = end = 0;
+        }
+
+        private async Task SecureAsync()
+        {
+            if (owner.Certificates.Select(profile.Certificate, null) is null) throw new Ending("no_certificate");
             // Owned by the conversation before the handshake, so that a failed one is disposed with it.
             var tls = new SslStream(stream, leaveInnerStreamOpen: false);
             stream = tls;
@@ -312,9 +523,6 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                     deadline.Token);
             }
             secured = true;
-            hello = null;
-            Forget();
-            start = end = 0;
         }
 
         private TimeSpan HandshakeTimeout =>
@@ -342,16 +550,19 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
         /// <summary>One command line. The whole line has one deadline, however slowly it arrives.</summary>
         private async Task<byte[]> LineAsync()
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            deadline.CancelAfter(profile.CommandTimeout);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, withdrawn.Token);
+            deadline.CancelAfter(Patience());
             while (true)
             {
                 var status = SmtpCommandParser.FindLine(input.AsSpan(start, end - start), out var length);
                 switch (status)
                 {
                     case SmtpLineStatus.Complete:
+                        if (withdrawn.IsCancellationRequested) throw Withdrawn;
                         if (draining.IsCancellationRequested) throw new Ending("draining", Unavailable);
                         var line = input.AsSpan(start, length).ToArray();
+                        // It may carry a password.
+                        if (Submission) input.AsSpan(start, length).Clear();
                         start += length + 2;
                         return line;
                     case SmtpLineStatus.TooLong:
@@ -366,11 +577,21 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 }
                 catch (OperationCanceledException) when (!lifetime.IsCancellationRequested)
                 {
-                    throw draining.IsCancellationRequested
+                    throw withdrawn.IsCancellationRequested ? Withdrawn
+                        : draining.IsCancellationRequested
                         ? new Ending("draining", Unavailable)
                         : new Ending("timeout", TimedOut);
                 }
             }
+        }
+
+        // Until a user has signed in, the whole time for it is also a limit, however the lines are spread.
+        private TimeSpan Patience()
+        {
+            if (!Submission || signedIn is not null) return profile.CommandTimeout;
+            var left = profile.SignInTimeout - owner.Time.GetElapsedTime(connected);
+            if (left <= TimeSpan.Zero) throw new Ending("timeout", TimedOut);
+            return left < profile.CommandTimeout ? left : profile.CommandTimeout;
         }
 
         private async Task<bool> FillAsync(TimeSpan timeout, CancellationToken ct)
@@ -380,7 +601,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
             try { return await ReadAsync(deadline.Token); }
             catch (OperationCanceledException) when (!lifetime.IsCancellationRequested)
             {
-                throw new Ending("timeout", TimedOut);
+                throw withdrawn.IsCancellationRequested ? Withdrawn : new Ending("timeout", TimedOut);
             }
         }
 
@@ -427,7 +648,8 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
     }
 
     private SmtpProfile Profile => profile;
-    private IInboundMailHandler Handler => handler;
+    private IInboundMailHandler? Handler => handler;
+    private ISmtpAuthentication? Authentication => authentication;
     private ICertificateSource Certificates => certificates;
     private TimeProvider Time => time;
     private ILogger Logger => logger;

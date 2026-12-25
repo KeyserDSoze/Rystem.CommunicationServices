@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using MimeKit;
 using MimeKit.Cryptography;
 using Org.BouncyCastle.Security;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
@@ -23,7 +24,29 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
         using var input = new MemoryStream(mime, writable: false);
         var message = MimeMessage.Load(input);
         ValidateMessage(message, expectedIdentity, expectedFrom);
+        return Sign(message, key, expectedIdentity, () => message.Prepare(EncodingConstraint.SevenBit), MaximumMimeBytes);
+    }
 
+    /// <summary>A submitted message is signed as it is stored: the signature is put before its exact bytes.</summary>
+    public byte[] SignStored(byte[] mime, DkimProtectedKey key, DkimKeyIdentity expectedIdentity, string expectedFrom)
+    {
+        ArgumentNullException.ThrowIfNull(mime);
+        ArgumentNullException.ThrowIfNull(expectedIdentity);
+        if (mime.Length is 0 or > OutboundEmail.MaximumStoredMimeBytes || !expectedIdentity.IsValid())
+            throw new ArgumentException("Invalid MIME input or signing identity.");
+        using var message = StoredMime.Load(mime) ?? throw new ArgumentException("The stored MIME cannot be sent as it is.");
+        var author = StoredMime.Author(message);
+        if (author is null || !string.Equals(author, expectedFrom, StringComparison.OrdinalIgnoreCase) ||
+            !author.EndsWith("@" + expectedIdentity.DomainName, StringComparison.OrdinalIgnoreCase) ||
+            message.Headers.Any(h => Forbidden(h.Field)))
+            throw new ArgumentException("MIME sender or headers do not match the signing contract.");
+        var signed = Sign(message, key, expectedIdentity, () => { }, OutboundEmail.MaximumStoredMimeBytes);
+        if (!signed.AsSpan().EndsWith(mime)) throw new ArgumentException("Signing changed the stored MIME.");
+        return signed;
+    }
+
+    private byte[] Sign(MimeMessage message, DkimProtectedKey key, DkimKeyIdentity expectedIdentity, Action prepare, int maximum)
+    {
         using var rsa = protector.Open(key, expectedIdentity);
         var privateBytes = rsa.ExportPkcs8PrivateKey();
         try
@@ -35,14 +58,12 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
                 BodyCanonicalizationAlgorithm = DkimCanonicalizationAlgorithm.Relaxed,
                 QueryMethod = "dns/txt"
             };
-            var options = FormatOptions.Default.Clone();
-            options.NewLineFormat = NewLineFormat.Dos;
-            options.EnsureNewLine = true;
-            message.Prepare(EncodingConstraint.SevenBit);
+            var options = StoredMime.Format();
+            prepare();
             signer.Sign(options, message, SignedHeaders);
             using var output = new MemoryStream();
             message.WriteTo(options, output);
-            if (output.Length > MaximumMimeBytes)
+            if (output.Length > maximum)
                 throw new ArgumentException("Signed MIME exceeds the configured bound.");
             return output.ToArray();
         }

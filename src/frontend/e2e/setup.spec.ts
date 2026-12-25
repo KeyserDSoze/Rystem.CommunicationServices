@@ -1,18 +1,10 @@
 import {expect,test,type Page} from "@playwright/test";
 import {platformSession,publish,unpublish} from "./stack";
-import {button,copied,field,firstAccess,secretValue,watch} from "./support";
+import {button,copied,copiedFrom,field,firstAccess,secretValue,watch} from "./support";
 
 const domain="rystem-guided.org",existingSpf="v=spf1 include:_spf.google.com ~all",include="spf.mail.example.test";
 const card=(page:Page,purpose:string)=>page.getByTestId("dns-record-"+purpose);
 const step=(page:Page,id:string)=>page.getByTestId("setup-step-"+id);
-// Records are copied from the screen, as an administrator does.
-async function copiedFrom(page:Page,purpose:string,label:string){
-  await page.evaluate(()=>navigator.clipboard.writeText(""));
-  await card(page,purpose).getByRole("button",{name:"Copy "+label,exact:true}).click();
-  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).not.toBe("");
-  return page.evaluate(()=>navigator.clipboard.readText());
-}
-
 test.use({storageState:platformSession});
 
 // The whole guided setup against the real backend and the records of the DNS stub. It stays within

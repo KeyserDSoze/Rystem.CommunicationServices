@@ -1,0 +1,11 @@
+# Added to compose.yml when mail programs send through the platform with ContentStorage__Mode=Local
+# (docs/mail-authentication.md): the application sends what they submitted, so it reads the same folder as the
+# mail hosts. docker compose --env-file <private paths file> -f deploy/compose.yml -f deploy/compose.content.yml up -d
+services:
+  application:
+    volumes:
+      - type: bind
+        source: ${RYSTEM_CONTENT_DIR:?folder of the shared content store required}
+        target: /content
+        bind:
+          create_host_path: false

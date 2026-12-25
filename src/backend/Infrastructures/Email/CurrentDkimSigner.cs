@@ -10,7 +10,7 @@ public sealed class CurrentDkimSigner(IDkimSigningSnapshotStore store, DkimMimeS
     private static readonly SemaphoreSlim Slots = new(1, 1);
 
     public async Task<byte[]?> TrySignAsync(Guid tenantId, Guid domainId, string expectedFrom, byte[] mime, CancellationToken ct)
-        => (await TrySignCoreAsync(tenantId,domainId,expectedFrom,mime,ct))?.Mime;
+        => (await TrySignCoreAsync(tenantId,domainId,expectedFrom,mime,false,ct))?.Mime;
 
     public async Task<SignedOutboundEmail?> SignAsync(OutboxLease lease,OutboundEmail unsignedEmail,CancellationToken ct)
     {
@@ -19,7 +19,7 @@ public sealed class CurrentDkimSigner(IDkimSigningSnapshotStore store, DkimMimeS
         var mime=unsignedEmail.CopyMime();
         try
         {
-            var result=await TrySignCoreAsync(lease.Fence.TenantId,lease.Fence.DomainId,lease.Fence.Address,mime,ct);
+            var result=await TrySignCoreAsync(lease.Fence.TenantId,lease.Fence.DomainId,lease.Fence.Address,mime,expected.Stored,ct);
             if(result is null) return null;
             var (signed,revision)=result.Value;
             try
@@ -32,7 +32,7 @@ public sealed class CurrentDkimSigner(IDkimSigningSnapshotStore store, DkimMimeS
     }
 
     private async Task<(byte[] Mime,DkimHandoffRevision Revision)?> TrySignCoreAsync(Guid tenantId, Guid domainId,
-        string expectedFrom, byte[] mime, CancellationToken ct)
+        string expectedFrom, byte[] mime, bool stored, CancellationToken ct)
     {
         if (!await Slots.WaitAsync(0, ct)) return null;
         byte[]? signed=null;
@@ -43,7 +43,8 @@ public sealed class CurrentDkimSigner(IDkimSigningSnapshotStore store, DkimMimeS
                 snapshot.Key.PublicKey.Identity.DomainId != domainId ||
                 !policy.IsAllowed(snapshot.Key.PublicKey.Identity.DomainName)) return null;
             ct.ThrowIfCancellationRequested();
-            signed = signer.Sign(mime, snapshot.Key, snapshot.Key.PublicKey.Identity, expectedFrom);
+            signed = stored ? signer.SignStored(mime, snapshot.Key, snapshot.Key.PublicKey.Identity, expectedFrom)
+                : signer.Sign(mime, snapshot.Key, snapshot.Key.PublicKey.Identity, expectedFrom);
             ct.ThrowIfCancellationRequested();
             if (!await store.IsCurrentAsync(snapshot, ct)) return null;
             var revision=new DkimHandoffRevision(tenantId,domainId,snapshot.Key.PublicKey.Identity.KeyId,

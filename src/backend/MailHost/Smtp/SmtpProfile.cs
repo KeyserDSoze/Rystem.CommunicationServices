@@ -24,4 +24,15 @@ public sealed record SmtpProfile(string HostName, CertificateUsage Certificate, 
     public TimeSpan GreetingDelay { get; init; }
     public int MemoryBufferBytes { get; init; } = 1024 * 1024;
     public string BufferDirectory { get; init; } = Path.GetTempPath();
+    /// <summary>TLS from the first byte, before the greeting.</summary>
+    public bool ImplicitTls { get; init; }
+    /// <summary>With sign-in: how long a client has for it.</summary>
+    public TimeSpan SignInTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>Multiplied by the number of the failed attempt.</summary>
+    public TimeSpan SignInFailureDelay { get; init; } = TimeSpan.FromSeconds(1);
+    public int MaximumSignInFailures { get; init; } = 3;
+    /// <summary>With sign-in: how often it is looked at again whether the user may go on.</summary>
+    public TimeSpan Revalidate { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>After this long without a check that could be made, the session ends.</summary>
+    public TimeSpan UncheckedGrace { get; init; } = TimeSpan.FromSeconds(50);
 }

@@ -19,7 +19,8 @@ public enum DispatchCycleResult
 public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer composer, IOutboxDkimSigner signer,
     IDeliveryTransport transport, DomainAdmissionPolicy policy, TimeProvider clock,
     ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null,
-    IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null)
+    IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null,
+    ISubmittedContentReader? submitted = null, TimeSpan? handoffBudget = null)
 {
     public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
@@ -84,9 +85,13 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
             var expected = OutboundEnvelope.TryCreate(lease.Message, policy);
             OutboundEmail? unsigned = null;
             // A directly delivered message keeps the date of its acceptance at every attempt.
-            try { unsigned = expected is null ? null : composer.Compose(lease.Message, sending?.AcceptedAt ?? clock.GetUtcNow()); }
+            try
+            {
+                unsigned = expected is null or { Stored: true } ? null
+                    : composer.Compose(lease.Message, sending?.AcceptedAt ?? clock.GetUtcNow());
+            }
             catch (Exception) { }
-            if (expected is null || unsigned is null || !expected.Matches(unsigned.Envelope))
+            if (expected is null || !expected.Stored && (unsigned is null || !expected.Matches(unsigned.Envelope)))
                 return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
 
             try
@@ -102,11 +107,24 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
             // The kind recorded on the message is never replaced, and a saved relay has no fallback.
             if (!TryOpen(lease, route, out relay))
                 return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "credential_unavailable");
+            // Read after the route, which ends a message that may no longer be sent.
+            if (expected.Stored)
+            {
+                SubmittedContent content;
+                try
+                {
+                    content = submitted is null ? new(null) : await submitted.ReadAsync(lease.Reference, preparation.Token);
+                    if (content.Mime is { } mime) unsigned = new OutboundEmail(expected, mime);
+                }
+                catch (Exception) { content = new(null); }
+                if (unsigned is null)
+                    return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, content.Failure);
+            }
 
             try
             {
                 preparation.Token.ThrowIfCancellationRequested();
-                signed = await signer.SignAsync(lease.Message, unsigned, preparation.Token);
+                signed = await signer.SignAsync(lease.Message, unsigned!, preparation.Token);
                 preparation.Token.ThrowIfCancellationRequested();
                 if (signed is not null && (!signed.Revision.Matches(lease.Message.Fence) ||
                     !expected.Matches(signed.Email.Envelope))) signed = null;
@@ -126,7 +144,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         var ambiguous = false;
         // The monotonic budget starts before the fence and is shorter than the lease it renews.
         var started = Stopwatch.GetTimestamp();
-        var budget = sending is null ? HandoffBudget : DirectFenceBudget;
+        var budget = sending is null ? handoffBudget ?? HandoffBudget : DirectFenceBudget;
         using var handoff = Linked(budget, stoppingToken);
 
         async Task<HandoffGrant?> BeginAsync(CancellationToken ct)
@@ -146,7 +164,10 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 refused = true;
                 return null;
             }
+            // The fence renewed the lease for seven minutes, which outlasts either budget and the recording of the result.
             if (sending is not null) handoff.CancelAfter(DirectSessionBudget);
+            else if (OutboundEmail.ExtraSendTime(current.Email.Length) is var extra && extra > TimeSpan.Zero)
+                handoff.CancelAfter(budget + extra);
             return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
         }
 

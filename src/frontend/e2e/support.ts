@@ -14,6 +14,14 @@ export async function copied(page:Page,label:string,index=0):Promise<string>{
   return page.evaluate(()=>navigator.clipboard.readText());
 }
 
+/** A value of one DNS record on the guided screen, as an administrator copies it. */
+export async function copiedFrom(page:Page,purpose:string,label:string){
+  await page.evaluate(()=>navigator.clipboard.writeText(""));
+  await page.getByTestId("dns-record-"+purpose).getByRole("button",{name:"Copy "+label,exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).not.toBe("");
+  return page.evaluate(()=>navigator.clipboard.readText());
+}
+
 // RFC 6238 with the server's parameters (SHA-1, 6 digits, 30 seconds).
 function totp(secret:string,step:number){
   const bits=[...secret].map(c=>"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5,"0")).join("");

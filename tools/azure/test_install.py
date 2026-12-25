@@ -459,7 +459,8 @@ class DatabaseContractTests(unittest.TestCase):
         identities = (ROOT / "infra" / "azure" / "install" / "identities.tf").read_text(encoding="utf-8")
         # Mail hosts (delivery, listener) and mailboxes are not packaged for Azure yet: their roles exist only in
         # password-authenticated databases.
-        self.assertEqual(roles - {"rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance"},
+        self.assertEqual(roles - {"rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
+                                  "rystem_mail_auth", "rystem_mail_submit"},
                          set(prepare_sql_principals.ROLES.values()))
         for capability, role in prepare_sql_principals.ROLES.items():
             self.assertRegex(identities, rf'\b{capability}\s+= "{role}"')

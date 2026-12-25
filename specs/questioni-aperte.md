@@ -27,6 +27,7 @@ Where a spec says "Proposed default (review)", development uses that value until
 | OQ-026 | May extracted message text be stored for search without field-level encryption? | 008 |
 | OQ-027 | Is a built-in spam score enough, or may an external engine be used? Which blocklists, and who reviews quarantine? | 004 |
 | OQ-028 | Publish the client SDK to NuGet, and under which license? | 010 |
+| OQ-031 | A tenant administrator can create an app password for any mail user and then read and send as that user from a mail program. 009-FR-003 allows it, 008-FR-025 says administrators must not read mail content. Tell the user, or restrict issuance until self-service exists? Default: allowed and audited. | 008, 009 |
 
 ## Settled by a spec default or a decision
 

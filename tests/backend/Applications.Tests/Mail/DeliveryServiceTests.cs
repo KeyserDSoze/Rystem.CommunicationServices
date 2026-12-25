@@ -111,10 +111,66 @@ public sealed class DeliveryServiceTests
         Assert.Equal("complete", f.Events[^1]);
     }
 
-    private sealed class Fixture : IDeliveryStore, IEmailMimeComposer, IOutboxDkimSigner, IDeliveryTransport
+    [Fact]
+    public void Only_a_message_larger_than_a_composed_one_is_given_more_time_and_never_more_than_its_lease()
     {
+        Assert.Equal(TimeSpan.Zero, OutboundEmail.ExtraSendTime(1));
+        Assert.Equal(TimeSpan.Zero, OutboundEmail.ExtraSendTime(OutboundEmail.MaximumMimeBytes));
+        // Ten MiB at 64 KiB a second, beyond what a composed message may be.
+        Assert.Equal(TimeSpan.FromSeconds(161),
+            OutboundEmail.ExtraSendTime(OutboundEmail.MaximumMimeBytes + 161 * 64 * 1024));
+        var largest = OutboundEmail.ExtraSendTime(OutboundEmail.MaximumStoredMimeBytes);
+        Assert.InRange(largest, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(3));
+        // The fence renews the lease for seven minutes: the send and the recording of its result stay inside.
+        Assert.True(DeliveryService.HandoffBudget + largest + DeliveryService.CompletionBudget < TimeSpan.FromMinutes(6));
+    }
+
+    [Theory]
+    [InlineData(1000, DispatchCycleResult.UncertainRecorded, RecipientState.Uncertain)]
+    [InlineData(512 * 1024, DispatchCycleResult.AcceptedRecorded, RecipientState.Accepted)]
+    public async Task After_the_fence_a_large_message_has_the_time_its_size_takes(int bytes, DispatchCycleResult expected,
+        RecipientState state)
+    {
+        var f = new Fixture { StoredBytes = bytes, Budget = TimeSpan.FromSeconds(1), Upload = TimeSpan.FromSeconds(3) };
+        Assert.Equal(expected, await f.Run());
+        Assert.All(f.Completed!, x => Assert.Equal(state, x.State));
+    }
+
+    [Fact]
+    public async Task Before_the_fence_a_large_message_has_no_more_time_than_any_other()
+    {
+        var f = new Fixture { StoredBytes = 512 * 1024, Budget = TimeSpan.FromSeconds(1), Connecting = TimeSpan.FromSeconds(2) };
+        await f.Run();
+        Assert.DoesNotContain("begin", f.Events);
+        Assert.Equal("not_started", f.Reason);
+    }
+
+    private sealed class Fixture : IDeliveryStore, IEmailMimeComposer, IOutboxDkimSigner, IDeliveryTransport,
+        ISubmittedContentReader
+    {
+        private bool stored;
+        private int storedBytes;
+        /// <summary>The message is the stored MIME of a mail client, of this size.</summary>
+        public int StoredBytes
+        {
+            get => storedBytes;
+            init
+            {
+                (storedBytes, stored) = (value, true);
+                var fence = message!.Fence with { Mailbox = true, KeyId = Guid.Empty };
+                message = message with
+                {
+                    Fence = fence,
+                    Submission = EmailSubmission.TryCreateStored(fence.SenderId, fence.Address,
+                        ["first@example.org", "second@example.net"], [], [], "dispatch", new byte[32])!
+                };
+            }
+        }
+        public TimeSpan? Budget { get; init; }
+        public TimeSpan Connecting { get; init; }
+        public TimeSpan Upload { get; init; }
         private readonly DomainAdmissionPolicy policy = new(allowTestDomains: true);
-        private readonly OutboxLease message;
+        private OutboxLease message;
         private DeliveryLease lease = null!;
         public List<string> Events { get; } = [];
         public string? Fault { get; init; }
@@ -144,7 +200,11 @@ public sealed class DeliveryServiceTests
         }
 
         public Task<DispatchCycleResult> Run(CancellationToken ct = default) =>
-            new DeliveryService(this, this, this, this, policy, TimeProvider.System, jitter: () => 0.5).RunOnceAsync(ct);
+            new DeliveryService(this, this, this, this, policy, TimeProvider.System, jitter: () => 0.5, submitted: this,
+                handoffBudget: Budget).RunOnceAsync(ct);
+
+        public Task<SubmittedContent> ReadAsync(DeliveryReference reference, CancellationToken ct) =>
+            Task.FromResult(new SubmittedContent(new byte[storedBytes]));
 
         public Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct)
         {
@@ -178,7 +238,8 @@ public sealed class DeliveryServiceTests
             if (Fault == "sign-null") return Task.FromResult<SignedOutboundEmail?>(null);
             var revision = new DkimHandoffRevision(Fault == "revision-foreign" ? Guid.NewGuid() : message.Fence.TenantId,
                 message.Fence.DomainId, Guid.NewGuid(), 0, 1);
-            Signed = new(Fault == "sign-foreign" ? new(Envelope(true), [2]) : unsigned.WithSignedMime([2]), revision);
+            Signed = new(Fault == "sign-foreign" ? new(Envelope(true), [2])
+                : unsigned.WithSignedMime(stored ? unsigned.CopyMime() : [2]), revision);
             CancelAfterSigning?.Cancel();
             return Task.FromResult<SignedOutboundEmail?>(Signed);
         }
@@ -189,9 +250,12 @@ public sealed class DeliveryServiceTests
             Events.Add("deliver");
             Request = request;
             if (Fault == "deliver-throws") throw new InvalidOperationException();
-            Grant = await beginHandoff(ct);
+            // A transport that does not watch the time while it connects.
+            await Task.Delay(Connecting, CancellationToken.None);
+            Grant = await beginHandoff(Connecting > TimeSpan.Zero ? CancellationToken.None : ct);
             if (Grant is null) return new(false, [], "not_started");
             if (Fault == "deliver-throws-after-fence") throw new InvalidOperationException();
+            await Task.Delay(Upload, ct);
             var recipients = Grant.Recipients.Select(x => new RecipientOutcome(x, RecipientState.Accepted, 250)).ToArray();
             // A result that leaves a recipient out says nothing about it.
             return new(true, Fault == "deliver-partial" ? recipients[..1] : recipients);

@@ -36,6 +36,24 @@ public sealed class EmailSubmission
         fingerprint=ComputeFingerprint();
     }
 
+    private EmailSubmission(Guid senderId,string from,string[] to,string[] cc,string[] bcc,string idempotencyKey,byte[] content)
+    {
+        SenderId=senderId;
+        From=from;
+        Recipients=Array.AsReadOnly(to);
+        Cc=Array.AsReadOnly(cc);
+        Bcc=Array.AsReadOnly(bcc);
+        ReplyTo=Array.AsReadOnly(Array.Empty<string>());
+        EnvelopeRecipients=Array.AsReadOnly<string>([..to,..cc,..bcc]);
+        Subject=string.Empty;
+        IdempotencyKey=idempotencyKey;
+        fingerprint=(byte[])content.Clone();
+        IsStored=true;
+    }
+
+    /// <summary>A message a mail client submitted: it is the stored MIME, known here by its addresses and SHA-256.</summary>
+    [JsonIgnore] public bool IsStored { get; }
+
     public Guid SenderId { get; }
     [JsonIgnore] public string From { get; }
     [JsonIgnore] public IReadOnlyList<string> Recipients { get; }
@@ -47,7 +65,7 @@ public sealed class EmailSubmission
     [JsonIgnore] public string Subject { get; }
     [JsonIgnore] public string? TextBody { get; }
     [JsonIgnore] public string? HtmlBody { get; }
-    [JsonIgnore] public int FingerprintVersionNumber => Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
+    [JsonIgnore] public int FingerprintVersionNumber => IsStored?4:Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
@@ -79,6 +97,20 @@ public sealed class EmailSubmission
             to.Length==0 || seen.Count>MaximumRecipients) return null;
         return new(senderId,normalizedFrom,to,normalizedCc,normalizedBcc,normalizedReplyTo,subject,normalizedText,
             normalizedHtml,idempotencyKey!);
+    }
+
+    /// <summary>Unlike a composed message, a stored one may name nobody: every recipient is then a blind copy.</summary>
+    public static EmailSubmission? TryCreateStored(Guid senderId,string? from,IReadOnlyCollection<string?> to,
+        IReadOnlyCollection<string?> cc,IReadOnlyCollection<string?> bcc,string idempotencyKey,byte[] contentSha256)
+    {
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        if (senderId==Guid.Empty || SenderAddress.Normalize(from) is not { } normalizedFrom ||
+            !IsValidIdempotencyKey(idempotencyKey) || contentSha256 is not { Length: 32 } ||
+            !TryNormalizeAddresses(to,seen,MaximumRecipients,out var normalizedTo) ||
+            !TryNormalizeAddresses(cc,seen,MaximumRecipients,out var normalizedCc) ||
+            !TryNormalizeAddresses(bcc,seen,MaximumRecipients,out var normalizedBcc) ||
+            seen.Count is < 1 or > MaximumRecipients) return null;
+        return new(senderId,normalizedFrom,normalizedTo,normalizedCc,normalizedBcc,idempotencyKey,contentSha256);
     }
 
     private static bool TryNormalizeAddresses(IReadOnlyCollection<string?>? values,HashSet<string> seen,int maximum,

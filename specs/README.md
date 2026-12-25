@@ -18,7 +18,7 @@ The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-serve
 | [006 · TLS and ACME](006-tls-acme/spec.md) | Certificates for web and mail hosts. | Key Vault and operator files | Specified |
 | [007 · Deployment](007-deployment/spec.md) | Azure, development stack, later Kubernetes and clouds. | Azure | Specified |
 | [008 · Mailboxes](008-mailboxes/spec.md) | Mailboxes, aliases, shared, catch-all, folders, quota, search, retention. | Yes (ADR 0267) | Specified |
-| [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | Yes (ADR 0267) | Specified |
+| [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | Yes (ADR 0267) | App passwords, IMAP and submission implemented; OIDC and client discovery not |
 | [010 · .NET client SDK](010-client-sdk/spec.md) | Typed client with safe retries. | No | Specified |
 | [011 · Email templates](011-email-templates/spec.md) | Versioned templates and variables in the send API. | Yes | Specified |
 | [012 · Portal security and onboarding](012-portal-security-onboarding/spec.md) | MFA, hardening, first-run guide and real end-to-end tests. | Yes | Specified |

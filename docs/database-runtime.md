@@ -704,3 +704,12 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 By hand: `rystem_tenant` gets the grants of its file under `deploy/database/roles/` (the mail directory, never folders, messages or content). `rystem_mail_access` gets exactly `roles/rystem_mail_access.sql` (mailbox store, under row security by organization and mailbox) and `rystem_mail_maintenance` exactly `roles/rystem_mail_maintenance.sql` (three bounded functions). A process refuses a role with more or less.
 
 A listener in `Mx__Mode=Full` also needs `deploy/database/optional/mx_mailboxes.sql` for `rystem_mx`: with `provision.sh`, run `grant` with `RYSTEM_INBOUND_MAIL=true` on every later run. A `FeedbackOnly` listener refuses the extra functions, so keep the variable equal to the mode. See [mailboxes](mailboxes.md) and [inbound mail](inbound-smtp.md).
+
+### Schema 64: app passwords and submission from mail programs (ADR 0271)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it needs `RYSTEM_MAIL_AUTH_PASSWORD` and `RYSTEM_MAIL_SUBMIT_PASSWORD` for the two new logins) and `provision.sh grant`, copy the updated `admin-nginx.conf` and start. Upgrade every host that sends mail before starting a submission host. Steps and settings: [mail programs](mail-authentication.md#upgrade-from-schema-63).
+
+By hand: `rystem_mail_auth` gets exactly `roles/rystem_mail_auth.sql` and `rystem_mail_submit` exactly `roles/rystem_mail_submit.sql` (functions only, no table). `rystem_tenant`, `rystem_mail_access`, `rystem_outbox_worker` and `rystem_delivery` get the additions in their files. Startup refuses a role with more or less.
+
+The same migration marks four direct-delivery helper functions `STABLE`, so that the reads of the transport and readiness screens see one moment.
+

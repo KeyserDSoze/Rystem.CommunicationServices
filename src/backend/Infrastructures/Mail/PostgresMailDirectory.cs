@@ -4,6 +4,7 @@ using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 using Rystem.CommunicationServices.Domains.Mail.Mailboxes;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
@@ -15,7 +16,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail;
 public sealed class PostgresMailDirectory(TenantDatabase database) : IMailDirectory
 {
     private const int MaximumMailboxes = 10_000, MaximumAliases = 10_000, MaximumPrincipals = 10_000;
-    private const int MaximumTargets = 100, MaximumGrants = 100, MaximumSenderRules = 100;
+    private const int MaximumTargets = 100, MaximumGrants = 100, MaximumSenderRules = 100, MaximumAppPasswords = 20;
     private const long MebiByte = 1024 * 1024, MaximumQuotaBytes = MebiByte * MebiByte;
     private const string MailboxColumns = """
         m.id, m.kind, a.address, m.display_name, m.owner_principal_id, m.enabled, m.hold, m.used_bytes, m.quota_bytes,
@@ -317,6 +318,61 @@ public sealed class PostgresMailDirectory(TenantDatabase database) : IMailDirect
                 ct, ("tenant", actor.TenantId), ("id", id), ("name", name), ("enabled", enabled)) == 1
                 ? MailOutcome.Success : MailOutcome.NotFound, ct);
     }
+
+    public async Task<(MailOutcome Outcome, IReadOnlyList<MailAppPasswordView> Passwords)> ListAppPasswordsAsync(
+        MembershipActor actor, Guid principalId, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (MailOutcome.Forbidden, []);
+        if (!await PrincipalExistsAsync(scope, actor, principalId, ct)) return (MailOutcome.NotFound, []);
+        return (MailOutcome.Success, await QueryAsync(scope, """
+            SELECT id, name, scopes, created_at, expires_at, revoked_at, last_used_at, last_used_protocol FROM mail_app_passwords
+            WHERE tenant_id = @tenant AND principal_id = @principal ORDER BY (revoked_at IS NOT NULL), created_at DESC LIMIT 100
+            """, reader => new MailAppPasswordView(reader.GetGuid(0), reader.GetString(1),
+            MailScopeNames.Names((MailScopes)reader.GetInt16(2)), reader.GetFieldValue<DateTimeOffset>(3), Time(reader, 4),
+            Time(reader, 5), Time(reader, 6), reader.IsDBNull(7) ? null : reader.GetString(7)),
+            ct, ("tenant", actor.TenantId), ("principal", principalId)));
+    }
+
+    public async Task<(MailOutcome Outcome, Guid Id, string? Password)> CreateAppPasswordAsync(MembershipActor actor,
+        Guid principalId, string? name, MailScopes scopes, int? expiresInDays, CancellationToken ct)
+    {
+        if (DisplayName(name) is not { } label || scopes == MailScopes.None || expiresInDays is < 1 or > 3650)
+            return (MailOutcome.Invalid, default, null);
+        var id = Guid.NewGuid();
+        NewAppPassword? created = null;
+        var outcome = await ChangeAsync(actor, "app_password.issued", id, async scope =>
+        {
+            if (!await PrincipalExistsAsync(scope, actor, principalId, ct)) return MailOutcome.NotFound;
+            if (await QueryAsync(scope, """
+                    SELECT count(*) FROM mail_app_passwords WHERE tenant_id = @tenant AND principal_id = @principal
+                        AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                    """, reader => reader.GetInt64(0), ct, ("tenant", actor.TenantId), ("principal", principalId))
+                is [>= MaximumAppPasswords]) return MailOutcome.LimitReached;
+            created = AppPassword.Create();
+            await ExecuteAsync(scope, """
+                INSERT INTO mail_app_passwords(tenant_id, id, principal_id, name, selector, salt, iterations, digest, scopes, expires_at)
+                VALUES (@tenant, @id, @principal, @name, @selector, @salt, @iterations, @digest, @scopes,
+                    clock_timestamp() + make_interval(days => @days))
+                """, ct, ("tenant", actor.TenantId), ("id", id), ("principal", principalId), ("name", label),
+                ("selector", created.Selector), ("salt", created.Salt), ("iterations", created.Iterations), ("digest", created.Digest),
+                ("scopes", (short)scopes), ("days", Nullable(NpgsqlDbType.Integer, expiresInDays)));
+            return MailOutcome.Success;
+        }, ct);
+        return (outcome, id, outcome == MailOutcome.Success ? created!.Text : null);
+    }
+
+    public Task<MailOutcome> RevokeAppPasswordAsync(MembershipActor actor, Guid id, CancellationToken ct) =>
+        ChangeAsync(actor, "app_password.revoked", id, async scope => await ExecuteAsync(scope,
+            "UPDATE mail_app_passwords SET revoked_at = clock_timestamp() WHERE tenant_id = @tenant AND id = @id AND revoked_at IS NULL",
+            ct, ("tenant", actor.TenantId), ("id", id)) == 1 ? MailOutcome.Success : MailOutcome.NotFound, ct);
+
+    private static Task<bool> PrincipalExistsAsync(TenantTransaction scope, MembershipActor actor, Guid id, CancellationToken ct) =>
+        ExistsAsync(scope, "SELECT 1 FROM mail_principals WHERE tenant_id = @tenant AND id = @id",
+            ct, ("tenant", actor.TenantId), ("id", id));
+
+    private static DateTimeOffset? Time(NpgsqlDataReader reader, int index) =>
+        reader.IsDBNull(index) ? null : reader.GetFieldValue<DateTimeOffset>(index);
 
     public async Task<(MailOutcome Outcome, MailSettingsView? Settings)> ReadSettingsAsync(MembershipActor actor, CancellationToken ct)
     {

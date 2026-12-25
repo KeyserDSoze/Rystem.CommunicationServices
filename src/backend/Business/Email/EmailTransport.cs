@@ -25,6 +25,7 @@ public sealed class OutboundEnvelope
         From=from;
         FromDisplayName=fromDisplayName;
         InternetMessageId=messageId.ToString("N")+"@"+domain;
+        Stored=submission.IsStored;
         Recipients=Array.AsReadOnly(submission.EnvelopeRecipients.ToArray());
         To=Array.AsReadOnly(submission.Recipients.ToArray());
         Cc=Array.AsReadOnly(submission.Cc.ToArray());
@@ -32,6 +33,8 @@ public sealed class OutboundEnvelope
     }
 
     public Guid MessageId { get; }
+    /// <summary>The message is the stored MIME of a mail client, not one composed here.</summary>
+    public bool Stored { get; }
     [JsonIgnore] public string From { get; }
     /// <summary>The sender's configured name at acceptance, or null for the bare address.</summary>
     [JsonIgnore] public string? FromDisplayName { get; }
@@ -42,7 +45,7 @@ public sealed class OutboundEnvelope
     [JsonIgnore] public IReadOnlyList<string> Cc { get; }
     [JsonIgnore] public IReadOnlyList<string> ReplyTo { get; }
     public bool Matches(OutboundEnvelope other) =>
-        MessageId==other.MessageId &&
+        MessageId==other.MessageId && Stored==other.Stored &&
         string.Equals(From,other.From,StringComparison.Ordinal) &&
         string.Equals(FromDisplayName,other.FromDisplayName,StringComparison.Ordinal) &&
         string.Equals(InternetMessageId,other.InternetMessageId,StringComparison.Ordinal) &&
@@ -56,7 +59,7 @@ public sealed class OutboundEnvelope
     {
         if (lease is null || lease.Reference.MessageId==Guid.Empty || lease.Reference.LeaseId==Guid.Empty ||
             lease.Reference.TenantId!=lease.Fence.TenantId || lease.AttemptCount<1 ||
-            lease.Submission.SenderId!=lease.Fence.SenderId ||
+            lease.Submission.SenderId!=lease.Fence.SenderId || lease.Submission.IsStored!=lease.Fence.Mailbox ||
             !string.Equals(lease.Submission.From,lease.Fence.Address,StringComparison.Ordinal) ||
             !string.Equals(lease.FromDisplayName,SenderDisplayName.Normalize(lease.FromDisplayName),StringComparison.Ordinal) ||
             !ApiKeySendAuthorizationService.IsEligible(lease.Fence,policy)) return null;
@@ -69,19 +72,26 @@ public sealed class OutboundEnvelope
 public sealed class OutboundEmail
 {
     public const int MaximumMimeBytes=128*1024;
+    /// <summary>A submitted message of 10 MiB with the headers and signature added to it.</summary>
+    public const int MaximumStoredMimeBytes=10*1024*1024+64*1024;
     private readonly byte[] mime;
 
     public OutboundEmail(OutboundEnvelope envelope,byte[] mime)
     {
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(mime);
-        if(mime.Length is 0 or >MaximumMimeBytes) throw new ArgumentException("Invalid outbound MIME size.",nameof(mime));
+        if(mime.Length==0 || mime.Length>(envelope.Stored?MaximumStoredMimeBytes:MaximumMimeBytes)) throw new ArgumentException("Invalid outbound MIME size.",nameof(mime));
         Envelope=envelope;
         this.mime=(byte[])mime.Clone();
     }
 
     [JsonIgnore] public OutboundEnvelope Envelope { get; }
     public byte[] CopyMime() => (byte[])mime.Clone();
+    public int Length => mime.Length;
+    /// <summary>The time a send is given beyond that of a small message: what is larger than a composed message may be,
+    /// at 64 KiB a second.</summary>
+    public static TimeSpan ExtraSendTime(long bytes) =>
+        TimeSpan.FromSeconds(Math.Max(0,bytes-MaximumMimeBytes)/(64d*1024));
     public OutboundEmail WithSignedMime(byte[] signedMime) => new(Envelope,signedMime);
     public override string ToString() => "OutboundEmail [redacted]";
 }

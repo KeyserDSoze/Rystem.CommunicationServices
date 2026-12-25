@@ -216,6 +216,12 @@ public sealed class DirectDeliveryTransport(IDnsLookup lookup, DirectNetwork net
                 return new(Unsent(request, RecipientState.Rejected, "message_too_large", 552, "5.3.4") with { Tls = tls }, true);
             }
 
+            if (!MailKitEmailTransport.CanCarry(client, outgoing.Message))
+            {
+                await QuitAsync(client, deadline.Token);
+                return new(Unsent(request, RecipientState.Rejected, "encoding_unsupported", 554, "5.6.3") with { Tls = tls }, true);
+            }
+
             // The durable fence; its failure belongs to the caller.
             var grant = await beginHandoff(ct);
             if (grant is null) return new(new(false, [], "not_started"), true);

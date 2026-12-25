@@ -91,7 +91,8 @@ internal sealed class SmtpServer : IAsyncDisposable
 
     public static async Task<SmtpServer> StartAsync(SmtpProfile? profile = null, bool tls = false,
         ConnectionLimits? limits = null, ProxyProtocolSettings? proxy = null, FakeMailHandler? handler = null,
-        ILogger? logger = null, TimeSpan? drain = null, IInboundMailHandler? real = null)
+        ILogger? logger = null, TimeSpan? drain = null, IInboundMailHandler? real = null,
+        ISmtpAuthentication? authentication = null)
     {
         handler ??= new FakeMailHandler();
         SyntheticAuthority? authority = null;
@@ -106,7 +107,8 @@ internal sealed class SmtpServer : IAsyncDisposable
                 [new(Name, [CertificateUsage.Mx], [CertificateUsage.Mx], certificate, key)], TimeProvider.System);
         }
         var log = logger ?? NullLogger.Instance;
-        var session = new SmtpSession(profile ?? Profile, real ?? handler, certificates, TimeProvider.System, log);
+        var session = new SmtpSession(profile ?? Profile, real ?? handler, certificates, TimeProvider.System, log,
+            authentication);
         var listener = new TcpListenerService(new(IPAddress.Loopback, 0)
         {
             Limits = limits ?? new(100, 100, 1000), Proxy = proxy, Drain = drain ?? TimeSpan.FromSeconds(10),

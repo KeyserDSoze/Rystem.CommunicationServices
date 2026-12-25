@@ -228,6 +228,8 @@ Offline retained DSN staging executable (#144, ADR 0116).
 
 Opt-in public HTTPS email submission and status API (#145, ADR 0117); see docs/public-email-api.md.
 
+Opt-in mail programs: IMAP and authenticated SMTP submission with app passwords (specification 009, ADR 0271); see [docs/mail-authentication.md](docs/mail-authentication.md). Tried with standard client libraries, not yet with Outlook, Thunderbird or Apple Mail.
+
 Opt-in email templates: versioned, tenant-scoped, sent by ID and variables (specification 011, ADR 0266); see [docs/email-templates.md](docs/email-templates.md). Managed, previewed and test-sent in the portal; off until the operator switches them on.
 
 Non-root application and collector container packaging (#147, ADR 0119): [container deployment preparation](docs/container-deployment.md).

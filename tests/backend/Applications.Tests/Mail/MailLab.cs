@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Npgsql;
 using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Storage;
 
@@ -111,6 +112,19 @@ public sealed class MailLab : IAsyncDisposable
             INSERT INTO mail_addresses(address,tenant_id,domain_id,mailbox_id) VALUES ('{address}','{tenant}','{domain}','{id}');
             """);
         return id;
+    }
+
+    public async Task<(Guid Id, string Password)> AppPasswordAsync(Guid tenant, Guid principal,
+        MailScopes scopes = MailScopes.Imap | MailScopes.Smtp)
+    {
+        var created = AppPassword.Create();
+        var id = Guid.NewGuid();
+        await ExecuteAsync($"""
+            INSERT INTO mail_app_passwords(tenant_id,id,principal_id,name,selector,salt,iterations,digest,scopes)
+                VALUES ('{tenant}','{id}','{principal}','Laptop','{created.Selector}',decode('{Convert.ToHexString(created.Salt)}','hex'),
+                    {created.Iterations},decode('{Convert.ToHexString(created.Digest)}','hex'),{(int)scopes})
+            """);
+        return (id, created.Text);
     }
 
     public Task GrantAsync(Guid tenant, Guid mailbox, Guid principal, int rights) => ExecuteAsync(

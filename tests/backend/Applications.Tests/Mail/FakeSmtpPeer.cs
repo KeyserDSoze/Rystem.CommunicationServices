@@ -39,6 +39,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
     public bool ImplicitTls { get; }
     public bool OfferStartTls { get; set; } = true;
     public bool OfferDsn { get; set; }
+    public bool OfferEightBit { get; set; }
     public bool OfferPipelining { get; set; }
     public PeerDrop Drop { get; set; }
     /// <summary>Where the peer stops answering without closing.</summary>
@@ -100,6 +101,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                         if (secured) extensions.Add("AUTH PLAIN");
                         if (secured && OfferDsn) extensions.Add("DSN");
                         if (OfferPipelining) extensions.Add("PIPELINING");
+                        if (OfferEightBit) extensions.Add("8BITMIME");
                         if (Size is { } size) extensions.Add("SIZE " + size);
                         extensions.Add("ENHANCEDSTATUSCODES");
                         await WriteAsync(stream, Replies.GetValueOrDefault("EHLO", string.Join("\r\n",
@@ -141,7 +143,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                         if (Drop == PeerDrop.DuringData) { await ReadLineAsync(stream); return; }
                         var data = new MemoryStream();
                         while (await ReadLineAsync(stream) is { } body && body != ".")
-                            data.Write(Encoding.ASCII.GetBytes((body.StartsWith("..", StringComparison.Ordinal) ? body[1..] : body) + "\r\n"));
+                            data.Write(Encoding.Latin1.GetBytes((body.StartsWith("..", StringComparison.Ordinal) ? body[1..] : body) + "\r\n"));
                         lock (messages) messages.Add(data.ToArray());
                         if (Drop == PeerDrop.FinalReply) return;
                         await HoldAsync(PeerDrop.FinalReply);
@@ -187,7 +189,7 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
         var one = new byte[1];
         while (await stream.ReadAsync(one, stopping.Token) == 1)
         {
-            if (one[0] == '\n') return Encoding.ASCII.GetString(line.ToArray()).TrimEnd('\r');
+            if (one[0] == '\n') return Encoding.Latin1.GetString(line.ToArray()).TrimEnd('\r');
             line.Add(one[0]);
         }
         return null;

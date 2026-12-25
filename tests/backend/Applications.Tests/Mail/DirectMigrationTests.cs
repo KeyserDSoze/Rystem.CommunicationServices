@@ -52,7 +52,7 @@ public sealed class DirectMigrationTests : PostgresHostFixture
                 (SELECT concat_ws(':',allow_direct,direct_paused,revision) FROM email_transport_policies),
                 (SELECT string_agg(selected_kind::text,',') FROM email_transport_configurations))
             """;
-        const string expected = "63 f:bounce 1:2 f:f:3 1";
+        const string expected = "64 f:bounce 1:2 f:f:3 1";
         Assert.Equal(expected, await Text(summary));
 
         await Execute("UPDATE email_direct_settings SET return_path_label='returns'");

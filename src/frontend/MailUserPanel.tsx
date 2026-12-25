@@ -2,6 +2,7 @@ import React,{useState} from "react";
 import {Paragraph,YStack} from "tamagui";
 import {AdminField} from "./AdminField";
 import * as api from "./api";
+import {AppPasswordPanel} from "./AppPasswordPanel";
 import {Language,TextKey,translate} from "./i18n";
 import {MailOff,useMailLoad} from "./mailUi";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
@@ -12,11 +13,13 @@ export function MailUserPanel({language,dark,busy,perform}:{language:Language;da
   const [login,setLogin]=useState("");
   const [name,setName]=useState("");
   const [renaming,setRenaming]=useState<{id:string;name:string}|null>(null);
+  const [programs,setPrograms]=useState<api.MailUser|null>(null);
   const t=(key:TextKey)=>translate(language,key);
   const {state,reload}=useMailLoad(busy,perform,async()=>{setUsers(await api.listMailUsers());setRenaming(null);});
   const change=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
 
   if(state==="off")return <MailOff language={language}/>;
+  if(programs)return <AppPasswordPanel key={programs.id} language={language} dark={dark} busy={busy} perform={perform} user={programs} onClose={()=>setPrograms(null)}/>;
   return <YStack gap="$3">
     <Muted>{t("muIntro")}</Muted>
     <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadMailUsers")}</Action>
@@ -39,6 +42,7 @@ export function MailUserPanel({language,dark,busy,perform}:{language:Language;da
             <Action kind="quiet" disabled={busy} onPress={()=>setRenaming(null)}>{t("cancel")}</Action>
           </Actions>
         </>:<Actions>
+          <Action disabled={busy} onPress={()=>setPrograms(user)}>{t("apOpen")}</Action>
           <Action disabled={busy} onPress={()=>setRenaming({id:user.id,name:user.displayName})}>{t("editDisplayName")}</Action>
           <Action disabled={busy} onPress={()=>change(()=>api.updateMailUser(user.id,user.displayName,!user.enabled))}>{t(user.enabled?"disable":"enable")}</Action>
         </Actions>}

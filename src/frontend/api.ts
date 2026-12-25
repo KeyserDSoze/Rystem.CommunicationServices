@@ -893,7 +893,7 @@ export const encryptions=["none","unverified","verified"] as const;
 export type Encryption=typeof encryptions[number];
 export interface MessageDelivery {transport:TransportKind;state:typeof unitStates[number];attempts:number;nextAttemptAt:string|null;
   expiresAt:string;reason:string|null;tls:Encryption|null}
-export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test";state:MessageState;failure:string|null;
+export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test"|"mailbox";state:MessageState;failure:string|null;
   from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[]}
 export interface MessagePage {items:Message[];next:string|null}
 export interface MessageFilter {state:MessageState|"";sender:string;from:string;after:string}
@@ -921,7 +921,7 @@ function messageDelivery(value:unknown):MessageDelivery{
 function message(value:unknown):Message{
   if(!value||typeof value!=="object")throw new ApiFailure(0);
   const x=value as Partial<Message>;
-  if(!nonemptyId(x.id)||!validDate(x.createdAt)||!oneOf(x.origin,["api_key","portal_test"] as const)||!oneOf(x.state,messageStates)||
+  if(!nonemptyId(x.id)||!validDate(x.createdAt)||!oneOf(x.origin,["api_key","portal_test","mailbox"] as const)||!oneOf(x.state,messageStates)||
     !(x.failure===null||code(x.failure))||!validAddress(x.from)||!(x.subject===null||typeof x.subject==="string"&&x.subject.length<=200)||
     typeof x.retained!=="boolean"||!Array.isArray(x.recipients)||x.recipients.length>20||
     !Array.isArray(x.deliveries)||x.deliveries.length>20)throw new ApiFailure(0);
@@ -1268,5 +1268,40 @@ export async function listMailUsers():Promise<MailUser[]>{
 }
 export async function createMailUser(login:string,displayName:string){return created(await mailPost("/users",{login,displayName}));}
 export async function updateMailUser(id:string,displayName:string,enabled:boolean){await mailPost("/users/"+mailId(id),{displayName,enabled});}
+export type MailScope="imap"|"smtp"|"rest";
+export interface AppPassword {id:string;name:string;scopes:MailScope[];createdAt:string;expiresAt:string|null;revokedAt:string|null;
+  lastUsedAt:string|null;lastUsedProtocol:string|null}
+export interface MailServer {host:string;port:number}
+export interface MailConnection {imap:MailServer|null;submission:(MailServer&{startTlsPort:number})|null}
+const optionalDate=(x:unknown):x is string|null=>x===null||validDate(x);
+function appPassword(value:unknown):AppPassword{
+  const x=object<AppPassword>(value);
+  if(!nonemptyId(x.id)||!text(x.name,100)||!validDate(x.createdAt)||!optionalDate(x.expiresAt)||!optionalDate(x.revokedAt)||
+    !optionalDate(x.lastUsedAt)||!(x.lastUsedProtocol===null||text(x.lastUsedProtocol,8)))throw new ApiFailure(0);
+  return {id:x.id,name:x.name,createdAt:x.createdAt,expiresAt:x.expiresAt,revokedAt:x.revokedAt,lastUsedAt:x.lastUsedAt,
+    lastUsedProtocol:x.lastUsedProtocol,scopes:list(x.scopes,3,scope=>{if(!oneOf(scope,["imap","smtp","rest"] as const))throw new ApiFailure(0);return scope;})};
+}
+function mailServer(value:unknown):MailServer|null{
+  if(value===null)return null;
+  const x=object<MailServer>(value);
+  if(!text(x.host,253)||!count(x.port))throw new ApiFailure(0);
+  return {host:x.host,port:x.port};
+}
+export async function readMailConnection():Promise<MailConnection>{
+  const x=object<{imap:unknown;submission:{startTlsPort?:unknown}|null}>(await request(mail+"/connection","GET"));
+  const outgoing=mailServer(x.submission),startTls=x.submission?.startTlsPort;
+  if(outgoing&&!count(startTls))throw new ApiFailure(0);
+  return {imap:mailServer(x.imap),submission:outgoing?{...outgoing,startTlsPort:startTls as number}:null};
+}
+export async function listAppPasswords(userId:string):Promise<AppPassword[]>{
+  return list(object<{appPasswords:unknown}>(await request(mail+"/users/"+mailId(userId)+"/app-passwords","GET")).appPasswords,100,appPassword);
+}
+/** The password is returned only here. */
+export async function createAppPassword(userId:string,name:string,scopes:MailScope[],expiresInDays:number|null){
+  const x=object<{password:string}>(await mailPost("/users/"+mailId(userId)+"/app-passwords",{name,scopes,expiresInDays}));
+  if(!text(x.password,200))throw new ApiFailure(0);
+  return x.password;
+}
+export async function revokeAppPassword(id:string){await mailPost("/app-passwords/"+mailId(id)+"/revoke",{});}
 export async function readMailSettings():Promise<MailSettings>{return mailSettings(await request(mail+"/settings","GET"));}
 export async function saveMailSettings(value:MailSettings){await mailPost("/settings",value);}

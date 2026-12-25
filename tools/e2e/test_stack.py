@@ -84,7 +84,8 @@ class Compose(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.secrets = stack.new_secrets()
         environment = stack.environment(Path(folder.name), cls.secrets,
-            {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446}, "10.213.0", "rystem.localhost")
+            {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587},
+            "10.213.0", "rystem.localhost")
         env = Path(folder.name) / "env"
         env.write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
         output = subprocess.run(["docker", "compose", "--env-file", str(env), "-f", str(stack.COMPOSE),
@@ -95,7 +96,7 @@ class Compose(unittest.TestCase):
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}
-        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver"},
+        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission"},
                          {name for name, ports in published.items() if ports})
         self.assertEqual({"127.0.0.1"}, {ip for ports in published.values() for ip in ports})
 
@@ -122,14 +123,14 @@ class Compose(unittest.TestCase):
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
-                     "delivery", "receiver", "egress", "mx", "bouncer", "sender"):
+                     "delivery", "receiver", "egress", "mx", "bouncer", "sender", "imap", "submission", "client"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress", "mx", "bouncer", "sender"):
+                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
@@ -186,6 +187,38 @@ class Compose(unittest.TestCase):
         self.assertEqual(["tools"], self.services["sender"]["profiles"])
         self.assertEqual("10.213.0.17", self.services["sender"]["networks"]["stack"]["ipv4_address"])
 
+    def test_mail_programs_connect_over_tls_to_their_own_restricted_hosts(self):
+        for name, role, usage, host in (("imap", "imap", "Imap", "imap.rystem-e2e-bounce.org"),
+                                        ("submission", "submission", "Submission", "smtp.rystem-e2e-bounce.org")):
+            service = self.services[name]
+            settings = service["environment"]
+            self.assertEqual(self.services["delivery"]["image"], service["image"], name)
+            self.assertEqual(("Production", role, "true"), (settings["ASPNETCORE_ENVIRONMENT"],
+                settings["MailHost__Role"], settings[usage + "__Enabled"]), name)
+            self.assertEqual((usage, host), (settings["Certificates__Hosts__0__Usages"],
+                settings["Certificates__Hosts__0__HostName"]), name)
+            self.assertIn("Username=rystem_mail_auth;", settings["ConnectionStrings__PostgresMailAuth"], name)
+            self.assertIn("--health-probe", service["healthcheck"]["test"], name)
+            self.assertIn(host, service["networks"]["stack"]["aliases"], name)
+        settings = self.services["imap"]["environment"]
+        self.assertIn("Username=rystem_mail_access;", settings["ConnectionStrings__PostgresMailAccess"])
+        submission = self.services["submission"]["environment"]
+        self.assertIn("Username=rystem_mail_submit;", submission["ConnectionStrings__PostgresMailSubmit"])
+        # Submission queues mail and reads no mailbox.
+        self.assertNotIn("ConnectionStrings__PostgresMailAccess", submission)
+        # The delivery host reads what was submitted to send it.
+        delivery = self.services["delivery"]
+        self.assertEqual(self.secrets["CONTENT_KEY"], delivery["environment"]["ContentStorage__Encryption__Keys__local"])
+        self.assertIn("/content", [volume["target"] for volume in delivery["volumes"]])
+        for name in ("RYSTEM_MAIL_AUTH_PASSWORD", "RYSTEM_MAIL_SUBMIT_PASSWORD"):
+            self.assertEqual(self.secrets[name], self.services["provision"]["environment"][name])
+        self.assertEqual({9930}, {port["target"] for port in self.services["imap"]["ports"]})
+        self.assertEqual({4650, 5870}, {port["target"] for port in self.services["submission"]["ports"]})
+        application = self.services["application"]["environment"]
+        self.assertEqual(("imap.rystem-e2e-bounce.org", "smtp.rystem-e2e-bounce.org"),
+                         (application["MailPlatform__ImapHostName"], application["MailPlatform__SubmissionHostName"]))
+        self.assertEqual(["tools"], self.services["client"]["profiles"])
+
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]
         self.assertEqual("true", application["build"]["args"]["SIMULATED_PROVIDERS"])
@@ -226,6 +259,8 @@ class DeliveryHostCompose(unittest.TestCase):
         self.assertEqual("host", service["network_mode"])
         # Attempts in flight finish before the process is stopped.
         self.assertEqual("2m30s", service["stop_grace_period"])
+        # Messages submitted by mail programs are read from the shared content store.
+        self.assertIn("/content", [volume["target"] for volume in service["volumes"]])
         settings = service["environment"]
         self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
         self.assertEqual("delivery", settings["MailHost__Role"])
@@ -272,6 +307,88 @@ class BounceListenerCompose(unittest.TestCase):
         self.assertEqual("Production", settings["ASPNETCORE_ENVIRONMENT"])
         self.assertEqual(("mx", "FeedbackOnly", "mx.example.invalid"),
                          (settings["MailHost__Role"], settings["Mx__Mode"], settings["MailPlatform__MxHostName"]))
+
+
+class MailProgramHostsCompose(unittest.TestCase):
+    """deploy/compose.mail.yml: the IMAP and submission hosts an operator runs."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        for name in ("imap.env", "submission.env"):
+            (Path(folder.name) / name).write_text("")
+        env = Path(folder.name) / "paths.env"
+        env.write_text(f"RYSTEM_MAILHOST_IMAGE=example.invalid/mailhost:reviewed\n"
+            f"RYSTEM_IMAP_ENV={folder.name}/imap.env\nRYSTEM_SUBMISSION_ENV={folder.name}/submission.env\n"
+            f"RYSTEM_MAIL_CERTIFICATES={folder.name}\nRYSTEM_IMAP_HOSTNAME=imap.example.invalid\n"
+            "RYSTEM_SUBMISSION_HOSTNAME=smtp.example.invalid\n")
+        output = subprocess.run(["docker", "compose", "--env-file", str(env), "-f",
+            str(stack.ROOT / "deploy/compose.mail.yml"), "config", "--format", "json"], capture_output=True, text=True)
+        if output.returncode:
+            raise AssertionError(output.stderr)
+        cls.services = json.loads(output.stdout)["services"]
+
+    def test_only_the_tls_mail_ports_are_published_and_the_hosts_are_hardened(self):
+        self.assertEqual(["imap", "submission"], sorted(self.services))
+        for name, role, usage, host, ports in (
+                ("imap", "imap", "Imap", "imap.example.invalid", [("993", 9930)]),
+                ("submission", "submission", "Submission", "smtp.example.invalid", [("465", 4650), ("587", 5870)])):
+            service = self.services[name]
+            self.assertEqual(["ALL"], service["cap_drop"], name)
+            self.assertTrue(service["read_only"], name)
+            self.assertEqual(ports, sorted((port["published"], port["target"]) for port in service["ports"]), name)
+            self.assertEqual("unless-stopped", service["restart"], name)
+            self.assertTrue(service["mem_limit"], name)
+            self.assertIn("--health-probe", service["healthcheck"]["test"], name)
+            self.assertEqual("1m30s", service["stop_grace_period"], name)
+            certificates = [volume for volume in service["volumes"] if volume["target"] == "/certificates"]
+            self.assertTrue(certificates[0]["read_only"], name)
+            settings = service["environment"]
+            self.assertEqual(("Production", role, "true", usage, host), (settings["ASPNETCORE_ENVIRONMENT"],
+                settings["MailHost__Role"], settings[usage + "__Enabled"], settings["Certificates__Hosts__0__Usages"],
+                settings["Certificates__Hosts__0__HostName"]), name)
+            # Database logins and encryption keys come from the operator's private file, never from this one.
+            self.assertFalse([key for key in settings if key.startswith("ConnectionStrings") or "Key" in key
+                              and not key.endswith("KeyPath")], name)
+
+
+class SharedContentCompose(unittest.TestCase):
+    """deploy/compose.content.yml: the application sends what mail programs submitted, so it needs the same
+    content folder as the mail hosts."""
+
+    def test_the_application_and_the_mail_hosts_use_one_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            content = Path(folder) / "content"
+            content.mkdir()
+            for name in ("runtime.env", "imap.env", "submission.env", "delivery.env"):
+                (Path(folder) / name).write_text("")
+            values = {"RYSTEM_APPLICATION_IMAGE": "example.invalid/application:reviewed",
+                      "RYSTEM_COLLECTOR_IMAGE": "example.invalid/collector:reviewed",
+                      "RYSTEM_MAILHOST_IMAGE": "example.invalid/mailhost:reviewed", "RYSTEM_CONTENT_DIR": content,
+                      "RYSTEM_RUNTIME_ENV": f"{folder}/runtime.env", "RYSTEM_IMAP_ENV": f"{folder}/imap.env",
+                      "RYSTEM_SUBMISSION_ENV": f"{folder}/submission.env",
+                      "RYSTEM_DELIVERY_ENV": f"{folder}/delivery.env", "RYSTEM_MAIL_CERTIFICATES": folder,
+                      "RYSTEM_IMAP_HOSTNAME": "imap.example.invalid",
+                      "RYSTEM_SUBMISSION_HOSTNAME": "smtp.example.invalid",
+                      "RYSTEM_EGRESS_CHECK_URL": "https://echo.example.invalid/ip"}
+            for name in ("TLS", "APP_STATE", "SOCKET", "SPOOL", "LEDGER", "INBOX", "KEYS"):
+                values[f"RYSTEM_{name}_DIR"] = folder
+            values.update(RYSTEM_COLLECTOR_ID="synthetic", RYSTEM_DSN_RETURN_PATH="feedback@example.invalid")
+            env = Path(folder) / "paths.env"
+            env.write_text("".join(f"{key}={value}\n" for key, value in values.items()))
+            for files, names in ((("compose.yml", "compose.content.yml"), ["application"]),
+                                 (("compose.mail.yml",), ["imap", "submission"]),
+                                 (("compose.delivery.yml",), ["delivery"])):
+                command = ["docker", "compose", "--env-file", str(env)]
+                for file in files:
+                    command += ["-f", str(stack.ROOT / "deploy" / file)]
+                output = subprocess.run([*command, "config", "--format", "json"], capture_output=True, text=True)
+                self.assertEqual(0, output.returncode, output.stderr)
+                services = json.loads(output.stdout)["services"]
+                for name in names:
+                    [mounted] = [volume for volume in services[name]["volumes"] if volume["target"] == "/content"]
+                    self.assertEqual(("bind", str(content)), (mounted["type"], mounted["source"]), name)
 
 
 if __name__ == "__main__":

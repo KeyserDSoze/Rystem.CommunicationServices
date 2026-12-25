@@ -18,6 +18,10 @@ services:
       # An HTTPS service that answers with the address it sees: it confirms the public address mail leaves from.
       EmailDelivery__EgressCheckUrl: ${RYSTEM_EGRESS_CHECK_URL:?HTTPS address echo service required}
       EmailDkim__Enabled: "true"
+    volumes:
+      # Used with ContentStorage__Mode=Local only: messages submitted by mail programs are read from the same
+      # folder as every process that handles mail.
+      - ${RYSTEM_CONTENT_DIR:-content}:/content
     # Mail leaves from the server's own addresses, without translation by Docker.
     network_mode: host
     read_only: true
@@ -28,3 +32,6 @@ services:
     # Attempts in flight get two minutes to finish before what may have left is recorded as uncertain.
     stop_grace_period: 150s
     restart: "no"
+
+volumes:
+  content:

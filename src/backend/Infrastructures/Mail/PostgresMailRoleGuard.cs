@@ -8,6 +8,7 @@ public static class PostgresMailRoleGuard
 {
     private static readonly string[] Access =
     [
+        "mail_addresses:SELECT(address)", "mail_addresses:SELECT(mailbox_id)", "mail_addresses:SELECT(tenant_id)",
         "mail_principals:SELECT", "mail_grants:SELECT", "mail_mailboxes:SELECT", "mail_mailboxes:UPDATE(modseq)", "mail_settings:SELECT",
         "mail_folders:SELECT", "mail_folders:DELETE",
         "mail_folders:INSERT(tenant_id)", "mail_folders:INSERT(mailbox_id)", "mail_folders:INSERT(name)",
@@ -25,6 +26,19 @@ public static class PostgresMailRoleGuard
 
     private static readonly string[] Maintenance =
         ["rystem_mail_maintain()/1", "rystem_mail_content_claim()/1", "rystem_mail_content_purged()/3"];
+
+    private static readonly string[] Auth =
+        ["rystem_mail_auth_reserve()/3", "rystem_mail_auth_lookup()/2", "rystem_mail_auth_succeeded()/6", "rystem_mail_auth_check()/4",
+            "rystem_mail_auth_refund()/3"];
+
+    private static readonly string[] Submit =
+        ["rystem_submit_check()/4", "rystem_submit_reserve()/1", "rystem_submit_enqueue()/10"];
+
+    public static Task ValidateSubmitAsync(NpgsqlDataSource source, CancellationToken ct) =>
+        ValidateAsync(source, Submit, "The mail submission role (PostgresMailSubmit) does not have exactly its grants.", ct);
+
+    public static Task ValidateAuthAsync(NpgsqlDataSource source, CancellationToken ct) =>
+        ValidateAsync(source, Auth, "The mail authentication role (PostgresMailAuth) does not have exactly its grants.", ct);
 
     public static Task ValidateAccessAsync(NpgsqlDataSource source, CancellationToken ct) =>
         ValidateAsync(source, Access, "The mail access role (PostgresMailAccess) does not have exactly its grants.", ct);

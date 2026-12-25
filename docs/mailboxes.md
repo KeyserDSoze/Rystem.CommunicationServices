@@ -2,7 +2,7 @@
 
 Mailboxes receive mail for your verified domains: a person's mailbox, a shared one, aliases that deliver to several mailboxes and a catch-all for everything else. Design: [specification 008](../specs/008-mailboxes/spec.md), [ADR 0270](../adr/0270-mailboxes-and-inbound-full-mode.md). The mail server that receives is described in [inbound mail](inbound-smtp.md).
 
-**Messages can be received and counted, not yet read.** There is no IMAP, webmail or mailbox API: mail users cannot sign in until [specification 009](../specs/009-mail-submission-imap/spec.md). No step here has been run with a real provider or an independent security review. Everything is off by default.
+**Messages are read with a mail program** over [IMAP](imap.md), and sent from it over [SMTP submission](mail-submission.md); see [mail programs](mail-authentication.md). There is no webmail or mailbox API. No step here has been run with a real provider. Everything is off by default.
 
 ## Set up receiving
 
@@ -18,7 +18,7 @@ Then add what you need:
 |---|---|
 | Mailboxes | `user` (one owner) or `shared`. Limits, a legal hold, extra age-based retention, who may read, change or send. |
 | Aliases | One address that delivers to 1–100 mailboxes of your organization. No forwarding outside, no alias of an alias. |
-| Mail users | The people who own mailboxes. No sign-in yet. |
+| Mail users | The people who own mailboxes, and their [app passwords](mail-authentication.md). |
 | Settings | Virus check, largest message, allowed and blocked senders, default limits, retention, accepted messages per minute. |
 | Receiving domains | On and off, catch-all. |
 
@@ -46,7 +46,7 @@ Portal and administration API (the `Applications` host):
 | `ConnectionStrings__PostgresMailMaintenance` | Login `rystem_mail_maintenance`. | — |
 | `ContentStorage__*` | The same values as the receiving server. | — |
 
-`ConnectionStrings:PostgresMailAccess` (login `rystem_mail_access`) is what the mailbox store of 009 will use; nothing uses it yet. Mail settings are accepted only by the administration profile; other runtime profiles refuse them.
+`ConnectionStrings:PostgresMailAccess` (login `rystem_mail_access`) is used by the [IMAP host](imap.md). Mail settings are accepted only by the administration profile; other runtime profiles refuse them.
 
 ### Content storage
 

@@ -10,7 +10,8 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
     public OutboundEmail? Compose(OutboxLease lease,DateTimeOffset serverDate)
     {
         var envelope=OutboundEnvelope.TryCreate(lease,policy);
-        if(envelope is null || serverDate==default) return null;
+        // A submitted message is never rebuilt from parts.
+        if(envelope is null || envelope.Stored || serverDate==default) return null;
         var submission=lease.Submission;
         using var message=new MimeMessage();
         message.From.Add(new MailboxAddress(string.Empty,envelope.From));

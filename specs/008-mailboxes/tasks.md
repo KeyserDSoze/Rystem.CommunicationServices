@@ -101,15 +101,15 @@ Requires 001, 002 and 003 delivery and event phases.
 
 ### Tests first
 
-- [ ] T037 [US4] Failing header policy and hostile-MIME tests in `tests/backend/Domains.Tests/Mail/SubmittedMessagePolicyTests.cs`.
-- [ ] T038 [US4] Failing enqueue, fence, suppression, rate, idempotency and API-key regression tests in `tests/backend/Applications.Tests/Mail/MailboxSubmissionTests.cs` (008-AC-09, 008-AC-10).
-- [ ] T039 [US4] Failing tests for signing, dispatch of submitted MIME, `Sent` copy and local failure notice in `tests/backend/Applications.Tests/Mail/MailboxDispatchTests.cs` (008-AC-11).
+- [x] T037 [US4] Failing header policy and hostile-MIME tests in `tests/backend/Domains.Tests/Mail/SubmittedMessagePolicyTests.cs`.
+- [x] T038 [US4] Failing enqueue, fence, suppression, rate, idempotency and API-key regression tests in `tests/backend/Applications.Tests/Mail/MailboxSubmissionTests.cs` (008-AC-09, 008-AC-10).
+- [ ] T039 [US4] Failing tests for signing, dispatch of submitted MIME, `Sent` copy and local failure notice in `tests/backend/Applications.Tests/Mail/MailboxDispatchTests.cs` (008-AC-11). Partial: signing and dispatch are tested; no local failure notice.
 
 ### Implementation
 
-- [ ] T040 [US4] Additive outbox migration (principal kind, content kind) extending the 002 delivery functions; update the worker and delivery role guards and the retention function.
-- [ ] T041 [US4] Implement `src/backend/Business/Mail/Mailboxes/MailboxSubmissionService.cs` and `PostgresMailboxSubmissionStore.cs`.
-- [ ] T042 [US4] Extend `OutboxDispatchService.cs`, `EmailTransport.cs`, `DkimMimeSigner.cs`, `MailKitEmailTransport.cs` for submitted MIME without relaxing the API composed path.
+- [x] T040 [US4] Additive outbox migration (principal kind, content kind) extending the 002 delivery functions; update the worker and delivery role guards and the retention function.
+- [x] T041 [US4] Implement `src/backend/Business/Mail/Mailboxes/MailboxSubmissionService.cs` and `PostgresMailboxSubmissionStore.cs`.
+- [x] T042 [US4] Extend `OutboxDispatchService.cs`, `EmailTransport.cs`, `DkimMimeSigner.cs`, `MailKitEmailTransport.cs` for submitted MIME without relaxing the API composed path.
 - [ ] T043 [US4] Implement local delivery notice from 003 events and the send endpoint.
 
 ## Phase 8 — Retention and deletion (008-P8) [US5]

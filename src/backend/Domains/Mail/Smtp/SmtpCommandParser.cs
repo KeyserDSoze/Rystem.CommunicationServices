@@ -33,7 +33,9 @@ public static class SmtpCommandParser
     }
 
     /// <param name="line">One line without its CR LF.</param>
-    public static SmtpParse Parse(ReadOnlySpan<byte> line)
+    /// <param name="submission">Keeps what AUTH carries and accepts the AUTH parameter of MAIL (RFC 4954), which
+    /// is not used. A listener without sign-in reads neither.</param>
+    public static SmtpParse Parse(ReadOnlySpan<byte> line, bool submission = false)
     {
         if (line.Length > MaximumLineOctets - 2) return Refuse(500, "5.5.6", "Line too long");
         var ascii = true;
@@ -66,15 +68,17 @@ public static class SmtpCommandParser
             case SmtpVerb.Data or SmtpVerb.Rset or SmtpVerb.Quit or SmtpVerb.StartTls:
                 return rest.AsSpan().TrimEnd(' ').IsEmpty ? Accept(new(known)) : Syntax();
             case SmtpVerb.Mail:
-                return Envelope(known, rest, "FROM:");
+                return Envelope(known, rest, "FROM:", submission);
             case SmtpVerb.Rcpt:
-                return Envelope(known, rest, "TO:");
+                return Envelope(known, rest, "TO:", submission);
+            case SmtpVerb.Auth when submission:
+                return Accept(new(known, rest.TrimEnd(' ')));
             default:
                 return Accept(new(known));
         }
     }
 
-    private static SmtpParse Envelope(SmtpVerb verb, string rest, string keyword)
+    private static SmtpParse Envelope(SmtpVerb verb, string rest, string keyword, bool submission)
     {
         if (!rest.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)) return Syntax();
         var value = rest.AsSpan(keyword.Length);
@@ -91,6 +95,7 @@ public static class SmtpCommandParser
 
         long? size = null;
         var body = false;
+        var auth = false;
         foreach (var parameter in parameters.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             if (verb == SmtpVerb.Rcpt) return Unknown();
@@ -107,6 +112,11 @@ public static class SmtpCommandParser
             {
                 if (body || argument.ToUpperInvariant() is not ("7BIT" or "8BITMIME")) return Syntax();
                 body = true;
+            }
+            else if (key == "AUTH" && submission)
+            {
+                if (auth || argument.Length == 0) return Syntax();
+                auth = true;
             }
             else return Unknown();
         }

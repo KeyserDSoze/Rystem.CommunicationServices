@@ -4,6 +4,8 @@
 GRANT USAGE ON SCHEMA rystem TO rystem_mail_access;
 GRANT SELECT ON rystem.mail_principals, rystem.mail_grants, rystem.mail_mailboxes, rystem.mail_settings TO rystem_mail_access;
 GRANT UPDATE(modseq) ON rystem.mail_mailboxes TO rystem_mail_access;
+-- The address of a mailbox a principal may open, which names it in the IMAP shared namespace (009).
+GRANT SELECT(tenant_id, address, mailbox_id) ON rystem.mail_addresses TO rystem_mail_access;
 GRANT SELECT, INSERT(tenant_id, mailbox_id, name, uid_validity, subscribed), UPDATE(name, uid_next, subscribed), DELETE
     ON rystem.mail_folders TO rystem_mail_access;
 GRANT SELECT, INSERT, UPDATE(flags, keywords, modseq, recent), DELETE ON rystem.mail_entries TO rystem_mail_access;

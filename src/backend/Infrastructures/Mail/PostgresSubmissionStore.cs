@@ -1,0 +1,63 @@
+using Npgsql;
+using NpgsqlTypes;
+using Rystem.CommunicationServices.Business.Mail.Submission;
+
+namespace Rystem.CommunicationServices.Infrastructures.Mail;
+
+/// <summary>PostgresMailSubmit: three functions, no table (008-FR-030).</summary>
+public sealed class PostgresSubmissionStore(string connectionString) : ISubmissionStore, IAsyncDisposable
+{
+    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+
+    public Task ValidateAsync(CancellationToken ct) => PostgresMailRoleGuard.ValidateSubmitAsync(source, ct);
+
+    public async Task<SubmissionCheck> CheckAsync(Guid tenantId, Guid principalId, string from,
+        IReadOnlyList<string> recipients, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT * FROM rystem_submit_check($1, $2, $3, $4)");
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = principalId });
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = from });
+        command.Parameters.Add(Addresses(recipients));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return new(SubmissionStatus.Unavailable);
+        return new(Status(reader.GetInt32(0)), reader.GetBoolean(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    public async Task<Guid?> ReserveContentAsync(Guid tenantId, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT rystem_submit_reserve($1)");
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
+        return await command.ExecuteScalarAsync(ct) as Guid?;
+    }
+
+    public async Task<(SubmissionStatus Status, Guid? MessageId)> EnqueueAsync(Guid tenantId, Guid principalId,
+        StoredSubmission message, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand(
+            "SELECT * FROM rystem_submit_enqueue($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)");
+        var roles = message.Recipients;
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = principalId });
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = message.From });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = message.ContentId });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = message.Length });
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = message.Sha256 });
+        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = message.Envelope });
+        command.Parameters.Add(Addresses([.. roles.To, .. roles.Cc, .. roles.Bcc]));
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.To.Count });
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.Cc.Count });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return (SubmissionStatus.Unavailable, null);
+        return (Status(reader.GetInt32(0)), reader.IsDBNull(1) ? null : reader.GetGuid(1));
+    }
+
+    public ValueTask DisposeAsync() => source.DisposeAsync();
+
+    private static NpgsqlParameter Addresses(IReadOnlyList<string> values) =>
+        new() { Value = values.ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text };
+
+    private static SubmissionStatus Status(int value) =>
+        value is >= (int)SubmissionStatus.Accepted and <= (int)SubmissionStatus.DomainNotReady
+            ? (SubmissionStatus)value : SubmissionStatus.Unavailable;
+}

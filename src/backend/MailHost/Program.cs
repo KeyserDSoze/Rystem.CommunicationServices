@@ -4,14 +4,25 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.MailHost;
 using Rystem.CommunicationServices.MailHost.Delivery;
 using Rystem.CommunicationServices.MailHost.Hosting;
+using Rystem.CommunicationServices.MailHost.Imap;
 using Rystem.CommunicationServices.MailHost.Inbound;
+using Rystem.CommunicationServices.MailHost.Submission;
 
 if (args is ["--health-probe"])
-    return await HealthProbe.RunAsync(int.TryParse(Environment.GetEnvironmentVariable("Mx__HealthPort"), out var port)
-        ? port : MxOptions.DefaultHealthPort);
+    return await HealthProbe.RunAsync(HealthProbe.Port(Environment.GetEnvironmentVariable));
 
 var builder = WebApplication.CreateBuilder(args);
-// One role per process; anything but mx is read as the delivery role, which refuses other values.
+if (string.Equals(builder.Configuration["MailHost:Role"], nameof(MailHostRole.Imap), StringComparison.OrdinalIgnoreCase))
+{
+    await ImapApplication.Build(builder).RunAsync();
+    return 0;
+}
+if (string.Equals(builder.Configuration["MailHost:Role"], nameof(MailHostRole.Submission), StringComparison.OrdinalIgnoreCase))
+{
+    await SubmissionApplication.Build(builder).RunAsync();
+    return 0;
+}
+// One role per process; anything but mx, imap or submission is read as the delivery role, which refuses other values.
 if (string.Equals(builder.Configuration["MailHost:Role"], nameof(MailHostRole.Mx), StringComparison.OrdinalIgnoreCase))
 {
     await MxApplication.Build(builder).RunAsync();

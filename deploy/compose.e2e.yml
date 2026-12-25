@@ -66,6 +66,8 @@ services:
       RYSTEM_MX_PASSWORD: ${RYSTEM_MX_PASSWORD:?}
       RYSTEM_MAIL_ACCESS_PASSWORD: ${RYSTEM_MAIL_ACCESS_PASSWORD:?}
       RYSTEM_MAIL_MAINTENANCE_PASSWORD: ${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}
+      RYSTEM_MAIL_AUTH_PASSWORD: ${RYSTEM_MAIL_AUTH_PASSWORD:?}
+      RYSTEM_MAIL_SUBMIT_PASSWORD: ${RYSTEM_MAIL_SUBMIT_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
       RYSTEM_INBOUND_MAIL: "true"
@@ -126,6 +128,9 @@ services:
       Mail__Enabled: "true"
       Mail__MaintenanceEnabled: "true"
       MailPlatform__MxHostName: mx.rystem-e2e-bounce.org
+      # The settings the portal shows for a mail program.
+      MailPlatform__ImapHostName: imap.rystem-e2e-bounce.org
+      MailPlatform__SubmissionHostName: smtp.rystem-e2e-bounce.org
       ContentStorage__Mode: Local
       ContentStorage__Local__Path: /content
       ContentStorage__Local__AllowInProduction: "true"
@@ -280,10 +285,17 @@ services:
       EmailDns__ResolverPort: "5353"
       # The receiving server's certificate, so that its encryption is recorded as verified.
       SSL_CERT_FILE: /tls/receiver.crt
+      # What mail programs submit is kept in the content store until it is sent.
+      ContentStorage__Mode: Local
+      ContentStorage__Local__Path: /content
+      ContentStorage__Local__AllowInProduction: "true"
+      ContentStorage__Encryption__ActiveKeyId: local
+      ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
       ConnectionStrings__PostgresDelivery: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_delivery;Password=${RYSTEM_DELIVERY_PASSWORD:?}"
       ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/receiver.crt:/tls/receiver.crt:ro
+      - content:/content
     networks:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.14
@@ -350,6 +362,99 @@ services:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.16
     restart: unless-stopped
+
+  # Mail programs (009): reading over IMAP and sending over authenticated SMTP, each on its own host with
+  # implicit TLS (and STARTTLS for submission). Published on loopback so that a real program can be tried.
+  imap:
+    <<: *hardening
+    image: rystem-e2e-mailhost:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: imap
+      Imap__Enabled: "true"
+      MailPlatform__ImapHostName: imap.rystem-e2e-bounce.org
+      ContentStorage__Mode: Local
+      ContentStorage__Local__Path: /content
+      ContentStorage__Local__AllowInProduction: "true"
+      ContentStorage__Encryption__ActiveKeyId: local
+      ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: imap.rystem-e2e-bounce.org
+      Certificates__Hosts__0__Usages: Imap
+      Certificates__Hosts__0__DefaultFor: Imap
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+      ConnectionStrings__PostgresMailAuth: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_auth;Password=${RYSTEM_MAIL_AUTH_PASSWORD:?}"
+      ConnectionStrings__PostgresMailAccess: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8;Username=rystem_mail_access;Password=${RYSTEM_MAIL_ACCESS_PASSWORD:?}"
+    ports:
+      - "127.0.0.1:${RYSTEM_IMAP_PORT:?}:9930"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/mail.crt:/certificates/fullchain.pem:ro
+      - ${RYSTEM_STATE:?}/tls/mail.key:/certificates/privkey.pem:ro
+      - content:/content
+    healthcheck:
+      test: [CMD, dotnet, MailHost.dll, --health-probe]
+      interval: 2s
+      retries: 30
+    networks:
+      stack:
+        aliases: [imap.rystem-e2e-bounce.org]
+    restart: unless-stopped
+
+  submission:
+    <<: *hardening
+    image: rystem-e2e-mailhost:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: submission
+      Submission__Enabled: "true"
+      MailPlatform__SubmissionHostName: smtp.rystem-e2e-bounce.org
+      ContentStorage__Mode: Local
+      ContentStorage__Local__Path: /content
+      ContentStorage__Local__AllowInProduction: "true"
+      ContentStorage__Encryption__ActiveKeyId: local
+      ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: smtp.rystem-e2e-bounce.org
+      Certificates__Hosts__0__Usages: Submission
+      Certificates__Hosts__0__DefaultFor: Submission
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+      ConnectionStrings__PostgresMailAuth: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_auth;Password=${RYSTEM_MAIL_AUTH_PASSWORD:?}"
+      ConnectionStrings__PostgresMailSubmit: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_submit;Password=${RYSTEM_MAIL_SUBMIT_PASSWORD:?}"
+    ports:
+      - "127.0.0.1:${RYSTEM_SMTPS_PORT:?}:4650"
+      - "127.0.0.1:${RYSTEM_SUBMISSION_PORT:?}:5870"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/mail.crt:/certificates/fullchain.pem:ro
+      - ${RYSTEM_STATE:?}/tls/mail.key:/certificates/privkey.pem:ro
+      - content:/content
+    healthcheck:
+      test: [CMD, dotnet, MailHost.dll, --health-probe]
+      interval: 2s
+      retries: 30
+    networks:
+      stack:
+        aliases: [smtp.rystem-e2e-bounce.org]
+    restart: unless-stopped
+
+  # Plays a mail program with the standard library of Python, used by the end-to-end test.
+  client:
+    <<: *hardening
+    profiles: [tools]
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/mail_client.py, --ca, /tls/ca.crt]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/mail_client.py:/tools/mail_client.py:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
+    networks: [stack]
 
   # Plays a receiving server that returns a captured message, used by the end-to-end test.
   bouncer:

@@ -1,0 +1,75 @@
+# The hosts mail programs connect to (MailHost, MailHost__Role=imap and submission), with implicit TLS on 993
+# and 465 and STARTTLS on 587: docs/mail-access.md. Run from the repository root with
+# docker compose --env-file <private paths file> -f deploy/compose.mail.yml up -d
+# Each private environment file holds that host's database logins, content storage and scanner settings.
+x-mail-host: &mail-host
+  image: ${RYSTEM_MAILHOST_IMAGE:?reviewed mail host image required}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    # Messages over 128 KiB are held here, encrypted, while they are handled.
+    - /tmp:rw,noexec,nosuid,nodev,size=512m
+  mem_limit: 2g
+  healthcheck:
+    test: [CMD, dotnet, MailHost.dll, --health-probe]
+    interval: 30s
+    retries: 3
+  # Sessions get 30 seconds to finish what they are doing.
+  stop_grace_period: 90s
+  restart: unless-stopped
+
+services:
+  imap:
+    <<: *mail-host
+    env_file:
+      - path: ${RYSTEM_IMAP_ENV:?private IMAP environment file required}
+        required: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      # The only HTTP listener is the health port, which is not published.
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: imap
+      Imap__Enabled: "true"
+      MailPlatform__ImapHostName: ${RYSTEM_IMAP_HOSTNAME:?name of the IMAP server required}
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: ${RYSTEM_IMAP_HOSTNAME}
+      Certificates__Hosts__0__Usages: Imap
+      Certificates__Hosts__0__DefaultFor: Imap
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+    volumes:
+      - ${RYSTEM_MAIL_CERTIFICATES:?folder with fullchain.pem and privkey.pem for both names required}:/certificates:ro
+      # Used with ContentStorage__Mode=Local only: the same folder as every process that handles mail.
+      - ${RYSTEM_CONTENT_DIR:-content}:/content
+    ports:
+      - "993:9930"
+
+  submission:
+    <<: *mail-host
+    env_file:
+      - path: ${RYSTEM_SUBMISSION_ENV:?private submission environment file required}
+        required: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: ""
+      MailHost__Role: submission
+      Submission__Enabled: "true"
+      MailPlatform__SubmissionHostName: ${RYSTEM_SUBMISSION_HOSTNAME:?name of the submission server required}
+      Certificates__Enabled: "true"
+      Certificates__Hosts__0__HostName: ${RYSTEM_SUBMISSION_HOSTNAME}
+      Certificates__Hosts__0__Usages: Submission
+      Certificates__Hosts__0__DefaultFor: Submission
+      Certificates__Hosts__0__CertificatePath: /certificates/fullchain.pem
+      Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
+    volumes:
+      - ${RYSTEM_MAIL_CERTIFICATES:?folder with fullchain.pem and privkey.pem for both names required}:/certificates:ro
+      - ${RYSTEM_CONTENT_DIR:-content}:/content
+    ports:
+      - "465:4650"
+      - "587:5870"
+
+volumes:
+  content:

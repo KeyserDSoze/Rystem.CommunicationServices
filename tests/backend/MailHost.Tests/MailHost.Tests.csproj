@@ -5,6 +5,7 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" PrivateAssets="all" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
+    <PackageReference Include="MailKit" Version="4.18.2" />
     <ProjectReference Include="../../../src/backend/MailHost/MailHost.csproj" />
     <!-- The same database lab and synthetic message as the persistence tests. -->
     <Compile Include="../Applications.Tests/Mail/DeliveryLab.cs" Link="Shared/DeliveryLab.cs" />
@@ -15,6 +16,7 @@
     <Compile Include="../Applications.Tests/Mail/SyntheticMail.cs" Link="Shared/SyntheticMail.cs" />
     <Compile Include="../Applications.Tests/Mail/MailLab.cs" Link="Shared/MailLab.cs" />
     <Compile Include="../Applications.Tests/Mail/FakeClamd.cs" Link="Shared/FakeClamd.cs" />
+    <Compile Include="../Applications.Tests/Mail/SubmissionLab.cs" Link="Shared/SubmissionLab.cs" />
     <Compile Include="../Applications.Tests/SyntheticCertificates.cs" Link="Shared/SyntheticCertificates.cs" />
   </ItemGroup>
 </Project>

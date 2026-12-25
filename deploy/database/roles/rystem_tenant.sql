@@ -88,3 +88,6 @@ GRANT SELECT, INSERT, UPDATE(state, postmaster_mailbox_id, catch_all_mailbox_id,
     ON rystem.mail_inbound_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.mail_audit TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_mail_admin_mailbox(uuid, uuid) TO rystem_tenant;
+-- App passwords (009): issued and revoked here; the salt and digest are never read back.
+GRANT SELECT(tenant_id, id, principal_id, name, scopes, created_at, expires_at, revoked_at, last_used_at, last_used_protocol),
+    INSERT, UPDATE(revoked_at) ON rystem.mail_app_passwords TO rystem_tenant;

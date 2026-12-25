@@ -12,7 +12,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail;
 public sealed class PostgresMailboxStore(string connectionString, IContentStore content, IContentScanner scanner)
     : IMailboxStore, IMailboxChangeFeed, IAsyncDisposable
 {
-    private const int MaximumFolders = 500, MaximumEntries = 10_000;
+    private const int MaximumFolders = 500, MaximumEntries = 10_000, MaximumStructures = 100;
     private const string EntryColumns =
         "e.uid,e.modseq,e.size,e.internal_date,e.flags,e.keywords,e.sent_date,e.message_id,e.subject,e.sender,e.recipients";
     private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
@@ -29,9 +29,10 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
     {
         await using var scope = await Scope.OpenAsync(Source(), tenantId, null, ct);
         await using var command = scope.Command("""
-            SELECT m.id, m.display_name, CASE WHEN m.owner_principal_id = p.id THEN 7 ELSE g.rights END
+            SELECT m.id, m.display_name, CASE WHEN m.owner_principal_id = p.id THEN 7 ELSE g.rights END, a.address
             FROM mail_principals p
             JOIN mail_mailboxes m ON m.tenant_id = p.tenant_id AND m.enabled AND m.deleted_at IS NULL
+            LEFT JOIN mail_addresses a ON a.tenant_id = m.tenant_id AND a.mailbox_id = m.id
             LEFT JOIN mail_grants g ON g.tenant_id = m.tenant_id AND g.mailbox_id = m.id AND g.principal_id = p.id
             WHERE p.tenant_id = @tenant AND p.id = @principal AND p.enabled
                 AND (m.owner_principal_id = p.id OR g.rights IS NOT NULL)
@@ -42,7 +43,8 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         var result = new List<AccessibleMailbox>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            result.Add(new(reader.GetGuid(0), reader.GetString(1), (MailRights)reader.GetInt32(2)));
+            result.Add(new(reader.GetGuid(0), reader.GetString(1), (MailRights)reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
         return result;
     }
 
@@ -131,7 +133,10 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         await using var command = scope.Command("""
             SELECT f.uid_validity, f.uid_next, m.modseq,
                 (SELECT count(*) FROM mail_entries e WHERE e.folder_id = f.id),
-                (SELECT count(*) FROM mail_entries e WHERE e.folder_id = f.id AND e.flags & 1 = 0)
+                (SELECT count(*) FROM mail_entries e WHERE e.folder_id = f.id AND e.flags & 1 = 0),
+                (SELECT count(*) FROM mail_entries e WHERE e.folder_id = f.id AND e.recent),
+                (SELECT count(*) FROM mail_entries e WHERE e.folder_id = f.id AND e.flags & 8 = 8),
+                (SELECT COALESCE(sum(e.size), 0)::bigint FROM mail_entries e WHERE e.folder_id = f.id AND e.flags & 8 = 8)
             FROM mail_folders f JOIN mail_mailboxes m ON m.tenant_id = f.tenant_id AND m.id = f.mailbox_id
             WHERE f.id = @folder
             """);
@@ -140,7 +145,8 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             if (!await reader.ReadAsync(ct)) throw Refused(MailStoreFailure.NotFound);
-            snapshot = new(folderId, reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), []);
+            snapshot = new(folderId, reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), [])
+            { RecentMessages = reader.GetInt64(5), Deleted = reader.GetInt64(6), DeletedBytes = reader.GetInt64(7) };
         }
         if (!claimRecent) return snapshot;
         var recent = new List<long>();
@@ -175,6 +181,28 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         return await EntriesAsync(command, ct);
     }
 
+    public async Task<IReadOnlyList<MessageState>> ListStatesAsync(MailAccessContext context, Guid folderId, long afterUid,
+        CancellationToken ct)
+    {
+        await using var scope = await OpenAsync(context, MailRights.Read, ct, System.Data.IsolationLevel.RepeatableRead);
+        await RequireFolderAsync(scope, folderId, ct);
+        await using var command = scope.Command($"""
+            SELECT uid, modseq, flags, keywords FROM mail_entries
+            WHERE folder_id = @folder AND uid > @after ORDER BY uid LIMIT {MaximumEntries}
+            """);
+        command.Parameters.AddWithValue("folder", folderId);
+        command.Parameters.AddWithValue("after", afterUid);
+        var result = new List<MessageState>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var keywords = reader.GetFieldValue<string[]>(3);
+            result.Add(new(reader.GetInt64(0), reader.GetInt64(1), (MessageFlags)reader.GetInt16(2),
+                keywords.Length == 0 ? [] : keywords));
+        }
+        return result;
+    }
+
     public async Task<MailStructure> GetStructureAsync(MailAccessContext context, Guid folderId, long uid, CancellationToken ct)
     {
         await using var scope = await OpenAsync(context, MailRights.Read, ct);
@@ -185,6 +213,35 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw Refused(MailStoreFailure.NotFound);
         return new(reader.IsDBNull(0) ? [] : reader.GetFieldValue<byte[]>(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+    }
+
+    public async Task<IReadOnlyDictionary<long, MailStructure>> GetStructuresAsync(MailAccessContext context, Guid folderId,
+        IReadOnlyList<long> uids, CancellationToken ct)
+    {
+        // Each header can be 64 KiB: a caller takes them a few at a time.
+        if (uids.Count > MaximumStructures) throw Refused(MailStoreFailure.Invalid);
+        await using var scope = await OpenAsync(context, MailRights.Read, ct, System.Data.IsolationLevel.RepeatableRead);
+        await RequireFolderAsync(scope, folderId, ct);
+        await using var command = scope.Command(
+            "SELECT uid, header_block, structure::text FROM mail_entries WHERE folder_id=@folder AND uid = ANY(@uids)");
+        command.Parameters.AddWithValue("folder", folderId);
+        command.Parameters.AddWithValue("uids", uids.ToArray());
+        var result = new Dictionary<long, MailStructure>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            result[reader.GetInt64(0)] = new(reader.IsDBNull(1) ? [] : reader.GetFieldValue<byte[]>(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2));
+        return result;
+    }
+
+    public async Task<long> GetAppendLimitAsync(MailAccessContext context, CancellationToken ct)
+    {
+        await using var scope = await OpenAsync(context, MailRights.Read, ct);
+        await using var command = scope.Command("""
+            SELECT COALESCE(max(max_message_bytes), 26214400)::bigint FROM mail_settings WHERE tenant_id = @tenant
+            """);
+        command.Parameters.AddWithValue("tenant", context.TenantId);
+        return (long)(await command.ExecuteScalarAsync(ct))!;
     }
 
     public async Task<Stream> OpenContentAsync(MailAccessContext context, Guid folderId, long uid, long offset, CancellationToken ct)
@@ -428,10 +485,12 @@ public sealed class PostgresMailboxStore(string connectionString, IContentStore 
         }
         static string Like(string text) => "%" + text.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
-        if (new[] { query.Text, query.Subject, query.From, query.To, query.Keyword }.Any(x => x is { Length: > 1000 } || x?.Contains('\0') == true))
+        if (new[] { query.Text, query.Subject, query.From, query.To, query.Keyword, query.Body }.Any(x => x is { Length: > 1000 } || x?.Contains('\0') == true))
             throw Refused(MailStoreFailure.Invalid);
         if (query.Text is { } text)
             Where("(e.subject ILIKE @text OR e.sender ILIKE @text OR e.recipients ILIKE @text OR s.body ILIKE @text)", "text", Like(text));
+        if (query.Body is { } body) Where("s.body ILIKE @body", "body", Like(body));
+        if (query.AfterUid is { } after) Where("e.uid > @after", "after", after);
         if (query.Subject is { } subject) Where("e.subject ILIKE @subject", "subject", Like(subject));
         if (query.From is { } from) Where("e.sender ILIKE @from", "from", Like(from));
         if (query.To is { } to) Where("e.recipients ILIKE @to", "to", Like(to));

@@ -29,11 +29,13 @@ It builds what it needs, keeps running and prints the addresses, a **temporary a
 
 The stack also runs a [delivery host](direct-mx-operations.md), the [bounce listener](bounce-listener.md) and a second mail capture that stands for recipients' servers (`http://127.0.0.1:9446`). The listener runs in `Full` mode, so you can also [create a mailbox](mailboxes.md) on your verified domain; `tools/e2e/send_mail.py` (the `sender` service of the stack) plays the server that writes to it. No virus scanner runs there, so turn the virus check off in *Settings* first. Direct delivery is off, as everywhere; `src/frontend/e2e/direct.spec.ts` shows the settings and records that turn it on against the DNS stub (`stack.py dns --type MX|A|PTR NAME VALUE`).
 
+The stack runs the [IMAP](imap.md) and [submission](mail-submission.md) hosts too. Create an app password for a mailbox user (*Mailbox users*, then *Mail programs and app passwords*) and connect a mail program to `127.0.0.1` with the ports printed at start and the certificate of the run.
+
 `stack.py status` prints the addresses again; a lost temporary password means `down` and `up`. If a port is taken, another one is chosen and printed. On a remote machine, forward the three ports first, for example `ssh -L 9443:127.0.0.1:9443 -L 9444:127.0.0.1:9444 -L 9445:127.0.0.1:9445 user@host`.
 
 Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.
 
-`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, the guided DNS setup of a second organization, one-click apply for a third, direct delivery to the local receiving server with a returned message coming back as a bounce, and a mailbox that receives a message) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
+`tools/e2e/run-portal-e2e.sh` starts a second, separate stack, drives the whole journey in Chromium (sign-in with a second factor, organization, domain, DKIM, sender, key, send, captured and verified message, the guided DNS setup of a second organization, one-click apply for a third, direct delivery to the local receiving server with a returned message coming back as a bounce, and a mailbox that receives a message, is read over IMAP and answered over SMTP) and removes it. Install the browser once with `npx playwright install chromium` in `src/frontend`.
 
 ## Before you begin (platform operator)
 

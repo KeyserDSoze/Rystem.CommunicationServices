@@ -5,6 +5,7 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Storage;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -37,11 +38,14 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
         await signing.ValidateAsync(runtime,tenant,cancellationToken);
         // Both guards require disjoint exclusive function grants, so one role cannot pass both.
         var policy=services.GetRequiredService<DomainAdmissionPolicy>();
+        // Without content storage, messages submitted over SMTP wait for a dispatcher that has it.
+        var content=ContentStorageConfiguration.Create(configuration,environment.IsProduction());
         dispatcher=new DeliveryService(store,new MimeKitEmailComposer(policy),
             new CurrentDkimSigner(signing,new DkimMimeSigner(protector),policy),
             new MailKitEmailTransport(relay,services.GetRequiredService<SafeSocketConnector>(),
                 services.GetService<SmtpAdditionalTrust>()),
-            policy,TimeProvider.System,credentials,services.GetRequiredService<RelayDestinationRules>());
+            policy,TimeProvider.System,credentials,services.GetRequiredService<RelayDestinationRules>(),
+            submitted:new PostgresSubmittedContentReader(store,content));
         await base.StartAsync(cancellationToken);
     }
 

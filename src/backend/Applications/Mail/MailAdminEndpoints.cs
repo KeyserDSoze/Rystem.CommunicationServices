@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 
 namespace Rystem.CommunicationServices.Applications.Mail;
 
@@ -30,6 +31,10 @@ public static class MailAdminEndpoints
         group.MapGet("/users", ListUsers);
         group.MapPost("/users", CreateUser).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapPost("/users/{id:guid}", UpdateUser).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/users/{id:guid}/app-passwords", ListAppPasswords);
+        group.MapPost("/users/{id:guid}/app-passwords", CreateAppPassword).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapPost("/app-passwords/{id:guid}/revoke", RevokeAppPassword).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/connection", Connection);
         group.MapGet("/settings", ReadSettings);
         group.MapPost("/settings", SaveSettings).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
@@ -152,6 +157,33 @@ public static class MailAdminEndpoints
         ? Done(await directory.UpdatePrincipalAsync(TransportEndpoints.Actor(http), id, request.DisplayName, enabled, ct))
         : Failure(MailOutcome.Invalid);
 
+    private static async Task<IResult> ListAppPasswords(Guid id, HttpContext http, IMailDirectory directory, CancellationToken ct)
+    {
+        var (outcome, passwords) = await directory.ListAppPasswordsAsync(TransportEndpoints.Actor(http), id, ct);
+        return outcome == MailOutcome.Success ? Results.Ok(new { appPasswords = passwords }) : Failure(outcome);
+    }
+
+    private static async Task<IResult> CreateAppPassword(Guid id, AppPasswordRequest request, HttpContext http,
+        IMailDirectory directory, CancellationToken ct)
+    {
+        if (MailScopeNames.Parse(request.Scopes) is not { } scopes) return Failure(MailOutcome.Invalid);
+        var (outcome, credential, password) = await directory.CreateAppPasswordAsync(TransportEndpoints.Actor(http), id,
+            request.Name, scopes, request.ExpiresInDays, ct);
+        return outcome == MailOutcome.Success
+            ? Results.Json(new { id = credential, password }, statusCode: StatusCodes.Status201Created) : Failure(outcome);
+    }
+
+    private static async Task<IResult> RevokeAppPassword(Guid id, HttpContext http, IMailDirectory directory, CancellationToken ct) =>
+        Done(await directory.RevokeAppPasswordAsync(TransportEndpoints.Actor(http), id, ct));
+
+    // TLS only; there is no unencrypted port to offer (009-FR-009, FR-022).
+    private static IResult Connection(MailClientHosts hosts) => Results.Ok(new
+    {
+        imap = hosts.ImapHostName is { } imap ? new { host = imap, port = 993, security = "tls" } : null,
+        submission = hosts.SubmissionHostName is { } smtp
+            ? new { host = smtp, port = 465, security = "tls", startTlsPort = 587 } : null
+    });
+
     private static async Task<IResult> ReadSettings(HttpContext http, IMailDirectory directory, CancellationToken ct)
     {
         var (outcome, settings) = await directory.ReadSettingsAsync(TransportEndpoints.Actor(http), ct);
@@ -223,4 +255,7 @@ public static class MailAdminEndpoints
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record UserUpdateRequest(string? DisplayName, bool? Enabled);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record AppPasswordRequest(string? Name, string[]? Scopes, int? ExpiresInDays);
 }

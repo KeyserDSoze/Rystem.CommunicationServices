@@ -11,6 +11,8 @@ public sealed record ListenerSettings(IPAddress Address, int Port)
     public TimeSpan Drain { get; init; } = TimeSpan.FromSeconds(120);
     /// <summary>Said to a connection that is over a limit, before it is closed.</summary>
     public byte[] Busy { get; init; } = [];
+    /// <summary>Shared by listeners whose connections count together; Limits applies when it is null.</summary>
+    public ConnectionLimiter? Limiter { get; init; }
 }
 
 /// <summary>Accepts connections, applies the limits and the proxy header, and drains on shutdown (007 host
@@ -21,7 +23,7 @@ public sealed class TcpListenerService(ListenerSettings settings,
     : IHostedService
 {
     private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(10);
-    private readonly ConnectionLimiter limiter = new(settings.Limits, time);
+    private readonly ConnectionLimiter limiter = settings.Limiter ?? new(settings.Limits, time);
     private readonly CancellationTokenSource draining = new();
     private readonly CancellationTokenSource aborting = new();
     private readonly ConcurrentDictionary<long, Task> open = new();

@@ -12,7 +12,7 @@ using Rystem.CommunicationServices.Infrastructures.Administration;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>The delivery role: restricted functions and no table privilege. The dispatcher of the web application
-/// holds five functions; a delivery host also reserves sending addresses and runs their checks.</summary>
+/// holds six functions; a delivery host also reserves sending addresses and runs their checks.</summary>
 public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
     : IDeliveryStore, IDirectRouteStore, IPreflightStore, IAsyncDisposable
 {
@@ -25,7 +25,7 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
     private static readonly (string Name, int Arguments)[] Dispatcher =
     [
         ("rystem_delivery_claim", 1), ("rystem_delivery_route", 4), ("rystem_delivery_begin", 8),
-        ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5)
+        ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5), ("rystem_delivery_content", 4)
     ];
     private static readonly (string Name, int Arguments)[] DeliveryHost =
     [
@@ -108,14 +108,16 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             if (!await reader.ReadAsync(ct)) return null;
             reference = new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
             ordinals = reader.GetFieldValue<int[]>(7);
-            // Only a portal test has no key; the database enforces it.
-            var portalTest = reader.IsDBNull(8);
-            var fence = new ApiKeySendFence(reference.TenantId, portalTest ? Guid.Empty : reader.GetGuid(8), reader.GetGuid(9),
+            // Only a portal test and a submitted message have no key, and only the latter has no subject here; the
+            // database enforces both.
+            var mailbox = reader.IsDBNull(21);
+            var portalTest = !mailbox && reader.IsDBNull(8);
+            var fence = new ApiKeySendFence(reference.TenantId, reader.IsDBNull(8) ? Guid.Empty : reader.GetGuid(8), reader.GetGuid(9),
                 reader.GetGuid(10), reader.GetString(11), reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14),
                 reader.GetInt64(15), reader.IsDBNull(16) ? null : reader.GetGuid(16),
-                reader.IsDBNull(17) ? null : reader.GetInt64(17), portalTest);
+                reader.IsDBNull(17) ? null : reader.GetInt64(17), portalTest, mailbox);
             var recipients = reader.GetFieldValue<string[]>(20);
-            var subject = reader.GetString(21);
+            var subject = mailbox ? null : reader.GetString(21);
             var body = reader.IsDBNull(22) ? null : reader.GetString(22);
             var html = reader.IsDBNull(23) ? null : reader.GetString(23);
             var toCount = reader.IsDBNull(24) ? recipients.Length : reader.GetInt32(24);
@@ -123,8 +125,12 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             var replyTo = reader.IsDBNull(26) ? [] : reader.GetFieldValue<string[]>(26);
             var name = reader.IsDBNull(27) ? null : reader.GetString(27);
             var submission = toCount >= 0 && ccCount >= 0 && toCount <= recipients.Length - ccCount
-                ? EmailSubmission.TryCreate(fence.SenderId, fence.Address, recipients[..toCount], subject, body, html,
-                    reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo)
+                ? mailbox
+                    ? EmailSubmission.TryCreateStored(fence.SenderId, fence.Address, recipients[..toCount],
+                        recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], reader.GetString(18),
+                        reader.GetFieldValue<byte[]>(19))
+                    : EmailSubmission.TryCreate(fence.SenderId, fence.Address, recipients[..toCount], subject, body, html,
+                        reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo)
                 : null;
             if (submission is not null && string.Equals(submission.From, fence.Address, StringComparison.Ordinal) &&
                 string.Equals(name, SenderDisplayName.Normalize(name), StringComparison.Ordinal) &&
@@ -143,6 +149,18 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             await CompleteAsync(reference, ordinals.Select(x => new RecipientResult(x, RecipientState.Failed)).ToArray(),
                 "permanent_failure", TimeSpan.Zero, ct);
         return lease;
+    }
+
+    /// <returns>Null unless the lease holds a submitted message.</returns>
+    public async Task<ContentReference?> ContentAsync(DeliveryReference reference, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT * FROM rystem_delivery_content(@tenant,@message,@delivery,@lease)");
+        Bind(command, reference);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(new(reference.TenantId, reader.GetGuid(0)), reader.GetInt64(1), reader.GetString(2), reader.GetFieldValue<byte[]>(3))
+            : null;
     }
 
     public async Task<DeliveryRoute?> RouteAsync(DeliveryReference reference, CancellationToken ct)

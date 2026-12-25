@@ -18,7 +18,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 /// message data started and without a parsed final reply is uncertain (002-FR-012, 002-FR-013).
 /// </summary>
 public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketConnector? connector = null,
-    SmtpAdditionalTrust? trust = null) : IDeliveryTransport
+    SmtpAdditionalTrust? trust = null, TimeSpan? handoffTimeout = null) : IDeliveryTransport
 {
     public static readonly TimeSpan HandoffTimeout=TimeSpan.FromSeconds(45);
 
@@ -43,11 +43,11 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
             var dsn=deployment?.DsnReturnPath is not null;
 
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(HandoffTimeout);
+            deadline.CancelAfter(handoffTimeout??HandoffTimeout);
             using var boundary=new DataBoundary();
             using var client=new SessionClient(boundary)
             {
-                Timeout=(int)HandoffTimeout.TotalMilliseconds,
+                Timeout=(int)(handoffTimeout??HandoffTimeout).TotalMilliseconds,
                 SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
                 CheckCertificateRevocation=true,
                 DeliveryStatusNotificationType=dsn?DeliveryStatusNotificationType.HeadersOnly:DeliveryStatusNotificationType.Unspecified
@@ -83,6 +83,8 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
                     // Check the final capability set after TLS and optional authentication.
                     if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn))
                         return Unsent(request,RecipientState.Deferred,"dsn_unsupported");
+                    if(!CanCarry(client,message))
+                        return Unsent(request,RecipientState.Failed,"encoding_unsupported");
                 }
                 // Nothing has been offered yet, so even a permanent reply here is worth another attempt.
                 catch(Exception ex)
@@ -94,6 +96,13 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
 
                 // The durable fence; its failure belongs to the caller.
                 var grant=await beginHandoff(ct);
+                // Connecting and signing in had their time; a large message now gets what its size takes.
+                if(grant is not null && OutboundEmail.ExtraSendTime(bytes.Length) is var extra && extra>TimeSpan.Zero)
+                {
+                    var sending=(handoffTimeout??HandoffTimeout)+extra;
+                    client.Timeout=(int)sending.TotalMilliseconds;
+                    deadline.CancelAfter(sending);
+                }
                 var result=grant is null?new DeliveryResult(false,[],"not_started")
                     :await TransmitAsync(client,boundary,format,message,request,deployment,grant,deadline.Token);
                 // A final reply is already recorded; a failing QUIT cannot undo it.
@@ -161,12 +170,18 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
         _ => "connect_failed"
     };
 
-    // Only the exact composed and signed representation is offered to a relay.
+    // A submitted 8-bit message cannot be re-encoded without breaking its signature (RFC 6152).
+    internal static bool CanCarry(SmtpClient client,MimeMessage message) =>
+        message is not StoredMimeMessage { EightBit: true } || client.Capabilities.HasFlag(SmtpCapabilities.EightBitMime);
+
+    // Only the exact composed or stored representation, signed, is offered to a relay.
     internal static MimeMessage? Load(byte[] bytes,FormatOptions format,DeliveryRequest request)
     {
         var envelope=request.Email.Envelope;
-        if(request.Recipients.Count==0 || request.Recipients.Any(x=>!envelope.Recipients.Contains(x,StringComparer.Ordinal)) ||
-            !IsSevenBitWire(bytes)) return null;
+        if(request.Recipients.Count==0 || request.Recipients.Any(x=>!envelope.Recipients.Contains(x,StringComparer.Ordinal)))
+            return null;
+        if(envelope.Stored) return LoadStored(bytes,envelope);
+        if(!IsSevenBitWire(bytes)) return null;
         MimeMessage? message=null;
         try
         {
@@ -181,6 +196,17 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
             }
         }
         catch(FormatException) { }
+        message?.Dispose();
+        return null;
+    }
+
+    // The submitted header was checked at acceptance; here only what a signature, one author and no Bcc require.
+    private static MimeMessage? LoadStored(byte[] bytes,OutboundEnvelope envelope)
+    {
+        var message=StoredMime.Load(bytes);
+        if(message is not null && message.Headers.Count(h=>h.Id==HeaderId.DkimSignature)==1 &&
+            message.Headers.All(h=>h.Id is not (HeaderId.Bcc or HeaderId.ResentBcc)) &&
+            string.Equals(StoredMime.Author(message),envelope.From,StringComparison.OrdinalIgnoreCase)) return message;
         message?.Dispose();
         return null;
     }

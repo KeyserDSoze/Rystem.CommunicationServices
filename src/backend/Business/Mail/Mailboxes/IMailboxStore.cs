@@ -13,12 +13,23 @@ public sealed record MailFolder(Guid Id, string Name, SpecialUse Special, bool S
 
 /// <param name="Recent">The identifiers this opening claimed as recent; empty without a claim.</param>
 public sealed record FolderSnapshot(Guid FolderId, long UidValidity, long UidNext, long HighestModSeq, long Messages,
-    long Unseen, IReadOnlyList<long> Recent);
+    long Unseen, IReadOnlyList<long> Recent)
+{
+    /// <summary>Messages no session has claimed yet.</summary>
+    public long RecentMessages { get; init; }
+    /// <summary>Messages flagged \Deleted and what they take.</summary>
+    public long Deleted { get; init; }
+    public long DeletedBytes { get; init; }
+}
+
+/// <summary>What a session keeps of each message of its selected folder.</summary>
+public readonly record struct MessageState(long Uid, long ModSeq, MessageFlags Flags, IReadOnlyList<string> Keywords);
 
 public sealed record MailEntry(long Uid, long ModSeq, long Size, DateTimeOffset InternalDate, MessageFlags Flags,
     IReadOnlyList<string> Keywords, DateTimeOffset? SentDate, string? MessageId, string? Subject, string? Sender,
     string? Recipients)
 {
+    public MessageState State => new(Uid, ModSeq, Flags, Keywords);
     public override string ToString() => $"MailEntry {Uid} [redacted]";
 }
 
@@ -48,16 +59,23 @@ public sealed record UidMapping(long UidValidity, IReadOnlyList<(long Source, lo
 public sealed record FolderChanges(long HighestModSeq, IReadOnlyList<MailEntry> Changed, IReadOnlyList<long> Vanished);
 
 /// <summary>Every given criterion must match; text is matched without case as a substring.</summary>
+/// <param name="Body">The text of the body only.</param>
+/// <param name="AfterUid">Continues a result that was cut at 10,000 identifiers.</param>
 public sealed record MailQuery(string? Text = null, string? Subject = null, string? From = null, string? To = null,
     DateTimeOffset? Since = null, DateTimeOffset? Before = null, long? LargerThan = null, long? SmallerThan = null,
-    MessageFlags WithFlags = MessageFlags.None, MessageFlags WithoutFlags = MessageFlags.None, string? Keyword = null)
+    MessageFlags WithFlags = MessageFlags.None, MessageFlags WithoutFlags = MessageFlags.None, string? Keyword = null,
+    string? Body = null, long? AfterUid = null)
 {
     public override string ToString() => "MailQuery [redacted]";
 }
 
 public sealed record MailboxQuota(long UsedBytes, long QuotaBytes, long Messages, long QuotaMessages);
 
-public sealed record AccessibleMailbox(Guid MailboxId, string DisplayName, MailRights Rights);
+/// <param name="Address">The primary address of the mailbox; a personal one is the login of its owner.</param>
+public sealed record AccessibleMailbox(Guid MailboxId, string DisplayName, MailRights Rights, string? Address = null)
+{
+    public override string ToString() => "AccessibleMailbox [redacted]";
+}
 
 public enum MailStoreFailure
 {
@@ -89,7 +107,14 @@ public interface IMailboxStore : IMailAccess
     Task<FolderSnapshot> OpenFolderAsync(MailAccessContext context, Guid folderId, bool claimRecent, CancellationToken ct);
     Task<IReadOnlyList<MailEntry>> ListEntriesAsync(MailAccessContext context, Guid folderId, UidSet? uids,
         long changedSince, int limit, CancellationToken ct);
+    /// <summary>The identifiers, MODSEQ and flags of up to 10,000 messages after a UID, ascending.</summary>
+    Task<IReadOnlyList<MessageState>> ListStatesAsync(MailAccessContext context, Guid folderId, long afterUid, CancellationToken ct);
     Task<MailStructure> GetStructureAsync(MailAccessContext context, Guid folderId, long uid, CancellationToken ct);
+    /// <summary>The headers and structures of several messages at once; missing ones are left out.</summary>
+    Task<IReadOnlyDictionary<long, MailStructure>> GetStructuresAsync(MailAccessContext context, Guid folderId,
+        IReadOnlyList<long> uids, CancellationToken ct);
+    /// <summary>The largest message the organization lets be appended.</summary>
+    Task<long> GetAppendLimitAsync(MailAccessContext context, CancellationToken ct);
     Task<Stream> OpenContentAsync(MailAccessContext context, Guid folderId, long uid, long offset, CancellationToken ct);
     Task<AppendedMessage> AppendAsync(MailAccessContext context, Guid folderId, MailAppend message, CancellationToken ct);
     Task<FlagsResult> SetFlagsAsync(MailAccessContext context, Guid folderId, UidSet uids, FlagChange change,

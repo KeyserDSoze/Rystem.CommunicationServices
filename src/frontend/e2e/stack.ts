@@ -36,6 +36,11 @@ export function deliver(message:{from:string;to:string;subject:string;body:strin
   return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
     "run","--rm","-T","sender"],{input:JSON.stringify(message),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
 }
+/** One action of a mail program (tools/e2e/mail_client.py): reading over IMAP or sending over SMTP. */
+export function mailProgram<T>(request:Record<string,string>):T{
+  return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
+    "run","--rm","-T","client"],{input:JSON.stringify(request),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+}
 /** How many message objects the listener keeps, and whether any of them holds the text in clear. */
 export function storedContent(text:string):{objects:number;readable:boolean}{
   const [objects,readable]=execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",

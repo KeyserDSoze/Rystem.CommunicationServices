@@ -176,4 +176,19 @@ public sealed class SmtpCommandParserTests
         // Nothing can inject a second reply.
         Assert.Throws<ArgumentException>(() => new SmtpReply(250, null, "ok\r\n250 more").ToBytes());
     }
+
+    [Fact]
+    public void Submission_keeps_what_AUTH_carries_and_accepts_the_AUTH_parameter_of_MAIL()
+    {
+        var auth = SmtpCommandParser.Parse("AUTH PLAIN AGZvbwBiYXI="u8, submission: true);
+        Assert.Equal((SmtpVerb.Auth, "PLAIN AGZvbwBiYXI="), (auth.Command!.Verb, auth.Command.Argument));
+
+        var mail = SmtpCommandParser.Parse("MAIL FROM:<a@example.org> AUTH=<> SIZE=10"u8, submission: true);
+        Assert.Equal((SmtpVerb.Mail, 10L), (mail.Command!.Verb, mail.Command.Size!.Value));
+
+        foreach (var line in new[] { "MAIL FROM:<a@example.org> AUTH=", "MAIL FROM:<a@example.org> AUTH=a AUTH=b" })
+            Assert.Equal(501, SmtpCommandParser.Parse(System.Text.Encoding.ASCII.GetBytes(line), submission: true).Error!.Code);
+        Assert.Equal(555, SmtpCommandParser.Parse("RCPT TO:<a@example.org> AUTH=<>"u8, submission: true).Error!.Code);
+        Assert.Equal(555, SmtpCommandParser.Parse("MAIL FROM:<a@example.org> AUTH=<>"u8).Error!.Code);
+    }
 }

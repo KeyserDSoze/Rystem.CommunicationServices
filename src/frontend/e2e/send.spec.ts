@@ -74,7 +74,10 @@ test("the platform organization reaches ready by sending the portal's example re
     return code==="200"?(JSON.parse(answer) as {state:string}).state:"HTTP "+code;
   },{timeout:60000,intervals:[1000,2000,3000,5000]}).toBe("accepted_by_transport");
 
-  const list=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
+  // Other journeys leave their mail in the same capture: only this sender's is counted.
+  const fromHere=async()=>({messages:(await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]})
+    .messages.filter(x=>x.From.Address===sender)});
+  const list=await fromHere();
   expect(list.messages).toHaveLength(1);
   const [captured]=list.messages;
   expect(captured.From).toEqual({Name:"Rystem platform",Address:sender});
@@ -100,7 +103,7 @@ test("the platform organization reaches ready by sending the portal's example re
   await form.getByRole("button",{name:"Send test email",exact:true}).click();
   await expect(followed).toContainText("Accepted by the mail relay",{timeout:60000});
   await expect(followed).toContainText("This does not yet prove that it reached the mailbox.");
-  const after=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
+  const after=await fromHere();
   expect(after.messages).toHaveLength(2);
   const sent=after.messages.find(x=>x.To[0].Address==="owner@example.org")!;
   expect(sent.Subject).toBe("Test message from your email portal");
@@ -124,7 +127,7 @@ test("the platform organization reaches ready by sending the portal's example re
   // The screen follows the waiting test again, and its retry is accepted without reloading.
   await expect(followed).toContainText("Accepted by the mail relay",{timeout:180000});
   await expect(followed).toContainText("repaired@example.org");
-  const repaired=await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]};
+  const repaired=await fromHere();
   expect(repaired.messages.filter(x=>x.To[0].Address==="repaired@example.org")).toHaveLength(1);
 
   // 011-US-01 and US-04: write a template, preview it, publish it, send it from an application and as a test.
@@ -153,8 +156,7 @@ test("the platform organization reaches ready by sending the portal's example re
   await page.getByTestId("template-test").getByRole("button",{name:"Send test email",exact:true}).click();
   await expect(page.getByTestId("template-test-status")).toContainText("Accepted by the mail relay",{timeout:60000});
 
-  const delivered=async()=>(await (await request.get(mailbox+"messages",{headers:authorization})).json() as {messages:Captured[]})
-    .messages.filter(x=>x.Subject==="Order A-7 confirmed");
+  const delivered=async()=>(await fromHere()).messages.filter(x=>x.Subject==="Order A-7 confirmed");
   await expect.poll(async()=>(await delivered()).map(x=>x.To[0].Address).sort(),{timeout:60000})
     .toEqual(["recipient@example.org","templates@example.org"]);
   for(const x of await delivered()){

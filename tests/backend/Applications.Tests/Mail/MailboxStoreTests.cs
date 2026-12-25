@@ -58,6 +58,26 @@ public sealed class MailboxStoreTests : PostgresHostFixture
         (await Assert.ThrowsAsync<MailStoreException>(action)).Failure;
 
     [Fact]
+    public async Task A_folder_view_loads_identifiers_and_flags_and_counts_what_is_deleted()
+    {
+        await using var world = await WorldAsync();
+        var inbox = await world.FolderAsync("INBOX");
+        await world.AppendAsync(inbox, "one");
+        await world.AppendAsync(inbox, "two", flags: MessageFlags.Deleted | MessageFlags.Seen);
+        var third = await world.AppendAsync(inbox, "three");
+
+        var states = await world.Store.ListStatesAsync(world.Context, inbox, 1, CancellationToken.None);
+        var snapshot = await world.Store.OpenFolderAsync(world.Context, inbox, false, CancellationToken.None);
+
+        Assert.Equal([2L, 3L], states.Select(x => x.Uid));
+        Assert.Equal((MessageFlags.Deleted | MessageFlags.Seen, third.ModSeq), (states[0].Flags, states[1].ModSeq));
+        var entries = await world.Store.ListEntriesAsync(world.Context, inbox, null, 0, 10, CancellationToken.None);
+        Assert.Equal((1L, entries[1].Size), (snapshot.Deleted, snapshot.DeletedBytes));
+        var denied = world.Context with { PrincipalId = Guid.NewGuid() };
+        await Assert.ThrowsAsync<MailStoreException>(() => world.Store.ListStatesAsync(denied, inbox, 0, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_new_mailbox_has_its_folders_and_an_appended_message_reads_back()
     {
         await using var world = await WorldAsync();
@@ -357,11 +377,14 @@ public sealed class MailboxStoreTests : PostgresHostFixture
         Assert.Equal(0, await Count(world.Tenant.ToString(), Guid.NewGuid().ToString()));
         Assert.Equal(0, await Count(Guid.NewGuid().ToString(), world.Mailbox.ToString()));
         Assert.Equal(8, await Count(world.Tenant.ToString(), world.Mailbox.ToString()));
+        // Of the addresses only what names a mailbox is readable, and only within an organization.
         await Assert.ThrowsAsync<PostgresException>(async () =>
         {
-            await using var command = new NpgsqlCommand("SELECT count(*) FROM mail_addresses", db);
+            await using var command = new NpgsqlCommand("SELECT alias_id FROM mail_addresses", db);
             await command.ExecuteScalarAsync(Ct);
         });
+        await using var addresses = new NpgsqlCommand("SELECT count(address) FROM mail_addresses", db);
+        Assert.Equal(0L, await addresses.ExecuteScalarAsync(Ct));
     }
 
     [Fact]
@@ -379,6 +402,36 @@ public sealed class MailboxStoreTests : PostgresHostFixture
         Assert.Equal(1, (await world.AppendAsync(inbox)).Uid);
         await world.Lab.ExecuteAsync("UPDATE mail_settings SET max_message_bytes=1048576");
         Assert.Equal(MailStoreFailure.TooLarge, await Refusal(() => world.AppendAsync(inbox, body: new string('x', 1_100_000))));
+    }
+
+    [Fact]
+    public async Task What_a_mail_server_shows_comes_with_addresses_recent_counts_and_batches_of_headers()
+    {
+        await using var world = await WorldAsync();
+        var inbox = await world.FolderAsync("INBOX");
+        await world.AppendAsync(inbox, "First", "alpha in the body");
+        await world.AppendAsync(inbox, "alpha in the subject", "second");
+        var shared = await world.Lab.MailboxAsync(world.Tenant, world.Domain, "info@mail.test");
+        await world.Lab.GrantAsync(world.Tenant, shared, world.Anna, 1);
+
+        var mailboxes = await world.Store.ListAsync(world.Tenant, world.Anna, Ct);
+        Assert.Equal(["anna@mail.test", "info@mail.test"], mailboxes.Select(x => x.Address!).Order(StringComparer.Ordinal));
+        Assert.Equal(2, (await world.Store.OpenFolderAsync(world.Context, inbox, claimRecent: false, Ct)).RecentMessages);
+        await world.Store.OpenFolderAsync(world.Context, inbox, claimRecent: true, Ct);
+        Assert.Equal(0, (await world.Store.OpenFolderAsync(world.Context, inbox, claimRecent: false, Ct)).RecentMessages);
+
+        var structures = await world.Store.GetStructuresAsync(world.Context, inbox, [2, 1, 99], Ct);
+        Assert.Equal([1L, 2L], structures.Keys.Order());
+        Assert.Contains("Subject: First", Encoding.UTF8.GetString(structures[1].HeaderBlock));
+        Assert.Equal(MailStoreFailure.Invalid, await Refusal(() =>
+            world.Store.GetStructuresAsync(world.Context, inbox, Enumerable.Range(1, 101).Select(x => (long)x).ToArray(), Ct)));
+
+        Assert.Equal(new long[] { 1 }, await world.Store.SearchAsync(world.Context, inbox, new(Body: "ALPHA"), Ct));
+        Assert.Equal(new long[] { 2 }, await world.Store.SearchAsync(world.Context, inbox, new(AfterUid: 1), Ct));
+
+        Assert.Equal(26_214_400, await world.Store.GetAppendLimitAsync(world.Context, Ct));
+        await world.Lab.ExecuteAsync($"INSERT INTO mail_settings(tenant_id,max_message_bytes) VALUES ('{world.Tenant}',2097152)");
+        Assert.Equal(2_097_152, await world.Store.GetAppendLimitAsync(world.Context, Ct));
     }
 
     [Fact]
