@@ -269,23 +269,18 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler handler
                 if (expiry.IsCancellationRequested) throw new Ending("timeout", TimedOut);
                 if (start == end && !await FillAsync(profile.DataTimeout, whole.Token))
                     throw new Ending("closed_in_data");
-                SmtpDataStatus status;
-                int consumed;
-                try { status = decoder.Decode(input.AsSpan(start, end - start), message, out consumed); }
-                catch (IOException)
-                {
-                    // The buffer could not take it, a full disk for example; the sender tries again.
-                    throw new Ending("buffer_failed", Failure);
-                }
+                var status = decoder.Decode(input.AsSpan(start, end - start), message, out var consumed);
                 start += consumed;
                 if (status == SmtpDataStatus.Violation)
                     throw new Ending("smuggling", new(554, "5.6.0", "Bare line breaks and NUL are not accepted"));
                 if (status == SmtpDataStatus.Complete) break;
                 if (decoder.Length > abandon) throw new Ending("oversized", TooLarge);
             }
+            // Answered only once the data ended: closing while the sender still writes could lose the answer.
+            if (message.Failed) owner.Logger.LogWarning("SMTP session {Session}: the message could not be buffered.", id);
             return decoder.Problem switch
             {
-                SmtpDataProblem.None => null,
+                SmtpDataProblem.None => message.Failed ? Failure : null,
                 SmtpDataProblem.LineTooLong => new(500, "5.5.2", "Line too long"),
                 SmtpDataProblem.HeaderTooLarge or SmtpDataProblem.TooManyHeaders => new(552, "5.3.4", "Message header too large"),
                 _ => TooLarge

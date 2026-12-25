@@ -20,6 +20,8 @@ public sealed class MessageBuffer(int memoryLimit, string directory) : IBufferWr
     private AesGcm? cipher;
 
     public long Length { get; private set; }
+    /// <summary>The file could not take the data, a full disk for example. The rest is discarded.</summary>
+    public bool Failed { get; private set; }
     public bool Spilled => file is not null;
 
     public Memory<byte> GetMemory(int sizeHint = 0)
@@ -43,11 +45,22 @@ public sealed class MessageBuffer(int memoryLimit, string directory) : IBufferWr
 
     private void Retire()
     {
-        if (file is null && (memory.Count + 1L) * ChunkBytes <= memoryLimit) memory.Add(chunk!);
-        else
+        if (!Failed)
         {
-            if (file is null) Spill();
-            Seal(chunk!);
+            try
+            {
+                if (file is null && (memory.Count + 1L) * ChunkBytes <= memoryLimit) memory.Add(chunk!);
+                else
+                {
+                    if (file is null) Spill();
+                    Seal(chunk!);
+                }
+            }
+            catch (IOException)
+            {
+                Failed = true;
+                memory.Clear();
+            }
         }
         chunk = null;
         filled = 0;

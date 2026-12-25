@@ -147,6 +147,8 @@ public sealed class FeedbackOnlyTests : IDisposable
         await using var wire = await OfferAsync(server, Token + "bounce.mail.test");
         Assert.StartsWith("451 4.3.0 ",
             await DataAsync(wire, "Subject: x\r\n\r\n" + string.Concat(Enumerable.Repeat(new string('x', 998) + "\r\n", 3000))));
+        // The whole message was taken: closing while the sender still writes could lose the answer.
+        Assert.StartsWith("250 ", await wire.CommandAsync("NOOP"));
         Assert.Empty(feedback.Handled);
     }
 }
