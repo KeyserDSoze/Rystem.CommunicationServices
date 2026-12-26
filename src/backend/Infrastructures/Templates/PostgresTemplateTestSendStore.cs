@@ -5,6 +5,7 @@ using Rystem.CommunicationServices.Business.Templates;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Templates;
 
@@ -36,7 +37,11 @@ public sealed class PostgresTemplateTestSendStore(TenantDatabase database) : ITe
         int status;
         Guid? message = null;
         TimeSpan? retry = null;
-        await using (var reader = await command.ExecuteReaderAsync(ct))
+        NpgsqlDataReader opened;
+        try { opened = await command.ExecuteReaderAsync(ct); }
+        catch (PostgresException ex) when (ex.SqlState == PostgresEmailOutboxStore.SubscriptionInactive)
+        { return new(TemplateTestStatus.SubscriptionInactive); }
+        await using (var reader = opened)
         {
             if (!await reader.ReadAsync(ct)) return new(TemplateTestStatus.Forbidden);
             status = reader.GetInt32(0);

@@ -33,6 +33,9 @@ import { errorKey } from "./errors";
 import { CopyField } from "./CopyField";
 import { GettingStartedPanel } from "./GettingStartedPanel";
 import { UserPage } from "./UserPage";
+import { EntraSignIn, readEntraReturn } from "./EntraSignIn";
+import { SubscriptionPanel } from "./SubscriptionPanel";
+import { MarketplacePanel } from "./MarketplacePanel";
 
 const config = createTamagui(defaultConfig);
 
@@ -66,6 +69,11 @@ function Portal() {
   const [pending, setPending] = useState<{ username: string; tenant: string; password: string } | null>(null);
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState<string[] | null>(null);
+  // Read once, then taken out of the address so that a reload or a bookmark does not repeat it.
+  const [entraReturn, setEntraReturn] = useState<string | null>(readEntraReturn);
+  useEffect(() => {
+    if (typeof window !== "undefined" && readEntraReturn() !== null) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   const t = (key: TextKey) => translate(language, key);
   const dark = theme === "dark";
 
@@ -107,8 +115,11 @@ function Portal() {
     return ()=>{document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pageshow",onPageShow);};
   }, []);
   useEffect(() => { setSection("overview"); }, [session?.id, session?.tenantId, session?.isPlatformAdministrator, session?.mustChangePassword]);
-  const activeSection = session && sectionsFor(session.isPlatformAdministrator).includes(section) ? section : "overview";
-  const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator).includes(next)) return; setSection(next); setError(null); setNotice(null); };
+  // Sections that exist only where the marketplace is on.
+  const features = { subscription: session?.marketplace?.subscription === true,
+    marketplace: session?.isPlatformAdministrator === true && session.marketplace !== undefined };
+  const activeSection = session && sectionsFor(session.isPlatformAdministrator, features).includes(section) ? section : "overview";
+  const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator, features).includes(next)) return; setSection(next); setError(null); setNotice(null); };
   const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
   const attempt = (step: { username: string; tenant: string; password: string }, factor?: string) => {
     void perform(async () => {
@@ -175,13 +186,15 @@ function Portal() {
           <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" fontWeight="600" color={colors.bad as never}>{t(error)}</Paragraph>
         </YStack>}
         <ScrollView ref={scroll} contentContainerStyle={{ flexGrow: 1 }}>
-          {open ? <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator }} section={activeSection}
+          {open ? <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator, features }} section={activeSection}
               onSelect={navigate} busy={busy} onRefresh={() => void refresh()} onSignOut={signOut}>
             {noticeText}
             {activeSection==="overview"&&<YStack gap="$3">
               <GettingStartedPanel key={"start-"+open.id} language={language} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>
               <CopyField language={language} label={t("currentTenantId")} value={open.tenantId}/></YStack>}
             {open.isPlatformAdministrator && activeSection==="organizations" && <OrganizationPanel key={"platform-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="subscription"&&<SubscriptionPanel key={"subscription-"+open.tenantId} language={language} busy={busy} perform={perform}/>}
+            {activeSection==="marketplace"&&<MarketplacePanel key={"marketplace-"+open.id} language={language} busy={busy} perform={perform}/>}
             {activeSection==="membership"&&<MembershipPanel key={"membership-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}
             {activeSection==="domains"&&<DomainPanel key={"domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
             {activeSection==="dnsConnections"&&<DnsConnectionPanel key={"dns-connections-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
@@ -200,7 +213,7 @@ function Portal() {
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}
-            {activeSection==="account"&&<AccountPanel key={"account-"+open.id} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
+            {activeSection==="account"&&<AccountPanel key={"account-"+open.id} external={open.provider==="entra"} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
           </PortalShell> : <EntryShell {...preferences}>
             {noticeText}
             {logoutPending ? <>
@@ -218,14 +231,15 @@ function Portal() {
                 <Action kind="primary" disabled={busy || !code.trim()} onPress={verifyCode}>{t("verifyCode")}</Action>
                 <Action disabled={busy} onPress={cancelCode}>{t("cancel")}</Action>
               </Actions>
-            </> : <>
+            </> : <EntraSignIn language={language} dark={dark} busy={busy} perform={perform} outcome={entraReturn}
+                onDone={() => setEntraReturn(null)} onSignedIn={() => void refresh()}>
               <Subtitle>{t("signIn")}</Subtitle>
               <AdminField label={t("username")} value={username} onChange={setUsername} dark={dark} busy={false} maxLength={254}/>
               <AdminField label={t("tenant")} value={tenant} onChange={setTenant} dark={dark} busy={false} maxLength={254}/>
               <Muted>{t("tenantHelp")}</Muted>
               <AdminField label={t("password")} value={password} onChange={setPassword} secret dark={dark} busy={false} maxLength={128}/>
               <Action kind="primary" disabled={busy || !username.trim() || !password} onPress={signIn}>{t("signIn")}</Action>
-            </> : session.mustChangePassword ? <>
+            </EntraSignIn> : session.mustChangePassword ? <>
               <Subtitle>{t("changeTitle")}</Subtitle>
               <Muted>{t("changeHelp")}</Muted>
               <AdminField label={t("oldPassword")} value={oldPassword} onChange={setOldPassword} secret dark={dark} busy={false} maxLength={128}/>

@@ -21,6 +21,7 @@ PostgresMailAuth: rystem_mail_auth
 PostgresMailSubmit: rystem_mail_submit
 PostgresMailMaintenance: rystem_mail_maintenance
 PostgresMailUser: rystem_mail_user
+PostgresMarketplace: rystem_marketplace
 {{- end }}
 
 {{- define "rystem.image" -}}
@@ -53,6 +54,8 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $v := .Values -}}
 {{- $mail := $v.mail.enabled -}}
 {{- $direct := and $mail $v.mail.directDelivery -}}
+{{- /* Selling through the Licensing Hub (013): each role gets only its own settings, secrets and connection. */ -}}
+{{- $market := $v.marketplace.enabled -}}
 {{- $azure := $v.azure -}}
 {{- $ids := $azure.identities -}}
 {{- $root := . -}}
@@ -87,11 +90,27 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- if $ids.dns }}{{ $_ := set $env "EmailDns__Provisioning__AzureDns__ManagedIdentityClientId" $ids.dns }}{{ end -}}
 {{- $_ := set $secretEnv "EmailDns__Provisioning__WrappingKeyBase64" "dns-credential-key" -}}
 {{- end -}}
+{{- if $market -}}
+{{- $_ := set $env "Marketplace__Enabled" "true" -}}
+{{- $_ := set $env "Marketplace__PortalUrl" (printf "https://%s" (include "rystem.host" (dict "root" $root "name" "portal"))) -}}
+{{- $_ := set $env "Marketplace__Entra__ClientId" (required "marketplace.entraClientId is required" $v.marketplace.entraClientId) -}}
+{{- $_ := set $secretEnv "Marketplace__Entra__ClientSecret" "marketplace-entra-client-secret" -}}
+{{- $_ := set $env "Marketplace__Tags__Email" $v.marketplace.emailTag -}}
+{{- end -}}
 {{- $_ := set $model "portal" (dict "image" "application" "profile" "Administration" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.portal "edge" "portalEdge" "unbound" true) -}}
 
 {{- /* Public sending API. */ -}}
 {{- $env = merge (dict "EmailPublicApi__Enabled" "true" "EmailPublicApi__TrustedProxyAddress" "127.0.0.1") (deepCopy $edgeEnv) (deepCopy $templates) -}}
-{{- $_ := set $model "api" (dict "image" "application" "profile" "EmailApi" "capabilities" (list "Postgres" "PostgresTenant" "PostgresApiKeyIngress" "PostgresApiKeyAuthentication" "PostgresApiKeySendAuthorization" "PostgresEmailOutbox" "PostgresOutboxStatus") "env" $env "secretEnv" (deepCopy $tls) "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.api "edge" "apiEdge") -}}
+{{- $capabilities = list "Postgres" "PostgresTenant" "PostgresApiKeyIngress" "PostgresApiKeyAuthentication" "PostgresApiKeySendAuthorization" "PostgresEmailOutbox" "PostgresOutboxStatus" -}}
+{{- $secretEnv = deepCopy $tls -}}
+{{- if $market -}}
+{{- $capabilities = append $capabilities "PostgresMarketplace" -}}
+{{- $_ := set $env "Marketplace__Enabled" "true" -}}
+{{- $_ := set $env "Marketplace__WebhookKeyHeader" $v.marketplace.webhookKeyHeader -}}
+{{- $_ := set $secretEnv "Marketplace__WebhookKey" "marketplace-webhook-key" -}}
+{{- $_ := set $secretEnv "Marketplace__SigningSecret" "marketplace-signing-secret" -}}
+{{- end -}}
+{{- $_ := set $model "api" (dict "image" "application" "profile" "EmailApi" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.api "edge" "apiEdge") -}}
 
 {{- /* Settings page of mail users. */ -}}
 {{- if $mail -}}
@@ -101,7 +120,16 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 
 {{- /* Workers. */ -}}
 {{- $env = merge (dict "EmailOutbox__DispatchEnabled" "true" "EmailDkim__Enabled" "true" "EmailDkim__WrappingKeyId" "azure-1" "EmailDelivery__CredentialKeyId" "azure-1" "Scaling__MetricsEnabled" "true") (deepCopy $content) -}}
-{{- $_ := set $model "dispatch" (dict "image" "application" "profile" "Dispatch" "capabilities" (list "Postgres" "PostgresTenant" "PostgresOutboxWorker" "PostgresDkimSigning") "env" $env "secretEnv" (merge (dict "EmailDkim__WrappingKeyBase64" "dkim-wrapping-key" "EmailDelivery__CredentialKey" "relay-credential-key") (deepCopy $contentSecret)) "secretFiles" (dict) "reader" $ids.secrets.dispatch "drain" 120 "metricsPort" 8080) -}}
+{{- $capabilities = list "Postgres" "PostgresTenant" "PostgresOutboxWorker" "PostgresDkimSigning" -}}
+{{- $secretEnv = merge (dict "EmailDkim__WrappingKeyBase64" "dkim-wrapping-key" "EmailDelivery__CredentialKey" "relay-credential-key") (deepCopy $contentSecret) -}}
+{{- if $market -}}
+{{- $capabilities = append $capabilities "PostgresMarketplace" -}}
+{{- $_ := set $env "Marketplace__Enabled" "true" -}}
+{{- $_ := set $env "Marketplace__HubUrl" (required "marketplace.hubUrl is required" $v.marketplace.hubUrl) -}}
+{{- $_ := set $secretEnv "Marketplace__HubApiKey" "marketplace-hub-api-key" -}}
+{{- $_ := set $env "Marketplace__Tags__Email" $v.marketplace.emailTag -}}
+{{- end -}}
+{{- $_ := set $model "dispatch" (dict "image" "application" "profile" "Dispatch" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict) "reader" $ids.secrets.dispatch "drain" 120 "metricsPort" 8080) -}}
 {{- $_ := set $model "dns" (dict "image" "application" "profile" "DnsRefresh" "capabilities" (list "Postgres" "PostgresTenant" "PostgresDnsWorker") "env" (dict "EmailDns__RefreshEnabled" "true" "EmailDns__RefreshDkim" "true") "secretEnv" (dict) "secretFiles" (dict) "unbound" true) -}}
 {{- $_ := set $model "retention" (dict "image" "application" "profile" "Retention" "capabilities" (list "Postgres" "PostgresTenant" "PostgresOutboxRetention") "env" (dict "EmailOutbox__RetentionEnabled" "true") "secretEnv" (dict) "secretFiles" (dict)) -}}
 

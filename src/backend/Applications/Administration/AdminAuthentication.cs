@@ -37,6 +37,8 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
     /// <summary>"true" when nothing is missing: a code was proved, or no second factor is required here.</summary>
     public const string SecondFactorClaim = "second_factor";
     public const string VerifiedClaim = "second_factor_verified";
+    /// <summary>"entra" for an account of Microsoft Entra ID, "password" otherwise.</summary>
+    public const string ProviderClaim = "sign_in_provider";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -62,6 +64,7 @@ public sealed class AdminAuthentication(IOptionsMonitor<AuthenticationSchemeOpti
             new Claim(PlatformClaim, admin.IsBootstrap ? "true" : "false"),
             new Claim(SecondFactorClaim, complete ? "true" : "false"),
             new Claim(VerifiedClaim, session.SecondFactorVerified ? "true" : "false"),
+            new Claim(ProviderClaim, admin.IsExternal ? "entra" : "password"),
             new Claim(VersionClaim, admin.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
         }, SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));

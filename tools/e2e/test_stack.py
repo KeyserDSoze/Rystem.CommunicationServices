@@ -86,7 +86,7 @@ class Compose(unittest.TestCase):
         cls.secrets = stack.new_secrets()
         environment = stack.environment(Path(folder.name), cls.secrets,
             {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587,
-             "user": 9448, "idp": 9449},
+             "user": 9448, "idp": 9449, "hub": 9450},
             "10.213.0", "rystem.localhost")
         env = Path(folder.name) / "env"
         env.write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
@@ -98,7 +98,7 @@ class Compose(unittest.TestCase):
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}
-        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission", "user-edge", "idp"},
+        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission", "user-edge", "idp", "hub"},
                          {name for name, ports in published.items() if ports})
         self.assertEqual({"127.0.0.1"}, {ip for ports in published.values() for ip in ports})
 
@@ -126,14 +126,14 @@ class Compose(unittest.TestCase):
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
                      "delivery", "receiver", "egress", "mx", "bouncer", "sender", "imap", "submission", "client",
-                     "user-edge", "idp"):
+                     "user-edge", "idp", "hub"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client", "user-edge", "idp"):
+                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client", "user-edge", "idp", "hub"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
@@ -244,6 +244,34 @@ class Compose(unittest.TestCase):
             self.assertEqual("id.rystem-e2e-bounce.org", settings["MailIdentity__AllowedPrivateHosts__0"], name)
         for name in ("imap", "submission"):
             self.assertEqual("/tls/ca.crt", self.services[name]["environment"]["SSL_CERT_FILE"], name)
+
+    def test_every_role_is_provisioned_with_the_password_of_the_run(self):
+        provision = self.services["provision"]["environment"]
+        for role in (path.stem for path in (stack.ROOT / "deploy/database/roles").glob("*.sql")):
+            name = role.upper() + "_PASSWORD"
+            self.assertEqual(self.secrets[name], provision.get(name), name)
+
+    def test_the_stack_sells_through_a_stand_in_hub_and_identity_provider(self):
+        application, hub = self.services["application"]["environment"], self.services["hub"]
+        self.assertEqual(("true", "https://hub.rystem-e2e-bounce.org:8443", "https://rystem.localhost:9443"),
+                         (application["Marketplace__Enabled"], application["Marketplace__HubUrl"],
+                          application["Marketplace__PortalUrl"]))
+        self.assertIn("hub.rystem-e2e-bounce.org", hub["networks"]["stack"]["aliases"])
+        for mine, theirs in (("Marketplace__HubApiKey", "HUB_API_KEY"), ("Marketplace__WebhookKey", "HUB_WEBHOOK_KEY"),
+                             ("Marketplace__SigningSecret", "HUB_SIGNING_SECRET")):
+            self.assertEqual(self.secrets[theirs], application[mine], mine)
+            self.assertEqual(self.secrets[theirs], hub["environment"][theirs], theirs)
+        self.assertIn("Username=rystem_marketplace;", application["ConnectionStrings__PostgresMarketplace"])
+        # Webhooks arrive at the public edge, under its public name.
+        self.assertIn("rystem.localhost", hub["command"])
+        self.assertIn("email-edge", hub["command"])
+        self.assertEqual("https://id.rystem-e2e-bounce.org:8443/{tenantid}/v2.0",
+                         application["Marketplace__Entra__Issuer"])
+        for name in ("Marketplace__Entra__AuthorizationEndpoint", "Marketplace__Entra__TokenEndpoint"):
+            self.assertTrue(application[name].startswith("https://id.rystem-e2e-bounce.org:8443/organizations/"), name)
+        self.assertEqual("id.rystem-e2e-bounce.org", application["Marketplace__Entra__AllowedPrivateHosts__0"])
+        self.assertEqual(application["Marketplace__Entra__ClientSecret"],
+                         self.services["idp"]["environment"]["ENTRA_CLIENT_SECRET"])
 
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]

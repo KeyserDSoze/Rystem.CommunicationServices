@@ -1,11 +1,11 @@
 import React,{useEffect,useRef,useState} from "react";
 import {H1,Paragraph,XStack,YStack} from "tamagui";
 import {Language,TextKey,translate} from "./i18n";
-import {PortalNavigation,Section,titles} from "./PortalNavigation";
+import {Features,PortalNavigation,Section,titles} from "./PortalNavigation";
 import {Action,Card,useColors,useWide} from "./ui";
 
 type Preferences={language:Language;onLanguage:()=>void;onTheme:()=>void};
-export type Account={username:string;platform:boolean};
+export type Account={username:string;platform:boolean;features:Features};
 
 function Brand({language,heading}:{language:Language;heading:boolean}){
   const c=useColors();
@@ -54,7 +54,7 @@ export function PortalShell({account,section,onSelect,busy,onRefresh,onSignOut,c
   // The menu that held the focus is gone: continue from the title of the new page.
   useEffect(()=>{if(chosen.current){chosen.current=false;heading.current?.focus();}},[section,open]);
   const select=(next:Section)=>{chosen.current=open;setOpen(false);onSelect(next);};
-  const navigation=<PortalNavigation platform={account.platform} section={section} onSelect={select} language={language} busy={busy}/>;
+  const navigation=<PortalNavigation platform={account.platform} features={account.features} section={section} onSelect={select} language={language} busy={busy}/>;
   const who=<YStack flexShrink={1}>
     <Paragraph fontSize={14} lineHeight={18} fontWeight="700" {...(wide?{textAlign:"right"}:{})}>{account.username}</Paragraph>
     <Paragraph fontSize={12} lineHeight={16} color={c.muted as never}>{t(account.platform?"platform":"member")}</Paragraph>

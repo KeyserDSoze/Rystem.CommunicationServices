@@ -8,7 +8,7 @@ namespace Rystem.CommunicationServices.Business.Mail;
 public enum TestSendStatus
 {
     Enqueued, Forbidden, RecipientInvalid, SenderNotReady, TransportNotConfigured, RecipientSuppressed, SendingOnHold,
-    LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady
+    LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive
 }
 
 public sealed record TestSendResult(TestSendStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null);

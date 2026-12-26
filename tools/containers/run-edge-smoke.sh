@@ -135,6 +135,40 @@ require_headers 400 "$unsubscribe?unused=1"
 for path in '/api/email/unsubscribe' '/api/email/unsubscribe/' '/api/email/unsubscribe/a/b' '/api/email/unsubscribe/a.b'; do
   test "$(request -o /dev/null -w '%{http_code}' "$url$path")" = 404
 done
+# The hub's webhook: one path, POST only, its own larger body and its own limits.
+webhook="$url/api/marketplace/webhook"
+require_headers 200 -d '{}' "$webhook"
+require_headers 405 "$webhook"
+require_headers 400 -d '{}' "$webhook?unused=1"
+for path in '/api/marketplace' '/api/marketplace/webhook/' '/api/marketplace/webhook/a'; do
+  test "$(request -o /dev/null -w '%{http_code}' -d '{}' "$url$path")" = 404
+done
+head -c 204800 /dev/zero > "$work/large"
+require_headers 200 --data-binary @"$work/large" "$webhook"
+head -c 262145 /dev/zero > "$work/too-large"
+require_headers 413 --data-binary @"$work/too-large" "$webhook"
+request -o "$work/webhook.json" -X POST -H 'X-API-Key: synthetic-key' -H 'X-Agic-Signature: t=1,v1=synthetic' \
+  -H 'X-Agic-Event-Id: synthetic-event' -H 'Cookie: synthetic=ignored' -H 'X-Forwarded-For: 203.0.113.99' \
+  --data-binary '{"synthetic":true}' "$webhook"
+python3 - "$work/webhook.json" <<'PY'
+import json, sys
+x=json.load(open(sys.argv[1]))
+assert x["path"] == "/api/marketplace/webhook" and x["method"] == "POST" and x["length"] == 18
+assert x["apiKey"] == "synthetic-key" and x["signature"] == "t=1,v1=synthetic" and x["eventId"] == "synthetic-event"
+assert x["cookie"] is None and x["peer"] != "203.0.113.99"
+PY
+# A hub sends bursts of events from one address: faster than sending is allowed, and leaving sending alone.
+sleep 3
+for i in $(seq 1 30); do
+  request -o /dev/null -w '%{http_code}' -d '{}' "$webhook" > "$work/event-$i"
+done
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+results = [p.read_text() for p in Path(sys.argv[1]).glob("event-[0-9]*")]
+assert results == ["200"] * 30, sorted(results)
+PY
+require_headers 200 "$url/api/email/messages/00000000-0000-0000-0000-000000000001"
 head -c 65537 /dev/zero > "$work/oversize"
 require_headers 413 --data-binary @"$work/oversize" "$url/api/email/messages"
 # Fixed synthetic burst from the same runner. At least one request must be

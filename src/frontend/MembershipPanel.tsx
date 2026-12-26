@@ -19,12 +19,23 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
  const [temporary,setTemporary]=useState("");
  const [repeated,setRepeated]=useState("");
  const [actorCode,setActorCode]=useState("");
- const [resetDone,setResetDone]=useState<string|null>(null);
+ const [resetDone,setResetDone]=useState<api.Administrator|null>(null);
  const [uncertain,setUncertain]=useState(false);
  const [created,setCreated]=useState<string|null>(null);
+ const [objectId,setObjectId]=useState("");
+ const [label,setLabel]=useState("");
+ const [added,setAdded]=useState<string|null>(null);
  const [visible,setVisible]=useState(50);
  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
  const clearPasswords=()=>{setPassword("");setConfirmation("");setTemporary("");setRepeated("");setActorCode("");};
+ const addColleague=()=>{
+   void perform(async()=>{setMembers(null);setAdded(null);
+     try{
+       const x=await api.addEntraAdministrator(session.tenantId,objectId,label);
+       setAdded(x.username);setObjectId("");setLabel("");
+     }finally{await loadMembers();}
+   },true);
+ };
  // Only a server that requires no second factor signs in without one.
  const needsCode=session.mfaVerified!==false;
  useEffect(()=>{
@@ -44,10 +55,10 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
    },true);
  };
  const confirmReset=(target:api.Administrator)=>{
-   const temporaryPassword=temporary,code=actorCode.trim();clearPasswords();
+   const temporaryPassword=target.entra?null:temporary,code=actorCode.trim();clearPasswords();
    void perform(async()=>{setReset(null);setMembers(null);
      await api.resetAdministratorPassword(target.id,temporaryPassword,code||undefined);
-     setResetDone(target.username);
+     setResetDone(target);
      await loadMembers();
    },true);
  };
@@ -64,11 +75,20 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
    <Muted>{t("temporaryPasswordHelp")}</Muted>
    <Action kind="primary" disabled={busy||uncertain||!!review||!api.validUsername(username)||!api.validTemporaryPassword(password)||password!==confirmation} onPress={create}>{t("createAdministrator")}</Action>
    </Card>
+   {session.marketplace?.subscription&&<Card>
+   <Subtitle>{t("addColleagueTitle")}</Subtitle>
+   <Muted>{t("addColleagueHelp")}</Muted>
+   <AdminField label={t("colleagueObjectId")} value={objectId} onChange={setObjectId} dark={dark} busy={busy} maxLength={36}/>
+   <AdminField label={t("colleagueLabel")} value={label} onChange={setLabel} dark={dark} busy={busy} maxLength={320}/>
+   <Action kind="primary" disabled={busy||!!review||!api.validObjectId(objectId)} onPress={addColleague}>{t("addColleague")}</Action>
+   {added&&<Paragraph accessibilityRole="alert">{t("colleagueAdded")}: {added}</Paragraph>}
+   </Card>}
    {members&&members.length===0&&<Paragraph>{t("noAdministrators")}</Paragraph>}
-   {resetDone&&<Paragraph accessibilityRole="alert">{t("passwordResetDone")}: {resetDone}</Paragraph>}
+   {resetDone&&<Paragraph accessibilityRole="alert">{t(resetDone.entra?"factorResetDone":"passwordResetDone")}: {resetDone.username}</Paragraph>}
+   {session.provider==="entra"&&<Muted>{t("resetNeedsApp")}</Muted>}
    {members?.slice(0,visible).map(x=><Card key={x.id}>
      <Paragraph fontWeight="600">{x.username}{x.id===session.id?" ("+t("you")+")":""}</Paragraph>
-     <Paragraph>{t(x.enabled?"enabled":"disabled")} · {t(x.mustChangePassword?"passwordPending":"passwordReady")}</Paragraph>
+     <Paragraph>{t(x.enabled?"enabled":"disabled")} · {t(x.entra?"signsInMicrosoft":x.mustChangePassword?"passwordPending":"passwordReady")}</Paragraph>
      {x.isPlatformAdministrator||x.enabled&&active<=1?<Paragraph>{t("protectedAdministrator")}</Paragraph>:
        review?.id===x.id?<><Paragraph>{t(x.enabled?"disableAdminWarning":"enableAdminWarning")}</Paragraph>
          {x.id===session.id&&x.enabled&&<Paragraph>{t("selfDisableWarning")}</Paragraph>}
@@ -79,12 +99,12 @@ export function MembershipPanel({session,language,dark,busy,perform,onSelfDisabl
          },true)}>{t(x.enabled?"confirmDisableAdmin":"confirmEnableAdmin")}</Action><Action kind="quiet" disabled={busy} onPress={()=>setReview(null)}>{t("cancel")}</Action></XStack></>:
          <Action kind="danger" disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setReview(x);}}>{t(x.enabled?"disableAdministrator":"enableAdministrator")}</Action>}
      {x.id!==session.id&&!x.isPlatformAdministrator&&(reset?.id===x.id?<>
-       <Paragraph>{t("resetWarning")}</Paragraph>
-       <AdminField label={t("newTemporaryPassword")} value={temporary} onChange={setTemporary} dark={dark} busy={busy} maxLength={128} secret/>
-       <AdminField label={t("confirmNewTemporaryPassword")} value={repeated} onChange={setRepeated} dark={dark} busy={busy} maxLength={128} secret/>
+       <Paragraph>{t(x.entra?"resetFactorWarning":"resetWarning")}</Paragraph>
+       {!x.entra&&<><AdminField label={t("newTemporaryPassword")} value={temporary} onChange={setTemporary} dark={dark} busy={busy} maxLength={128} secret/>
+       <AdminField label={t("confirmNewTemporaryPassword")} value={repeated} onChange={setRepeated} dark={dark} busy={busy} maxLength={128} secret/></>}
        {needsCode&&<AdminField label={t("actorCode")} value={actorCode} onChange={setActorCode} dark={dark} busy={busy} maxLength={40}/>}
-       <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy||!api.validTemporaryPassword(temporary)||temporary!==repeated||needsCode&&!actorCode.trim()} onPress={()=>confirmReset(x)}>{t("confirmPasswordReset")}</Action><Action kind="quiet" disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Action></XStack></>:
-       <Action disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setResetDone(null);setReset(x);}}>{t("resetPassword")}</Action>)}
+       <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy||!x.entra&&(!api.validTemporaryPassword(temporary)||temporary!==repeated)||needsCode&&!actorCode.trim()} onPress={()=>confirmReset(x)}>{t(x.entra?"confirmFactorReset":"confirmPasswordReset")}</Action><Action kind="quiet" disabled={busy} onPress={()=>{clearPasswords();setReset(null);}}>{t("cancel")}</Action></XStack></>:
+       <Action disabled={busy||!!review||!!reset} onPress={()=>{clearPasswords();setResetDone(null);setReset(x);}}>{t(x.entra?"resetFactor":"resetPassword")}</Action>)}
    </Card>)}
    {members&&members.length>visible&&<Action disabled={busy||!!review||!!reset} onPress={()=>setVisible(v=>v+50)}>{t("nextPage")}</Action>}
    <Subtitle>{t("organizationSettings")}</Subtitle>

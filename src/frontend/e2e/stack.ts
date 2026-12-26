@@ -7,7 +7,7 @@ if(!state)throw new Error("Set RYSTEM_E2E_STATE, or run tools/e2e/run-portal-e2e
 const root=resolve(__dirname,"../../..");
 export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
   {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;receiverPort:number;subnet:string;mailPassword:string;spkiPin:string;
-    userPort:number;idpPort:number};
+    userPort:number;idpPort:number;hubPort:number};
 /** The mail settings page, on a name of its own, and the stack's synthetic identity provider. */
 export const userOrigin=`https://my.${info.host}:${info.userPort}`;
 export const identityIssuer="https://id.rystem-e2e-bounce.org:8443";

@@ -57,6 +57,21 @@ public sealed class PortalTestSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_test_message_is_never_billed_and_needs_an_active_subscription()
+    {
+        await using var lab = await LabAsync();
+        await lab.ExecuteAsync($"INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) VALUES ('sub-1','{lab.TenantId}','active')");
+        await SendAsync(lab);
+        Assert.Equal(0L, await lab.ScalarAsync<long>("SELECT count(*) FROM marketplace_usage"));
+
+        await lab.ExecuteAsync("UPDATE marketplace_subscriptions SET state='suspended'");
+        var refused = await Service(lab).SendAsync(lab.Actor, lab.SenderId, Recipient, Ct);
+
+        Assert.Equal(TestSendStatus.SubscriptionInactive, refused.Status);
+        Assert.Equal(1L, await lab.ScalarAsync<long>("SELECT count(*) FROM email_outbox"));
+    }
+
+    [Fact]
     public async Task A_refused_test_stores_nothing_and_says_why()
     {
         await using var lab = await LabAsync();

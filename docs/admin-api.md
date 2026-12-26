@@ -37,6 +37,16 @@ Username/password admin/admin on fresh database; replace immediately. For the po
 | GET, POST | /api/admin/email/delivery/organizations/{id} | Platform admin only; which delivery options an organization may use |
 | GET, POST | /api/admin/email/delivery/platform-relay | Platform admin only; the platform relay |
 | POST | /api/admin/email/delivery/platform-relay/test | Platform admin only; test the saved platform relay |
+| GET | /api/admin/auth/entra | `{enabled}`: whether Sign in with Microsoft is offered ([marketplace](marketplace.md)) |
+| POST | /api/admin/auth/entra/start | `{url}` at Microsoft, and a ten-minute state cookie |
+| GET | /api/admin/auth/entra/callback | Microsoft's way back; redirects to `/?entra=signed-in`, `code`, `choose`, `unknown` or `failed` |
+| GET | /api/admin/auth/entra/pending | What is left to do after Microsoft: `step`, the visitor's identifiers, organizations to choose from |
+| POST | /api/admin/auth/entra/select | JSON `organizationId`, when the person administers several |
+| POST | /api/admin/auth/entra/second-factor | JSON `code`, when Microsoft did not report a second factor |
+| POST | /api/admin/auth/entra/cancel | Gives up what is left to do; it expires by itself after five minutes |
+| POST | /api/admin/organizations/current/administrators/entra | JSON `objectId` and `label`: a colleague of the organization's Microsoft directory |
+| GET | /api/admin/marketplace/subscription | The own organization's plan and state; quantities per meter; the hub's cost per day and per report (`null` is not yet rated) |
+| GET | /api/admin/marketplace/subscriptions | Platform admin only; every purchase with backlog per meter, the hub's quantities, the cost of its latest three days, and errors |
 
 Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (429 with Retry-After; see [sign-in limits](#sign-in-limits)). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
@@ -223,6 +233,7 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `invalid_credentials` | 401 | Sign-in failed |
 | `mfa_required` | 401 | Password accepted; send the second-factor code |
 | `mfa_invalid` | 401, 400 | Wrong, used or unreadable code: 401 at sign-in, 400 when a signed-in administrator confirms an action |
+| `subscription_inactive` | 409 | Sending a test while the organization's [Marketplace subscription](marketplace.md) is not active |
 | `unauthorized` | 401 | No valid session |
 | `forbidden` | 403 | The signed-in administrator may not do this, including before the initial password is replaced or the second factor exists |
 | `not_found` | 404 | Unknown, foreign or retired item, or unknown route |

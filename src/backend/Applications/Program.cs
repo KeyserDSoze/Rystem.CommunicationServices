@@ -1,3 +1,5 @@
+using Rystem.CommunicationServices.Applications.Marketplace;
+using Rystem.CommunicationServices.Infrastructures.Marketplace;
 using Rystem.CommunicationServices.Applications.Mail;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Domains.Email;
@@ -188,6 +190,7 @@ builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Create(sp.GetRe
 builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
 builder.Services.AddMail();
 builder.Services.AddMailUser();
+builder.Services.AddMarketplace();
 builder.Services.AddSingleton<DnsRecordsService>();
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp.GetRequiredService<IConfiguration>()));
 // Null without a configured key: service principal secrets are then neither saved nor used.
@@ -409,6 +412,9 @@ if (mailUserEnabled && !enabled)
 var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
 if (publicEmailEnabled && !enabled)
     throw new InvalidOperationException("Public email API requires initialized administration and tenant security.");
+var marketplace = MarketplaceRoles.Read(app.Configuration);
+if (marketplace != new MarketplaceRoles(false, false, false) && !enabled)
+    throw new InvalidOperationException("The marketplace requires initialized administration and tenant security.");
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
 app.MapGet("/api/ready",ApplicationReadiness.CheckAsync).AllowAnonymous();
@@ -470,6 +476,10 @@ if (enabled)
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();
+    MarketplaceConfiguration.Validate(app.Configuration, app.Environment);
+    // As the other restricted roles: development and tests may use one role for everything.
+    if ((marketplace.Webhook || marketplace.Workers) && !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
+        await app.Services.GetRequiredService<PostgresMarketplaceStore>().ValidateAsync(CancellationToken.None);
     if (mailUserEnabled)
         await app.Services.ValidateMailUserAsync(CancellationToken.None);
 
@@ -497,8 +507,15 @@ if (enabled)
     app.UseAuthentication();
     app.UseAuthorization();
     if(RuntimeProfiles.MapsAdministration(runtimeProfile)) app.MapAdminEndpoints();
+    if(RuntimeProfiles.MapsAdministration(runtimeProfile)) app.MapEntraStatus(marketplace.Portal);
+    if (marketplace.Portal)
+    {
+        app.MapEntraSignIn();
+        app.MapMarketplaceViews();
+    }
     if (publicEmailEnabled) app.MapPublicEmailEndpoints();
     if (mailUserEnabled) app.MapMailUserEndpoints();
+    if (marketplace.Webhook) app.MapMarketplaceWebhook();
 }
 else
 {

@@ -183,6 +183,22 @@ public sealed class SubmissionProtocolTests : SubmissionHostFixture
     }
 
     [Fact]
+    public async Task A_suspended_subscription_is_refused_with_the_reason()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.Mail.ExecuteAsync(
+            $"INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) VALUES ('sub-1','{world.Lab.Tenant}','suspended')");
+        await using var host = world.Start();
+        await using var wire = await world.SignedInAsync(host);
+
+        var reply = await wire.CommandAsync($"MAIL FROM:<{Address}>");
+
+        Assert.StartsWith("550 5.7.1 ", reply);
+        Assert.Contains("subscription", reply);
+        Assert.Equal(0L, await world.QueuedAsync());
+    }
+
+    [Fact]
     public async Task Recipients_sizes_and_parameters_are_checked_at_once()
     {
         await using var world = await WorldAsync();

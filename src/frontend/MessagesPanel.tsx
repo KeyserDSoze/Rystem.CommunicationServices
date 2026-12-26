@@ -201,6 +201,7 @@ function refusalOf(failure:unknown):Refusal|null{
     case "sender_not_ready": return {text:errorKey(failure),links:[domains,guide]};
     case "sender_domain_not_ready": return {text:errorKey(failure),links:[domains,delivery]};
     case "transport_not_configured": return {text:errorKey(failure),links:[delivery]};
+    case "subscription_inactive": return {text:errorKey(failure),links:[{section:"subscription",label:"openSubscription"}]};
     case "test_limit_reached": return failure.retryAfter
       ?{text:"testLimit",minutes:Math.ceil(failure.retryAfter/60),links:[]}:{text:errorKey(failure),links:[]};
     default: return null;

@@ -13,6 +13,7 @@ test("first access changes password and returns to login, without token storage"
     if (path.endsWith("/me")) return loggedIn
       ? route.fulfill({ json: { ...identity, mustChangePassword: !changed } })
       : route.fulfill({ status: 401 });
+    if (path.endsWith("/auth/entra")) return route.fulfill({ json: { enabled: false } });
     expect(request.headers()["x-csrf-token"]).toBe("synthetic-csrf");
     if (path.endsWith("/login")) {
       expect(request.postDataJSON().username).toBe("synthetic");

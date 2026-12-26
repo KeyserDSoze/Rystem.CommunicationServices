@@ -17,6 +17,22 @@ Where a spec says "Proposed default (review)", development uses that value until
 | OQ-029 | Is mandatory MFA acceptable, including enrolment of existing administrators at their next sign-in? | Mandatory. | 012 |
 | OQ-030 | On upgrade, retention starts deleting old message content (30 days) and records (90 days). Is that acceptable, and is a ceiling on finished messages needed? | Retention on by default. | 012 |
 
+## Open: selling through Licensing Hub (013)
+
+The 013-PD rows are proposed defaults that development uses until the owner confirms or changes them.
+
+| ID | Question | Default in the meantime | Spec |
+|---|---|---|---|
+| 013-PD-01 | What may a suspended customer still do? | No sending; sign-in, reading and receiving continue; accepted mail is delivered. | 013 |
+| 013-PD-02 | What happens to a cancelled customer, and how long is its data kept? | No sending and no new mail; sign-in and reading continue; kept at least 30 days; nothing is deleted automatically. | 013 |
+| 013-PD-03 | May a customer send before the hub confirms the purchase? | No. | 013 |
+| 013-PD-04 | What happens while the hub cannot be reached? | The last known state stays. | 013 |
+| 013-PD-05 | How long is reported usage kept? | 400 days; unreported usage until it is reported. | 013 |
+| 013-PD-06 | What is "the related cost" the owner wants shown? (interpretation of the 2026-12-26 clarification) | The hub's PAU, per report and per day and tag; no money and no totals computed by the platform. | 013 |
+| OQ-032 | Should Licensing Hub accept usage that was accepted before a suspension or cancellation and reported after it? | The hub refuses it (`409`): on cancellation the last seconds of usage are not billed. | 013 |
+| OQ-033 | Should a cancellation reported by the hub be confirmed by a second read, or be reversible by the operator? | Final at once, as Microsoft's `Unsubscribed` is. | 013 |
+| OQ-034 | Should the plan's monthly fee be shown on its own? Hub `14d5cc0` added it to status (`fee`) and reconciliation (`feePau`), after this slice was built. | Not shown: it is inside the figure sent to Microsoft for each day. | 013 |
+
 ## Open: needed after the MVP
 
 | ID | Question | Spec |

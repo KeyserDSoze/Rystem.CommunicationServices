@@ -36,6 +36,9 @@ MAIL_ROLES = {
     "PostgresMailUser": "rystem_mail_user",
 }
 
+# Selling through the Licensing Hub (013), mapped by the Azure installation only (infra/azure/aks).
+MARKETPLACE_ROLES = {"PostgresMarketplace": "rystem_marketplace"}
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:

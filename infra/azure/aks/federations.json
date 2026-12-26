@@ -11,12 +11,14 @@
         "capability:Postgres", "capability:PostgresTenant", "capability:PostgresApiKeyIngress",
         "capability:PostgresApiKeyAuthentication", "capability:PostgresApiKeySendAuthorization",
         "capability:PostgresEmailOutbox", "capability:PostgresOutboxStatus", "secrets:api"
-      ]
+      ],
+      "marketplace": ["capability:PostgresMarketplace"]
     },
     "user": { "mail": ["capability:PostgresMailUser", "secrets:user", "content"] },
     "dispatch": {
       "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxWorker", "capability:PostgresDkimSigning", "secrets:dispatch"],
-      "mail": ["content"]
+      "mail": ["content"],
+      "marketplace": ["capability:PostgresMarketplace"]
     },
     "dns": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresDnsWorker"] },
     "retention": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxRetention"] },
@@ -33,11 +35,19 @@
     "secrets:portal": {
       "": ["backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "relay-credential-key"],
       "dns": ["dns-credential-key"],
-      "mail": ["content-encryption-key"]
+      "mail": ["content-encryption-key"],
+      "marketplace": ["marketplace-entra-client-secret"]
     },
-    "secrets:api": { "": ["backend-ca", "backend-pfx", "backend-pfx-password"] },
+    "secrets:api": {
+      "": ["backend-ca", "backend-pfx", "backend-pfx-password"],
+      "marketplace": ["marketplace-webhook-key", "marketplace-signing-secret"]
+    },
     "secrets:user": { "mail": ["backend-ca", "backend-pfx", "backend-pfx-password", "content-encryption-key"] },
-    "secrets:dispatch": { "": ["dkim-wrapping-key", "relay-credential-key"], "mail": ["content-encryption-key"] },
+    "secrets:dispatch": {
+      "": ["dkim-wrapping-key", "relay-credential-key"],
+      "mail": ["content-encryption-key"],
+      "marketplace": ["marketplace-hub-api-key"]
+    },
     "secrets:mail": { "mail": ["content-encryption-key"] },
     "secrets:delivery": { "direct": ["content-encryption-key", "dkim-wrapping-key"] },
     "owner": { "": ["initial-admin-password"] }

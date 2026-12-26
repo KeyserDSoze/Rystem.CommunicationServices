@@ -6,7 +6,8 @@ namespace Rystem.CommunicationServices.Infrastructures.Administration;
 
 public sealed class PostgresMembershipStore(TenantDatabase database, NpgsqlDataSource authentication) : IMembershipStore
 {
-    private const string Columns = "tenant_id, id, username, enabled, must_change_password, is_bootstrap";
+    private const string Columns =
+        "tenant_id, id, username, enabled, must_change_password, is_bootstrap, entra_object_id IS NOT NULL";
 
     public async Task<IReadOnlyList<AdministratorMembership>> ListAsync(Guid tenantId, CancellationToken ct)
     {
@@ -46,6 +47,55 @@ public sealed class PostgresMembershipStore(TenantDatabase database, NpgsqlDataS
         await transaction.CommitAsync(ct);
         return new(MembershipStatus.Success, new AdministratorMembership(actor.TenantId, administrator.Id,
             administrator.Username, true, true, false));
+    }
+
+    public async Task<MembershipResult> CreateEntraAsync(MembershipActor actor, Guid administratorId, Guid objectId,
+        string username, string? label, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        var connection = scope.Connection;
+        var transaction = scope.Transaction;
+        if (!await LockAndCheckActorAsync(connection, transaction, actor, ct))
+            return new(MembershipStatus.Forbidden);
+
+        // Only the directory that bought the subscription, never one named by the request.
+        await using var bought = new NpgsqlCommand(
+            "SELECT entra_tenant_id FROM marketplace_subscriptions WHERE tenant_id = @tenant", connection, transaction);
+        bought.Parameters.AddWithValue("tenant", actor.TenantId);
+        if (await bought.ExecuteScalarAsync(ct) is not Guid directory) return new(MembershipStatus.NotFound);
+
+        await using var known = new NpgsqlCommand("""
+            SELECT 1 FROM administrators WHERE tenant_id = @tenant AND entra_tenant_id = @directory AND entra_object_id = @object
+            """, connection, transaction);
+        known.Parameters.AddWithValue("tenant", actor.TenantId);
+        known.Parameters.AddWithValue("directory", directory);
+        known.Parameters.AddWithValue("object", objectId);
+        if (await known.ExecuteScalarAsync(ct) is not null) return new(MembershipStatus.Conflict);
+
+        // The name is only a label: another account may hold it already.
+        var distinct = username[..Math.Min(username.Length, 55)] + "." + objectId.ToString("N")[..8];
+        foreach (var name in new[] { username, distinct })
+        {
+            await using var insert = new NpgsqlCommand("""
+                INSERT INTO administrators(tenant_id, id, username, password_hash, must_change_password, version,
+                    is_bootstrap, enabled, entra_tenant_id, entra_object_id, entra_label)
+                VALUES (@tenant, @id, @username, '!entra', false, 0, false, true, @directory, @object, @label)
+                ON CONFLICT (tenant_id, username) DO NOTHING
+                """, connection, transaction);
+            insert.Parameters.AddWithValue("tenant", actor.TenantId);
+            insert.Parameters.AddWithValue("id", administratorId);
+            insert.Parameters.AddWithValue("username", name);
+            insert.Parameters.AddWithValue("directory", directory);
+            insert.Parameters.AddWithValue("object", objectId);
+            insert.Parameters.Add(new NpgsqlParameter("label", NpgsqlTypes.NpgsqlDbType.Text)
+            { Value = (object?)label ?? DBNull.Value });
+            if (await insert.ExecuteNonQueryAsync(ct) != 1) continue;
+            await AuditAsync(connection, transaction, actor, administratorId, "administrator.created", ct);
+            await transaction.CommitAsync(ct);
+            return new(MembershipStatus.Success,
+                new AdministratorMembership(actor.TenantId, administratorId, name, true, false, false, true));
+        }
+        return new(MembershipStatus.Conflict);
     }
 
     public async Task<MembershipStatus> SetEnabledAsync(MembershipActor actor, Guid targetId, bool enabled, CancellationToken ct)
@@ -111,6 +161,7 @@ public sealed class PostgresMembershipStore(TenantDatabase database, NpgsqlDataS
         {
             0 => MembershipStatus.Success,
             2 => MembershipStatus.NotFound,
+            3 => MembershipStatus.PasswordRejected,
             _ => MembershipStatus.Forbidden
         };
     }
@@ -150,5 +201,5 @@ public sealed class PostgresMembershipStore(TenantDatabase database, NpgsqlDataS
 
     private static AdministratorMembership Read(NpgsqlDataReader reader) =>
         new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
-            reader.GetBoolean(3), reader.GetBoolean(4), reader.GetBoolean(5));
+            reader.GetBoolean(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetBoolean(6));
 }

@@ -22,6 +22,7 @@ output "deployment" {
     mail            = var.mail
     direct_delivery = var.direct_delivery
     reverse_dns     = var.reverse_dns
+    marketplace     = var.marketplace
   }
 }
 

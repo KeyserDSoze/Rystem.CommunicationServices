@@ -734,3 +734,9 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 By hand: apply every file under `deploy/database/roles/` again. `rystem_mail_user` gets exactly `roles/rystem_mail_user.sql` (functions only, no table); `rystem_tenant` and `rystem_mail_auth` get the additions in their files. Startup refuses a role with more or less.
 
 Existing DNS connections keep writing TXT and MX only; connect a zone again to let the platform write SRV records. The consent text changed (`dns-consent-v2`), so reload portal pages that were open during the upgrade.
+
+### Schema 71: marketplace (ADR 0276)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it now needs `RYSTEM_MARKETPLACE_PASSWORD` for the new login `rystem_marketplace`, also where nothing is sold) and `provision.sh grant` with the same optional variables as before, copy the updated `nginx.conf`, `email-proxy.conf` and `admin-nginx.conf`, and start the new images of every process together. Existing organizations, mail and keys are unchanged: an organization that has no subscription has no new rule. The [marketplace mode](marketplace.md) stays off until configured.
+
+By hand: apply every file under `deploy/database/roles/` again. `rystem_marketplace` gets exactly `roles/rystem_marketplace.sql` (functions only, no table); `rystem_auth` gets two functions and `rystem_tenant` read access to its own subscription and usage, both in their files. A process refuses a role with more or less.

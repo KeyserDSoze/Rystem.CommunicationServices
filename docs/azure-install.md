@@ -166,6 +166,7 @@ Required: `subscription_id`, `location`, `name` (3–20 lowercase letters, digit
 | `portal_ip_ranges` | Addresses that may open the portal. Default: everyone. |
 | `mail` | `{"enabled": true}` adds the [mail server](#mail-server-optional); `direct_delivery` and `egress_check_url` add [direct delivery](#outbound-port-25-and-direct-delivery). |
 | `email_templates` | `true` offers [email templates](#email-templates). |
+| `marketplace` | `{"enabled": true, "hub_url": ..., "entra_client_id": ...}` [sells the installation on the Azure Marketplace](#sell-on-the-azure-marketplace); `webhook_key_header` only if the hub does not use `X-API-Key`; `email_tag` only if the hub does not call sent e-mail `email_sent`. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. |
 | `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. |
@@ -195,6 +196,14 @@ For example, a high-availability installation with a smaller node maximum and no
 ```
 
 Run the installer again. The grant job also grants the template send functions and the portal and API are switched on; the applications stop for that update like for any [update](#update). To switch templates off, set `false` and run it again. Stored templates and accepted messages stay. See [email templates](email-templates.md#in-the-portal).
+
+### Sell on the Azure Marketplace
+
+```json
+"marketplace": {"enabled": true, "hub_url": "https://api.licensing.agic.it", "entra_client_id": "<application ID>"}
+```
+
+First register the product at Licensing Hub and the sign-in app in Entra ID ([marketplace](marketplace.md#set-it-up)). `hub_url` is public HTTPS on port 443. The installer asks once for the hub API key, the webhook key, the signing secret and the client secret (or reads `RYSTEM_MARKETPLACE_HUB_API_KEY`, `RYSTEM_MARKETPLACE_WEBHOOK_KEY`, `RYSTEM_MARKETPLACE_SIGNING_SECRET`, `RYSTEM_MARKETPLACE_ENTRA_CLIENT_SECRET`), keeps them in the key vault and lets each service read only its own. At the end it prints the webhook and redirect addresses to register. To replace a key, see [watch and troubleshoot](marketplace.md#watch-and-troubleshoot).
 
 ### One-click DNS records
 

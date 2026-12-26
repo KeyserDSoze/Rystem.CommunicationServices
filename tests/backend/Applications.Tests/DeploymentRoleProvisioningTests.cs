@@ -2,6 +2,7 @@ using Npgsql;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Marketplace;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -16,7 +17,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
         "rystem_dns_provisioning", "rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
-        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user"
+        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user", "rystem_marketplace"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -127,6 +128,23 @@ public sealed class DeploymentRoleProvisioningTests
             await PostgresMxRoleGuard.ValidateAsync(listener, true, Ct);
             await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMxRoleGuard.ValidateAsync(listener, false, Ct));
             await RuntimeDatabaseGuard.ValidateAsync(runtime, tenant, Ct);
+
+            // The marketplace (013): functions only, and no other role passes for it.
+            await using var marketplace = NpgsqlDataSource.Create(As("rystem_marketplace"));
+            await PostgresMarketplaceRoleGuard.ValidateAsync(marketplace, Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMarketplaceRoleGuard.ValidateAsync(
+                NpgsqlDataSource.Create(As("rystem_mail_submit")), Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMailRoleGuard.ValidateSubmitAsync(marketplace, Ct));
+            // What the sign-in and the portal views read through the existing roles.
+            await using (var views = NpgsqlDataSource.Create(As("rystem_auth")))
+            {
+                Assert.Empty(await new PostgresEntraAccountStore(views).FindAsync(Guid.NewGuid(), Guid.NewGuid(), Ct));
+                var store = new PostgresMarketplaceViewStore(tenant, views,
+                    new(new Dictionary<string, string> { ["email"] = "email_sent" }));
+                Assert.Null(await store.FindAsync(Guid.NewGuid(), Ct));
+                Assert.False(await store.HasSubscriptionAsync(Guid.NewGuid(), Ct));
+                Assert.Null(await store.OverviewAsync(new(Guid.NewGuid(), Guid.NewGuid(), 0), Ct));
+            }
 
             // With email templates enabled, one more file is applied on top (provision.sh grant).
             await Execute(inside.ConnectionString, await File.ReadAllTextAsync(

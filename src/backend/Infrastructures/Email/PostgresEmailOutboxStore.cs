@@ -11,6 +11,8 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource, bool templates = false)
     : IEmailOutboxStore, IHostedUnsubscribeLinks, IUnsubscribeStore, IAsyncDisposable
 {
+    /// <summary>Raised by the database when the organization's subscription does not allow sending (013).</summary>
+    public const string SubscriptionInactive = "RY403";
     // Ownership transfers to the store; callers must not share this pool.
     private readonly NpgsqlDataSource source = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
     // With templates enabled the same login also holds the three template functions, and never otherwise.
@@ -76,7 +78,10 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
                 @to_count,@cc_count,@reply_to,@unsubscribe_mode,@unsubscribe_url,@unsubscribe_mailto,@unsubscribe_hash)
             """);
         Bind(command,fence,submission);
-        await using var reader = await command.ExecuteReaderAsync(ct);
+        NpgsqlDataReader opened;
+        try { opened = await command.ExecuteReaderAsync(ct); }
+        catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(OutboxEnqueueStatus.SubscriptionInactive); }
+        await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return new(OutboxEnqueueStatus.Denied);
         var status = reader.GetInt32(0);
         return status switch

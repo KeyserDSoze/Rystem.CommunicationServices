@@ -673,3 +673,26 @@ CI for `2487709` on tag `test-20261226-userpage`: `CI` 51908337559 failed, `Fron
 | Open | T073 (cluster acceptance script in CI), T074, T075, T090. |
 
 CI for round 1 (`f2e9afe`) on tag `test-20261226-replicas`: `CI` 51925612429, `Frontend CI` 51925612427 and `Azure Terraform validation` 51925612400 passed.
+
+## Marketplace SaaS through Licensing Hub, first slice (013, #295), 2026-12-26
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `9a5f880` (schema 70), not committed. Adds schema 71. Licensing Hub `1409a2f`, used read-only. |
+| Built | Marketplace mode, off by default: signed hub webhook, one organization per subscription, Microsoft sign-in, sending only while active, usage per meter and consumption tag, the hub's cost in PAU, portal in English and Italian, chart, Terraform, installer ([ADR 0276](../adr/0276-marketplace-saas-through-licensing-hub.md), [docs](../docs/marketplace.md)). |
+| Red | Tests were written and seen failing before the code. Recorded for the meters and cost change: backend 34, portal 12 of 22, hub stand-in 1, chart and installer 4, UTC dates 1, period of the allowance 1, date of a fee-only day 1. Counts of the earlier red runs were not recorded. |
+| Review | Independent security review of webhook, provisioning and sign-in, before the meters and cost change: findings fixed test first; what stays open is in [security](../docs/security.md) and OQ-033. |
+| Green, backend | `dotnet test -c Release -m:1` on the solution, PostgreSQL 17.10: Applications 1924 passed and 2 skipped, Domains 1354, MailHost 566; build without warnings. |
+| Frontend | Type check, build, 259 browser tests, 8 development-server tests. |
+| Tools and smoke | `tools/azure` 131, containers 66 (10 skipped), e2e 69, psl 11, dnssec 11, smtp 6, backup 2; `terraform test` of `infra/azure/aks` 8 of 8 (mocked provider); OpenAPI check passes; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and `run-user-edge-smoke` pass. `check-compose.sh` fails here as before this work (`KeyError: 'create_host_path'`). |
+| End to end | `./tools/e2e/run-portal-e2e.sh`: 12 of 12, with stand-ins for the hub and Entra ID. |
+| Rehearsal setup | The platform stack against the real local hub stack, from a private copy changed only to run here (web port, web build image, one WireMock mapping for reinstatement, a name claim), with a TLS proxy between them. Microsoft and Entra ID were emulators. |
+| Rehearsal, purchase and states | Before the meters and cost change: hub webhook test 200; purchase created the organization, active; 3 recipients gave quantity 3, included 2, billable 1, 2 PAU, and a replay was not counted; suspension while the hub was unreachable refused sending and the usage it refused (`409`) was kept; after reinstatement 6 accepted and 6 recorded; a consumption-only plan gave 2 billable and no allowance; a cancellation with the hub webhook off was found in 10 seconds. |
+| Rehearsal, cost | Reports of 3, 2 and 1 emails showed 2, 4 and 2 PAU. One day was moved back in the private hub database so that the hub could close it: 5 emails, 2 included, 3 billable, 6 PAU, and 99 PAU accepted by the Microsoft emulator (due 99.5483871); the next day 1 email, 2 PAU. The portal matched the hub's reconciliation, read twice in about ten minutes. |
+| Rehearsal, final code | Suspended and cancelled refused sending (`403`) and kept the figures; a consumption-only plan showed 2 emails, 4 PAU and kept sending. No `fail:` line and no key in the application log. |
+| Screenshots | `/root/.cache/rystem-screens/mkt-v1-*`, Italian; the sign-in and organization-choice pictures are from the first rehearsal. |
+| Hub moved | The hub branch went to `14d5cc0` during the work: fee optionally charged at the start of the month, new `fee` and `feePau` fields. Not rehearsed; the client reads only the fields it knows, and the new ones are not shown (OQ-034). |
+| Found, hub contract | Usage accepted before a suspension or cancellation and reported after it is refused (OQ-032). No period is returned when there is no term and no allowance. No PAU total for a period. The local emulator does not answer a `Reinstate` operation. |
+| Not tried | Entra ID (including the `amr` optional claim), the production hub, the Azure Marketplace and Microsoft's metering, any Azure deployment or upgrade of a real database, load, CI. |
+
+CI for `9a5f880` (AKS installation) on tag `test-20261226-aks`: `CI` 51971766055, `Frontend CI` 51971766072 and `Azure Terraform validation` 51971766094 passed.

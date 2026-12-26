@@ -6,6 +6,10 @@ export interface Session {
   isPlatformAdministrator: boolean;
   mfaEnrollmentRequired: boolean;
   mfaVerified?: boolean;
+  /** An account of Microsoft Entra ID has no password. */
+  provider?: "entra" | "password";
+  /** Only where the marketplace is on: whether this organization has a subscription. */
+  marketplace?: { subscription: boolean };
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
 export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_preflight_required","direct_unavailable","dns_record_missing","dns_unavailable",
@@ -17,6 +21,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
+  "subscription_inactive",
   "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
   "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
   "unexpected","version_conflict"] as const;
@@ -83,10 +88,14 @@ function session(value: unknown): Session {
       typeof x.username !== "string" || typeof x.mustChangePassword !== "boolean" ||
       typeof x.isPlatformAdministrator !== "boolean" ||
       !["boolean", "undefined"].includes(typeof x.mfaEnrollmentRequired) ||
-      !["boolean", "undefined"].includes(typeof x.mfaVerified)) throw new ApiFailure(0);
+      !["boolean", "undefined"].includes(typeof x.mfaVerified) ||
+      ![undefined, "entra", "password"].includes(x.provider) ||
+      !(x.marketplace === undefined || typeof x.marketplace?.subscription === "boolean")) throw new ApiFailure(0);
   return { id: x.id, tenantId: x.tenantId, username: x.username,
     mustChangePassword: x.mustChangePassword, isPlatformAdministrator: x.isPlatformAdministrator,
-    mfaEnrollmentRequired: x.mfaEnrollmentRequired === true, mfaVerified: x.mfaVerified };
+    mfaEnrollmentRequired: x.mfaEnrollmentRequired === true, mfaVerified: x.mfaVerified,
+    provider: x.provider ?? "password",
+    ...(x.marketplace ? { marketplace: { subscription: x.marketplace.subscription } } : {}) };
 }
 async function token(): Promise<string> {
   const value = await request(auth + "/csrf", "GET") as { token?: unknown } | null;
@@ -130,7 +139,7 @@ export async function startSecondFactor(password?: string, code?: string): Promi
 export async function confirmSecondFactor(code: string): Promise<string[]> {
   return recoveryCodes(await request(mfa + "/confirm", "POST", { code }, await token()));
 }
-export async function newRecoveryCodes(password: string, code: string): Promise<string[]> {
+export async function newRecoveryCodes(password: string | undefined, code: string): Promise<string[]> {
   return recoveryCodes(await request(mfa + "/recovery-codes", "POST", { password, code }, await token()));
 }
 export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
@@ -437,13 +446,15 @@ export async function renameOrganization(name:string):Promise<void>{
  if(!validOrganizationName(name))throw new ApiFailure(400);
  await request(currentOrganization+"/name","POST",{name:name.trim()},await token());
 }
-export interface Administrator {id:string;tenantId:string;username:string;enabled:boolean;mustChangePassword:boolean;isPlatformAdministrator:boolean}
+export interface Administrator {id:string;tenantId:string;username:string;enabled:boolean;mustChangePassword:boolean;isPlatformAdministrator:boolean;
+  /** Signs in with Microsoft Entra ID. */ entra:boolean}
 function administrator(value:unknown,tenantId:string):Administrator{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<Administrator>;
  if(!nonemptyId(x.id)||!nonemptyId(x.tenantId)||x.tenantId!==tenantId||typeof x.username!=="string"||!validUsername(x.username)||
    typeof x.enabled!=="boolean"||typeof x.mustChangePassword!=="boolean"||typeof x.isPlatformAdministrator!=="boolean")throw new ApiFailure(0);
- return {id:x.id,tenantId:x.tenantId,username:x.username,enabled:x.enabled,mustChangePassword:x.mustChangePassword,isPlatformAdministrator:x.isPlatformAdministrator};
+ return {id:x.id,tenantId:x.tenantId,username:x.username,enabled:x.enabled,mustChangePassword:x.mustChangePassword,isPlatformAdministrator:x.isPlatformAdministrator,
+   entra:x.entra===true};
 }
 export async function listAdministrators(tenantId:string):Promise<Administrator[]>{
  const v=await request(administrators,"GET");
@@ -463,8 +474,9 @@ export async function setAdministratorEnabled(id:string,enabled:boolean):Promise
  await request(administrators+"/"+id+"/enabled","POST",{enabled},await token());
 }
 
-export async function resetAdministratorPassword(id:string,temporaryPassword:string,code?:string):Promise<void>{
- if(!nonemptyId(id)||!validTemporaryPassword(temporaryPassword))throw new ApiFailure(400);
+// Without a temporary password only the second verification of an account of Microsoft is reset.
+export async function resetAdministratorPassword(id:string,temporaryPassword:string|null,code?:string):Promise<void>{
+ if(!nonemptyId(id)||temporaryPassword!==null&&!validTemporaryPassword(temporaryPassword))throw new ApiFailure(400);
  await request(administrators+"/"+id+"/reset","POST",{temporaryPassword,...(code?{code}:{})},await token());
 }
 
@@ -1463,3 +1475,120 @@ export async function createOwnAppPassword(csrf:string,name:string,scopes:MailSc
 }
 export async function revokeOwnAppPassword(csrf:string,id:string){await request(user+"/app-passwords/"+mailId(id)+"/revoke","POST",{},csrf);}
 export async function mailUserSignOut(csrf:string){await request(user+"/sign-out","POST",{},csrf);}
+
+// Azure Marketplace: sign-in with Microsoft Entra ID and the subscription.
+const entra=auth+"/entra";
+export const validObjectId=(value:string)=>uuid.test(value.trim());
+/** False where the server has no marketplace, or cannot say. */
+export async function entraOffered():Promise<boolean>{
+ try{return (await request(entra,"GET") as {enabled?:unknown}|null)?.enabled===true;}
+ catch{return false;}
+}
+export async function entraStart():Promise<string>{
+ const x=await request(entra+"/start","POST",{},await token()) as {url?:unknown}|null;
+ if(!x||typeof x.url!=="string"||x.url.length>4000||!/^https?:\/\//.test(x.url))throw new ApiFailure(0);
+ return x.url;
+}
+export interface EntraPending {step:"choose"|"code"|"unknown";organizations:{id:string;name:string}[];entraTenantId:string;entraObjectId:string}
+/** What a sign-in with Microsoft still needs, or null when none is waiting. */
+export async function entraPending():Promise<EntraPending|null>{
+ let value:unknown;
+ try{value=await request(entra+"/pending","GET");}
+ catch(error){if(error instanceof ApiFailure&&error.status===404)return null;throw error;}
+ const x=value as Partial<EntraPending>|null;
+ if(!x||(x.step!=="choose"&&x.step!=="code"&&x.step!=="unknown")||!nonemptyId(x.entraTenantId)||!nonemptyId(x.entraObjectId)||
+   !Array.isArray(x.organizations)||x.organizations.length>50||
+   !x.organizations.every(o=>nonemptyId(o?.id)&&typeof o.name==="string"&&o.name.length<=200))throw new ApiFailure(0);
+ return {step:x.step,entraTenantId:x.entraTenantId,entraObjectId:x.entraObjectId,
+   organizations:x.organizations.map(o=>({id:o.id,name:o.name}))};
+}
+export async function entraSelect(organizationId:string):Promise<void>{
+ if(!nonemptyId(organizationId))throw new ApiFailure(400);
+ await request(entra+"/select","POST",{organizationId},await token());
+}
+export async function entraCancel():Promise<void>{
+ await request(entra+"/cancel","POST",{},await token());
+}
+export async function entraSecondFactor(code:string):Promise<void>{
+ await request(entra+"/second-factor","POST",{code},await token());
+}
+export async function addEntraAdministrator(tenantId:string,objectId:string,label:string):Promise<Administrator>{
+ if(!validObjectId(objectId)||label.length>320)throw new ApiFailure(400);
+ const x=administrator(await request(administrators+"/entra","POST",
+   {objectId:objectId.trim(),...(label.trim()?{label:label.trim()}:{})},await token()),tenantId);
+ if(!x.enabled||!x.entra||x.isPlatformAdministrator)throw new ApiFailure(0);
+ return x;
+}
+
+export type SubscriptionState="pending"|"active"|"suspended"|"unsubscribed";
+export interface Allowance {includedQuantity:number;usedQuantity:number;remainingQuantity:number;billableQuantity:number;periodStart:string|null;periodEnd:string|null}
+/** The billing service's own figures. Null is not given: nothing is worked out here. */
+export interface Rating {ratedPau:number|null;includedQuantity:number|null;billableQuantity:number|null}
+export interface UsageReport {meter:string;tagCode:string;quantity:number;createdAt:string;reportedAt:string|null;error:string|null;rating:Rating|null}
+export interface MeterUsage {meter:string|null;tagCode:string|null;allowance:Allowance|null;reportedUnits:number;pendingUnits:number}
+export interface TagUsage extends Rating {meter:string|null;tagCode:string;quantity:number|null}
+export interface UsageDay {date:string;tags:TagUsage[];usageEvent:{quantity:number|null;status:string|null}|null}
+export interface Subscription {subscriptionId:string;state:SubscriptionState;planId:string|null;seats:number|null;isTest:boolean;
+  isFreeTrial:boolean;termStart:string|null;termEnd:string|null;statusCheckedAt:string|null;
+  meters:MeterUsage[];billed:boolean|null;usageReadAt:string|null;days:UsageDay[];reports:UsageReport[]}
+export interface ListedSubscription {subscriptionId:string;organizationName:string|null;state:SubscriptionState;planId:string|null;
+  isTest:boolean;problem:string|null;confirmError:string|null;statusError:string|null;statusCheckedAt:string|null;reportError:string|null;
+  usageReadError:string|null;usageReadAt:string|null;pending:{meter:string;units:number;oldestAt:string|null}[];
+  allowances:(Allowance&{tagCode:string})[];days:UsageDay[]}
+const subscriptionStates:readonly string[]=["pending","active","suspended","unsubscribed"];
+const shortText=(x:unknown,max=400)=>typeof x==="string"&&x.length<=max?x:null;
+const moment=(x:unknown)=>validDate(x)?x:null;
+const quantity=(x:unknown):number=>{if(typeof x!=="number"||!Number.isFinite(x)||x<0)throw new ApiFailure(0);return x;};
+function state(x:unknown):SubscriptionState{
+ if(typeof x!=="string"||!subscriptionStates.includes(x))throw new ApiFailure(0);
+ return x as SubscriptionState;
+}
+type Item=Record<string,unknown>;
+const items=(x:unknown,maximum:number):Item[]=>{
+  if(!Array.isArray(x)||x.length>maximum||!x.every(o=>o!==null&&typeof o==="object"))throw new ApiFailure(0);
+  return x as Item[];
+};
+const amount=(x:unknown):number|null=>x===null||x===undefined?null:quantity(x);
+const rating=(x:Item):Rating=>({ratedPau:amount(x.ratedPau),includedQuantity:amount(x.includedQuantity),
+  billableQuantity:amount(x.billableQuantity)});
+const allowanceOf=(a:Item):Allowance=>({includedQuantity:quantity(a.includedQuantity),usedQuantity:quantity(a.usedQuantity),
+  remainingQuantity:quantity(a.remainingQuantity),billableQuantity:quantity(a.billableQuantity),periodStart:moment(a.periodStart),
+  periodEnd:moment(a.periodEnd)});
+function required(x:unknown):string{
+  const text=shortText(x);
+  if(text===null)throw new ApiFailure(0);
+  return text;
+}
+const usageDays=(x:unknown):UsageDay[]=>items(x,100).map(day=>{
+  const sent=day.usageEvent as Item|null|undefined;
+  return {date:required(day.date),
+    tags:items(day.tags??[],20).map(t=>({meter:shortText(t.meter,40),tagCode:required(t.tagCode),quantity:amount(t.quantity),...rating(t)})),
+    usageEvent:sent?{quantity:amount(sent.quantity),status:shortText(sent.status,40)}:null};
+});
+export async function readSubscription():Promise<Subscription>{
+  const x=await request("/api/admin/marketplace/subscription","GET") as Item|null;
+  if(!x||typeof x.subscriptionId!=="string")throw new ApiFailure(0);
+  return {subscriptionId:x.subscriptionId,state:state(x.state),planId:shortText(x.planId),
+    seats:typeof x.seats==="number"?x.seats:null,isTest:x.isTest===true,isFreeTrial:x.isFreeTrial===true,
+    termStart:moment(x.termStart),termEnd:moment(x.termEnd),statusCheckedAt:moment(x.statusCheckedAt),
+    meters:items(x.meters,20).map(m=>({meter:shortText(m.meter,40),tagCode:shortText(m.tagCode),
+      allowance:m.allowance?allowanceOf(m.allowance as Item):null,
+      reportedUnits:quantity(m.reportedUnits),pendingUnits:quantity(m.pendingUnits)})),
+    billed:typeof x.billed==="boolean"?x.billed:null,usageReadAt:moment(x.usageReadAt),days:usageDays(x.days),
+    reports:items(x.reports,50).map(r=>{
+      if(!validDate(r.createdAt))throw new ApiFailure(0);
+      return {meter:required(r.meter),tagCode:required(r.tagCode),quantity:quantity(r.quantity),createdAt:r.createdAt,
+        reportedAt:moment(r.reportedAt),error:shortText(r.error,100),rating:r.rating?rating(r.rating as Item):null};
+    })};
+}
+export async function listSubscriptions():Promise<ListedSubscription[]>{
+ return items(await request("/api/admin/marketplace/subscriptions","GET"),500).map(x=>{
+   if(typeof x.subscriptionId!=="string")throw new ApiFailure(0);
+   return {subscriptionId:x.subscriptionId,organizationName:shortText(x.organizationName),state:state(x.state),planId:shortText(x.planId),
+     isTest:x.isTest===true,problem:shortText(x.problem,100),confirmError:shortText(x.confirmError,100),statusError:shortText(x.statusError,100),
+     statusCheckedAt:moment(x.statusCheckedAt),reportError:shortText(x.reportError,100),
+     usageReadError:shortText(x.usageReadError,100),usageReadAt:moment(x.usageReadAt),
+     pending:items(x.pending,20).map(p=>({meter:required(p.meter),units:quantity(p.units),oldestAt:moment(p.oldestAt)})),
+     allowances:items(x.allowances,20).map(a=>({tagCode:required(a.tagCode),...allowanceOf(a)})),days:usageDays(x.days)};
+ });
+}

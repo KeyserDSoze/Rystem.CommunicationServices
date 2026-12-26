@@ -47,6 +47,9 @@ public static class RuntimeProfiles
             !string.IsNullOrEmpty(config["Administration:InitialPassword"]))
             throw new InvalidOperationException("Isolated runtime profiles require initialized production runtime security.");
 
+        // The webhook, the workers and the sign-in of the marketplace belong to these three.
+        if(profile is not (RuntimeProfile.Administration or RuntimeProfile.EmailApi or RuntimeProfile.Dispatch))
+            RequireFlag(config,"Marketplace:Enabled",false);
         RequireFlag(config,"EmailPublicApi:Enabled",profile==RuntimeProfile.EmailApi);
         RequireFlag(config,"EmailOutbox:DispatchEnabled",profile==RuntimeProfile.Dispatch);
         RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
@@ -89,7 +92,7 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled","EmailDns:Provisioning:Enabled",
-            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","MailUser:Enabled"})
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","MailUser:Enabled","Marketplace:Enabled"})
             RequireFlag(config,flag,false);
     }
 
@@ -113,7 +116,7 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","EmailDns:Provisioning:Enabled",
-            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled"})
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","Marketplace:Enabled"})
             RequireFlag(config,flag,false);
     }
 

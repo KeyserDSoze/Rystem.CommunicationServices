@@ -13,7 +13,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail.Identity;
 /// public addresses unless the operator names the host, no redirects, bounded answers and cached keys, refreshed for
 /// an unknown key id at most every five minutes.</summary>
 public sealed class OidcProviderClient(HttpMessageHandler handler, TimeProvider clock,
-    IReadOnlyCollection<string>? allowedHosts = null) : IIdentityProviderClient, IDisposable
+    IReadOnlyCollection<string>? allowedHosts = null, bool allowLoopbackHttp = false) : IIdentityProviderClient, IDisposable
 {
     public const int MaximumTokenBytes = 8192, MaximumResponseBytes = 256 * 1024;
     private const int MaximumProviders = 1000, MaximumKeys = 30;
@@ -65,14 +65,23 @@ public sealed class OidcProviderClient(HttpMessageHandler handler, TimeProvider 
         string redirectUri, CancellationToken ct)
     {
         if (await DiscoverAsync(issuer, ct) is not { } metadata) return null;
+        return await RedeemAtAsync(metadata.TokenEndpoint, clientId, null, code, verifier, redirectUri, ct);
+    }
+
+    /// <summary>The same exchange at a token endpoint the operator configured, shared by several issuers.</summary>
+    public async Task<string?> RedeemAtAsync(string tokenEndpoint, string clientId, string? clientSecret, string code,
+        string verifier, string redirectUri, CancellationToken ct)
+    {
+        if (Allowed(tokenEndpoint) is not { } endpoint) return null;
         try
         {
-            using var response = await http.PostAsync(metadata.TokenEndpoint, new FormUrlEncodedContent(
-                new Dictionary<string, string>
-                {
-                    ["grant_type"] = "authorization_code", ["client_id"] = clientId, ["code"] = code,
-                    ["code_verifier"] = verifier, ["redirect_uri"] = redirectUri
-                }), ct);
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["client_id"] = clientId, ["code"] = code,
+                ["code_verifier"] = verifier, ["redirect_uri"] = redirectUri
+            };
+            if (clientSecret is not null) form["client_secret"] = clientSecret;
+            using var response = await http.PostAsync(endpoint, new FormUrlEncodedContent(form), ct);
             if (!response.IsSuccessStatusCode) return null;
             using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
             return Text(document.RootElement, "id_token") is { Length: <= MaximumTokenBytes } token ? token : null;
@@ -203,8 +212,9 @@ public sealed class OidcProviderClient(HttpMessageHandler handler, TimeProvider 
     }
 
     private Uri? Allowed(string? value) => value is { Length: <= 1000 } && Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
-        uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 &&
-        (uri.Port is 443 or 8443 || allowedHosts?.Contains(uri.Host, StringComparer.OrdinalIgnoreCase) == true) ? uri : null;
+        uri.UserInfo.Length == 0 && (uri.Scheme == Uri.UriSchemeHttps &&
+        (uri.Port is 443 or 8443 || allowedHosts?.Contains(uri.Host, StringComparer.OrdinalIgnoreCase) == true) ||
+        allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback) ? uri : null;
 
     private static string? Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) &&

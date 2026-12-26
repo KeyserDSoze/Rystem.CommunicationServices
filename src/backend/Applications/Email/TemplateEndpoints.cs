@@ -157,6 +157,7 @@ public static class TemplateEndpoints
             case TemplateTestStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
             case TemplateTestStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
             case TemplateTestStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
+            case TemplateTestStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
             case TemplateTestStatus.LimitReached:
                 http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
                     .ToString(CultureInfo.InvariantCulture);

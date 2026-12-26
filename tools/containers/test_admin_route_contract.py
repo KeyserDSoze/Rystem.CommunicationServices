@@ -114,6 +114,26 @@ class AdminRouteContract(unittest.TestCase):
         self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;",proxy)
         self.assertIn("proxy_ssl_verify on;",proxy)
 
+    # The billing hub's events are public, on the sending edge alone, as one POST.
+    def test_the_marketplace_webhook_is_on_the_public_edge_only(self):
+        source=(APP/"Marketplace/MarketplaceWebhookEndpoints.cs").read_text()
+        self.assertIn('app.MapPost("/api/marketplace/webhook"',source)
+        public=(ROOT/"deploy/nginx/nginx.conf").read_text()
+        self.assertEqual(1,public.count("location = /api/marketplace/webhook {"))
+        for name in ("admin-nginx.conf","user-nginx.conf"):
+            self.assertNotIn("/api/marketplace/webhook",(ROOT/"deploy/nginx"/name).read_text())
+
+    def test_the_callback_alone_takes_what_Microsoft_appends(self):
+        rules=ingress_rules()
+        for route,kind in (("GET:/api/admin/auth/entra/callback","callback"),("GET:/api/admin/auth/entra/pending","read"),
+                           ("POST:/api/admin/auth/entra/start","write")):
+            with self.subTest(route=route):
+                self.assertEqual([kind],[found for pattern,found in rules if pattern.fullmatch(route)])
+        for route in ("POST:/api/admin/auth/entra/callback","GET:/api/admin/auth/entra/start",
+                      "GET:/api/admin/marketplace","GET:/api/admin/marketplace/subscriptions/"+ID):
+            with self.subTest(route=route):
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
+
     def test_public_proxy_does_not_reference_admin(self):
         config=(ROOT/"deploy/nginx/nginx.conf").read_text()
         self.assertNotIn("/api/admin/",config)

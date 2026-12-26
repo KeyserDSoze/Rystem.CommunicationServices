@@ -107,3 +107,6 @@ GRANT SELECT, INSERT, UPDATE(name, client_id, audiences, required_scope, algorit
 GRANT SELECT, INSERT, DELETE ON rystem.mail_identity_links TO rystem_tenant;
 GRANT SELECT(tenant_id, id, principal_id, created_by, created_at, expires_at, used_at, revoked_at), INSERT, UPDATE(revoked_at)
     ON rystem.mail_user_invitations TO rystem_tenant;
+
+-- The organization's own subscription and usage (feature 013), read only. Triggers write them.
+GRANT SELECT ON rystem.marketplace_subscriptions, rystem.marketplace_usage, rystem.marketplace_usage_batches TO rystem_tenant;

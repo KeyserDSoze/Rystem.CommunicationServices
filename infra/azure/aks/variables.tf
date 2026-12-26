@@ -171,6 +171,12 @@ variable "direct_delivery" {
   }
 }
 
+variable "marketplace" {
+  description = "Sell the installation on the Azure Marketplace through the Licensing Hub."
+  type        = bool
+  default     = false
+}
+
 variable "hostnames" {
   description = "Public names: portal and api; with mail also user, mx, imap and submission; egress for direct delivery."
   type        = map(string)

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 import install
 
@@ -22,6 +23,10 @@ OWNER = [{"actions": ["*"], "notActions": []}]
 CONTRIBUTOR = {"actions": ["*"], "notActions": ["Microsoft.Authorization/*/Delete", "Microsoft.Authorization/*/Write",
                                                  "Microsoft.Authorization/elevateAccess/Action"]}
 BASE_IMAGES = {"application", "portal_edge", "api_edge", "resolver", "database", "seed"}
+MARKETPLACE = {"enabled": True, "hub_url": "https://hub.example.net",
+               "entra_client_id": "aaaaaaaa-0000-4000-8000-000000000009"}
+KEYS = {"marketplace-hub-api-key": "agic_live_" + "h" * 30, "marketplace-webhook-key": "w" * 40,
+        "marketplace-signing-secret": "s" * 44, "marketplace-entra-client-secret": "c~" * 18}
 
 
 def guid(number):
@@ -257,12 +262,17 @@ class Installation(unittest.TestCase):
 
         answer = options.pop("answer", True)
 
+        def key(name):
+            self.asked.append(name)
+            return KEYS[name]
+
         def confirm(text):
             self.asked.append(text)
             return answer
         return install.Installer(
             self.settings, run=self.cloud, password=options.pop("password", password),
             confirm=options.pop("confirm", confirm), sleep=lambda seconds: None, probe=lambda url: True,
+            key=options.pop("key", key),
             stage=stage_nothing, resolve=lambda name: addresses.get(name, set()),
             which=options.pop("which", lambda name: f"/usr/bin/{name}"), **options)
 
@@ -340,14 +350,102 @@ class Settings(Installation):
         self.assertEqual("operations@example.com", values["certificates"]["issuer"]["email"])
 
 
+class SellingSettings(Installation):
+    def refused(self, expected, **marketplace):
+        self.write_settings(marketplace=marketplace)
+        with self.assertRaisesRegex(install.InstallError, expected):
+            install.load_settings(self.settings)
+
+    def test_nothing_is_sold_unless_the_settings_say_so(self):
+        settings = install.load_settings(self.settings)
+        self.assertFalse(settings["marketplace"]["enabled"])
+        self.assertFalse(install.terraform_variables(settings, [], False)["marketplace"])
+        values = install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io", {})
+        self.assertEqual({"enabled": False, "hubUrl": "", "webhookKeyHeader": "X-API-Key", "entraClientId": "",
+                          "emailTag": "email_sent"},
+                         values["marketplace"])
+
+    def test_selling_needs_the_hub_and_the_app_registration(self):
+        self.refused("marketplace.enabled", enabled="true")
+        self.refused("marketplace.hub_url", enabled=True)
+        for url in ("http://hub.example.net", "https://hub.example.net:8443", "https://key@hub.example.net",
+                    "https://hub.example.net/?a=1", "hub.example.net"):
+            self.refused("marketplace.hub_url", **{**MARKETPLACE, "hub_url": url})
+        self.refused("marketplace.entra_client_id", **{**MARKETPLACE, "entra_client_id": "mail"})
+        self.refused("marketplace.webhook_key_header", **{**MARKETPLACE, "webhook_key_header": "X Key"})
+        self.refused("marketplace.email_tag", **{**MARKETPLACE, "email_tag": "two words"})
+        # No secret belongs in the settings file.
+        self.refused("Unknown", **{**MARKETPLACE, "hub_api_key": "x" * 32})
+
+    def test_the_chart_and_terraform_follow_the_settings(self):
+        self.write_settings(marketplace=MARKETPLACE)
+        settings = install.load_settings(self.settings)
+        self.assertTrue(install.terraform_variables(settings, [], False)["marketplace"])
+        values = install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io", {})
+        self.assertEqual({"enabled": True, "hubUrl": "https://hub.example.net", "webhookKeyHeader": "X-API-Key",
+                          "entraClientId": MARKETPLACE["entra_client_id"], "emailTag": "email_sent"},
+                         values["marketplace"])
+        self.write_settings(marketplace={**MARKETPLACE, "email_tag": "mail.sent"})
+        values = install.chart_values(install.load_settings(self.settings), helm_outputs(), "mailacr.azurecr.io", {})
+        self.assertEqual("mail.sent", values["marketplace"]["emailTag"])
+
+    def test_a_key_comes_from_its_environment_variable_or_is_typed_without_echo(self):
+        with unittest.mock.patch.dict(os.environ, {"RYSTEM_MARKETPLACE_SIGNING_SECRET": "s" * 40}):
+            self.assertEqual("s" * 40, install.ask_key("marketplace-signing-secret"))
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+                unittest.mock.patch.object(install.getpass, "getpass", return_value="typed") as typed:
+            self.assertEqual("typed", install.ask_key("marketplace-hub-api-key"))
+        self.assertIn("RYSTEM_MARKETPLACE_HUB_API_KEY", typed.call_args[0][0])
+
+
+class SellingInstallation(Installation):
+    def test_the_keys_are_asked_once_and_written_from_private_files(self):
+        self.write_settings(marketplace=MARKETPLACE)
+        output = self.install()
+        written = [body["properties"]["value"] for body in self.cloud.password_bodies]
+        self.assertEqual([PASSWORD, *KEYS.values()], written)
+        for value in KEYS.values():
+            self.assertNotIn(value, output)
+            self.assertFalse(any(value in part for call in self.cloud.calls for part in call))
+        self.assertFalse(any(path.exists() for path in self.cloud.body_files))
+        # Terraform can let the roles read them only once they exist.
+        self.assertLessEqual(set(KEYS), set(self.cloud.applies[-1]["existing_secrets"]))
+        self.assertTrue(self.cloud.releases[-1]["marketplace"]["enabled"])
+        self.assertIn("https://api.example.com/api/marketplace/webhook", output)
+        self.assertIn("https://portal.example.com/api/admin/auth/entra/callback", output)
+
+        del self.cloud.password_bodies[:]
+        self.install()
+        self.assertEqual([], self.cloud.password_bodies)
+        self.assertNotIn("marketplace-webhook-key", self.asked)
+
+    def test_a_weak_key_stops_before_any_image(self):
+        self.write_settings(marketplace=MARKETPLACE)
+        for name, value in (("marketplace-hub-api-key", "short"), ("marketplace-webhook-key", "w" * 31),
+                            ("marketplace-signing-secret", "with a space " + "s" * 40),
+                            ("marketplace-entra-client-secret", "")):
+            with self.subTest(name=name):
+                self.cloud.secrets.difference_update(KEYS)
+                with self.assertRaisesRegex(install.InstallError, name):
+                    self.install(key=lambda asked: value if asked == name else KEYS[asked])
+                self.assertEqual([], self.commands("az", "acr", "build"))
+
+    def test_without_the_marketplace_no_key_is_asked(self):
+        output = self.install()
+        self.assertFalse(set(KEYS) & set(self.asked))
+        self.assertNotIn("/api/marketplace/webhook", output)
+
+
 @unittest.skipUnless(os.environ.get("REQUIRE_HELM") == "1" or HELM, "needs helm")
 class ChartAcceptsTheValues(Installation):
     def test_both_presets_with_and_without_mail_render_and_fit_their_database(self):
         for preset in ("economy", "high-availability"):
-            for mail, direct in ((False, False), (True, False), (True, True)):
-                with self.subTest(preset=preset, mail=mail, direct=direct):
+            for mail, direct, sells in ((False, False, False), (True, False, False), (True, True, False),
+                                        (False, False, True), (True, True, True)):
+                with self.subTest(preset=preset, mail=mail, direct=direct, marketplace=sells):
                     self.write_settings(preset=preset, mail={"enabled": mail, "direct_delivery": direct,
-                                                             "egress_check_url": "https://ip.example.net"})
+                                                             "egress_check_url": "https://ip.example.net"},
+                                        **({"marketplace": MARKETPLACE} if sells else {}))
                     settings = install.load_settings(self.settings)
                     values = install.chart_values(settings, helm_outputs(mail, direct), "mailacr.azurecr.io",
                                                   {key: "sha256:" + "a" * 64 for key in install.IMAGES})

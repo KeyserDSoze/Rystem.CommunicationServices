@@ -32,7 +32,7 @@ import dns_stub
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "compose.e2e.yml"
 PORTS = {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587,
-         "user": 9448, "idp": 9449}
+         "user": 9448, "idp": 9449, "hub": 9450}
 MARKER = "stack.json"
 # The MX of the recipient domain the end-to-end test delivers to.
 RECEIVER_HOST = "mx.rystem-e2e-receiver.org"
@@ -43,6 +43,8 @@ IMAP_HOST = "imap.rystem-e2e-bounce.org"
 SUBMISSION_HOST = "smtp.rystem-e2e-bounce.org"
 # The stack's synthetic identity provider.
 IDP_HOST = "id.rystem-e2e-bounce.org"
+# The stand-in for Licensing Hub (013).
+HUB_HOST = "hub.rystem-e2e-bounce.org"
 
 
 def user_host(host):
@@ -63,6 +65,8 @@ def new_secrets():
     values["CREDENTIAL_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     values["DNS_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     values["CONTENT_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    for name in ("HUB_API_KEY", "HUB_WEBHOOK_KEY", "HUB_SIGNING_SECRET", "ENTRA_CLIENT_SECRET"):
+        values[name] = secrets.token_urlsafe(32)
     return values
 
 
@@ -123,7 +127,8 @@ def environment(state, values, ports, subnet, host):
             "RYSTEM_ADMIN_PORT": ports["admin"], "RYSTEM_API_PORT": ports["api"], "RYSTEM_MAIL_PORT": ports["mail"],
             "RYSTEM_RECEIVER_PORT": ports["receiver"], "RYSTEM_IMAP_PORT": ports["imap"],
             "RYSTEM_SMTPS_PORT": ports["smtps"], "RYSTEM_SUBMISSION_PORT": ports["submission"],
-            "RYSTEM_USER_PORT": ports["user"], "RYSTEM_IDP_PORT": ports["idp"]}
+            "RYSTEM_USER_PORT": ports["user"], "RYSTEM_IDP_PORT": ports["idp"],
+            "RYSTEM_HUB_PORT": ports["hub"]}
 
 
 def run(*command, cwd=ROOT, env=None, what=None):
@@ -167,7 +172,7 @@ def certificates(folder, host):
 
     key_and("-x509", "-days", "30", "-subj", "/CN=Rystem local stack (one run)", "-keyout", "ca.key", "-out", "ca.crt",
             "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-    for name, names in (("edge", f"DNS:{host},DNS:{user_host(host)},DNS:{IDP_HOST},IP:127.0.0.1"),
+    for name, names in (("edge", f"DNS:{host},DNS:{user_host(host)},DNS:{IDP_HOST},DNS:{HUB_HOST},IP:127.0.0.1"),
                         ("application", "DNS:application.internal"),
                         ("mx", "DNS:" + BOUNCE_HOST),
                         # Also valid on the loopback ports a real mail program connects to.
@@ -233,6 +238,7 @@ def wait_until_ready(info, state):
         "Public API": lambda: get(info["apiPort"], "/api/email/openapi.json", context, {"Host": info["host"]}),
         "Mail settings page": lambda: get(info["userPort"], "/user", context, {"Host": user_host(info["host"])}),
         "Identity provider": lambda: get(info["idpPort"], "/.well-known/openid-configuration", context),
+        "Licensing Hub stand-in": lambda: get(info["hubPort"], "/test/health", context),
         "Mail capture": lambda: get(info["mailPort"], "/api/v1/info", headers={"Authorization": authorization}),
         "Receiving server": lambda: get(info["receiverPort"], "/api/v1/info", headers={"Authorization": authorization})
     }
@@ -267,6 +273,7 @@ def describe(info, state):
   Public API     https://{host}:{info['apiPort']}
   Mail users     https://{user_host(host)}:{info['userPort']}/user   (a one-time code from Mailbox users)
   Identity       https://{IDP_HOST}:8443, synthetic, for the tests (docs/getting-started.md)
+  Marketplace    https://127.0.0.1:{info['hubPort']}/test/..., a stand-in for Licensing Hub (docs/marketplace.md)
   Mail programs  IMAP 127.0.0.1:{info['imapPort']} (TLS), SMTP 127.0.0.1:{info['smtpsPort']} (TLS) or {info['submissionPort']} (STARTTLS),
                  with an app password made in the portal and the certificate below
   Certificate    {ca}
@@ -316,7 +323,7 @@ def up(project, state, host):
         compose(project, state, "build", "application", "verify", "delivery", what="Image build")
         step("Starting PostgreSQL, DNS stub, simulated Azure DNS and mail capture")
         compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit", "receiver", "egress",
-                "idp")
+                "idp", "hub")
         step("Creating database roles, migrating and granting")
         compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
         compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")
@@ -332,7 +339,7 @@ def up(project, state, host):
         info = {"project": project, "host": host, "adminPort": ports["admin"], "apiPort": ports["api"],
                 "mailPort": ports["mail"], "receiverPort": ports["receiver"], "subnet": subnet,
                 "imapPort": ports["imap"], "smtpsPort": ports["smtps"], "submissionPort": ports["submission"],
-                "userPort": ports["user"], "idpPort": ports["idp"],
+                "userPort": ports["user"], "idpPort": ports["idp"], "hubPort": ports["hub"],
                 "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
                 "option": "" if project == "rystem-try" else f" --project {project} --state {state}"}
         wait_until_ready(info, state)
@@ -340,7 +347,7 @@ def up(project, state, host):
         if (state / "env").exists():
             try:
                 print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "user-edge",
-                              "idp", "delivery", "mx", "imap", "submission"))
+                              "idp", "hub", "delivery", "mx", "imap", "submission"))
             except StackError:
                 pass
         down(project, state)

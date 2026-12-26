@@ -92,9 +92,10 @@ public sealed class MfaService(IMfaStore store, IMfaSecretProtector protector, I
 
     private async Task<MfaStatus> ConfirmIdentityAsync(Administrator admin, string? password, string? code, CancellationToken ct)
     {
-        if (password is null || password.Length is < 1 or > 128) return MfaStatus.PasswordRejected;
+        // An account of an identity provider has no password: a current code alone confirms.
+        if (!admin.IsExternal && (password is null || password.Length is < 1 or > 128)) return MfaStatus.PasswordRejected;
         if (!await sessions.ReserveAttemptAsync(PasswordBucket(admin.Id), ct)) return MfaStatus.Throttled;
-        if (!hasher.Verify(admin.PasswordHash, password)) return MfaStatus.PasswordRejected;
+        if (!admin.IsExternal && !hasher.Verify(admin.PasswordHash, password!)) return MfaStatus.PasswordRejected;
         var factor = await store.FindAsync(admin.TenantId, admin.Id, ct);
         if (factor?.Secret is null) return MfaStatus.Forbidden;
         if (string.IsNullOrEmpty(code)) return MfaStatus.CodeRejected;

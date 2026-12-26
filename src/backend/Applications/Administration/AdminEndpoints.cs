@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
+using Rystem.CommunicationServices.Applications.Marketplace;
+using Rystem.CommunicationServices.Business.Marketplace;
 using Rystem.CommunicationServices.Applications.Email;
 using Microsoft.AspNetCore.Antiforgery;
 using Rystem.CommunicationServices.Business.Administration;
@@ -18,7 +21,10 @@ public static class AdminEndpoints
         auth.MapGet("/csrf", (HttpContext http, IAntiforgery antiforgery) =>
             Results.Ok(new { token = antiforgery.GetAndStoreTokens(http).RequestToken }));
         auth.MapPost("/login", Login).AddEndpointFilter(ValidateCsrf);
-        auth.MapGet("/me", (HttpContext http) => Results.Ok(State(http.User))).RequireAuthorization();
+        auth.MapGet("/me", async (HttpContext http, CancellationToken ct) => Results.Ok(State(http.User) with
+        {
+            Marketplace = await MarketplaceAsync(http, Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!), ct)
+        })).RequireAuthorization();
         auth.MapPost("/password", ChangePassword).RequireAuthorization().AddEndpointFilter(ValidateCsrf);
         auth.MapPost("/logout", Logout).RequireAuthorization().AddEndpointFilter(ValidateCsrf);
         app.MapGet("/api/admin/profile", (HttpContext http) => Results.Ok(State(http.User)))
@@ -78,7 +84,8 @@ public static class AdminEndpoints
         var admin = result.Administrator!;
         return Results.Ok(new SessionState(admin.TenantId.ToString(), admin.Id.ToString(), admin.Username,
             admin.MustChangePassword, admin.IsBootstrap,
-            policy.Required && !result.SecondFactorVerified, result.SecondFactorVerified));
+            policy.Required && !result.SecondFactorVerified, result.SecondFactorVerified, "password",
+            await MarketplaceAsync(http, admin.TenantId, ct)));
     }
 
     private static async Task<IResult> ChangePassword(PasswordRequest request, HttpContext http,
@@ -142,10 +149,20 @@ public static class AdminEndpoints
         user.FindFirstValue(AdminAuthentication.ChangedClaim) != "true",
         user.FindFirstValue(AdminAuthentication.PlatformClaim) == "true",
         user.FindFirstValue(AdminAuthentication.SecondFactorClaim) != "true",
-        user.FindFirstValue(AdminAuthentication.VerifiedClaim) == "true");
+        user.FindFirstValue(AdminAuthentication.VerifiedClaim) == "true",
+        user.FindFirstValue(AdminAuthentication.ProviderClaim)!);
+
+    // Present only where the marketplace is on, so other installations answer as before.
+    private static async Task<MarketplaceState?> MarketplaceAsync(HttpContext http, Guid tenant, CancellationToken ct) =>
+        MarketplaceRoles.Read(http.RequestServices.GetRequiredService<IConfiguration>()).Portal
+            ? new(await http.RequestServices.GetRequiredService<IMarketplaceViewStore>().HasSubscriptionAsync(tenant, ct))
+            : null;
+
+    private sealed record MarketplaceState(bool Subscription);
 
     private sealed record SessionState(string TenantId, string Id, string Username, bool MustChangePassword,
-        bool IsPlatformAdministrator, bool MfaEnrollmentRequired, bool MfaVerified);
+        bool IsPlatformAdministrator, bool MfaEnrollmentRequired, bool MfaVerified, string Provider,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MarketplaceState? Marketplace = null);
 
     public sealed record CreateOrganizationRequest(string? Name, string? Username, string? InitialPassword)
     {

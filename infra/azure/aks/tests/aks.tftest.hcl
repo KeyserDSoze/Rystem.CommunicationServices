@@ -79,7 +79,7 @@ run "economy_without_mail" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.capability) == 21
+    condition     = length(azurerm_user_assigned_identity.capability) == 22
     error_message = "One identity per database capability, so the grant files apply unchanged."
   }
 
@@ -189,6 +189,41 @@ run "high_availability_with_mail_and_direct_delivery" {
   assert {
     condition     = output.helm_values.azure.identities.secrets.mail != "" && output.helm_values.azure.loadBalancer.publicIpNames.mail == azurerm_public_ip.inbound["mail"].name && output.addresses.egress == "203.0.113.80"
     error_message = "The chart and the DNS instructions get every value."
+  }
+}
+
+run "selling_through_the_licensing_hub" {
+  command = plan
+  variables {
+    marketplace      = true
+    existing_secrets = ["backend-pfx", "marketplace-hub-api-key", "marketplace-webhook-key", "marketplace-signing-secret", "marketplace-entra-client-secret"]
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_federated_identity_credential.workload), "api/capability:PostgresMarketplace") && contains(keys(azurerm_federated_identity_credential.workload), "dispatch/capability:PostgresMarketplace") && !contains(keys(azurerm_federated_identity_credential.workload), "portal/capability:PostgresMarketplace")
+    error_message = "Only the webhook and the workers may use the marketplace role."
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_role_assignment.secret), "api/marketplace-webhook-key") && contains(keys(azurerm_role_assignment.secret), "api/marketplace-signing-secret") && contains(keys(azurerm_role_assignment.secret), "dispatch/marketplace-hub-api-key") && contains(keys(azurerm_role_assignment.secret), "portal/marketplace-entra-client-secret")
+    error_message = "Each role reads the keys of its own part."
+  }
+
+  assert {
+    condition     = !contains(keys(azurerm_role_assignment.secret), "api/marketplace-hub-api-key") && !contains(keys(azurerm_role_assignment.secret), "dispatch/marketplace-signing-secret") && !contains(keys(azurerm_role_assignment.secret), "portal/marketplace-webhook-key") && output.deployment.marketplace
+    error_message = "No role reads another part's key."
+  }
+}
+
+run "keys_of_the_marketplace_are_not_granted_without_it" {
+  command = plan
+  variables {
+    existing_secrets = ["marketplace-hub-api-key", "marketplace-webhook-key"]
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.secret) == 0 && !contains(keys(azurerm_federated_identity_credential.workload), "api/capability:PostgresMarketplace") && !output.deployment.marketplace
+    error_message = "Switched off, nothing of the marketplace is usable."
   }
 }
 

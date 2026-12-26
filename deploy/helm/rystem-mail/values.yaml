@@ -74,6 +74,19 @@ features:
   # azure_dns, cloudflare, route53, google_cloud_dns: one-click DNS apply in the portal.
   dnsProviders: []
 
+# Selling this installation on the Azure Marketplace through the Licensing Hub (docs/marketplace.md). The keys the
+# hub and Entra issue are Key Vault secrets (marketplace-*), never values.
+marketplace:
+  enabled: false
+  # Base address of the hub: public HTTPS on port 443.
+  hubUrl: ""
+  # Header the hub sends the webhook key in.
+  webhookKeyHeader: X-API-Key
+  # Application ID of the multi-tenant app registration customers sign in with.
+  entraClientId: ""
+  # Consumption tag of the hub under which sent e-mail is reported.
+  emailTag: email_sent
+
 certificates:
   issuer:
     # ACME with DNS-01 in an Azure DNS zone, through cert-manager and workload identity.

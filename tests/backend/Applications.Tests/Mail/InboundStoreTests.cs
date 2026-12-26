@@ -59,6 +59,21 @@ public sealed class InboundStoreTests : PostgresHostFixture
     private static string Boxes(params Guid[] ids) => string.Join(',', ids.Order());
 
     [Fact]
+    public async Task A_suspended_organization_still_receives_and_an_unsubscribed_one_no_more()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.ExecuteAsync($"INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) VALUES ('sub-1','{world.Tenant}','suspended')");
+        Assert.Equal((RecipientStatus.Accepted, Boxes(world.Anna)), await ResolveAsync(world, "anna@mail.test"));
+        Assert.True(await world.DeliverAsync(["anna@mail.test"]));
+
+        await world.Lab.ExecuteAsync("UPDATE marketplace_subscriptions SET state='unsubscribed'");
+
+        Assert.Equal((RecipientStatus.Disabled, ""), await ResolveAsync(world, "anna@mail.test"));
+        // What arrived before is kept.
+        Assert.Equal(1L, await world.Lab.ScalarAsync<long>("SELECT count(*) FROM mail_entries"));
+    }
+
+    [Fact]
     public async Task An_address_resolves_to_its_mailboxes_or_to_a_reason()
     {
         await using var world = await WorldAsync();

@@ -440,6 +440,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         var foreign = Request();
         foreign["senderId"] = Guid.NewGuid();
         await Post(await Submit(foreign, "denied"), HttpStatusCode.Forbidden);
+        await Execute("INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) SELECT 'contract',tenant_id,'suspended' FROM administrators WHERE username='contract'");
+        await Post(await Submit(Request(), "inactive"), HttpStatusCode.Forbidden);
+        await Execute("DELETE FROM marketplace_subscriptions");
         var changed = Request();
         changed["subject"] = "Changed";
         await Post(await Submit(changed, "contract"), HttpStatusCode.Conflict);

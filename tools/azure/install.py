@@ -55,12 +55,25 @@ CAPABILITIES = {
     "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
+    "PostgresMarketplace": "rystem_marketplace",
 }
 # Encrypts stored mail; exists only with mail.
 CONTENT_SECRET = "content-encryption-key"
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
            "relay-credential-key")
 PASSWORD_SECRET = "initial-admin-password"
+# Selling through the Licensing Hub: keys the operator brings, never generated here and never in the settings file.
+# Name in the vault: (environment variable, minimum length, prompt).
+MARKETPLACE_SECRETS = {
+    "marketplace-hub-api-key": ("RYSTEM_MARKETPLACE_HUB_API_KEY", 16,
+                                "API key the Licensing Hub issued for this installation"),
+    "marketplace-webhook-key": ("RYSTEM_MARKETPLACE_WEBHOOK_KEY", 32,
+                                "Key the hub sends with every webhook (you choose it)"),
+    "marketplace-signing-secret": ("RYSTEM_MARKETPLACE_SIGNING_SECRET", 32,
+                                   "Secret the hub signs webhooks with (you choose it)"),
+    "marketplace-entra-client-secret": ("RYSTEM_MARKETPLACE_ENTRA_CLIENT_SECRET", 8,
+                                        "Client secret of the app registration customers sign in with"),
+}
 SECRET_API = "?api-version=2023-07-01"
 CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
 CERT_MANAGER_VERSION = "v1.22.0"
@@ -104,6 +117,7 @@ SHAPE = {
              "dns_providers", "dns_provisioning_zone_ids", "log_daily_quota_gb", "tags"),
     "hostnames": _shape(*HOSTS),
     "mail": _shape("enabled", "direct_delivery", "egress_check_url"),
+    "marketplace": _shape("enabled", "hub_url", "entra_client_id", "webhook_key_header", "email_tag"),
     "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
                 "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
                 "user_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb")},
@@ -209,6 +223,12 @@ def stage_contexts(commit, directory):
     return contexts
 
 
+def ask_key(name):
+    variable, _, prompt = MARKETPLACE_SECRETS[name]
+    value = os.environ.get(variable)
+    return value if value is not None else getpass.getpass(f"{prompt} ({variable}): ")
+
+
 def reachable(url):
     try:
         with urllib.request.urlopen(url, timeout=15) as response:
@@ -302,6 +322,9 @@ def load_settings(path):
     settings["preset"] = preset
     settings["mail"] = merge({"enabled": False, "direct_delivery": False, "egress_check_url": None},
                              given.get("mail") or {})
+    settings["marketplace"] = merge({"enabled": False, "hub_url": None, "entra_client_id": None,
+                                     "webhook_key_header": "X-API-Key", "email_tag": "email_sent"},
+                                    given.get("marketplace") or {})
 
     for key in ("subscription_id", "location", "name", "operator_ip_ranges", "acme_email", "dns_zone_id"):
         if not settings.get(key):
@@ -320,7 +343,8 @@ def load_settings(path):
     for key, value in (("high_availability", settings["high_availability"]),
                        ("email_templates", settings.get("email_templates", False)),
                        ("mail.enabled", settings["mail"]["enabled"]),
-                       ("mail.direct_delivery", settings["mail"]["direct_delivery"])):
+                       ("mail.direct_delivery", settings["mail"]["direct_delivery"]),
+                       ("marketplace.enabled", settings["marketplace"]["enabled"])):
         if not isinstance(value, bool):
             raise InstallError(f"{key} is true or false, without quotes.")
     mail = settings["mail"]
@@ -330,6 +354,17 @@ def load_settings(path):
         if not re.fullmatch(r"https://[A-Za-z0-9._~:/?&=%-]+", str(mail["egress_check_url"])):
             raise InstallError("Direct delivery needs mail.egress_check_url, an HTTPS service that answers with the "
                                "address it sees.")
+    market = settings["marketplace"]
+    if market["enabled"]:
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:443)?(/[A-Za-z0-9._~/-]*)?", str(market["hub_url"])):
+            raise InstallError("Selling needs marketplace.hub_url, the public HTTPS address of the Licensing Hub.")
+        if not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", str(market["entra_client_id"])):
+            raise InstallError("Selling needs marketplace.entra_client_id, the application ID of the app "
+                               "registration customers sign in with.")
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,100}", str(market["webhook_key_header"])):
+            raise InstallError("marketplace.webhook_key_header is a header name.")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", str(market["email_tag"])):
+            raise InstallError("marketplace.email_tag is the consumption tag of the hub for sent e-mail.")
     for name, service in settings["services"].items():
         low, high = service.get("min_replicas"), service.get("max_replicas")
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (low, high)) or not 1 <= low <= high <= 100:
@@ -352,6 +387,7 @@ def terraform_variables(settings, existing_secrets, reverse_dns):
         "postgres_high_availability": database["high_availability"],
         "postgres_max_connections": database.get("max_connections"),
         "mail": settings["mail"]["enabled"], "direct_delivery": settings["mail"]["direct_delivery"],
+        "marketplace": settings["marketplace"]["enabled"],
         "hostnames": hostnames(settings), "dns_providers": settings.get("dns_providers") or [],
         "dns_provisioning_zone_ids": settings.get("dns_provisioning_zone_ids") or [],
         "log_daily_quota_gb": settings.get("log_daily_quota_gb"), "tags": settings.get("tags") or {},
@@ -361,7 +397,7 @@ def terraform_variables(settings, existing_secrets, reverse_dns):
 
 
 def chart_values(settings, outputs, registry, digests):
-    mail, database = settings["mail"], settings["database"]
+    mail, database, market = settings["mail"], settings["database"], settings["marketplace"]
     providers = set(settings.get("dns_providers") or [])
     if settings.get("dns_provisioning_zone_ids"):
         providers.add("azure_dns")
@@ -376,6 +412,9 @@ def chart_values(settings, outputs, registry, digests):
                      "maxConnections": database.get("max_connections") or MAX_CONNECTIONS[database["sku"]]},
         "mail": {"enabled": mail["enabled"], "directDelivery": mail["direct_delivery"],
                  "egressCheckUrl": mail["egress_check_url"] or ""},
+        "marketplace": {"enabled": market["enabled"], "hubUrl": market["hub_url"] or "",
+                        "webhookKeyHeader": market["webhook_key_header"],
+                        "entraClientId": market["entra_client_id"] or "", "emailTag": market["email_tag"]},
         "features": {"emailTemplates": settings.get("email_templates", False),
                      "spfInclude": settings.get("spf_include") or "", "dnsProviders": sorted(providers)},
         "certificates": {"issuer": {"email": settings["acme_email"],
@@ -420,7 +459,7 @@ def database_changes(old, new):
 class Installer:
     def __init__(self, settings, run=execute, password=ask_password, confirm=ask_confirmation, sleep=time.sleep,
                  probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which,
-                 resolve=resolve_ipv4, remove_mail=False):
+                 resolve=resolve_ipv4, remove_mail=False, key=ask_key):
         self.settings_file = Path(settings).resolve()
         self.run = run
         self.password = password
@@ -433,6 +472,7 @@ class Installer:
         self.which = which
         self.resolve = resolve
         self.remove_mail = remove_mail
+        self.key = key
 
     # Commands ------------------------------------------------------------------------------------------------
 
@@ -583,7 +623,7 @@ class Installer:
             raise
 
     def existing_secrets(self, vault_id):
-        names = (*SECRETS, CONTENT_SECRET, PASSWORD_SECRET)
+        names = (*SECRETS, CONTENT_SECRET, PASSWORD_SECRET, *MARKETPLACE_SECRETS)
         return [name for name in names if self.secret_exists(vault_id, name)]
 
     def ensure_initial_password(self, vault_id):
@@ -592,7 +632,21 @@ class Installer:
         value = self.password()
         if not 20 <= len(value) <= 128 or not value.strip():
             raise InstallError("The initial password needs 20 to 128 characters.")
-        url = f"https://management.azure.com{vault_id}/secrets/{PASSWORD_SECRET}{SECRET_API}"
+        self.write_secret(vault_id, PASSWORD_SECRET, value)
+
+    def ensure_marketplace_keys(self, vault_id):
+        if not self.settings["marketplace"]["enabled"]:
+            return
+        for name, (_, minimum, _) in MARKETPLACE_SECRETS.items():
+            if self.secret_exists(vault_id, name):
+                continue
+            value = self.key(name)
+            if not minimum <= len(value) <= 512 or not all("!" <= character <= "~" for character in value):
+                raise InstallError(f"{name} needs {minimum} to 512 characters without spaces.")
+            self.write_secret(vault_id, name, value)
+
+    def write_secret(self, vault_id, name, value):
+        url = f"https://management.azure.com{vault_id}/secrets/{name}{SECRET_API}"
         # A private file keeps the value out of the process list.
         with tempfile.TemporaryDirectory() as directory:
             body = Path(directory) / "secret.json"
@@ -805,6 +859,12 @@ class Installer:
               "Sign in as 'admin' with the initial password, change it and enroll the second factor.\n"
               f"Outbound connections of the cluster come from {addresses['egress']}.\n"
               f"Keep {self.state.name} private and backed up: it describes the installation.")
+        market = self.settings["marketplace"]
+        if market["enabled"]:
+            print(f"\nMarketplace: register in the Licensing Hub the webhook https://{hosts['api']}/api/marketplace/webhook "
+                  f"(key header {market['webhook_key_header']}, the key and signing secret you gave here), and in the "
+                  f"app registration the redirect URI https://{hosts['portal']}/api/admin/auth/entra/callback. "
+                  "See docs/marketplace.md.")
         if not self.settings["mail"]["enabled"]:
             return
         print(f"\nMail server {hosts['mx']} ({addresses['mail']}), IMAP {hosts['imap']}:993, "
@@ -857,6 +917,7 @@ class Installer:
         print("Creating the network, cluster, database, vault, storage and registry...")
         outputs = self.apply(existing, reverse_dns)
         self.ensure_initial_password(outputs["vault_id"])
+        self.ensure_marketplace_keys(outputs["vault_id"])
         digests = self.build_images(outputs["registry"])
         self.connect(outputs["cluster"])
         self.prepare_namespace()

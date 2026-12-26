@@ -5,16 +5,21 @@
 Discovery, keys, an authorization page where the tester types who signs in, the code exchange with PKCE, and
 /mail-token, which hands out an access token as a mail program would obtain one. Its signing key lives in
 memory for the run. Standard library only.
+
+It also answers as Microsoft Entra ID does for a multi-tenant application (013): one issuer per directory over
+shared authorization and token endpoints, a client secret, and tid, oid and amr in the identity token.
 """
 import argparse
 import base64
 import hashlib
 import html
 import json
+import os
 import secrets
 import ssl
 import time
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EXPONENT = 65537
@@ -66,9 +71,12 @@ def encoded_digest(data, size):
     return b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
 
 
+ENTRA = "/organizations/oauth2/v2.0"
+
+
 class Provider:
-    def __init__(self, issuer, key, clock=time.time):
-        self.issuer, self.clock = issuer, clock
+    def __init__(self, issuer, key, clock=time.time, client_secret=None):
+        self.issuer, self.clock, self.client_secret = issuer, clock, client_secret
         self.n, self.e, self.d = key
         self.size = (self.n.bit_length() + 7) // 8
         self.kid = encode(secrets.token_bytes(8))
@@ -112,8 +120,27 @@ class Provider:
         self.codes[code] = (request, claims)
         return request["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": request["state"]})
 
+    def directory_metadata(self, directory):
+        return {**self.metadata(), "issuer": f"{self.issuer}/{uuid.UUID(directory)}/v2.0",
+                "authorization_endpoint": self.issuer + ENTRA + "/authorize",
+                "token_endpoint": self.issuer + ENTRA + "/token"}
+
+    def approve_directory(self, request, directory, person):
+        """Sign-in of a person of a directory, who also gave a second factor there."""
+        self.check(request)
+        directory, person = str(uuid.UUID(directory)), str(uuid.UUID(person))
+        code = encode(secrets.token_bytes(24))
+        claims = {"iss": f"{self.issuer}/{directory}/v2.0", "tid": directory, "oid": person,
+                  "sub": "pairwise-" + person, "aud": request["client_id"], "nonce": request["nonce"], "ver": "2.0",
+                  "amr": ["pwd", "mfa"]}
+        self.codes[code] = (request, claims)
+        return request["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": request["state"]})
+
     def redeem(self, form):
         request, claims = self.codes.pop(form.get("code"), (None, None))
+        if request is not None and "tid" in claims and self.client_secret \
+                and form.get("client_secret") != self.client_secret:
+            return None
         if (request is None or form.get("grant_type") != "authorization_code"
                 or form.get("client_id") != request["client_id"] or form.get("redirect_uri") != request["redirect_uri"]
                 or encode(hashlib.sha256(form.get("code_verifier", "").encode()).digest()) != request["code_challenge"]):
@@ -121,12 +148,13 @@ class Provider:
         return {"token_type": "Bearer", "id_token": self.token(claims), "access_token": encode(secrets.token_bytes(24))}
 
 
-def page(request):
+def page(request, action="/approve", fields=(("Account", "subject", True), ("Email address", "email", False))):
     hidden = "".join(f'<input type="hidden" name="{html.escape(name)}" value="{html.escape(value)}">'
                      for name, value in request.items())
+    inputs = "".join(f'<p><label>{label} <input name="{name}"{" required" if required else ""}></label></p>'
+                     for label, name, required in fields)
     return ("<!doctype html><title>Stack identity provider</title><h1>Stack identity provider</h1>"
-            f'<form method="get" action="/approve">{hidden}<p><label>Account <input name="subject" required></label></p>'
-            '<p><label>Email address <input name="email"></label></p><p><button type="submit">Sign in</button></p></form>')
+            f'<form method="get" action="{action}">{hidden}{inputs}<p><button type="submit">Sign in</button></p></form>')
 
 
 def handler(provider):
@@ -160,6 +188,20 @@ def handler(provider):
                     if not subject:
                         raise ValueError("Who signs in is missing.")
                     self.answer(302, location=provider.approve(query, subject, email))
+                elif url.path == ENTRA + "/authorize":
+                    provider.check(query)
+                    self.answer(200, page(query, "/organizations/approve", (("Directory ID", "directory", True),
+                                ("Object ID", "person", True))).encode(), "text/html; charset=utf-8")
+                elif url.path == "/organizations/approve":
+                    directory, person = query.pop("directory", ""), query.pop("person", "")
+                    self.answer(302, location=provider.approve_directory(query, directory, person))
+                elif url.path.endswith("/v2.0/.well-known/openid-configuration"):
+                    directory = url.path.split("/")[1]
+                    try:
+                        uuid.UUID(directory)
+                    except ValueError:
+                        return self.answer(404)
+                    self.document(provider.directory_metadata(directory))
                 elif url.path == "/mail-token" and query.get("subject"):
                     self.answer(200, provider.mail_token(query["subject"]).encode(), "text/plain")
                 else:
@@ -169,7 +211,7 @@ def handler(provider):
 
         def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
-            if self.path != "/token" or not 0 < length <= 16384:
+            if self.path not in ("/token", ENTRA + "/token") or not 0 < length <= 16384:
                 return self.answer(404)
             issued = provider.redeem(dict(urllib.parse.parse_qsl(self.rfile.read(length).decode())))
             if issued is None:
@@ -192,7 +234,8 @@ def main():
     options = parser.parse_args()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(options.cert, options.key)
-    server = ThreadingHTTPServer(("0.0.0.0", options.port), handler(Provider(options.issuer, generate_key())))
+    provider = Provider(options.issuer, generate_key(), client_secret=os.environ.get("ENTRA_CLIENT_SECRET"))
+    server = ThreadingHTTPServer(("0.0.0.0", options.port), handler(provider))
     server.socket = context.wrap_socket(server.socket, server_side=True)
     server.serve_forever()
 

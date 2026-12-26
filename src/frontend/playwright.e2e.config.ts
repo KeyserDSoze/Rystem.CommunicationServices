@@ -20,6 +20,8 @@ export default defineConfig({
     {name:"apply",testMatch:/dns-apply\.spec\.ts/,dependencies:["portal"]},
     {name:"mail",testMatch:/mail\.spec\.ts/,dependencies:["portal"]},
     {name:"userpage",testMatch:/user-page\.spec\.ts/,dependencies:["mail"]},
+    // Sends through the platform relay the send journey saves.
+    {name:"marketplace",testMatch:/marketplace\.spec\.ts/,dependencies:["send"]},
     // Last: it moves the platform organization from the relay to direct delivery.
-    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage"]}]
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace"]}]
 });

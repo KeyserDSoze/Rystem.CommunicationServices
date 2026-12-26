@@ -213,6 +213,9 @@ public sealed class TemplateTestSendTests : PostgresHostFixture
         await lab.ExecuteAsync($"INSERT INTO email_bounce_holds(tenant_id) VALUES ('{lab.TenantId}')");
         Assert.Equal(TemplateTestStatus.SendingOnHold, await Try());
         await lab.ExecuteAsync("DELETE FROM email_bounce_holds");
+        await lab.ExecuteAsync($"INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) VALUES ('sub-1','{lab.TenantId}','suspended')");
+        Assert.Equal(TemplateTestStatus.SubscriptionInactive, await Try());
+        await lab.ExecuteAsync("DELETE FROM marketplace_subscriptions");
         await lab.ExecuteAsync($"""
             INSERT INTO email_send_tenant_budget(tenant_id,started_at,attempts) VALUES ('{lab.TenantId}',clock_timestamp(),200)
             ON CONFLICT (tenant_id) DO UPDATE SET started_at=clock_timestamp(),attempts=200

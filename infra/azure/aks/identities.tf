@@ -22,17 +22,19 @@ locals {
     PostgresMailSubmit              = "rystem_mail_submit"
     PostgresMailMaintenance         = "rystem_mail_maintenance"
     PostgresMailUser                = "rystem_mail_user"
+    PostgresMarketplace             = "rystem_marketplace"
   }
 
   # Which workload may act as which identity, and which identity may read which secret. Read by the contract
   # tests of the chart too.
   model = jsondecode(file("${path.module}/federations.json"))
   flags = {
-    ""     = true
-    dns    = length(local.dns_providers) > 0
-    zones  = length(var.dns_provisioning_zone_ids) > 0
-    mail   = var.mail
-    direct = var.direct_delivery
+    ""          = true
+    dns         = length(local.dns_providers) > 0
+    zones       = length(var.dns_provisioning_zone_ids) > 0
+    mail        = var.mail
+    direct      = var.direct_delivery
+    marketplace = var.marketplace
   }
   dns_providers = setunion(var.dns_providers, length(var.dns_provisioning_zone_ids) > 0 ? ["azure_dns"] : [])
 

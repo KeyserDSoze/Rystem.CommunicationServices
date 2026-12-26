@@ -65,7 +65,10 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
 
     private static async Task<TemplatedSendResult> ResultAsync(NpgsqlCommand command, CancellationToken ct)
     {
-        await using var reader = await command.ExecuteReaderAsync(ct);
+        NpgsqlDataReader opened;
+        try { opened = await command.ExecuteReaderAsync(ct); }
+        catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(TemplatedSendStatus.SubscriptionInactive); }
+        await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return new(TemplatedSendStatus.Denied);
         Guid? message = reader.IsDBNull(1) ? null : reader.GetGuid(1);
         int? version = reader.IsDBNull(2) ? null : reader.GetInt32(2);

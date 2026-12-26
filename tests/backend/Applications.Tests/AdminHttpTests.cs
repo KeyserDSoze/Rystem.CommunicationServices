@@ -2248,6 +2248,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 CREATE ROLE {scoped} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
                 GRANT USAGE ON SCHEMA {schema} TO {runtime}, {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_schema_version(), rystem_find_bootstrap(), rystem_find_username(uuid, text), rystem_find_administrator(uuid, uuid), rystem_replace_password(uuid, uuid, bigint, text), rystem_reserve_attempt(text), rystem_create_session(bytea, uuid, uuid, bigint, boolean), rystem_find_session(bytea), rystem_revoke_session(bytea), rystem_provision(uuid, uuid, bigint, uuid, uuid, text, text, text), rystem_list_organizations(uuid, uuid, bigint, uuid, integer), rystem_set_organization_active(uuid, uuid, bigint, uuid, boolean), rystem_find_device(uuid, uuid, bytea[]), rystem_remember_device(bytea, uuid, uuid, bigint, bytea), rystem_reset_password(uuid, uuid, bigint, uuid, text) TO {runtime};
+                GRANT EXECUTE ON FUNCTION rystem_entra_accounts(uuid, uuid), rystem_platform_marketplace_overview(uuid, uuid, bigint) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_mfa_read(uuid, uuid), rystem_mfa_start(uuid, uuid, bigint, bytea), rystem_mfa_confirm(uuid, uuid, bigint, bytea, bigint, bytea[]), rystem_mfa_use_step(uuid, uuid, bytea, bigint), rystem_mfa_use_recovery(uuid, uuid, bytea), rystem_mfa_failed(uuid, uuid), rystem_mfa_recovery_codes(uuid, uuid, bigint, bytea[]) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_platform_transport_policy_read(uuid,uuid,bigint,uuid), rystem_platform_transport_policy_save(uuid,uuid,bigint,uuid,boolean,boolean,boolean,bigint), rystem_platform_relay_read(uuid,uuid,bigint), rystem_platform_relay_save(uuid,uuid,bigint,text,integer,smallint,text,bytea,text,smallint,bigint), rystem_platform_relay_secret(uuid,uuid,bigint), rystem_platform_relay_test_reserve(uuid,uuid,bigint) TO {runtime};
                 GRANT EXECUTE ON FUNCTION rystem_platform_dns_grant_list(uuid,uuid,bigint), rystem_platform_dns_grant_create(uuid,uuid,bigint,uuid,uuid,text,text), rystem_platform_dns_grant_revoke(uuid,uuid,bigint,uuid) TO {runtime};
@@ -2348,6 +2349,46 @@ public sealed class AdminHttpTests : PostgresHostFixture
             await Assert.ThrowsAsync<InvalidOperationException>(()=>
                 Rystem.CommunicationServices.Applications.Administration.RestoredDatabaseVerification.ValidateAsync(
                     production.Services,conflict,CancellationToken.None));
+            // With the marketplace on, its own restricted role is required at start and on restore (013).
+            var marketplace = "market_" + Guid.NewGuid().ToString("N");
+            await using (var setup = new NpgsqlCommand($"""
+                CREATE ROLE {marketplace} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                GRANT USAGE ON SCHEMA {schema} TO {marketplace};
+                GRANT EXECUTE ON FUNCTION rystem_marketplace_event(jsonb), rystem_marketplace_confirm_claim(integer),
+                    rystem_marketplace_confirm_result(text, boolean, text, integer), rystem_marketplace_status_claim(integer),
+                    rystem_marketplace_status_apply(jsonb), rystem_marketplace_refused(text),
+                    rystem_marketplace_hub_pause(integer),
+                    rystem_marketplace_usage_claim(uuid, integer, integer, jsonb),
+                    rystem_marketplace_usage_result(uuid, uuid, boolean, text, integer, jsonb),
+                    rystem_marketplace_usage_read_claim(integer), rystem_marketplace_usage_read_apply(jsonb),
+                    rystem_marketplace_purge()
+                    TO {marketplace};
+                """, owner))
+                await setup.ExecuteNonQueryAsync();
+            try
+            {
+                WebApplicationFactory<Program> Selling(string connection) => production.WithWebHostBuilder(builder =>
+                    builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:PostgresMarketplace"] = connection,
+                        ["Marketplace:Enabled"] = "true", ["Marketplace:HubUrl"] = "https://hub.invalid",
+                        ["Marketplace:HubApiKey"] = new string('h', 32), ["Marketplace:WebhookKey"] = new string('k', 32),
+                        ["Marketplace:SigningSecret"] = new string('s', 32), ["Marketplace:PortalUrl"] = "https://portal.example",
+                        ["Marketplace:Entra:ClientId"] = Guid.NewGuid().ToString(),
+                        ["Marketplace:Entra:ClientSecret"] = new string('c', 32)
+                    })));
+                await using (var privileged = Selling(ScopedConnection))
+                    Assert.ThrowsAny<Exception>(() => privileged.CreateClient());
+                await using var selling = Selling(RoleConnection(marketplace));
+                using var buyer = Client(selling);
+                Assert.Equal(3, await Rystem.CommunicationServices.Applications.Administration.RestoredDatabaseVerification.ValidateAsync(
+                    selling.Services, selling.Services.GetRequiredService<IConfiguration>(), CancellationToken.None));
+            }
+            finally
+            {
+                await using var cleanup = new NpgsqlCommand($"DROP OWNED BY {marketplace}; DROP ROLE {marketplace}", owner);
+                await cleanup.ExecuteNonQueryAsync();
+            }
             if(Environment.GetEnvironmentVariable("RESTORE_VERIFY_APPHOST") is { } executable)
             {
                 Assert.True(Path.IsPathFullyQualified(executable) && File.Exists(executable));

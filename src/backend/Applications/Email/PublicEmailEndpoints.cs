@@ -140,6 +140,8 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="idempotency_conflict"});
             case OutboxEnqueueStatus.RecipientSuppressed:
                 return Results.Conflict(new {code="recipient_suppressed"});
+            case OutboxEnqueueStatus.SubscriptionInactive:
+                return Results.Json(new {code="subscription_inactive"},statusCode:StatusCodes.Status403Forbidden);
             case OutboxEnqueueStatus.TransportNotConfigured:
                 return Results.Conflict(new {code="transport_not_configured"});
             case OutboxEnqueueStatus.SenderDomainNotReady:
@@ -190,6 +192,7 @@ public static class PublicEmailEndpoints
                 return Outcome(http,result.Status switch
                 {
                     TemplatedSendStatus.Conflict=>OutboxEnqueueStatus.Conflict,
+                    TemplatedSendStatus.SubscriptionInactive=>OutboxEnqueueStatus.SubscriptionInactive,
                     TemplatedSendStatus.RecipientSuppressed=>OutboxEnqueueStatus.RecipientSuppressed,
                     TemplatedSendStatus.TransportNotConfigured=>OutboxEnqueueStatus.TransportNotConfigured,
                     TemplatedSendStatus.SenderDomainNotReady=>OutboxEnqueueStatus.SenderDomainNotReady,

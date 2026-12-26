@@ -11,7 +11,7 @@ public enum TemplateTestStatus
 {
     Enqueued, Forbidden, NotFound, InvalidRequest, InvalidTemplate, Unrenderable, RecipientInvalid, SenderNotReady,
     SenderNotAllowed, TemplateUnavailable, VersionConflict, RequestReused, TransportNotConfigured, RecipientSuppressed,
-    SendingOnHold, LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady
+    SendingOnHold, LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive
 }
 
 public sealed record TemplateTestResult(TemplateTestStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null,

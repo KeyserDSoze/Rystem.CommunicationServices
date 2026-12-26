@@ -64,6 +64,7 @@ public static class MessageAdminEndpoints
             case TestSendStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
             case TestSendStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
             case TestSendStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
+            case TestSendStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
             case TestSendStatus.LimitReached:
                 http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
                     .ToString(CultureInfo.InvariantCulture);

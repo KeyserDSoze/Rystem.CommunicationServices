@@ -70,6 +70,8 @@ public sealed class SubmissionMailHandler(MailIdentity identity, IMailAuthentica
         SubmissionStatus.Author => new(550, "5.7.1", "The From header must be the envelope sender"),
         SubmissionStatus.Suppressed => new(550, "5.7.1", "This recipient is suppressed"),
         SubmissionStatus.OnHold => new(451, "4.7.1", "Sending is on hold for your organization"),
+        SubmissionStatus.SubscriptionInactive =>
+            new(550, "5.7.1", "Sending is not available: the subscription of your organization is not active"),
         SubmissionStatus.PrincipalLimit => new(451, "4.7.1", "Your sending limit is reached, try again later"),
         SubmissionStatus.OrganizationBusy => new(452, "4.3.1", "Your organization's sending limit is reached, try again later"),
         SubmissionStatus.TransportUnavailable => new(451, "4.3.5", "No way of sending is configured"),

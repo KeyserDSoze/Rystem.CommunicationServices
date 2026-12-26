@@ -54,6 +54,7 @@ function refusalOf(failure:unknown,t:T):Refusal|null{
     case "recipient_suppressed": case "sending_on_hold": return said([{section:"suppressions",label:"openSuppressions"}]);
     case "sender_not_ready": case "sender_domain_not_ready": return said([{section:"domains",label:"openDomains"}]);
     case "transport_not_configured": return said([{section:"delivery",label:"openDelivery"}]);
+    case "subscription_inactive": return said([{section:"subscription",label:"openSubscription"}]);
     case "test_limit_reached": return failure.retryAfter
       ?{text:t("testLimit").replace("%m",String(Math.ceil(failure.retryAfter/60))),links:[]}:said();
     default: return null;

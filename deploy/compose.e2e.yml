@@ -1,5 +1,5 @@
 # Disposable local stack: real backend, portal edge, public API edge, the edge of the mail settings page, a
-# synthetic identity provider, PostgreSQL, a DNS stub, a
+# synthetic identity provider, a stand-in for Licensing Hub (013), PostgreSQL, a DNS stub, a
 # simulated Azure DNS over the stub's records, a mail capture, and for direct delivery a delivery host,
 # a receiving server and the bounce listener. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
 # reaches Azure.
@@ -70,6 +70,7 @@ services:
       RYSTEM_MAIL_AUTH_PASSWORD: ${RYSTEM_MAIL_AUTH_PASSWORD:?}
       RYSTEM_MAIL_SUBMIT_PASSWORD: ${RYSTEM_MAIL_SUBMIT_PASSWORD:?}
       RYSTEM_MAIL_USER_PASSWORD: ${RYSTEM_MAIL_USER_PASSWORD:?}
+      RYSTEM_MARKETPLACE_PASSWORD: ${RYSTEM_MARKETPLACE_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
       RYSTEM_INBOUND_MAIL: "true"
@@ -137,6 +138,20 @@ services:
       MailUser__PublicUrl: https://my.${RYSTEM_HOST:?}:${RYSTEM_USER_PORT:?}
       MailUser__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.18
       MailIdentity__AllowedPrivateHosts__0: id.rystem-e2e-bounce.org
+      # Sold through the stand-in hub (013); customer administrators sign in with the stack's identity provider,
+      # which answers as Microsoft Entra ID does for a multi-tenant application.
+      Marketplace__Enabled: "true"
+      Marketplace__HubUrl: https://hub.rystem-e2e-bounce.org:8443
+      Marketplace__HubApiKey: ${HUB_API_KEY:?}
+      Marketplace__WebhookKey: ${HUB_WEBHOOK_KEY:?}
+      Marketplace__SigningSecret: ${HUB_SIGNING_SECRET:?}
+      Marketplace__PortalUrl: https://${RYSTEM_HOST:?}:${RYSTEM_ADMIN_PORT:?}
+      Marketplace__Entra__ClientId: 00000000-0000-4000-8000-000000000013
+      Marketplace__Entra__ClientSecret: ${ENTRA_CLIENT_SECRET:?}
+      Marketplace__Entra__Issuer: https://id.rystem-e2e-bounce.org:8443/{tenantid}/v2.0
+      Marketplace__Entra__AuthorizationEndpoint: https://id.rystem-e2e-bounce.org:8443/organizations/oauth2/v2.0/authorize
+      Marketplace__Entra__TokenEndpoint: https://id.rystem-e2e-bounce.org:8443/organizations/oauth2/v2.0/token
+      Marketplace__Entra__AllowedPrivateHosts__0: id.rystem-e2e-bounce.org
       # The settings the portal shows for a mail program.
       MailPlatform__ImapHostName: imap.rystem-e2e-bounce.org
       MailPlatform__SubmissionHostName: smtp.rystem-e2e-bounce.org
@@ -171,6 +186,7 @@ services:
       ConnectionStrings__PostgresDnsProvisioning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_dns_provisioning;Password=${RYSTEM_DNS_PROVISIONING_PASSWORD:?}"
       ConnectionStrings__PostgresMailMaintenance: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_mail_maintenance;Password=${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}"
       ConnectionStrings__PostgresMailUser: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_user;Password=${RYSTEM_MAIL_USER_PASSWORD:?}"
+      ConnectionStrings__PostgresMarketplace: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_marketplace;Password=${RYSTEM_MARKETPLACE_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/application.pfx:/tls/application.pfx:ro
       - ${RYSTEM_STATE:?}/tls/trust.crt:/tls/trust.crt:ro
@@ -232,6 +248,7 @@ services:
       --cert, /tls/edge.crt, --key, /tls/edge.key]
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:?}
     ports:
       - "127.0.0.1:${RYSTEM_IDP_PORT:?}:8443"
     volumes:
@@ -241,6 +258,31 @@ services:
     networks:
       stack:
         aliases: [id.rystem-e2e-bounce.org]
+    restart: unless-stopped
+
+  # Stands in for Licensing Hub (tools/e2e/licensing_hub.py): the platform calls it, and it sends signed webhooks to
+  # the public edge when the test, on loopback, asks. Not Licensing Hub.
+  hub:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/licensing_hub.py, --cert, /tls/edge.crt, --key, /tls/edge.key, --platform, email-edge,
+      --platform-name, "${RYSTEM_HOST:?}", --ca, /tls/ca.crt]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      HUB_API_KEY: ${HUB_API_KEY:?}
+      HUB_WEBHOOK_KEY: ${HUB_WEBHOOK_KEY:?}
+      HUB_SIGNING_SECRET: ${HUB_SIGNING_SECRET:?}
+    ports:
+      - "127.0.0.1:${RYSTEM_HUB_PORT:?}:8443"
+    volumes:
+      - ../tools/e2e/licensing_hub.py:/tools/licensing_hub.py:ro
+      - ${RYSTEM_STATE:?}/tls/edge.crt:/tls/edge.crt:ro
+      - ${RYSTEM_STATE:?}/tls/edge.key:/tls/edge.key:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
+    networks:
+      stack:
+        aliases: [hub.rystem-e2e-bounce.org]
     restart: unless-stopped
 
   email-edge:

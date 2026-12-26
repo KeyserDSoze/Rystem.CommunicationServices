@@ -411,6 +411,39 @@ public sealed class SubmissionTests : PostgresHostFixture
         Assert.Single(peer.Messages);
     }
 
+    private static Task SubscribeAsync(SubmissionLab lab, string state) => lab.Mail.ExecuteAsync($"""
+        INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) VALUES ('sub-1','{lab.Tenant}','{state}')
+        ON CONFLICT (subscription_id) DO UPDATE SET state='{state}'
+        """);
+
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("suspended")]
+    [InlineData("unsubscribed")]
+    public async Task A_subscription_that_is_not_active_stops_submission_before_the_message(string state)
+    {
+        await using var lab = await LabAsync();
+        await SubscribeAsync(lab, state);
+
+        Assert.Equal(SubmissionStatus.SubscriptionInactive,
+            await lab.Service().CheckAsync(lab.Identity, SubmissionLab.Address, [], Ct));
+        Assert.Equal(SubmissionStatus.SubscriptionInactive, (await lab.SubmitAsync()).Status);
+        Assert.Equal(0L, await CountAsync(lab, "email_outbox"));
+        Assert.Equal(0L, await CountAsync(lab, "marketplace_usage"));
+    }
+
+    [Fact]
+    public async Task Every_recipient_of_a_submitted_message_is_counted()
+    {
+        await using var lab = await LabAsync();
+        await SubscribeAsync(lab, "active");
+        var message = SubmissionLab.Message("Cc: second@example.org\r\n");
+
+        await lab.EnqueueAsync(message, "third@example.org", "second@example.org", "first@example.org");
+
+        Assert.Equal(3L, await lab.Mail.ScalarAsync<long>("SELECT sum(quantity) FROM marketplace_usage"));
+    }
+
     private sealed class BrokenStore : IContentStore
     {
         public Task<ContentReference> PutAsync(ContentKey key, Stream content, long maximumLength, CancellationToken ct) =>

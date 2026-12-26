@@ -71,6 +71,33 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
             verified = true;
         }
 
+        return await StartSessionAsync(admin, verified, tokens, known, ct);
+    }
+
+    /// <summary>Signs in an account whose identity Microsoft Entra ID has proved. A second factor required there
+    /// counts; otherwise the account's own is asked, as after a password.</summary>
+    public async Task<AdminLoginResult> LoginProvedAsync(Administrator admin, bool secondFactorProved, IPAddress? client,
+        string? knownBrowser, string? code, CancellationToken ct)
+    {
+        var (tokens, known) = await KnownBrowserAsync(knownBrowser, admin, ct);
+        var verified = secondFactorProved;
+        if (!verified && await mfa.FindAsync(admin.TenantId, admin.Id, ct) is { Secret: not null } factor)
+        {
+            if (string.IsNullOrEmpty(code)) return new(LoginStatus.MfaRequired);
+            foreach (var bucket in LoginThrottlePolicy.Buckets(client, admin.Id, admin.TenantId, admin.Username, known?.Digest))
+                if (!await sessions.ReserveAttemptAsync(bucket, ct))
+                    return new(LoginStatus.Throttled);
+            if (known is null && (factor.Blocked || !await sessions.ReserveAttemptAsync("code:" + admin.Id.ToString("N"), ct)))
+                return new(LoginStatus.Throttled);
+            if (!await mfa.VerifyAsync(admin, factor, code, ct)) return new(LoginStatus.MfaInvalid);
+            verified = true;
+        }
+        return await StartSessionAsync(admin, verified, tokens, known, ct);
+    }
+
+    private async Task<AdminLoginResult> StartSessionAsync(Administrator admin, bool verified, IReadOnlyList<Token> tokens,
+        Token? known, CancellationToken ct)
+    {
         var random = RandomNumberGenerator.GetBytes(32);
         if (!await sessions.CreateAsync(SHA256.HashData(random), admin, verified, ct))
             return new(LoginStatus.Invalid);
@@ -92,6 +119,10 @@ public sealed class AdminSessionService(IAdministratorStore administrators, IAdm
 
     public Task RevokeAsync(string? token, CancellationToken ct) =>
         Digest(token) is { } digest ? sessions.RevokeAsync(digest, ct) : Task.CompletedTask;
+
+    /// <summary>One sign-in attempt of a client, counted with its password attempts.</summary>
+    public Task<bool> ReserveSourceAttemptAsync(IPAddress? client, CancellationToken ct) =>
+        sessions.ReserveAttemptAsync("source-login:" + LoginThrottlePolicy.Client(client), ct);
 
     public Task<bool> ReservePasswordAttemptAsync(Guid adminId, CancellationToken ct) =>
         sessions.ReserveAttemptAsync("password:" + adminId.ToString("N"), ct);

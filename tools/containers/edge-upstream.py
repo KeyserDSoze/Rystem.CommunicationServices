@@ -21,7 +21,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "csrf": self.headers.get("X-CSRF-TOKEN"),
             "authorization": self.headers.get("Authorization"),
             "origin": self.headers.get("Origin"),
-            "idempotency": self.headers.get("Idempotency-Key")
+            "idempotency": self.headers.get("Idempotency-Key"),
+            "apiKey": self.headers.get("X-API-Key"),
+            "signature": self.headers.get("X-Agic-Signature"),
+            "eventId": self.headers.get("X-Agic-Event-Id"),
+            "length": int(self.headers.get("Content-Length", "0"))
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

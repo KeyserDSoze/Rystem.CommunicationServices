@@ -48,7 +48,7 @@ public sealed class MfaHttpTests : PostgresHostFixture
                     x.RoutePattern.RawText!, @"\{\w+:guid\}", Guid.NewGuid().ToString()).TrimEnd('/'))))
             .ToArray();
         string[] open = ["/api/admin/auth/csrf", "/api/admin/auth/me", "/api/admin/auth/login", "/api/admin/auth/password",
-            "/api/admin/auth/logout", Status, Enrollment, Confirm];
+            "/api/admin/auth/logout", "/api/admin/auth/entra", Status, Enrollment, Confirm];
         var restricted = routes.Where(x => !open.Contains(x.Path)).ToArray();
         Assert.True(restricted.Length >= 30);
         Assert.Contains(restricted, x => x.Path == Regenerate);

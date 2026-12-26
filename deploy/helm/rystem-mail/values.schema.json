@@ -285,6 +285,31 @@
         }
       }
     },
+    "marketplace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hubUrl": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9.-]+(:443)?(/[A-Za-z0-9._~/-]*)?)?$"
+        },
+        "webhookKeyHeader": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,100}$"
+        },
+        "entraClientId": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?$"
+        },
+        "emailTag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$"
+        }
+      }
+    },
     "mail": {
       "type": "object",
       "additionalProperties": false,

@@ -108,5 +108,75 @@ class Provider(unittest.TestCase):
         self.assertEqual(404, ask("GET", "/unknown")[0])
 
 
+DIRECTORY, PERSON = "d1e2c3b4-0000-4000-8000-000000000001", "a1b2c3d4-0000-4000-8000-000000000002"
+
+
+class Directories(unittest.TestCase):
+    """The same provider shaped like Microsoft Entra ID, for the sign-in of customer administrators (013)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key = oidc_provider.generate_key(1024)
+
+    def setUp(self):
+        self.provider = oidc_provider.Provider(ISSUER, self.key, client_secret="synthetic-client-secret")
+
+    def serve(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), oidc_provider.handler(self.provider))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def ask(method, path, body=None):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            connection.request(method, path, body, {"Content-Type": "application/x-www-form-urlencoded"} if body else {})
+            response = connection.getresponse()
+            result = response.status, response.getheader("Location"), response.read().decode()
+            connection.close()
+            return result
+
+        return ask
+
+    def sign_in(self, ask, directory=DIRECTORY, person=PERSON):
+        return ask("GET", "/organizations/approve?" + urllib.parse.urlencode(
+            {**asked(client_id="portal"), "directory": directory, "person": person}))
+
+    def redeem(self, ask, location, secret="synthetic-client-secret"):
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["code"][0]
+        return ask("POST", "/organizations/oauth2/v2.0/token", urllib.parse.urlencode({
+            "grant_type": "authorization_code", "client_id": "portal", "code": code, "code_verifier": VERIFIER,
+            "redirect_uri": REDIRECT, **({"client_secret": secret} if secret else {})}))
+
+    def test_each_directory_has_its_own_issuer_over_shared_endpoints(self):
+        ask = self.serve()
+        metadata = json.loads(ask("GET", f"/{DIRECTORY}/v2.0/.well-known/openid-configuration")[2])
+        self.assertEqual(f"{ISSUER}/{DIRECTORY}/v2.0", metadata["issuer"])
+        self.assertEqual(ISSUER + "/organizations/oauth2/v2.0/authorize", metadata["authorization_endpoint"])
+        self.assertEqual(ISSUER + "/organizations/oauth2/v2.0/token", metadata["token_endpoint"])
+        self.assertEqual(ISSUER + "/keys", metadata["jwks_uri"])
+        self.assertEqual(404, ask("GET", "/common/v2.0/.well-known/openid-configuration")[0])
+        status, _, page = ask("GET", "/organizations/oauth2/v2.0/authorize?" + urllib.parse.urlencode(asked()))
+        self.assertEqual(200, status)
+        self.assertIn('action="/organizations/approve"', page)
+
+    def test_the_identity_token_names_the_directory_the_person_and_the_second_factor(self):
+        ask = self.serve()
+        status, location, _ = self.sign_in(ask)
+        self.assertEqual(302, status)
+        status, _, answer = self.redeem(ask, location)
+        self.assertEqual(200, status)
+        claims = json.loads(part(json.loads(answer)["id_token"].split(".")[1]))
+        self.assertEqual((f"{ISSUER}/{DIRECTORY}/v2.0", DIRECTORY, PERSON, "portal", "n-1", ["pwd", "mfa"]),
+                         tuple(claims[x] for x in ("iss", "tid", "oid", "aud", "nonce", "amr")))
+        self.assertNotIn("email", claims)
+
+    def test_the_code_needs_the_client_secret_and_identifiers_are_identifiers(self):
+        ask = self.serve()
+        for secret in ("", "another-secret"):
+            self.assertEqual(400, self.redeem(ask, self.sign_in(ask)[1], secret)[0], secret)
+        self.assertEqual(400, self.sign_in(ask, directory="contoso")[0])
+        self.assertEqual(400, self.sign_in(ask, person="maria")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -196,6 +196,42 @@ for action in enrollment confirm recovery-codes; do
   test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/auth/mfa/$action")" = 200
   test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/mfa/$action")" = 404
 done
+# Azure Marketplace (013). The portal document takes one fixed word from the Microsoft sign-in, and nothing else.
+for outcome in signed-in code choose unknown failed; do
+  require_headers 200 "$url/?entra=$outcome"
+done
+for query in 'entra=other' 'entra=failed&x=1' 'x=1&entra=failed' 'entra=' 'entra=fail%65d'; do
+  require_headers 400 "$url/?$query"
+done
+# Where Microsoft sends the browser back: a long code is normal.
+callback="$url/api/admin/auth/entra/callback"
+long="$(head -c 3000 /dev/zero | tr '\0' a)"
+request -o "$work/callback.json" "$callback?code=0.AXoA-$long&state=synthetic_state&session_state=00000000-0000-0000-0000-000000000001"
+python3 - "$work/callback.json" <<'PY'
+import json, sys
+x=json.load(open(sys.argv[1]))
+assert x["path"].startswith("/api/admin/auth/entra/callback?code=0.AXoA-") and x["method"] == "GET"
+PY
+test "$(request -o /dev/null -w '%{http_code}' "$callback?error=access_denied&error_description=The+user%3a+declined.&state=x")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$callback?code=$long$long")" = 400
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$callback")" = 404
+for path in entra entra/pending; do
+  test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/$path")" = 200
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/auth/$path")" = 404
+  test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/$path?synthetic=1")" = 400
+done
+for action in start select second-factor; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/auth/entra/$action")" = 200
+  test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/auth/entra/$action")" = 404
+done
+colleague="$url/api/admin/organizations/current/administrators/entra"
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$colleague")" = 200
+test "$(request -o /dev/null -w '%{http_code}' "$colleague")" = 404
+for view in subscription subscriptions; do
+  test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/marketplace/$view")" = 200
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/marketplace/$view")" = 404
+done
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/marketplace/webhook")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness")" = 200
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$url/api/admin/email/readiness")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/admin/email/readiness?tenant=synthetic")" = 400

@@ -1,9 +1,11 @@
 using Npgsql;
 using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Applications.Marketplace;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Marketplace;
 
 namespace Rystem.CommunicationServices.Applications.Administration;
 
@@ -24,6 +26,12 @@ public static class RestoredDatabaseVerification
             throw new InvalidOperationException("Restored database is not initialized.");
         ct.ThrowIfCancellationRequested();
         var roles=2;
+        var marketplace=MarketplaceRoles.Read(configuration);
+        if(marketplace.Webhook || marketplace.Workers)
+        {
+            await services.GetRequiredService<PostgresMarketplaceStore>().ValidateAsync(ct);
+            roles++;
+        }
         if(EmailTemplatesConfiguration.Enabled(configuration))
             await services.GetRequiredService<Rystem.CommunicationServices.Infrastructures.Templates.PostgresTemplateStore>()
                 .ValidateAsync(ct);

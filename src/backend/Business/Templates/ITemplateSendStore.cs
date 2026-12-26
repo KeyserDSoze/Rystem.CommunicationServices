@@ -7,8 +7,7 @@ public enum TemplatedSendStatus
 {
     Denied, New, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured,
     Unavailable, InvalidVariables, MissingVariable, InvalidVariable, RenderedTooLarge, RenderedEmpty, InvalidSubject, SenderDomainNotReady,
-    RecipientUnsubscribed, UnsubscribeUnavailable
-}
+    RecipientUnsubscribed, UnsubscribeUnavailable, SubscriptionInactive }
 
 /// <summary>Variable is a name path of the template, never a value.</summary>
 public sealed record TemplatedSendResult(TemplatedSendStatus Status, Guid? MessageId = null, int? Version = null,

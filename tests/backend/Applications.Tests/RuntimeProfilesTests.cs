@@ -210,4 +210,23 @@ public sealed class RuntimeProfilesTests
         config[key]=value;
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
     }
+
+    // The marketplace has a public route, workers and a sign-in: every other profile refuses its switch.
+    [Theory]
+    [InlineData("Administration",true)]
+    [InlineData("EmailApi",true)]
+    [InlineData("Dispatch",true)]
+    [InlineData("DnsRefresh",false)]
+    [InlineData("Retention",false)]
+    [InlineData("DnsProvisioning",false)]
+    [InlineData("HealthOnly",false)]
+    [InlineData("MailUser",false)]
+    public void TheMarketplaceBelongsToThreeProfiles(string profile,bool served)
+    {
+        var config=Config(profile);
+        if(profile=="HealthOnly") config["Administration:Enabled"]="false";
+        config["Marketplace:Enabled"]="true";
+        if(served) Assert.NotEqual(RuntimeProfile.Combined,RuntimeProfiles.Read(config,true));
+        else Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
 }

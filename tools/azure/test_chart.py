@@ -36,11 +36,19 @@ CAPABILITIES = {
     "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
+    "PostgresMarketplace": "rystem_marketplace",
 }
 IDS = {name: guid(number) for number, name in enumerate(CAPABILITIES, 100)}
 IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav")
 WEB = {"portal", "api", "dispatch", "dns", "retention"}
 MAIL = {"user", "mx", "imap", "submission"}
+
+
+MARKETPLACE = {"enabled": True, "hubUrl": "https://hub.example.net", "entraClientId": guid(9)}
+
+
+def selling(**overrides):
+    return values(**{"marketplace": MARKETPLACE, **overrides})
 
 
 def values(mail=False, direct=False, **overrides):
@@ -507,6 +515,95 @@ class Jobs(ChartTest):
         self.assertIn(mailboxes, sql)
 
 
+class Marketplace(ChartTest):
+    """Selling through the Licensing Hub (specification 013): off by default, each role holds only its own part."""
+
+    def settings(self, objects, name):
+        template = self.workloads(objects)[name]
+        env = self.env(self.containers(template)["application"])
+        reader = self.containers(template).get("secrets")
+        secrets = json.loads(self.env(reader)["SECRETS"])["env"] if reader else {}
+        return ({key: value for key, value in env.items() if key.startswith("Marketplace__")},
+                {key: value for key, value in secrets.items() if key.startswith("Marketplace__")},
+                "ConnectionStrings__PostgresMarketplace" in env)
+
+    def test_an_installation_does_not_sell_unless_asked(self):
+        for document in (values(), values(mail=True, direct=True), values(marketplace={"enabled": False})):
+            objects = self.render(document)
+            for name, template in self.workloads(objects).items():
+                if name.startswith("db-") or name == "seed":
+                    continue
+                text = json.dumps(template)
+                self.assertNotIn("Marketplace", text, name)
+                self.assertNotIn("marketplace", text, name)
+
+    def test_each_role_gets_only_its_own_settings_secrets_and_connection(self):
+        objects = self.render(selling(mail=True, direct=True))
+        self.assertEqual(({"Marketplace__Enabled": "true", "Marketplace__WebhookKeyHeader": "X-API-Key"},
+                          {"Marketplace__WebhookKey": "marketplace-webhook-key",
+                           "Marketplace__SigningSecret": "marketplace-signing-secret"}, True),
+                         self.settings(objects, "api"))
+        self.assertEqual(({"Marketplace__Enabled": "true", "Marketplace__HubUrl": "https://hub.example.net",
+                           "Marketplace__Tags__Email": "email_sent"},
+                          {"Marketplace__HubApiKey": "marketplace-hub-api-key"}, True),
+                         self.settings(objects, "dispatch"))
+        self.assertEqual(({"Marketplace__Enabled": "true", "Marketplace__PortalUrl": "https://portal.example.com",
+                           "Marketplace__Entra__ClientId": guid(9), "Marketplace__Tags__Email": "email_sent"},
+                          {"Marketplace__Entra__ClientSecret": "marketplace-entra-client-secret"}, False),
+                         self.settings(objects, "portal"))
+        for name in ("user", "dns", "retention", "mx", "imap", "submission", "delivery"):
+            self.assertEqual(({}, {}, False), self.settings(objects, name), name)
+        env = self.env(self.containers(self.workloads(objects)["api"])["application"])
+        self.assertIn("Username=rystem_marketplace;", env["ConnectionStrings__PostgresMarketplace"])
+        self.assertEqual(IDS["PostgresMarketplace"],
+                         env["DatabaseAuthentication__ManagedIdentityClientIds__PostgresMarketplace"])
+
+    def test_the_tag_of_sent_email_is_the_same_for_the_workers_and_the_portal(self):
+        objects = self.render(selling(marketplace={**MARKETPLACE, "emailTag": "mail.sent"}))
+        self.assertEqual(["mail.sent", "mail.sent", None],
+                         [self.settings(objects, name)[0].get("Marketplace__Tags__Email")
+                          for name in ("dispatch", "portal", "api")])
+        self.refused(values(marketplace={**MARKETPLACE, "emailTag": "two words"}), "emailTag")
+
+    def test_no_secret_of_the_marketplace_is_in_a_value_of_the_release(self):
+        for document in (selling(marketplace={**MARKETPLACE, "hubApiKey": "x" * 32}),
+                         selling(marketplace={**MARKETPLACE, "webhookKey": "x" * 32})):
+            self.refused(document, "schema")
+
+    def test_the_hub_is_public_https_and_the_app_registration_is_named(self):
+        for change, expected in ((dict(hubUrl=""), "marketplace.hubUrl"),
+                                 (dict(hubUrl="http://hub.example.net"), "hubUrl"),
+                                 (dict(hubUrl="https://hub.example.net:8443"), "hubUrl"),
+                                 (dict(hubUrl="https://user@hub.example.net"), "hubUrl"),
+                                 (dict(entraClientId=""), "marketplace.entraClientId"),
+                                 (dict(entraClientId="mail"), "entraClientId"),
+                                 (dict(webhookKeyHeader="X Key"), "webhookKeyHeader")):
+            with self.subTest(change=change):
+                self.refused(values(marketplace={**MARKETPLACE, **change}), expected)
+
+    def test_the_workers_and_the_sign_in_may_reach_their_services(self):
+        policies = self.of(self.render(selling()), "NetworkPolicy")
+        for name in ("dispatch", "portal"):
+            open_https = [rule for rule in policies[name]["spec"]["egress"]
+                          if any(peer.get("ipBlock", {}).get("cidr") == "0.0.0.0/0" for peer in rule.get("to", []))
+                          and {"protocol": "TCP", "port": 443} in rule.get("ports", [])]
+            self.assertEqual(1, len(open_https), name)
+
+    def test_the_webhook_is_served_by_the_public_edge_only(self):
+        configs = self.of(self.render(selling()), "ConfigMap")
+        self.assertIn("/api/marketplace/webhook", configs["api-edge"]["data"]["nginx.conf"])
+        self.assertNotIn("/api/marketplace/webhook", configs["portal-edge"]["data"]["nginx.conf"])
+
+    def test_the_extra_connections_are_budgeted(self):
+        document = selling(database={"maxConnections": 10000}, services={"api": {"maxReplicas": 9}})
+        budget = self.of(self.render(document), "ConfigMap")["connection-budget"]["data"]
+        # 9 replicas and one more, 8 capabilities of 3 connections.
+        self.assertEqual("240", budget["api"])
+        # 2 replicas and one more, 5 capabilities.
+        self.assertEqual("45", budget["dispatch"])
+        self.render(selling(mail=True, direct=True))
+
+
 class Certificates(ChartTest):
     def test_certificates_are_issued_by_dns_challenge_for_every_public_name(self):
         objects = self.render(values(mail=True))
@@ -543,13 +640,18 @@ class TerraformContract(ChartTest):
     """infra/azure/aks/federations.json: what Terraform lets each workload be and read."""
 
     def test_every_workload_uses_exactly_the_identities_and_secrets_terraform_grants(self):
+        for sells in (False, True):
+            with self.subTest(marketplace=sells):
+                self.assert_identities_match((selling if sells else values)(
+                    direct=True, features={"dnsProviders": ["azure_dns"]}), {"marketplace"} if sells else set())
+
+    def assert_identities_match(self, document, switched_on):
         model = json.loads((ROOT / "infra/azure/aks/federations.json").read_text(encoding="utf-8"))
-        document = values(direct=True, features={"dnsProviders": ["azure_dns"]})
         ids = document["azure"]["identities"]
         names = {client: f"capability:{name}" for name, client in ids["capabilities"].items()}
         names.update({client: f"secrets:{name}" for name, client in ids["secrets"].items()})
         names.update({ids[name]: name for name in ("owner", "admin", "seed", "content", "keyring", "dns")})
-        flags = {"", "mail", "direct", "dns", "zones"}
+        flags = {"", "mail", "direct", "dns", "zones"} | switched_on
 
         def granted(groups):
             return {item for flag, items in groups.items() if flag in flags for item in items}
