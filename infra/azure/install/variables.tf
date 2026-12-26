@@ -56,17 +56,69 @@ variable "api_hostname" {
 }
 
 variable "dns_zone_id" {
-  description = "Optional Azure DNS zone containing api_hostname; the records for the managed certificate are then created too."
+  description = "Optional Azure DNS zone containing api_hostname and the names of the mail server; their records are then created too."
   type        = string
   default     = null
 
   validation {
     condition = var.dns_zone_id == null ? true : (
       can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/dnsZones/[a-z0-9._-]+$", var.dns_zone_id)) &&
-      var.api_hostname != null &&
-      endswith(coalesce(var.api_hostname, "-"), ".${try(element(split("/", var.dns_zone_id), 8), "")}")
+      (var.api_hostname != null || var.mail_server != null) &&
+      alltrue([for name in compact([var.api_hostname, try(var.mail_server.hostname, null), try(var.mail_server.imap_hostname, null), try(var.mail_server.submission_hostname, null)]) :
+      endswith(name, ".${try(element(split("/", var.dns_zone_id), 8), "")}")])
     )
-    error_message = "Supply the resource ID of the public Azure DNS zone that contains api_hostname."
+    error_message = "Supply the resource ID of the public Azure DNS zone that contains api_hostname and every name of mail_server."
+  }
+}
+
+variable "mail_server" {
+  description = "Optional mail server (receiving, IMAP, submission and, if asked for, direct delivery) on one Linux VM with a fixed public address. Null installs no mail server."
+  type = object({
+    hostname            = string
+    imap_hostname       = optional(string)
+    submission_hostname = optional(string)
+    # Contact of the certificate account; setting it accepts the terms of Let's Encrypt.
+    acme_email     = string
+    ssh_public_key = string
+    # SSH stays closed without them; the installer works through the Azure management API.
+    ssh_source_ranges = optional(list(string), [])
+    # Needs outbound TCP 25, which Azure gives only to some subscription types.
+    direct_delivery  = optional(bool, false)
+    egress_check_url = optional(string)
+    vm_size          = optional(string, "Standard_B2as_v2")
+  })
+  default = null
+
+  validation {
+    condition = var.mail_server == null ? true : alltrue([
+      for name in [var.mail_server.hostname, coalesce(var.mail_server.imap_hostname, var.mail_server.hostname), coalesce(var.mail_server.submission_hostname, var.mail_server.hostname)] :
+      length(name) <= 253 && can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.){2,}[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", name))
+    ])
+    error_message = "Use lowercase host names below a domain you control, such as mail.example.com."
+  }
+
+  validation {
+    condition = var.mail_server == null ? true : (
+      can(regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", var.mail_server.acme_email)) &&
+      can(regex("^(ssh-rsa|ssh-ed25519) [A-Za-z0-9+/=]+", var.mail_server.ssh_public_key))
+    )
+    error_message = "mail_server needs an e-mail address for the certificate authority and an RSA or Ed25519 SSH public key."
+  }
+
+  validation {
+    condition = var.mail_server == null ? true : alltrue([
+      for range in var.mail_server.ssh_source_ranges : try(
+        can(cidrnetmask(range)) && tonumber(split("/", range)[1]) >= 16 && cidrhost(range, 0) == split("/", range)[0],
+      false)
+    ])
+    error_message = "ssh_source_ranges lists public IPv4 ranges such as 203.0.113.10/32; /16 is the widest accepted."
+  }
+
+  validation {
+    condition = var.mail_server == null ? true : (
+      !var.mail_server.direct_delivery || can(regex("^https://[A-Za-z0-9._~:/?&=%-]+$", var.mail_server.egress_check_url))
+    )
+    error_message = "Direct delivery needs egress_check_url, an HTTPS service that answers with the address it sees."
   }
 }
 
@@ -161,11 +213,13 @@ variable "images" {
     resolver    = string
     database    = string
     seed        = string
+    mailhost    = optional(string)
+    clamav      = optional(string)
   })
   default = null
 
   validation {
-    condition     = var.images == null ? true : alltrue([for digest in values(var.images) : can(regex("^sha256:[0-9a-f]{64}$", digest)) && digest != "sha256:0000000000000000000000000000000000000000000000000000000000000000"])
+    condition     = var.images == null ? true : alltrue([for digest in values(var.images) : digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", digest)) && digest != "sha256:0000000000000000000000000000000000000000000000000000000000000000"])
     error_message = "Images are selected by nonzero sha256 digest."
   }
 }
@@ -180,18 +234,33 @@ variable "app_release" {
       resolver    = string
       database    = string
       seed        = string
+      mailhost    = optional(string)
+      clamav      = optional(string)
     })
     secret_versions = map(string)
     email_templates = optional(bool, false)
+    mail            = optional(bool, false)
+    reverse_fqdn    = optional(string)
   })
   default = null
 
   validation {
     condition = var.app_release == null ? true : (
-      alltrue([for digest in values(var.app_release.images) : can(regex("^sha256:[0-9a-f]{64}$", digest)) && digest != "sha256:0000000000000000000000000000000000000000000000000000000000000000"]) &&
-      jsonencode(sort(keys(var.app_release.secret_versions))) == jsonencode(["backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key", "relay-credential-key"]) &&
+      alltrue([for digest in values(var.app_release.images) : digest == null ? true : can(regex("^sha256:[0-9a-f]{64}$", digest)) && digest != "sha256:0000000000000000000000000000000000000000000000000000000000000000"]) &&
+      contains([
+        jsonencode(["backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key", "relay-credential-key"]),
+        jsonencode(["backend-ca", "backend-pfx", "backend-pfx-password", "content-encryption-key", "dkim-wrapping-key", "dns-credential-key", "relay-credential-key"]),
+      ], jsonencode(sort(keys(var.app_release.secret_versions)))) &&
       alltrue([for version in values(var.app_release.secret_versions) : can(regex("^[0-9a-f]{32}$", version))])
     )
     error_message = "A release needs image digests and one version of each runtime secret."
+  }
+
+  validation {
+    condition = var.app_release == null ? true : !var.app_release.mail || (
+      var.app_release.images.mailhost != null && var.app_release.images.clamav != null &&
+      contains(keys(var.app_release.secret_versions), "content-encryption-key")
+    )
+    error_message = "A release with mail needs the mail images and the content key."
   }
 }

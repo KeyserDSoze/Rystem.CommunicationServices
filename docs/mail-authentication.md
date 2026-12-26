@@ -53,7 +53,7 @@ docker compose --env-file <private paths file> -f deploy/compose.mail.yml up -d
 
 `ContentStorage__*` and the [virus scanner](mailboxes.md#virus-scanner) are those of [mailboxes](mailboxes.md#content-storage). The delivery host and the application send what was submitted, so they need the same `ContentStorage__*` settings and keys, or accepted messages wait with `content_unavailable` until they expire. With `ContentStorage__Mode=Local`, set `RYSTEM_CONTENT_DIR` to one folder, writable by UID 1654, for every compose file, and add `-f deploy/compose.content.yml` to the application's command. A certificate is replaced by replacing the two files.
 
-The database logins are `rystem_mail_auth`, `rystem_mail_submit` and `rystem_mail_access`, with password authentication only. Azure managed identities are not supported by these two hosts, and the Azure installation does not deploy them: it needs hosts with raw TCP ingress on 993, 465 and 587, their logins and certificates.
+The database logins are `rystem_mail_auth`, `rystem_mail_submit` and `rystem_mail_access`, with a password or, with `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__<capability>`, an Azure managed identity and no password. The [Azure installation](azure-install.md#mail-server-optional) deploys these hosts that way on its optional mail server.
 
 The health port (8081, `/health/live` and `/health/ready`) is private. Behind a proxy that hides client addresses, set `MailHost__ProxyProtocol__*`; without the real address, the limits above count the proxy.
 

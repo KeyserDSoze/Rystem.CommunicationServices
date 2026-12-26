@@ -102,6 +102,12 @@ Same grant files everywhere: `deploy/database/roles/*.sql`, applied by `deploy/d
 
 Because provisioning both precedes (schema ownership) and follows (grants) migration, the job has two explicit modes. Local Compose uses password mode with SCRAM verifiers. `tools/azure/prepare_sql_principals.py` keeps the role-name mapping as the single source.
 
+### Optional mail server (007-PD-20)
+
+`infra/azure/install/mail.tf` adds, only with `mail_server`, a subnet with its security group, a static public IP, a `Standard_B2as_v2` VM, a `mail-content` container identity and a vault reader identity, and renders a Compose file, the resolver configuration and nonsecret settings. `infra/azure/install/vm/mail.sh` is the only code on the server: `deploy`, `prepare` (before every start: remove leftover containers, read the keys into memory, buffer folders, firewall), `certificates` (certbot deploy hook) and `stop`. `tools/azure/install.py` stops the hosts before the database jobs, deploys after the applications through `az vm run-command`, checks the last line of the output, sets the reverse DNS once the name resolves, and removes the server only with `--remove-mail-server`. Database logins are Entra tokens of one identity per capability; the grant job applies the grant files of the mail roles.
+
+The bounce host is the full `mx` role. The section below is the earlier GM-B design; where it differs, this one applies.
+
 ### Mail VM (GM-B only)
 
 Ubuntu LTS defined in Terraform, no inbound public access until bounce reception is enabled, patching enabled. Cloud-init installs Docker and systemd units without secrets. Runs Unbound and the `mailhost` image as `delivery` with the delivery identities, pinned vault secrets and a stop timeout longer than the drain deadline. A single VM is a single point of failure for delivery: queued mail waits, nothing is lost; recovery is redeploy.

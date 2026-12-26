@@ -1,4 +1,5 @@
 """Offline tests of the one-command installer; Azure, Terraform and Docker are simulated."""
+import base64
 import contextlib
 import io
 import json
@@ -12,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SUBSCRIPTION = "11111111-1111-4111-8111-111111111111"
 VAULT_ID = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/mail-rg/providers/Microsoft.KeyVault/vaults/mail-kv"
 PASSWORD = "correct-horse-battery-staple-unique"
+BASE_IMAGES = [key for key in ("application", "portal_edge", "api_edge", "resolver", "database", "seed")]
+MAIL_SERVER = {"hostname": "mail.example.com", "acme_email": "operations@example.com",
+               "ssh_public_key": "ssh-ed25519 AAAA operator"}
+ADDRESS = "203.0.113.50"
+SERVER = {"vm_name": "mail-mail", "public_ip": ADDRESS, "private_ip": "10.60.3.4", "hostnames": ["mail.example.com"],
+          "direct_delivery": False}
+DEPLOYMENT = {"compose.yml": "services: {}\n", "unbound.conf": "server:\n", "server.env": "SERVICES='mx'\n",
+              "mail.sh": "#!/bin/bash\n"}
 OWNER = [{"actions": ["*"], "notActions": []}]
 CONTRIBUTOR = {"actions": ["*"], "notActions": ["Microsoft.Authorization/*/Delete", "Microsoft.Authorization/*/Write",
                                                  "Microsoft.Authorization/elevateAccess/Action"]}
@@ -50,6 +59,10 @@ class FakeAzure:
         self.apply_errors = []
         self.build_error = None
         self.status_errors = 0
+        self.mail = None
+        self.server_scripts = []
+        self.server_answers = {}
+        self.fail_reverse_dns = False
 
     def __call__(self, args, cwd=None, capture=True):
         self.calls.append(list(args))
@@ -89,6 +102,8 @@ class FakeAzure:
             name = args[args.index("--name") + 1]
             if name.endswith("-seed"):
                 self.secrets.update(install.SECRETS)
+                if self.mail:
+                    self.secrets.add(install.CONTENT_SECRET)
             return f"{name}-run"
         if line.startswith("az containerapp job execution show"):
             if self.status_errors:
@@ -97,6 +112,14 @@ class FakeAzure:
             name = args[args.index("--name") + 1]
             results = self.job_results.get(name)
             return results.pop(0) if results else "Succeeded"
+        if line.startswith("az vm run-command invoke"):
+            script = Path(args[args.index("--scripts") + 1][1:]).read_text(encoding="utf-8")
+            self.server_scripts.append(script)
+            step = "deploy" if "mail.sh deploy" in script else "stop"
+            default = "RYSTEM_DEPLOY_OK" if step == "deploy" else "RYSTEM_STOP_OK"
+            answer = self.server_answers.get(step, default)
+            return json.dumps({"value": [{"code": "ProvisioningState/succeeded",
+                                          "message": f"Enable succeeded: \n[stdout]\n{answer}\n\n[stderr]\n"}]})
         if line.startswith("az containerapp hostname list"):
             return json.dumps(self.hostnames)
         return ""
@@ -113,6 +136,9 @@ class FakeAzure:
                 "portal_url": "https://portal.example",
                 "api_url": "https://api.example",
                 "api_custom_domain": self.custom_domain,
+                "mail_server": self.mail,
+                "mail_deployment": DEPLOYMENT if self.mail and ((self.deployment or {}).get("app_release") or {})
+                                   .get("mail") else None,
             }
             return json.dumps({name: {"value": value} for name, value in outputs.items()})
         if "apply" in args:
@@ -120,6 +146,9 @@ class FakeAzure:
                 raise install.CommandError("terraform", "")
             phase = [a for a in args if a.startswith("-var-file=")][-1].split("=", 1)[1]
             values = json.loads(Path(phase).read_text(encoding="utf-8"))
+            if self.fail_reverse_dns and (values["app_release"] or {}).get("reverse_fqdn"):
+                raise install.CommandError("terraform", "")
+            self.calls.append(["applied", json.dumps(values)])
             self.applies.append(values)
             self.deployment = values
             state = [a for a in args if a.startswith("-state=")][0].split("=", 1)[1]
@@ -137,7 +166,8 @@ class FakeAzure:
             return ""
         if name not in self.secrets:
             raise install.CommandError("az", "Not Found({\"error\":{\"code\":\"SecretNotFound\"}})")
-        version = f"{install.SECRETS.index(name) + 1:032x}" if name in install.SECRETS else "f" * 32
+        known = (*install.SECRETS, install.CONTENT_SECRET)
+        version = f"{known.index(name) + 1:032x}" if name in known else "f" * 32
         return json.dumps({"properties": {
             "secretUriWithVersion": f"https://mail-kv.vault.azure.net/secrets/{name}/{version}"}})
 
@@ -150,7 +180,7 @@ def stage_nothing(commit, directory):
     return contexts
 
 
-class InstallerTests(unittest.TestCase):
+class Installation(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -166,6 +196,12 @@ class InstallerTests(unittest.TestCase):
 
     def install(self, **options):
         self.asked = []
+        self.lookups = []
+        addresses = options.pop("addresses", {"mail.example.com": {ADDRESS}})
+
+        def resolve(name):
+            self.lookups.append(name)
+            return addresses.get(name, set())
 
         def password():
             self.asked.append("password")
@@ -173,7 +209,7 @@ class InstallerTests(unittest.TestCase):
 
         installer = install.Installer(
             self.settings, run=self.azure, password=password, confirm=options.pop("confirm", lambda text: True),
-            sleep=lambda seconds: None, probe=lambda url: True, stage=stage_nothing,
+            sleep=lambda seconds: None, probe=lambda url: True, stage=stage_nothing, resolve=resolve,
             which=options.pop("which", installed), **options)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
@@ -186,16 +222,18 @@ class InstallerTests(unittest.TestCase):
     def started_jobs(self):
         return [call[call.index("--name") + 1] for call in self.commands("az", "containerapp", "job", "start")]
 
+
+class InstallerTests(Installation):
     def test_first_installation_builds_prepares_and_then_serves(self):
         output = self.install()
         foundation, jobs, serving = self.azure.applies
         self.assertEqual({"images": None, "app_release": None}, foundation)
-        self.assertEqual(set(install.IMAGES), set(jobs["images"]))
+        self.assertEqual(set(BASE_IMAGES), set(jobs["images"]))
         self.assertIsNone(jobs["app_release"])
         self.assertEqual(jobs["images"], serving["app_release"]["images"])
         self.assertEqual(set(install.SECRETS), set(serving["app_release"]["secret_versions"]))
         self.assertEqual(["mail-seed", "mail-db-prepare", "mail-db-migrate", "mail-db-grant"], self.started_jobs())
-        self.assertEqual(len(install.IMAGES), len(self.commands("az", "acr", "build")))
+        self.assertEqual(len(BASE_IMAGES), len(self.commands("az", "acr", "build")))
         self.assertIn("--target", self.commands("az", "acr", "build")[0])
         self.assertIn("https://portal.example", output)
         self.assertIn("admin", output)
@@ -260,7 +298,7 @@ class InstallerTests(unittest.TestCase):
     def test_local_build_pushes_with_docker(self):
         self.install(local_build=True)
         self.assertEqual([], self.commands("az", "acr", "build"))
-        self.assertEqual(len(install.IMAGES), len(self.commands("docker", "push")))
+        self.assertEqual(len(BASE_IMAGES), len(self.commands("docker", "push")))
 
     def test_a_job_is_retried_while_permissions_propagate(self):
         self.azure.job_results["mail-seed"] = ["Running", "Failed", "Succeeded"]
@@ -441,6 +479,126 @@ class InstallerTests(unittest.TestCase):
                          sorted(image.repository for image in install.IMAGES.values()))
 
 
+class MailServerTests(Installation):
+    """The optional mail server (mail_server in the settings)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_settings(mail_server=MAIL_SERVER)
+        self.azure.mail = SERVER
+
+    def installed(self, **release):
+        """An installation that runs a mail server."""
+        previous = {"images": {"application": "sha256:" + "a" * 64},
+                    "app_release": {"images": {}, "secret_versions": {}, "mail": True, **release}}
+        self.azure = FakeAzure(previous)
+        self.azure.mail = SERVER
+        (self.folder / "mail.tfstate").write_text("{}", encoding="utf-8")
+        return previous
+
+    def position(self, predicate):
+        return next(index for index, call in enumerate(self.azure.calls) if predicate(call))
+
+    def server_step(self, step):
+        return self.position(lambda call: call[:4] == ["az", "vm", "run-command", "invoke"]) if step == "stop" else max(
+            index for index, call in enumerate(self.azure.calls) if call[:4] == ["az", "vm", "run-command", "invoke"])
+
+    def test_first_installation_deploys_the_server_after_the_applications(self):
+        output = self.install()
+        jobs, serving = self.azure.applies[1], self.azure.applies[2]
+        self.assertEqual({*BASE_IMAGES, "mailhost", "clamav"}, set(jobs["images"]))
+        self.assertIn(install.CONTENT_SECRET, serving["app_release"]["secret_versions"])
+        self.assertTrue(serving["app_release"]["mail"])
+        self.assertEqual(1, len(self.azure.server_scripts))
+        script = self.azure.server_scripts[0]
+        for name, text in DEPLOYMENT.items():
+            self.assertIn(base64.b64encode(text.encode()).decode(), script, name)
+        self.assertIn("/opt/rystem/mail.sh deploy", script)
+        released = self.position(lambda call: call[0] == "applied" and '"mail": true' in call[1])
+        self.assertLess(released, self.server_step("deploy"))
+        for text in ("mail.example.com", ADDRESS, "letsencrypt.org"):
+            self.assertIn(text, output)
+        registered = [call[call.index("--namespace") + 1] for call in self.commands("az", "provider", "register")]
+        self.assertIn("Microsoft.Compute", registered)
+
+    def test_reverse_dns_is_set_once_the_name_leads_to_the_server(self):
+        self.install()
+        self.assertEqual("mail.example.com", self.azure.applies[-1]["app_release"]["reverse_fqdn"])
+        self.assertIsNone(self.azure.applies[2]["app_release"]["reverse_fqdn"])
+
+    def test_a_refused_reverse_name_does_not_fail_the_installation(self):
+        self.azure.fail_reverse_dns = True
+        output = self.install()
+        self.assertIsNone(self.azure.applies[-1]["app_release"]["reverse_fqdn"])
+        self.assertIn("Reverse DNS", output)
+
+    def test_an_update_stops_the_hosts_before_the_database_changes(self):
+        previous = self.installed(reverse_fqdn="mail.example.com")
+        self.install()
+        foundation = self.azure.applies[0]
+        self.assertEqual(previous, foundation)
+        self.assertEqual(2, len(self.azure.server_scripts))
+        self.assertIn("mail.sh stop", self.azure.server_scripts[0])
+        first_job = self.position(lambda call: call[:4] == ["az", "containerapp", "job", "start"])
+        self.assertLess(self.server_step("stop"), first_job)
+        self.assertLess(self.position(lambda call: call[:3] == ["az", "vm", "start"]), self.server_step("stop"))
+        self.assertEqual("mail.example.com", self.azure.applies[-1]["app_release"]["reverse_fqdn"])
+
+    def test_hosts_that_cannot_be_stopped_leave_the_database_alone(self):
+        self.installed()
+        self.azure.server_answers["stop"] = "A mail host is still running."
+        with self.assertRaisesRegex(install.InstallError, "stop"):
+            self.install()
+        self.assertEqual([], self.started_jobs())
+
+    def test_a_script_that_failed_on_the_server_fails_the_installation(self):
+        # The run command reports success even when the script did not succeed.
+        self.azure.server_answers["deploy"] = "Not healthy: imap."
+        with self.assertRaisesRegex(install.InstallError, "imap"):
+            self.install()
+
+    def test_a_pending_certificate_explains_the_records(self):
+        self.azure.server_answers["deploy"] = "RYSTEM_CERTIFICATE_PENDING"
+        with self.assertRaisesRegex(install.InstallError, f"mail.example.com.*{ADDRESS}"):
+            self.install()
+
+    def test_without_an_azure_zone_the_server_waits_for_the_records(self):
+        output = self.install(addresses={}, confirm=lambda text: "published" not in text)
+        self.assertEqual([], self.azure.server_scripts)
+        self.assertIn(f"mail.example.com  A  {ADDRESS}", output)
+        self.assertIn("run the installer again", output.lower())
+        self.assertIsNone(self.azure.applies[-1]["app_release"]["reverse_fqdn"])
+
+    def test_with_an_azure_zone_the_records_are_not_asked_about(self):
+        self.write_settings(mail_server=MAIL_SERVER, dns_zone_id="/subscriptions/x/dnsZones/example.com")
+        self.install(addresses={}, confirm=lambda text: "published" not in text)
+        self.assertEqual(1, len(self.azure.server_scripts))
+
+    def test_direct_delivery_prints_what_the_portal_and_the_dns_need(self):
+        self.azure.mail = {**SERVER, "direct_delivery": True}
+        output = self.install()
+        for text in ("10.60.3.4", f"v=spf1 ip4:{ADDRESS} -all"):
+            self.assertIn(text, output)
+
+    def test_removing_the_server_must_be_asked_for(self):
+        self.installed()
+        self.write_settings()
+        self.azure.mail = None
+        with self.assertRaisesRegex(install.InstallError, "--remove-mail-server"):
+            self.install()
+        self.assertEqual([], self.azure.applies)
+        output = self.install(remove_mail_server=True)
+        self.assertFalse(self.azure.applies[-1]["app_release"]["mail"])
+        self.assertIsNone(self.azure.applies[-1]["app_release"]["reverse_fqdn"])
+        self.assertEqual([], self.azure.server_scripts)
+        self.assertIn("MX", output)
+
+    def test_the_removal_switch_is_refused_while_the_settings_name_a_server(self):
+        with self.assertRaisesRegex(install.InstallError, "--remove-mail-server"):
+            self.install(remove_mail_server=True)
+        self.assertEqual([], self.azure.applies)
+
+
 class DatabaseContractTests(unittest.TestCase):
     def test_only_the_prepare_job_creates_the_database(self):
         # A database created through Azure may belong to another role, and grants on it then only warn.
@@ -457,12 +615,9 @@ class DatabaseContractTests(unittest.TestCase):
         import prepare_sql_principals
         roles = {path.stem for path in (ROOT / "deploy" / "database" / "roles").glob("*.sql")}
         identities = (ROOT / "infra" / "azure" / "install" / "identities.tf").read_text(encoding="utf-8")
-        # Mail hosts (delivery, listener) and mailboxes are not packaged for Azure yet: their roles exist only in
-        # password-authenticated databases.
-        self.assertEqual(roles - {"rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
-                                  "rystem_mail_auth", "rystem_mail_submit"},
-                         set(prepare_sql_principals.ROLES.values()))
-        for capability, role in prepare_sql_principals.ROLES.items():
+        installed = {**prepare_sql_principals.ROLES, **prepare_sql_principals.MAIL_ROLES}
+        self.assertEqual(roles, set(installed.values()))
+        for capability, role in installed.items():
             self.assertRegex(identities, rf'\b{capability}\s+= "{role}"')
 
 

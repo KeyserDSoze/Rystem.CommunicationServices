@@ -7,6 +7,7 @@ using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Rystem.CommunicationServices.Infrastructures.Storage;
+using Rystem.CommunicationServices.MailHost.Hosting;
 
 namespace Rystem.CommunicationServices.MailHost.Delivery;
 
@@ -38,8 +39,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         }
         var configuration = services.GetRequiredService<IConfiguration>();
         var environment = services.GetRequiredService<IHostEnvironment>();
-        if (configuration["DatabaseAuthentication:Mode"] is not (null or "Password"))
-            throw new InvalidOperationException("A delivery host supports password database authentication only.");
+        _ = MailDatabase.Managed(configuration);
         if (!configuration.GetValue<bool>("EmailDkim:Enabled"))
             throw new InvalidOperationException("Delivery requires enabled DKIM.");
         var protector = DkimConfiguration.Create(configuration);
@@ -105,7 +105,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
 
     private static NpgsqlDataSource Source(IConfiguration configuration, string name) =>
         configuration.GetConnectionString(name) is { Length: > 0 } connection
-            ? NpgsqlDataSource.Create(connection)
+            ? MailDatabase.Create(configuration, name, connection)
             : throw new InvalidOperationException("Required database capability is missing.");
 
     private IDeliveryTransport Relay(IConfiguration configuration, IHostEnvironment environment, SmtpAdditionalTrust? trust)

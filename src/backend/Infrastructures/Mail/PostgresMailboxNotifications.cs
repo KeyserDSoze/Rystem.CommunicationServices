@@ -6,8 +6,25 @@ using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>One LISTEN connection for the whole process, shared by all sessions. Only mailbox identifiers travel.</summary>
-public sealed class PostgresMailboxNotifications(string connectionString, ILogger logger) : BackgroundService, IMailboxNotifications
+public sealed class PostgresMailboxNotifications : BackgroundService, IMailboxNotifications
 {
+    private readonly Func<NpgsqlConnection> connect;
+    private readonly ILogger logger;
+
+    public PostgresMailboxNotifications(string connectionString, ILogger logger)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, KeepAlive = 30 }.ConnectionString;
+        connect = () => new NpgsqlConnection(settings);
+        this.logger = logger;
+    }
+
+    /// <summary>For connections authenticated by the source itself, such as with a token. It should not pool.</summary>
+    public PostgresMailboxNotifications(NpgsqlDataSource source, ILogger logger)
+    {
+        connect = source.CreateConnection;
+        this.logger = logger;
+    }
+
     private readonly Dictionary<Guid, HashSet<Subscription>> subscriptions = [];
     private readonly TaskCompletionSource listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -27,13 +44,12 @@ public sealed class PostgresMailboxNotifications(string connectionString, ILogge
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var settings = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, KeepAlive = 30 };
         var pause = TimeSpan.FromSeconds(1);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await using var connection = new NpgsqlConnection(settings.ConnectionString);
+                await using var connection = connect();
                 await connection.OpenAsync(stoppingToken);
                 connection.Notification += (_, e) =>
                 {

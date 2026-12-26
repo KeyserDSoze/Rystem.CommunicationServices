@@ -93,3 +93,22 @@ mock_resource "azurerm_container_app" {
     custom_domain_verification_id = "VERIFICATIONID"
   }
 }
+
+mock_resource "azurerm_public_ip" {
+  defaults = {
+    id         = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/mail-rg/providers/Microsoft.Network/publicIPAddresses/mail"
+    ip_address = "203.0.113.50"
+  }
+}
+
+mock_resource "azurerm_network_interface" {
+  defaults = {
+    id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/mail-rg/providers/Microsoft.Network/networkInterfaces/mail"
+  }
+}
+
+mock_resource "azurerm_network_security_group" {
+  defaults = {
+    id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/mail-rg/providers/Microsoft.Network/networkSecurityGroups/mail"
+  }
+}

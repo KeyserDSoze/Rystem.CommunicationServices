@@ -5,9 +5,9 @@ using Rystem.CommunicationServices.Business.Mail.Submission;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>PostgresMailSubmit: three functions, no table (008-FR-030).</summary>
-public sealed class PostgresSubmissionStore(string connectionString) : ISubmissionStore, IAsyncDisposable
+public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissionStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    public PostgresSubmissionStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
 
     public Task ValidateAsync(CancellationToken ct) => PostgresMailRoleGuard.ValidateSubmitAsync(source, ct);
 

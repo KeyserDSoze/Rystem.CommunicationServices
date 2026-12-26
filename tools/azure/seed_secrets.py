@@ -23,6 +23,8 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 WRAPPING_KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key")
+# Encrypts stored mail; only with a mail server. A lost key means lost mail.
+CONTENT_KEY = "content-encryption-key"
 # Written in this order; the certificate comes last so that an interrupted run is detected.
 TLS_SECRETS = ("backend-ca", "backend-pfx-password", "backend-pfx")
 LIFETIME = datetime.timedelta(days=3650)
@@ -120,8 +122,8 @@ def tls_chain(host, now):
     }, certificate.not_valid_after_utc
 
 
-def seed(vault, host, now):
-    for name in WRAPPING_KEYS:
+def seed(vault, host, now, content=False):
+    for name in (*WRAPPING_KEYS, *([CONTENT_KEY] if content else [])):
         if vault.get(name) is None:
             vault.put(name, {"value": base64.b64encode(secrets.token_bytes(32)).decode("ascii")})
             print(f"created {name}")
@@ -146,7 +148,8 @@ def main():
     try:
         vault = Vault(os.environ["VAULT_URI"], os.environ["IDENTITY_ENDPOINT"], os.environ["IDENTITY_HEADER"],
                       os.environ["AZURE_CLIENT_ID"])
-        seed(vault, os.environ["BACKEND_TLS_HOST"], datetime.datetime.now(datetime.timezone.utc))
+        seed(vault, os.environ["BACKEND_TLS_HOST"], datetime.datetime.now(datetime.timezone.utc),
+             content=os.environ.get("CONTENT_ENCRYPTION_KEY") == "create")
     except KeyError as missing:
         print(f"Missing setting {missing}.", file=sys.stderr)
         return 1

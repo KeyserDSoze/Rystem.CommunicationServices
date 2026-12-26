@@ -43,3 +43,25 @@ output "api_custom_domain" {
     txt_value    = azurerm_container_app.app["api"].custom_domain_verification_id
   }
 }
+
+output "mail_server" {
+  description = "The mail server and what its names have to point to. Null without mail_server."
+  value = !local.mail_server ? null : {
+    vm_name         = azurerm_linux_virtual_machine.mail[0].name
+    public_ip       = azurerm_public_ip.mail[0].ip_address
+    private_ip      = local.mail_private_ip
+    hostnames       = local.mail_names
+    direct_delivery = local.mail_direct
+  }
+}
+
+# Written onto the server by the installer; no value in it is secret.
+output "mail_deployment" {
+  sensitive = true
+  value = !local.mail_release ? null : {
+    "compose.yml"  = yamlencode(local.mail_compose)
+    "unbound.conf" = local.mail_unbound
+    "server.env"   = join("", [for key, value in local.mail_env : "${key}='${value}'\n"])
+    "mail.sh"      = file("${path.module}/vm/mail.sh")
+  }
+}

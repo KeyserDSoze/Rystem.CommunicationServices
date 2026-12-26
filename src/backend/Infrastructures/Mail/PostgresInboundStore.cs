@@ -10,9 +10,9 @@ using Rystem.CommunicationServices.Domains.Mail.Mailboxes;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>The inbound functions of migration 063 on the listener's role (PostgresMx), which reads no table.</summary>
-public sealed class PostgresInboundStore(string connectionString) : IInboundStore, IAsyncDisposable
+public sealed class PostgresInboundStore(NpgsqlDataSource source) : IInboundStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    public PostgresInboundStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
 
     public async Task<RecipientResolution> ResolveAsync(string address, CancellationToken ct)
     {

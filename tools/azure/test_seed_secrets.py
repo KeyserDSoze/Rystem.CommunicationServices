@@ -34,10 +34,10 @@ class FakeVault:
         self.secrets[name] = body
 
 
-def seed(vault, now=NOW):
+def seed(vault, now=NOW, **options):
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        seed_secrets.seed(vault, HOST, now)
+        seed_secrets.seed(vault, HOST, now, **options)
     return output.getvalue()
 
 
@@ -53,6 +53,19 @@ class SeedTests(unittest.TestCase):
             self.assertEqual(32, len(base64.b64decode(value, validate=True)))
         for body in vault.secrets.values():
             self.assertNotIn(body["value"], output)
+
+    def test_the_content_key_exists_only_for_a_mail_server_and_is_never_replaced(self):
+        vault = FakeVault()
+        seed(vault)
+        self.assertNotIn("content-encryption-key", vault.secrets)
+        output = seed(vault, content=True)
+        value = vault.secrets["content-encryption-key"]["value"]
+        self.assertEqual(32, len(base64.b64decode(value, validate=True)))
+        self.assertNotIn(value, output)
+        seed(vault, content=True)
+        seed(vault)
+        self.assertEqual(value, vault.secrets["content-encryption-key"]["value"])
+        self.assertEqual(1, vault.writes.count("content-encryption-key"))
 
     def test_backend_certificate_is_what_the_application_accepts(self):
         vault = FakeVault()

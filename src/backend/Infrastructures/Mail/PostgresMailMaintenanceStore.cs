@@ -3,9 +3,9 @@ using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-public sealed class PostgresMailMaintenanceStore(string connectionString) : IMailMaintenanceStore, IAsyncDisposable
+public sealed class PostgresMailMaintenanceStore(NpgsqlDataSource source) : IMailMaintenanceStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    public PostgresMailMaintenanceStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
     private volatile bool validated;
 
     public async Task ValidateAsync(CancellationToken ct)

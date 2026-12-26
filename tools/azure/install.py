@@ -8,6 +8,7 @@ API: images are built by the registry, and secrets and the database are handled 
 virtual network. Safe to run again after a failure and to apply a newer commit. See docs/azure-install.md.
 """
 import argparse
+import base64
 import dataclasses
 import fnmatch
 import getpass
@@ -16,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -35,6 +37,8 @@ TIERS = {"B": "Burstable", "GP": "GeneralPurpose", "MO": "MemoryOptimized"}
 JOBS = ("seed", "db-prepare", "db-migrate", "db-grant")
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
            "relay-credential-key")
+# Encrypts stored mail; exists only with a mail server.
+CONTENT_SECRET = "content-encryption-key"
 PASSWORD_SECRET = "initial-admin-password"
 SECRET_API = "?api-version=2023-07-01"
 
@@ -64,7 +68,11 @@ IMAGES = {
     "database": _image("database", "infra/azure/images/database.Dockerfile",
                        {"database.sh": "infra/azure/images/database.sh"}),
     "seed": _image("seed", "infra/azure/images/seed.Dockerfile", {"seed_secrets.py": "tools/azure/seed_secrets.py"}),
+    "mailhost": _image("mailhost", "deploy/Dockerfile", {".": "."}, "mailhost"),
+    "clamav": _image("clamav", "infra/azure/images/clamav.Dockerfile", {}),
 }
+# Built only for an installation with a mail server.
+MAIL_IMAGES = ("mailhost", "clamav")
 
 
 class InstallError(Exception):
@@ -134,6 +142,38 @@ def reachable(url):
         return False
 
 
+def resolve_ipv4(name):
+    try:
+        return {item[4][0] for item in socket.getaddrinfo(name, None, socket.AF_INET)}
+    except (OSError, UnicodeError):
+        return set()
+
+
+def server_script(files):
+    """Writes the deployment onto the mail server and runs it; none of the files holds a secret."""
+    lines = ["#!/bin/sh", "set -eu", "install -d -m 0755 /etc/rystem /opt/rystem"]
+    for name, text in sorted(files.items()):
+        folder = "/opt/rystem" if name == "mail.sh" else "/etc/rystem"
+        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        # Replaced whole: a certificate renewal may run the script meanwhile.
+        lines.append(f"printf '%s' '{encoded}' | base64 -d > {folder}/{name}.new")
+        if name == "mail.sh":
+            lines.append(f"chmod 0755 {folder}/{name}.new")
+        lines.append(f"mv -f {folder}/{name}.new {folder}/{name}")
+    lines.append("/opt/rystem/mail.sh deploy")
+    return "\n".join(lines) + "\n"
+
+
+STOP_SCRIPT = """#!/bin/sh
+set -eu
+if [ -x /opt/rystem/mail.sh ]; then /opt/rystem/mail.sh stop; else echo RYSTEM_STOP_OK; fi
+"""
+
+
+def address_records(mail):
+    return "\n".join(f"  {name}  A  {mail['public_ip']}" for name in mail["hostnames"])
+
+
 def ask_password():
     value = os.environ.get("RYSTEM_INITIAL_PASSWORD")
     if value:
@@ -151,7 +191,8 @@ def ask_confirmation(text):
 
 class Installer:
     def __init__(self, settings, run=execute, password=ask_password, confirm=ask_confirmation, sleep=time.sleep,
-                 probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which):
+                 probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which,
+                 resolve=resolve_ipv4, remove_mail_server=False):
         self.settings_file = Path(settings).resolve()
         self.run = run
         self.password = password
@@ -162,6 +203,8 @@ class Installer:
         self.local_build = local_build
         self.assume_yes = assume_yes
         self.which = which
+        self.resolve = resolve
+        self.remove_mail_server = remove_mail_server
 
     # Terraform ---------------------------------------------------------------------------------------------
 
@@ -210,6 +253,10 @@ class Installer:
             raise InstallError(f"Unknown settings: {', '.join(unknown)}. See docs/azure-install.md.")
         if not isinstance(settings.get("email_templates", False), bool):
             raise InstallError("email_templates is true or false, without quotes.")
+        if settings.get("mail_server") is not None and not isinstance(settings["mail_server"], dict):
+            raise InstallError("mail_server is an object; see docs/azure-install.md.")
+        if self.remove_mail_server and settings.get("mail_server") is not None:
+            raise InstallError("--remove-mail-server deletes the mail server; remove mail_server from the settings too.")
         self.settings = settings
         self.state = self.settings_file.parent / f"{settings['name']}.tfstate"
 
@@ -295,7 +342,7 @@ class Installer:
 
     def register_providers(self):
         print("Registering resource providers...")
-        for namespace in PROVIDERS:
+        for namespace in (*PROVIDERS, *(["Microsoft.Compute"] if self.settings.get("mail_server") else [])):
             self.run(["az", "provider", "register", "--namespace", namespace, "--wait"])
 
     def secret(self, vault_id, name):
@@ -332,11 +379,14 @@ class Installer:
             raise
 
     def build_images(self, registry):
+        with_mail = self.settings.get("mail_server") is not None
         commit = self.run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"])
         digests = {}
         with tempfile.TemporaryDirectory() as directory:
             contexts = None
             for key, image in IMAGES.items():
+                if key in MAIL_IMAGES and not with_mail:
+                    continue
                 reference = f"{image.repository}:{commit}"
                 digests[key] = self.digest(registry["name"], reference)
                 if digests[key]:
@@ -431,6 +481,76 @@ class Installer:
         self.run(["az", "containerapp", "hostname", "bind", *scope, *hostname, "--environment",
                   domain["environment"], "--validation-method", "CNAME"])
 
+    # Mail server ---------------------------------------------------------------------------------------------
+
+    def run_on_server(self, resource_group, vm, script):
+        """Through the management API: the server needs no open management port. Azure reports success even when
+        the script failed, so callers look for the line the script prints last."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "server.sh"
+            path.write_text(script, encoding="utf-8", newline="\n")
+            try:
+                self.run(["az", "vm", "start", "--resource-group", resource_group, "--name", vm, "--output", "none"])
+                answer = self.run(["az", "vm", "run-command", "invoke", "--resource-group", resource_group, "--name",
+                                   vm, "--command-id", "RunShellScript", "--scripts", f"@{path}", "--output", "json"])
+                return "\n".join(item.get("message", "") for item in json.loads(answer)["value"])
+            except CommandError as error:
+                raise InstallError(f"Cannot run a command on the mail server {vm}. {error.detail} "
+                                   "Then run the installer again.") from None
+            except (ValueError, LookupError, TypeError, AttributeError):
+                raise InstallError(f"Unexpected answer of the run command on the mail server {vm}.") from None
+
+    def stop_mail_hosts(self, resource_group, mail):
+        print("Stopping the mail hosts while the database is updated...")
+        message = self.run_on_server(resource_group, mail["vm_name"], STOP_SCRIPT)
+        if "RYSTEM_STOP_OK" not in message:
+            raise InstallError(f"Could not stop the mail hosts; the database was not changed.\n{message}")
+
+    def records_lead_to(self, mail):
+        return all(mail["public_ip"] in self.resolve(name) for name in mail["hostnames"])
+
+    def deploy_mail(self, resource_group, mail, files):
+        automatic = " (created in your Azure DNS zone)" if self.settings.get("dns_zone_id") else ""
+        print(f"\nAddress records of the mail server{automatic}:\n{address_records(mail)}\n"
+              "If the zone has CAA records, they must allow letsencrypt.org.")
+        if not self.settings.get("dns_zone_id") and not self.records_lead_to(mail):
+            if not self.confirm("Are the address records published?"):
+                print("The mail server is not deployed yet. Publish the records and run the installer again.")
+                return False
+        print("Deploying the mail server; the first time takes several minutes...")
+        message = self.run_on_server(resource_group, mail["vm_name"], server_script(files))
+        if "RYSTEM_CERTIFICATE_PENDING" in message:
+            raise InstallError(
+                "The mail server could not get its certificates, so its hosts are not running. Each name needs:\n"
+                f"{address_records(mail)}\nWait for DNS and run the installer again. Let's Encrypt allows only a few "
+                f"failed attempts per hour.\n{message}")
+        if "RYSTEM_DEPLOY_OK" not in message:
+            raise InstallError("The mail server was not deployed; the portal and the API are installed. Fix the cause "
+                               f"and run the installer again.\n{message}")
+        return True
+
+    def set_reverse_dns(self, mail, images, release):
+        """Azure accepts a reverse name only once it resolves to the address."""
+        name = mail["hostnames"][0]
+        if release["reverse_fqdn"] == name or mail["public_ip"] not in self.resolve(name):
+            return
+        print(f"Setting the reverse DNS of {mail['public_ip']} to {name}...")
+        try:
+            self.apply(images, {**release, "reverse_fqdn": name})
+        except InstallError:
+            self.apply(images, release)
+            print("Reverse DNS is not set yet; Azure may not see the record. Run the installer again later.")
+
+    def mail_summary(self, mail):
+        name = mail["hostnames"][0]
+        print(f"\nMail server: {name} ({mail['public_ip']}). Add your receiving domains in the portal; it shows the "
+              "MX and other records of each.")
+        if mail["direct_delivery"]:
+            print(f"Direct delivery: in 'Platform delivery' add a sending address with public address "
+                  f"{mail['public_ip']}, local address {mail['private_ip']} and EHLO name {name}, and publish\n"
+                  f"  v=spf1 ip4:{mail['public_ip']} -all\nunder the SPF record name you enter there.")
+        print("Back up the content encryption key of the key vault: without it stored mail cannot be read.")
+
     def install(self):
         self.load_settings()
         self.require_tools()
@@ -448,6 +568,13 @@ class Installer:
         self.terraform("init", "-input=false")
         previous = self.outputs().get("deployment") or {}
         images, release = previous.get("images"), previous.get("app_release")
+        wanted = self.settings.get("mail_server") is not None
+        running = bool(release and release.get("mail"))
+        if running and not wanted and not self.remove_mail_server:
+            raise InstallError(
+                "This installation runs a mail server and the settings have no mail_server. Put it back, or pass "
+                "--remove-mail-server to delete the server and its public address. Remove the MX records first; "
+                "stored mail and its key stay.")
 
         print("Creating the network, database, vault, storage and registry...")
         outputs = self.apply(images, release)
@@ -457,11 +584,15 @@ class Installer:
         images = self.build_images(outputs["registry"])
         # The applications keep their images and secret versions until the database is ready.
         self.apply(images, release)
+        mail = outputs.get("mail_server")
+        # Mail hosts of the previous version must not run while the database changes.
+        if mail and running:
+            self.stop_mail_hosts(resource_group, mail)
         for job in JOBS:
             self.run_job(resource_group, job)
 
         versions = {}
-        for secret in SECRETS:
+        for secret in (*SECRETS, *([CONTENT_SECRET] if wanted else [])):
             metadata = self.secret(outputs["vault_id"], secret)
             if metadata is None:
                 raise InstallError(f"The seed job did not create the secret {secret}.")
@@ -469,8 +600,16 @@ class Installer:
 
         print("Deploying the portal, the API and the workers...")
         # The grant job has just run, so the new release may use what the settings switch on.
-        outputs = self.apply(images, {"images": images, "secret_versions": versions,
-                                      "email_templates": self.settings.get("email_templates", False)})
+        release = {"images": images, "secret_versions": versions,
+                   "email_templates": self.settings.get("email_templates", False), "mail": wanted,
+                   # A reverse name already accepted stays until the server is removed.
+                   "reverse_fqdn": (release or {}).get("reverse_fqdn") if wanted else None}
+        outputs = self.apply(images, release)
+        mail, deployed = outputs.get("mail_server"), False
+        if mail:
+            deployed = self.deploy_mail(resource_group, mail, outputs["mail_deployment"])
+            if deployed:
+                self.set_reverse_dns(mail, images, release)
         if outputs.get("api_custom_domain"):
             self.bind_domain(resource_group, outputs["api_custom_domain"])
 
@@ -486,6 +625,10 @@ class Installer:
               f"Public API: {outputs['api_url']}\n"
               "Sign in as 'admin' with the initial password, change it and enroll the second factor.\n"
               f"Keep {self.state.name} private and backed up: it describes the installation.")
+        if deployed:
+            self.mail_summary(mail)
+        if running and not wanted:
+            print("The mail server was removed. Make sure no MX record still points to it.")
 
 
 def main(argv=None):
@@ -494,9 +637,12 @@ def main(argv=None):
     parser.add_argument("--yes", action="store_true", help="do not ask before creating or updating resources")
     parser.add_argument("--local-build", action="store_true",
                         help="build with the local Docker instead of the registry build service")
+    parser.add_argument("--remove-mail-server", action="store_true",
+                        help="delete the mail server of this installation (with mail_server removed from the settings)")
     args = parser.parse_args(argv)
     try:
-        Installer(args.settings, local_build=args.local_build, assume_yes=args.yes).install()
+        Installer(args.settings, local_build=args.local_build, assume_yes=args.yes,
+                  remove_mail_server=args.remove_mail_server).install()
     except InstallError as error:
         print(error, file=sys.stderr)
         return 1

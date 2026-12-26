@@ -54,7 +54,7 @@ run "foundation_only" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.capability) == 14
+    condition     = length(azurerm_user_assigned_identity.capability) == 20
     error_message = "One identity per database capability, so the shared grant files apply unchanged."
   }
 
@@ -113,7 +113,7 @@ run "jobs_after_images" {
   }
 
   assert {
-    condition     = length(split(" ", local.jobs["db-prepare"].env["PRINCIPALS"])) == 15 && strcontains(local.jobs["db-prepare"].env["PRINCIPALS"], "rystem_owner=")
+    condition     = length(split(" ", local.jobs["db-prepare"].env["PRINCIPALS"])) == 21 && strcontains(local.jobs["db-prepare"].env["PRINCIPALS"], "rystem_owner=")
     error_message = "Owner and every capability role are mapped to their identity."
   }
 
@@ -629,4 +629,447 @@ run "without_log_export" {
     condition     = length(azurerm_log_analytics_workspace.this) == 0 && azurerm_container_app_environment.this.log_analytics_workspace_id == null
     error_message = "Log export can be switched off."
   }
+}
+
+run "a_relay_only_installation_has_no_mail_server" {
+  command = plan
+  variables {
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_linux_virtual_machine.mail) == 0 && length(azurerm_public_ip.mail) == 0 && length(azurerm_subnet.mail) == 0 && length(azurerm_network_security_group.mail) == 0 && length(azurerm_user_assigned_identity.mail) == 0 && length(azurerm_role_assignment.mail_secret) == 0 && length(azurerm_dns_a_record.mail) == 0
+    error_message = "Without mail_server nothing billable or reachable is added."
+  }
+
+  assert {
+    condition     = alltrue([for app in local.apps : !anytrue([for key in keys(app.env) : startswith(key, "Mail__") || startswith(key, "ContentStorage__") || startswith(key, "MailPlatform__")])]) && !contains(local.apps["portal"].capabilities, "PostgresMailMaintenance")
+    error_message = "The applications are unchanged."
+  }
+
+  assert {
+    condition     = !strcontains(local.grant_sql, file("${path.module}/../../../deploy/database/optional/mx_mailboxes.sql")) && !contains(keys(local.jobs["seed"].env), "CONTENT_ENCRYPTION_KEY")
+    error_message = "No mailbox delivery grant and no content key."
+  }
+
+  assert {
+    condition     = azurerm_storage_container.content.container_access_type == "private" && azurerm_storage_container.content.name == "mail-content" && azurerm_postgresql_flexible_server_configuration.extensions.value == "PG_TRGM" && azurerm_postgresql_flexible_server_configuration.extensions.name == "azure.extensions"
+    error_message = "The empty content container costs nothing, and the search extension is allowed for every installation."
+  }
+
+  assert {
+    condition     = output.mail_server == null && output.mail_deployment == null
+    error_message = "Nothing to deploy on a mail server."
+  }
+}
+
+run "mail_server_infrastructure" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname       = "mail.example.com"
+      acme_email     = "operations@example.com"
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+    }
+  }
+
+  assert {
+    condition     = azurerm_linux_virtual_machine.mail[0].size == "Standard_B2as_v2" && azurerm_linux_virtual_machine.mail[0].disable_password_authentication && azurerm_linux_virtual_machine.mail[0].source_image_reference[0].publisher == "Canonical" && azurerm_linux_virtual_machine.mail[0].source_image_reference[0].offer == "ubuntu-24_04-lts" && azurerm_linux_virtual_machine.mail[0].os_disk[0].disk_size_gb == 64
+    error_message = "One Ubuntu 24.04 server with 8 GB and no password sign-in."
+  }
+
+  assert {
+    condition     = azurerm_public_ip.mail[0].allocation_method == "Static" && azurerm_public_ip.mail[0].sku == "Standard" && azurerm_public_ip.mail[0].reverse_fqdn == null && azurerm_subnet.mail[0].address_prefixes[0] == "10.60.3.0/24" && azurerm_network_interface.mail[0].ip_configuration[0].private_ip_address == "10.60.3.4"
+    error_message = "Fixed public and private address; reverse DNS waits until the name resolves."
+  }
+
+  assert {
+    condition     = toset([for rule in azurerm_network_security_group.mail[0].security_rule : "${rule.priority} ${rule.access} ${rule.protocol} ${rule.source_address_prefix} ${join(",", sort(tolist(rule.destination_port_ranges != null ? rule.destination_port_ranges : [rule.destination_port_range])))}" if rule.direction == "Inbound"]) == toset(["100 Allow Tcp Internet 25,465,587,993", "110 Allow Tcp Internet 80", "4096 Deny * * *"])
+    error_message = "Only the mail ports and the certificate challenge are open; no SSH."
+  }
+
+  assert {
+    condition     = toset(local.mail_capabilities) == toset(["PostgresMx", "PostgresMailAuth", "PostgresMailAccess", "PostgresMailSubmit"]) && length(azurerm_user_assigned_identity.mail) == 2 && azurerm_linux_virtual_machine.mail[0].identity[0].type == "UserAssigned"
+    error_message = "The server holds only the identities its hosts need."
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.content) == 1 && azurerm_role_assignment.content[0].role_definition_name == "Storage Blob Data Contributor" && azurerm_role_assignment.content[0].scope == azurerm_storage_container.content.id && length(azurerm_role_assignment.mail_secret) == 0
+    error_message = "Content access on one container; secrets only after they exist."
+  }
+
+  assert {
+    condition     = output.mail_server.hostnames == tolist(["mail.example.com"]) && output.mail_server.private_ip == "10.60.3.4" && output.mail_server.public_ip == "203.0.113.50" && output.mail_server.vm_name == "acme-mail-mail" && !output.mail_server.direct_delivery
+    error_message = "What the installer needs before the first release."
+  }
+
+  assert {
+    condition     = strcontains(local.grant_sql, file("${path.module}/../../../deploy/database/optional/mx_mailboxes.sql"))
+    error_message = "A Full listener needs the mailbox delivery functions."
+  }
+}
+
+run "mail_server_release" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname            = "mail.example.com"
+      acme_email          = "operations@example.com"
+      ssh_public_key      = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+      imap_hostname       = "imap.example.com"
+      submission_hostname = "smtp.example.com"
+    }
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+        clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+      secret_versions = {
+        dkim-wrapping-key      = "00000000000000000000000000000001"
+        relay-credential-key   = "00000000000000000000000000000002"
+        dns-credential-key     = "00000000000000000000000000000003"
+        backend-ca             = "00000000000000000000000000000004"
+        backend-pfx            = "00000000000000000000000000000005"
+        backend-pfx-password   = "00000000000000000000000000000006"
+        content-encryption-key = "00000000000000000000000000000007"
+      }
+      mail = true
+    }
+  }
+
+  assert {
+    condition     = local.apps["portal"].env["Mail__Enabled"] == "true" && local.apps["portal"].env["Mail__MaintenanceEnabled"] == "true" && local.apps["portal"].env["MailPlatform__MxHostName"] == "mail.example.com" && local.apps["portal"].env["MailPlatform__ImapHostName"] == "imap.example.com" && local.apps["portal"].env["MailPlatform__SubmissionHostName"] == "smtp.example.com" && contains(local.apps["portal"].capabilities, "PostgresMailMaintenance") && strcontains(local.apps["portal"].env["ConnectionStrings__PostgresMailMaintenance"], "Username=rystem_mail_maintenance;")
+    error_message = "The portal offers mailboxes, runs maintenance and shows the server names."
+  }
+
+  assert {
+    condition     = alltrue([for name in ["portal", "dispatch"] : local.apps[name].env["ContentStorage__Mode"] == "AzureManagedIdentity" && local.apps[name].env["ContentStorage__Azure__ContainerUri"] == "https://${azurerm_storage_account.this.name}.blob.core.windows.net/mail-content" && local.apps[name].env["ContentStorage__Azure__ManagedIdentityClientId"] != "" && local.apps[name].env["ContentStorage__Encryption__ActiveKeyId"] == "k1" && local.apps[name].secret_env["ContentStorage__Encryption__Keys__k1"] == "content-encryption-key" && contains(keys(azurerm_role_assignment.app_secret), "${name}/content-encryption-key")])
+    error_message = "The portal and the dispatcher read the same encrypted content as the mail server."
+  }
+
+  assert {
+    condition     = alltrue([for name in ["api", "dns", "retention"] : !anytrue([for key in keys(local.apps[name].env) : startswith(key, "Mail__") || startswith(key, "ContentStorage__")])])
+    error_message = "Other workloads are unchanged."
+  }
+
+  assert {
+    condition     = toset(keys(local.mail_compose.services)) == toset(["unbound", "clamav", "mx", "imap", "submission"])
+    error_message = "Without direct delivery there is no delivery host."
+  }
+
+  assert {
+    condition     = jsonencode(local.mail_compose.services.mx.ports) == jsonencode(["25:2525"]) && jsonencode(local.mail_compose.services.imap.ports) == jsonencode(["993:9930"]) && jsonencode(local.mail_compose.services.submission.ports) == jsonencode(["465:4650", "587:5870"])
+    error_message = "Each listener on its public port."
+  }
+
+  assert {
+    condition     = alltrue([for name in ["mx", "imap", "submission"] : local.mail_compose.services[name].image == "${azurerm_container_registry.this.login_server}/rystem/mailhost@sha256:7777777777777777777777777777777777777777777777777777777777777777" && local.mail_compose.services[name].read_only && local.mail_compose.services[name].environment["DatabaseAuthentication__Mode"] == "AzureManagedIdentity" && local.mail_compose.services[name].environment["ContentStorage__Azure__ContainerUri"] == local.apps["portal"].env["ContentStorage__Azure__ContainerUri"] && local.mail_compose.services[name].environment["ContentScanner__Clamd__Host"] == "clamav" && !strcontains(jsonencode(local.mail_compose.services[name].environment), "Password") && local.mail_compose.services[name].environment["ASPNETCORE_ENVIRONMENT"] == "Production"])
+    error_message = "Digest-pinned hosts with tokens, shared content and a scanner, without any password."
+  }
+
+  assert {
+    condition     = local.mail_compose.services.mx.environment["Mx__Mode"] == "Full" && local.mail_compose.services.mx.environment["MailPlatform__MxHostName"] == "mail.example.com" && local.mail_compose.services.imap.environment["Certificates__Hosts__0__HostName"] == "imap.example.com" && local.mail_compose.services.submission.environment["MailPlatform__SubmissionHostName"] == "smtp.example.com" && strcontains(local.mail_compose.services.imap.environment["ConnectionStrings__PostgresMailAccess"], "Username=rystem_mail_access;Search Path=rystem;SSL Mode=VerifyFull;Maximum Pool Size=")
+    error_message = "Each role with its own name, certificate and database capability."
+  }
+
+  assert {
+    condition     = local.mail_compose.services.clamav.image == "${azurerm_container_registry.this.login_server}/rystem/clamav@sha256:8888888888888888888888888888888888888888888888888888888888888888" && local.mail_compose.services.unbound.image == "${azurerm_container_registry.this.login_server}/rystem/resolver@sha256:4444444444444444444444444444444444444444444444444444444444444444" && !contains(keys(local.mail_compose.services.clamav), "ports")
+    error_message = "Scanner and resolver are private."
+  }
+
+  assert {
+    condition     = jsonencode(sort(keys(azurerm_role_assignment.mail_secret))) == jsonencode(["content-encryption-key"]) && local.mail_env["MAIL_SECRETS"] == "content-encryption-key" && local.mail_env["CERTIFICATE_NAMES"] == "mail.example.com imap.example.com smtp.example.com" && local.mail_env["ACME_EMAIL"] == "operations@example.com"
+    error_message = "The server reads only the secrets its hosts use."
+  }
+
+  assert {
+    condition     = local.jobs["seed"].env["CONTENT_ENCRYPTION_KEY"] == "create"
+    error_message = "The seed job creates the content key."
+  }
+}
+
+run "mail_release_waits_for_the_installer" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname       = "mail.example.com"
+      acme_email     = "operations@example.com"
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+    }
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key    = "00000000000000000000000000000001"
+        relay-credential-key = "00000000000000000000000000000002"
+        dns-credential-key   = "00000000000000000000000000000003"
+        backend-ca           = "00000000000000000000000000000004"
+        backend-pfx          = "00000000000000000000000000000005"
+        backend-pfx-password = "00000000000000000000000000000006"
+      }
+    }
+  }
+
+  assert {
+    condition     = output.mail_deployment == null && alltrue([for app in local.apps : !anytrue([for key in keys(app.env) : startswith(key, "Mail__") || startswith(key, "ContentStorage__")])]) && length(azurerm_role_assignment.app_secret) == 10
+    error_message = "Running applications change only after the content key and the grants exist."
+  }
+}
+
+run "mail_server_direct_delivery" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname         = "mail.example.com"
+      acme_email       = "operations@example.com"
+      ssh_public_key   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+      direct_delivery  = true
+      egress_check_url = "https://address.example.net/"
+    }
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+        clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+      secret_versions = {
+        dkim-wrapping-key      = "00000000000000000000000000000001"
+        relay-credential-key   = "00000000000000000000000000000002"
+        dns-credential-key     = "00000000000000000000000000000003"
+        backend-ca             = "00000000000000000000000000000004"
+        backend-pfx            = "00000000000000000000000000000005"
+        backend-pfx-password   = "00000000000000000000000000000006"
+        content-encryption-key = "00000000000000000000000000000007"
+      }
+      mail = true
+    }
+  }
+
+  assert {
+    condition     = local.mail_compose.services.delivery.network_mode == "host" && local.mail_compose.services.delivery.environment["EmailDelivery__Kinds"] == "direct" && local.mail_compose.services.delivery.environment["EmailDelivery__LocalAddresses"] == "10.60.3.4" && local.mail_compose.services.delivery.environment["EmailDelivery__EgressCheckUrl"] == "https://address.example.net/" && local.mail_compose.services.delivery.environment["EmailDns__ResolverAddress"] == "127.0.0.1" && local.mail_compose.services.delivery.environment["ASPNETCORE_URLS"] == "http://127.0.0.1:8081"
+    error_message = "Mail leaves from the server's own address."
+  }
+
+  assert {
+    condition     = toset(local.mail_capabilities) == toset(["PostgresMx", "PostgresMailAuth", "PostgresMailAccess", "PostgresMailSubmit", "PostgresDelivery", "PostgresDkimSigning"]) && jsonencode(sort(keys(azurerm_role_assignment.mail_secret))) == jsonencode(["content-encryption-key", "dkim-wrapping-key"])
+    error_message = "Signing needs its database identity and the DKIM wrapping key."
+  }
+
+  assert {
+    condition     = output.mail_server.direct_delivery
+    error_message = "The installer prints the sending address."
+  }
+}
+
+run "mail_server_ssh_reverse_dns_and_azure_zone" {
+  command = plan
+  variables {
+    dns_zone_id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/dns/providers/Microsoft.Network/dnsZones/example.com"
+    mail_server = {
+      hostname          = "mail.example.com"
+      acme_email        = "operations@example.com"
+      ssh_public_key    = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+      imap_hostname     = "imap.example.com"
+      ssh_source_ranges = ["203.0.113.10/32"]
+    }
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+        mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+        clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+      secret_versions = {
+        dkim-wrapping-key      = "00000000000000000000000000000001"
+        relay-credential-key   = "00000000000000000000000000000002"
+        dns-credential-key     = "00000000000000000000000000000003"
+        backend-ca             = "00000000000000000000000000000004"
+        backend-pfx            = "00000000000000000000000000000005"
+        backend-pfx-password   = "00000000000000000000000000000006"
+        content-encryption-key = "00000000000000000000000000000007"
+      }
+      mail         = true
+      reverse_fqdn = "mail.example.com"
+    }
+  }
+
+  assert {
+    condition     = one([for rule in azurerm_network_security_group.mail[0].security_rule : "${rule.destination_port_range} ${join(",", rule.source_address_prefixes)}" if rule.name == "operator-ssh"]) == "22 203.0.113.10/32"
+    error_message = "SSH only from the listed addresses."
+  }
+
+  assert {
+    condition     = azurerm_public_ip.mail[0].reverse_fqdn == "mail.example.com."
+    error_message = "Reverse DNS once the installer has seen the name resolve."
+  }
+
+  assert {
+    condition     = toset(keys(azurerm_dns_a_record.mail)) == toset(["mail.example.com", "imap.example.com"]) && azurerm_dns_a_record.mail["imap.example.com"].name == "imap" && azurerm_dns_a_record.mail["mail.example.com"].records == toset(["203.0.113.50"]) && length(azurerm_dns_cname_record.api) == 0
+    error_message = "Address records of the mail names, without a custom API name."
+  }
+}
+
+run "reject_direct_delivery_without_an_address_check" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname        = "mail.example.com"
+      acme_email      = "operations@example.com"
+      ssh_public_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+      direct_delivery = true
+    }
+  }
+  expect_failures = [var.mail_server]
+}
+
+run "reject_ssh_from_everywhere" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname          = "mail.example.com"
+      acme_email        = "operations@example.com"
+      ssh_public_key    = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+      ssh_source_ranges = ["0.0.0.0/0"]
+    }
+  }
+  expect_failures = [var.mail_server]
+}
+
+run "reject_mail_name_outside_the_zone" {
+  command = plan
+  variables {
+    dns_zone_id = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/dns/providers/Microsoft.Network/dnsZones/other.example"
+    mail_server = {
+      hostname       = "mail.example.com"
+      acme_email     = "operations@example.com"
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+    }
+  }
+  expect_failures = [var.dns_zone_id]
+}
+
+run "reject_mail_release_without_mail_images" {
+  command = plan
+  variables {
+    mail_server = {
+      hostname       = "mail.example.com"
+      acme_email     = "operations@example.com"
+      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl operator"
+    }
+    images = {
+      application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      mailhost    = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      clamav      = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+    app_release = {
+      images = {
+        application = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        portal_edge = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        api_edge    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        resolver    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        database    = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        seed        = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+      secret_versions = {
+        dkim-wrapping-key      = "00000000000000000000000000000001"
+        relay-credential-key   = "00000000000000000000000000000002"
+        dns-credential-key     = "00000000000000000000000000000003"
+        backend-ca             = "00000000000000000000000000000004"
+        backend-pfx            = "00000000000000000000000000000005"
+        backend-pfx-password   = "00000000000000000000000000000006"
+        content-encryption-key = "00000000000000000000000000000007"
+      }
+      mail = true
+    }
+  }
+  expect_failures = [var.app_release]
 }

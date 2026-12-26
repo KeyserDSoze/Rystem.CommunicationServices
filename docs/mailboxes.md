@@ -85,7 +85,7 @@ Without `AlertExceedsMax`, clamd can report a file too large to inspect as clean
 
 ## Database
 
-`provision.sh prepare` creates `pg_trgm` (on Azure, add it to the allowed extensions first) and the roles `rystem_mail_access` and `rystem_mail_maintenance`, which need `RYSTEM_MAIL_ACCESS_PASSWORD` and `RYSTEM_MAIL_MAINTENANCE_PASSWORD`. See [database roles](database-runtime.md#schema-63-mailboxes-and-full-inbound-mail-adr-0270).
+`provision.sh prepare` creates `pg_trgm` (on Azure, add it to the allowed extensions first; the [Azure installation](azure-install.md#mail-server-optional) does) and the roles `rystem_mail_access` and `rystem_mail_maintenance`, which need `RYSTEM_MAIL_ACCESS_PASSWORD` and `RYSTEM_MAIL_MAINTENANCE_PASSWORD`. See [database roles](database-runtime.md#schema-63-mailboxes-and-full-inbound-mail-adr-0270).
 
 ## Upgrade from schema 62
 

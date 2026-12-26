@@ -68,6 +68,19 @@ class DatabaseJobTests(unittest.TestCase):
         for column in ("'rolname'", "'rolename'", "'objectid'"):
             self.assertIn(column, everything)
 
+    def test_the_administrator_adds_the_search_extension_before_the_owner_migrates(self):
+        result, calls = self.prepare()
+        self.assertEqual(0, result.returncode, result.stderr)
+        extension = [i for i, call in enumerate(calls) if "CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public" in call]
+        self.assertEqual(1, len(extension))
+        self.assertIn("user=mail-admin database=rystem", calls[extension[0]].splitlines()[0])
+        self.assertLess(extension[0], len(calls) - 1)
+        # A database migrated while the extension was missing gets its search index now.
+        self.assertIn("user=rystem_owner database=rystem", calls[-1])
+        self.assertIn("to_regclass('rystem.mail_search_text') IS NOT NULL", calls[-1])
+        self.assertIn("CREATE INDEX IF NOT EXISTS mail_search_trigram ON rystem.mail_search_text "
+                      "USING gin (body public.gin_trgm_ops)", calls[-1])
+
     def test_invalid_principals_reach_no_server(self):
         for principals in ("admin=" + OBJECT_ID, "rystem_owner=1'; DROP ROLE x; --"):
             with self.subTest(principals):

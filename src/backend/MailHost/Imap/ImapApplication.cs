@@ -1,3 +1,4 @@
+using Npgsql;
 using Rystem.CommunicationServices.Business.Mail.Authentication;
 using Rystem.CommunicationServices.Business.Mail.Certificates;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
@@ -29,8 +30,7 @@ public static class ImapApplication
     private static void Add(WebApplicationBuilder builder, ImapOptions options)
     {
         var configuration = builder.Configuration;
-        if (configuration["DatabaseAuthentication:Mode"] is not (null or "Password"))
-            throw new InvalidOperationException("An IMAP host supports password database authentication only.");
+        var managed = MailDatabase.Managed(configuration);
         string Connection(string name) => configuration.GetConnectionString(name) is { Length: > 0 } value
             ? value : throw new InvalidOperationException($"Imap:Enabled needs ConnectionStrings:{name}.");
         var auth = Connection("PostgresMailAuth");
@@ -39,14 +39,23 @@ public static class ImapApplication
             ?? throw new InvalidOperationException("Imap:Enabled needs ContentStorage:Mode.");
         // Without a scanner, organizations that require one cannot append.
         var scanner = ContentScannerConfiguration.Create(configuration);
+        var credentials = MailDatabase.Create(configuration, "PostgresMailAuth", auth);
+        var mailboxes = MailDatabase.Create(configuration, "PostgresMailAccess", access);
+        // With tokens, the listening connection authenticates like the others.
+        var listening = managed ? MailDatabase.Create(configuration, "PostgresMailAccess",
+            new NpgsqlConnectionStringBuilder(access) { Pooling = false, KeepAlive = 30 }.ConnectionString) : null;
         var services = builder.Services;
         services.AddCertificateSource(configuration);
-        services.AddSingleton(_ => new PostgresMailCredentialStore(auth));
+        services.AddSingleton(_ => new PostgresMailCredentialStore(credentials));
         services.AddSingleton<IMailAuthenticator>(x => new MailAuthenticationService(x.GetRequiredService<PostgresMailCredentialStore>()));
-        services.AddSingleton(_ => new PostgresMailboxStore(access, content, scanner));
+        services.AddSingleton(_ => new PostgresMailboxStore(mailboxes, content, scanner));
         services.AddSingleton<IMailboxStore>(x => x.GetRequiredService<PostgresMailboxStore>());
-        services.AddSingleton(x => new PostgresMailboxNotifications(access,
-            x.GetRequiredService<ILogger<PostgresMailboxNotifications>>()));
+        services.AddSingleton(x =>
+        {
+            var logger = x.GetRequiredService<ILogger<PostgresMailboxNotifications>>();
+            return listening is not null ? new PostgresMailboxNotifications(listening, logger)
+                : new PostgresMailboxNotifications(access, logger);
+        });
         services.AddSingleton<IMailboxNotifications>(x => x.GetRequiredService<PostgresMailboxNotifications>());
         // Before the listener: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresMailCredentialStore>(),

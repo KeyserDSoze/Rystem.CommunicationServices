@@ -46,14 +46,15 @@ public static class MxApplication
     private static void Add(WebApplicationBuilder builder, MxOptions options)
     {
         var configuration = builder.Configuration;
-        if (configuration["DatabaseAuthentication:Mode"] is not (null or "Password"))
-            throw new InvalidOperationException("An MX host supports password database authentication only.");
+        _ = MailDatabase.Managed(configuration);
         var database = configuration.GetConnectionString("PostgresMx") is { Length: > 0 } value
             ? value : throw new InvalidOperationException("Mx:Enabled needs ConnectionStrings:PostgresMx.");
+        // Created here so that a wrong database setting stops the process before anything is composed.
+        var returnPaths = MailDatabase.Create(configuration, "PostgresMx", database);
         var services = builder.Services;
         services.AddCertificateSource(configuration);
         var full = options.Mode == MxMode.Full;
-        services.AddSingleton(_ => new PostgresReturnPathStore(database, full));
+        services.AddSingleton(_ => new PostgresReturnPathStore(returnPaths, full));
         services.AddSingleton<IReturnPathStore>(x => x.GetRequiredService<PostgresReturnPathStore>());
         services.AddSingleton<IDeliveryReportReader, InternetDeliveryReportReader>();
         services.AddSingleton<IFeedbackReportHandler, FeedbackReportService>();
@@ -91,11 +92,12 @@ public static class MxApplication
         var testing = environment.IsDevelopment() || environment.IsEnvironment("Testing");
         var policy = new DomainAdmissionPolicy();
         policy.ValidateSnapshot();
+        var inbound = MailDatabase.Create(configuration, "PostgresMx", database);
         var services = builder.Services;
         services.AddSingleton<IDnsLookup>(_ => DnsResolverConfiguration.Create(configuration["EmailDns:ResolverAddress"],
             configuration.GetValue("EmailDns:ResolverPort", 53), configuration.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
             testing));
-        services.AddSingleton(_ => new PostgresInboundStore(database));
+        services.AddSingleton(_ => new PostgresInboundStore(inbound));
         services.AddSingleton<IInboundMailHandler>(x => new MailboxMailHandler(x.GetRequiredService<IFeedbackReportHandler>(),
             x.GetRequiredService<PostgresInboundStore>(), content, scanner,
             new MimeKitSenderAuthentication(x.GetRequiredService<IDnsLookup>(), policy),

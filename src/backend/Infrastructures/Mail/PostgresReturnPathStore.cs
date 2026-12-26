@@ -3,10 +3,12 @@ using Rystem.CommunicationServices.Business.Mail;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-public sealed class PostgresReturnPathStore(string connectionString, bool inboundMail = false)
+public sealed class PostgresReturnPathStore(NpgsqlDataSource source, bool inboundMail = false)
     : IReturnPathStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    public PostgresReturnPathStore(string connectionString, bool inboundMail = false)
+        : this(NpgsqlDataSource.Create(connectionString), inboundMail) { }
+
     private volatile bool validated;
 
     public async Task ValidateAsync(CancellationToken ct = default)

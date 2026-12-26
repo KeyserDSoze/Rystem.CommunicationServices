@@ -55,8 +55,7 @@ public static class SubmissionApplication
     private static void Add(WebApplicationBuilder builder, SubmissionOptions options)
     {
         var configuration = builder.Configuration;
-        if (configuration["DatabaseAuthentication:Mode"] is not (null or "Password"))
-            throw new InvalidOperationException("A submission host supports password database authentication only.");
+        _ = MailDatabase.Managed(configuration);
         string Connection(string name) => configuration.GetConnectionString(name) is { Length: > 0 } value
             ? value : throw new InvalidOperationException($"Submission:Enabled needs ConnectionStrings:{name}.");
         var auth = Connection("PostgresMailAuth");
@@ -65,11 +64,13 @@ public static class SubmissionApplication
             ?? throw new InvalidOperationException("Submission:Enabled needs ContentStorage:Mode.");
         // Without a scanner, organizations that require one cannot send.
         var scanner = ContentScannerConfiguration.Create(configuration);
+        var credentials = MailDatabase.Create(configuration, "PostgresMailAuth", auth);
+        var submissions = MailDatabase.Create(configuration, "PostgresMailSubmit", submit);
         var services = builder.Services;
         services.AddCertificateSource(configuration);
-        services.AddSingleton(_ => new PostgresMailCredentialStore(auth));
+        services.AddSingleton(_ => new PostgresMailCredentialStore(credentials));
         services.AddSingleton<IMailAuthenticator>(x => new MailAuthenticationService(x.GetRequiredService<PostgresMailCredentialStore>()));
-        services.AddSingleton(_ => new PostgresSubmissionStore(submit));
+        services.AddSingleton(_ => new PostgresSubmissionStore(submissions));
         // Before the listeners: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresMailCredentialStore>(),
             x.GetRequiredService<PostgresSubmissionStore>(), x.GetRequiredService<ICertificateSource>()));

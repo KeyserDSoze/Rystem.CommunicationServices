@@ -21,3 +21,22 @@ Status: accepted for the access design (product owner, 2026-12-24); the remainin
 ## Consequences
 
 Fixed cost is much lower. There is no web application firewall or high availability, the portal has a public address, losing the local state requires manual import, and schema upgrades need a maintenance window. Nothing has run against a real Azure subscription.
+
+## Amendment, 2026-12-25: optional mail server
+
+Status: the VM, its size and the unchanged web access are product-owner decisions of 2026-12-25; the rest is proposed until reviewed.
+
+### Decision
+
+- Web portal, API and their workers stay on Container Apps as above. The mail roles (`mx`, `imap`, `submission`, optionally `delivery`) and ClamAV run as containers on one Linux VM (8 GB) with a static public IPv4 address. Off by default: without it the relay installation gets no VM and no new cost.
+- Containers with Docker Compose, started by one systemd unit, instead of an orchestrator or a load balancer: client addresses are preserved and there is one machine to replace.
+- The installer deploys through the management API (run command). No SSH from the Internet and no runner in the network. Settings written on the server hold no secret.
+- The hosts use managed identities for the database (Entra token, one identity per capability), Blob and the registry. Keys are read from the vault at every start into files in memory.
+- Certificates: one Let's Encrypt certificate for the server's names, HTTP-01 with certbot on port 80.
+- Stored mail goes to a container of the existing storage account, encrypted by the applications; container and key outlive the server.
+- Outbound port 25 is blocked on most subscriptions, so direct delivery is a separate switch and the relay stays the way out by default. This replaces, for this installation, the external delivery host of 007-PD-03.
+- The bounce host is the full `mx` role; a bounce-only deployment (007-FR-017) is not offered.
+
+### Consequences
+
+A single VM is a single point of failure for receiving and mailbox access. All identities of the VM are within reach of every mail container that may reach the metadata service (all but the scanner and the resolver), so the hosts are not isolated from each other. About EUR 65 a month in West Europe. Not run against a real subscription.

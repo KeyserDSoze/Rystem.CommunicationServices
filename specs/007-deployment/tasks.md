@@ -111,7 +111,7 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 
 - [ ] T065 [US5] Add SeaweedFS S3, ClamAV (explicit size limits, `AlertExceedsMax`), `mx`, `submission`, `imap`, telemetry and test peers to `deploy/compose.stack.yml`, static tests first.
 - [ ] T066 [US6] Add failing tests, then opt-in `Secrets__Directory` key-per-file loading in the application host and MailHost.
-- [ ] T067 Decide VM plus load balancer versus AKS for public mail ports on Azure in an ADR; then Terraform tests and resources with preserved client IP, Blob content adapter and ClamAV.
+- [x] T067 Decide VM plus load balancer versus AKS for public mail ports on Azure in an ADR; then Terraform tests and resources with preserved client IP, Blob content adapter and ClamAV. One VM without load balancer: ADR 0264 amendment, Phase 13.
 - [ ] T068 Extend `tools/backup` and `tools/azure` recovery checks, tests first, for message content references and delayed object deletion.
 - [ ] T069 Add failing tests, then the webhook sender worker (profile `Webhooks`, identity, `PostgresWebhookDispatch` grants, webhook secret key slot). 007-PD-17. Needs 003 webhooks.
 
@@ -133,3 +133,17 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 - [ ] T080 [US7] Write `docs/aws-deployment.md` and `docs/gcp-deployment.md`; add Terraform CI jobs.
 - [ ] T081 [US7] External: AWS acceptance including port 25 request and object-store conformance (G2).
 - [ ] T082 [US7] External: Google Cloud acceptance including port 25 verification and PTR (G3).
+
+## Phase 13 — Optional mail server (owner decision 2026-12-25)
+
+Covers for this installation T042–T046 and T048 (with certificates obtained on the server). Evidence in `specs/evidenze.md`.
+
+- [x] T083 [US3] Failing tests, then managed database identities for the mail hosts and the portal's mail maintenance.
+- [x] T084 [US3] Failing tests, then the database job for mail roles and `pg_trgm`, the content key and the scanner image.
+- [x] T085 [US1] Failing mocked tests, then `install/mail.tf` and the mail settings of portal and workers. 007-FR-028.
+- [x] T086 [US1] Failing tests in `tools/azure/test_mail_server.py`, then `vm/mail.sh`, including recovery after a crash. 007-FR-029.
+- [x] T087 [US1] Failing tests in `tools/azure/test_install.py`, then install, update, reverse DNS and removal in `tools/azure/install.py`.
+- [x] T088 [US1] Local rehearsal with stand-ins: relay only, with mail, update from schema 55, crash, removal; browser mail and direct delivery flows.
+- [x] T089 [US1] Document inputs, DNS, keys, cost, removal and limits in `docs/azure-install.md`.
+- [ ] T090 [GM-B] Run it on a real subscription: certificate, identities, reverse DNS, receive and send with external providers and mail programs.
+- [ ] T091 [US4] Alerts for the mail server, served certificate expiry and a tested restore of stored mail.

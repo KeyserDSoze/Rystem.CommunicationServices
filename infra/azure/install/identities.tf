@@ -15,6 +15,12 @@ locals {
     PostgresFeedbackCorrelation     = "rystem_feedback_correlation"
     PostgresRecipientBounce         = "rystem_bounce_feedback"
     PostgresDnsProvisioning         = "rystem_dns_provisioning"
+    PostgresMx                      = "rystem_mx"
+    PostgresDelivery                = "rystem_delivery"
+    PostgresMailAccess              = "rystem_mail_access"
+    PostgresMailAuth                = "rystem_mail_auth"
+    PostgresMailSubmit              = "rystem_mail_submit"
+    PostgresMailMaintenance         = "rystem_mail_maintenance"
   }
 
   # owner: schema owner, used only by the database jobs; admin: database administrator,

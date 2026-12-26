@@ -9,13 +9,15 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail;
 /// <summary>The mailbox store (008) on the PostgresMailAccess role. Every transaction is scoped to one organization
 /// and one mailbox by row security and checks the principal's rights again; writers lock the mailbox row, so UIDs,
 /// MODSEQs and quota counters cannot race.</summary>
-public sealed class PostgresMailboxStore(string connectionString, IContentStore content, IContentScanner scanner)
+public sealed class PostgresMailboxStore(NpgsqlDataSource source, IContentStore content, IContentScanner scanner)
     : IMailboxStore, IMailboxChangeFeed, IAsyncDisposable
 {
+    public PostgresMailboxStore(string connectionString, IContentStore content, IContentScanner scanner)
+        : this(NpgsqlDataSource.Create(connectionString), content, scanner) { }
+
     private const int MaximumFolders = 500, MaximumEntries = 10_000, MaximumStructures = 100;
     private const string EntryColumns =
         "e.uid,e.modseq,e.size,e.internal_date,e.flags,e.keywords,e.sent_date,e.message_id,e.subject,e.sender,e.recipients";
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
     private volatile bool validated;
 
     public async Task ValidateAsync(CancellationToken ct)

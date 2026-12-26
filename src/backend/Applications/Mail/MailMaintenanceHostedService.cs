@@ -1,3 +1,5 @@
+using Npgsql;
+using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Rystem.CommunicationServices.Infrastructures.Storage;
@@ -20,7 +22,12 @@ public sealed class MailMaintenanceHostedService(IConfiguration configuration, I
                 ? value : throw new InvalidOperationException("Mail:MaintenanceEnabled needs ConnectionStrings:PostgresMailMaintenance.");
             var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction())
                 ?? throw new InvalidOperationException("Mail:MaintenanceEnabled needs ContentStorage:Mode.");
-            store = new(database);
+            store = new(configuration["DatabaseAuthentication:Mode"] switch
+            {
+                null or "Password" => NpgsqlDataSource.Create(database),
+                "AzureManagedIdentity" => AzurePostgresAuthentication.Create(configuration, "PostgresMailMaintenance", database),
+                _ => throw new InvalidOperationException("Unsupported database authentication mode.")
+            });
             await store.ValidateAsync(cancellationToken);
             service = new(store, content);
         }

@@ -5,9 +5,9 @@ using Rystem.CommunicationServices.Domains.Mail.Authentication;
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
 /// <summary>PostgresMailAuth: five functions, no table (009-FR-031).</summary>
-public sealed class PostgresMailCredentialStore(string connectionString) : IMailCredentialStore, IAsyncDisposable
+public sealed class PostgresMailCredentialStore(NpgsqlDataSource source) : IMailCredentialStore, IAsyncDisposable
 {
-    private readonly NpgsqlDataSource source = NpgsqlDataSource.Create(connectionString);
+    public PostgresMailCredentialStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
 
     public Task ValidateAsync(CancellationToken ct) => PostgresMailRoleGuard.ValidateAuthAsync(source, ct);
 

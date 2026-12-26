@@ -92,13 +92,27 @@ locals {
   # The switch travels with the release, so running applications change only after the grant job.
   template_settings = try(var.app_release.email_templates, false) ? { EmailTemplates__Enabled = "true" } : {}
 
+  # Mail features appear with the release too: they need the grants and the content key.
+  shared_content   = { for key, value in local.content_settings : key => value if local.mail_release }
+  content_secret   = { for key, value in { ContentStorage__Encryption__Keys__k1 = "content-encryption-key" } : key => value if local.mail_release }
+  content_identity = local.mail_release ? [azurerm_user_assigned_identity.mail["content"].id] : []
+  # Mailboxes are administered, and cleaned up, by the portal.
+  portal_mail = { for key, value in {
+    Mail__Enabled                    = "true"
+    Mail__MaintenanceEnabled         = "true"
+    MailPlatform__MxHostName         = try(local.mail_hosts.mx, "")
+    MailPlatform__ImapHostName       = try(local.mail_hosts.imap, "")
+    MailPlatform__SubmissionHostName = try(local.mail_hosts.submission, "")
+  } : key => value if local.mail_release }
+
   workloads = {
     portal = {
-      profile      = "Administration"
-      capabilities = concat(["Postgres", "PostgresTenant"], local.dns_apply ? ["PostgresDnsProvisioning"] : [])
-      cpu          = 0.3
-      memory       = "0.6Gi"
-      resolver     = { cpu = 0.1, memory = "0.2Gi" }
+      profile = "Administration"
+      capabilities = concat(["Postgres", "PostgresTenant"], local.dns_apply ? ["PostgresDnsProvisioning"] : [],
+      local.mail_release ? ["PostgresMailMaintenance"] : [])
+      cpu      = 0.3
+      memory   = "0.6Gi"
+      resolver = { cpu = 0.1, memory = "0.2Gi" }
       edge = {
         image       = "portal_edge"
         public_host = local.portal_host
@@ -125,6 +139,8 @@ locals {
         },
         var.spf_include == null ? {} : { MailPlatform__SpfInclude = var.spf_include },
         local.template_settings,
+        local.portal_mail,
+        local.shared_content,
         { for provider in local.dns_providers : local.dns_switches[provider] => "true" },
         local.dns_apply ? {
           EmailDns__Provisioning__Enabled       = "true"
@@ -141,12 +157,14 @@ locals {
           BackendTls__PfxBase64        = "backend-pfx"
           BackendTls__Password         = "backend-pfx-password"
         },
-        local.dns_apply ? { EmailDns__Provisioning__WrappingKeyBase64 = "dns-credential-key" } : {}
+        local.dns_apply ? { EmailDns__Provisioning__WrappingKeyBase64 = "dns-credential-key" } : {},
+        local.content_secret
       )
       secrets_identity = "portal"
       identity_ids = concat(
         [azurerm_user_assigned_identity.secrets["keyring"].id],
-        azurerm_user_assigned_identity.dns[*].id
+        azurerm_user_assigned_identity.dns[*].id,
+        local.content_identity
       )
       max_replicas = 1
     }
@@ -183,18 +201,19 @@ locals {
       resolver     = null
       edge         = null
       # The relay itself is entered in the portal; its password is encrypted with the credential key.
-      settings = {
+      # With a mail server it also sends what mail programs submitted, read from the shared content.
+      settings = merge({
         EmailOutbox__DispatchEnabled   = "true"
         EmailDkim__Enabled             = "true"
         EmailDkim__WrappingKeyId       = "azure-1"
         EmailDelivery__CredentialKeyId = "azure-1"
-      }
-      secret_env = {
+      }, local.shared_content)
+      secret_env = merge({
         EmailDkim__WrappingKeyBase64 = "dkim-wrapping-key"
         EmailDelivery__CredentialKey = "relay-credential-key"
-      }
+      }, local.content_secret)
       secrets_identity = "dispatch"
-      identity_ids     = []
+      identity_ids     = local.content_identity
       max_replicas     = 1
     }
     dns = {
@@ -466,7 +485,7 @@ resource "azurerm_container_app" "app" {
 
 # Records for the free managed certificate, when the domain is hosted in Azure DNS.
 resource "azurerm_dns_cname_record" "api" {
-  count               = var.dns_zone_id != null && var.app_release != null ? 1 : 0
+  count               = var.dns_zone_id != null && var.api_hostname != null && var.app_release != null ? 1 : 0
   name                = trimsuffix(var.api_hostname, ".${split("/", var.dns_zone_id)[8]}")
   zone_name           = split("/", var.dns_zone_id)[8]
   resource_group_name = split("/", var.dns_zone_id)[4]
@@ -476,7 +495,7 @@ resource "azurerm_dns_cname_record" "api" {
 }
 
 resource "azurerm_dns_txt_record" "api" {
-  count               = var.dns_zone_id != null && var.app_release != null ? 1 : 0
+  count               = var.dns_zone_id != null && var.api_hostname != null && var.app_release != null ? 1 : 0
   name                = "asuid.${trimsuffix(var.api_hostname, ".${split("/", var.dns_zone_id)[8]}")}"
   zone_name           = split("/", var.dns_zone_id)[8]
   resource_group_name = split("/", var.dns_zone_id)[4]

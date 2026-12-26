@@ -35,6 +35,14 @@ resource "azurerm_postgresql_flexible_server_configuration" "connections" {
   value     = "120"
 }
 
+# Mail search (008): the prepare job creates the extension, which the server has to allow first.
+resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
+  name       = "azure.extensions"
+  server_id  = azurerm_postgresql_flexible_server.this.id
+  value      = "PG_TRGM"
+  depends_on = [azurerm_postgresql_flexible_server_configuration.connections]
+}
+
 resource "azurerm_postgresql_flexible_server_active_directory_administrator" "provisioner" {
   server_name         = azurerm_postgresql_flexible_server.this.name
   resource_group_name = azurerm_resource_group.this.name

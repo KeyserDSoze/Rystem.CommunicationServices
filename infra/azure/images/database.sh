@@ -52,8 +52,18 @@ case "${DATABASE_STEP:-}" in
     printf '%s\n' "SELECT 'CREATE DATABASE rystem' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'rystem') \\gexec" |
       PGUSER="${ADMIN_NAME:?}" PGDATABASE=postgres psql --no-psqlrc --quiet --output /dev/null --set ON_ERROR_STOP=1
     printf '%s\n' "$sql" | PGUSER="${ADMIN_NAME:?}" PGDATABASE=postgres run
+    # Mail search (008). The schema owner may not create extensions; the server must allow this one.
+    echo 'CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;' | PGUSER="${ADMIN_NAME:?}" PGDATABASE=rystem run
     PGPASSWORD="$(token "${OWNER_CLIENT_ID:?}")"
-    echo 'CREATE SCHEMA IF NOT EXISTS rystem AUTHORIZATION rystem_owner;' | PGUSER=rystem_owner run
+    # A database migrated before the extension was there has no search index yet.
+    PGUSER=rystem_owner run <<'SQL'
+CREATE SCHEMA IF NOT EXISTS rystem AUTHORIZATION rystem_owner;
+DO $$ BEGIN
+  IF to_regclass('rystem.mail_search_text') IS NOT NULL THEN
+    CREATE INDEX IF NOT EXISTS mail_search_trigram ON rystem.mail_search_text USING gin (body public.gin_trgm_ops);
+  END IF;
+END $$;
+SQL
     ;;
   grant)
     PGPASSWORD="$(token "${OWNER_CLIENT_ID:?}")"

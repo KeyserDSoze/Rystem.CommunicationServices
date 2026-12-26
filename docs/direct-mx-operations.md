@@ -55,7 +55,7 @@ docker compose --env-file <paths file> -f deploy/compose.delivery.yml up -d deli
 | `EmailDelivery__LocalAddresses` | The addresses of this host. A sending address is used only by the host that has its local address. |
 | `EmailDelivery__MaxConcurrency` | Attempts in flight on this host, 1–32, default 4. |
 
-Only password database authentication is supported: a delivery host cannot use an Azure managed identity yet, and the Azure installer does not create it.
+Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. The [Azure installation](azure-install.md#mail-server-optional) does this when `direct_delivery` is on.
 
 Stopping the host lets attempts in flight finish for up to two minutes; keep `stop_grace_period` above that. A message whose transfer was cut off is recorded as *uncertain* and is never sent again.
 

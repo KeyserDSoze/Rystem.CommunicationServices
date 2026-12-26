@@ -7,6 +7,8 @@ locals {
       file("${path.module}/../../../deploy/database/roles/${role}.sql"),
     ]],
     var.email_templates ? [file("${path.module}/../../../deploy/database/optional/email_templates.sql")] : [],
+    # A listener that delivers to mailboxes needs these, and refuses to start without them.
+    local.mail_server ? [file("${path.module}/../../../deploy/database/optional/mx_mailboxes.sql")] : [],
   ]))
 
   principals = join(" ", concat(
@@ -27,11 +29,11 @@ locals {
       repository = "seed"
       digest     = var.images.seed
       identities = ["pull", "seed"]
-      env = {
+      env = merge({
         VAULT_URI        = azurerm_key_vault.this.vault_uri
         AZURE_CLIENT_ID  = azurerm_user_assigned_identity.job["seed"].client_id
         BACKEND_TLS_HOST = local.backend_tls_name
-      }
+      }, local.mail_server ? { CONTENT_ENCRYPTION_KEY = "create" } : {})
       secrets = {}
     }
     db-prepare = {
@@ -140,6 +142,7 @@ resource "azurerm_container_app_job" "job" {
     azurerm_private_endpoint.data,
     azurerm_private_dns_zone_virtual_network_link.this,
     azurerm_postgresql_flexible_server_configuration.connections,
+    azurerm_postgresql_flexible_server_configuration.extensions,
     azurerm_postgresql_flexible_server_active_directory_administrator.provisioner,
   ]
 }

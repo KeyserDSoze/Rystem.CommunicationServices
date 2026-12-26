@@ -25,6 +25,16 @@ ROLES = {
     "PostgresDnsProvisioning": "rystem_dns_provisioning",
 }
 
+# The roles of mail hosts and mailboxes, mapped by the Azure installation only (infra/azure/install).
+MAIL_ROLES = {
+    "PostgresMx": "rystem_mx",
+    "PostgresDelivery": "rystem_delivery",
+    "PostgresMailAccess": "rystem_mail_access",
+    "PostgresMailAuth": "rystem_mail_auth",
+    "PostgresMailSubmit": "rystem_mail_submit",
+    "PostgresMailMaintenance": "rystem_mail_maintenance",
+}
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:

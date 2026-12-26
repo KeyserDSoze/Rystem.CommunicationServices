@@ -2,13 +2,15 @@
 
 **Feature Directory**: `specs/007-deployment`
 **Created**: 2026-12-24
-**Status**: Draft — the relay (GM-A) installation exists as code with offline tests; it has not been deployed to a real subscription and no gate is passed
+**Status**: Draft — the relay (GM-A) installation and the optional mail server exist as code with offline tests; they have not been deployed to a real subscription and no gate is passed
 **Input**: Product-owner decisions: the MVP is an admin portal to configure domains, DNS and settings plus secure REST email sending that recipients accept as legitimate, **installed on Azure**, with both relay and direct-MX delivery. The local Docker Compose stack is a development and test environment only. Kubernetes and other clouds follow. Also [ADR 0250](../../adr/0250-expanded-email-platform-scope.md) and [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)
 
 **Owner decisions of 2026-12-24** (replace the earlier proposed defaults on access):
 
 1. After the DNS work, the Azure installation comes first, with **relay** delivery; direct-MX is not part of it yet.
 2. **Economy access**: the public API and the admin portal are published by Azure Container Apps ingress with free managed certificates; the portal is restricted to an operator IP allow list, in addition to mandatory MFA. **No Application Gateway and no VPN** (about EUR 435 per month less).
+
+**Owner decision of 2026-12-25**: the portal and the API stay on Container Apps as above. The mail server is an option of the same installation, off by default: `mx`, `imap`, `submission`, optionally `delivery`, and ClamAV on **one Linux VM** with 8 GB RAM, a static public IP and a disk ([ADR 0264](../../adr/0264-azure-relay-installation-economy-access.md), amendment).
 
 The Azure-first MVP changes the target order recorded in ADR 0250, ADR 0252 and `questioni-aperte.md` (Docker/on-premises and Kubernetes first). Those records need an update before implementation.
 
@@ -150,6 +152,8 @@ As a platform operator, I want reviewed packaging for other providers without ch
 - **007-FR-016**: Where the subscription does not permit outbound port 25, the `delivery` role MUST run for direct-MX on a host outside Azure (002-FR-049) or direct-MX is unavailable; relay MUST NOT be substituted implicitly and no database endpoint is exposed publicly.
 - **007-FR-017**: Production direct-MX MUST have the bounce-only listener on Azure: the `mx` role of feature 004 for the return-path domain only, without mailboxes, object storage or content scanning, using operator certificate files (006-US-02). This also applies when `delivery` runs outside Azure.
 - **007-FR-018**: The deployment MUST provide a DNSSEC-validating resolver on a private or loopback address to workloads that query DNS.
+- **007-FR-028**: The Azure mail server MUST be optional and off by default, expose only TCP 25, 465, 587, 993 and 80 (certificates) with no SSH unless operator ranges are listed, be deployed without a management port, use managed identities for database, storage, registry and vault, and receive no secret through Terraform, its settings or command lines. Removing it MUST need an explicit instruction and MUST keep stored mail and its key.
+- **007-FR-029**: Mail hosts MUST be stopped while an upgrade changes the database, and MUST start by themselves, with secrets read again, after a restart or a crash of the server.
 
 #### Lifecycle and operations
 
@@ -203,6 +207,7 @@ Chosen so work is not blocked; not approved product decisions.
 | 007-PD-17 | After the MVP, the webhook sender of feature 003 runs as its own Container Apps worker (runtime profile `Webhooks`, one replica, no ingress, own identity and database role). |
 | 007-PD-18 | Economy data tier: PostgreSQL Burstable B1ms (32 GiB, 35-day point-in-time restore), Basic registry, locally redundant blob storage, local Terraform state. A larger database SKU is a configuration change. |
 | 007-PD-19 | The application is told not to require authenticated DNS data: the resolver rejects invalid DNSSEC, and unsigned customer zones stay usable. |
+| 007-PD-20 | **Owner decision 2026-12-25**: optional mail server on one VM (`Standard_B2as_v2`). Proposed (review): Docker Compose under systemd, deployment through run command, Let's Encrypt HTTP-01 on the VM, relay as the way out unless `direct_delivery` is on. It replaces the external host of 007-PD-03 and the bounce-only listener of 007-FR-017 for this installation. |
 
 ### Capacity and service-level placeholders
 
@@ -266,7 +271,8 @@ The GM-A installation is [`infra/azure/install`](../../infra/azure/install) with
 | Workers | Dispatch (relay configured in the portal), DNS refresh with resolver sidecar, retention | Live relay send |
 | Certificates | Platform and managed certificates | Served-expiry view of 006 |
 | DNS automation | Azure DNS, Cloudflare, Route 53 and Google Cloud DNS selectable in the settings | Acceptance with real provider accounts |
-| Delivery | Relay | `delivery` role (feature 002), mail VM, static egress, reverse DNS, bounce reception |
+| Delivery | Relay | Live direct sends from the mail server on a subscription with port 25 open |
+| Mail server (optional) | VM with `mx`, `imap`, `submission`, optional `delivery`, ClamAV; managed identities; certificates; reverse DNS; install, update and removal; rehearsed locally with stand-ins for Azure | Live deployment, real certificate authority and identities, mail programs, external providers, alerts |
 | Telemetry | Container logs to Log Analytics with a daily cap | Alerts |
 | Recovery | Point-in-time restore, soft delete, purge protection, offline review tools | Drill, upgrade and rollback runbook, mail-egress block on restore |
 
