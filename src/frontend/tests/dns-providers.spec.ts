@@ -23,7 +23,7 @@ async function mock(page:Page,overrides:Partial<State>={}){
     if(!path.startsWith("/api/admin/email/dns/connections"))return route.fulfill({json:[]});
     if(method==="GET")return route.fulfill({json:{azureDns:{enabled:state.azure,managedIdentity:false,servicePrincipal:state.azure},
       providers:{cloudflare:state.cloudflare,route53:state.route53,googleCloudDns:state.googleCloudDns},
-      simulated:false,consentVersion:"dns-consent-v1",connections:state.connections}});
+      simulated:false,consentVersion:"dns-consent-v2",connections:state.connections}});
     state.posts.push({path,body:request.postDataJSON()});
     if(state.refusal)return route.fulfill({status:state.refusal.status,json:{code:state.refusal.code}});
     if(path.endsWith("/check"))state.connections=[{...state.connections[0],status:"check_failed",lastCheck:"unauthorized"}];
@@ -40,7 +40,7 @@ async function mock(page:Page,overrides:Partial<State>={}){
 const provider=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});
 const consent=(page:Page)=>page.getByRole("button",{name:/I allow the platform to create and change/}).click();
 const connect=(page:Page)=>page.getByRole("button",{name:"Connect zone",exact:true});
-const common={recordTypes:["TXT","MX"],consentVersion:"dns-consent-v1",accepted:true};
+const common={recordTypes:["TXT","MX"],consentVersion:"dns-consent-v2",accepted:true};
 
 test("Cloudflare: the token to create is spelled out, sent once and forgotten",async({page})=>{
   const state=await mock(page);

@@ -14,20 +14,26 @@ public static class SmtpCommandParser
     /// <summary>Octets of one command line, CRLF included (004-FR-008).</summary>
     public const int MaximumLineOctets = 1024;
 
+    /// <summary>Octets of a line that signs in with a token, CRLF included.</summary>
+    public const int MaximumSignInLineOctets = 8192;
+
+    public static bool IsSignIn(ReadOnlySpan<byte> line) =>
+        line.Length >= 5 && System.Text.Ascii.EqualsIgnoreCase(line[..5], "AUTH "u8);
+
     /// <summary>Finds the end of the next command line. Only CR LF ends a line.</summary>
     /// <param name="length">Octets of the line without its CR LF.</param>
-    public static SmtpLineStatus FindLine(ReadOnlySpan<byte> buffer, out int length)
+    public static SmtpLineStatus FindLine(ReadOnlySpan<byte> buffer, out int length, int maximum = MaximumLineOctets)
     {
         length = 0;
-        var line = buffer[..Math.Min(buffer.Length, MaximumLineOctets)];
+        var line = buffer[..Math.Min(buffer.Length, maximum)];
         var at = line.IndexOfAny((byte)'\r', (byte)'\n', (byte)0);
-        if (at < 0) return buffer.Length >= MaximumLineOctets ? SmtpLineStatus.TooLong : SmtpLineStatus.Incomplete;
+        if (at < 0) return buffer.Length >= maximum ? SmtpLineStatus.TooLong : SmtpLineStatus.Incomplete;
         if (line[at] == 0) return SmtpLineStatus.Nul;
         if (line[at] == '\n') return SmtpLineStatus.BareLineBreak;
         if (at + 1 == buffer.Length)
-            return at + 1 >= MaximumLineOctets ? SmtpLineStatus.TooLong : SmtpLineStatus.Incomplete;
+            return at + 1 >= maximum ? SmtpLineStatus.TooLong : SmtpLineStatus.Incomplete;
         if (buffer[at + 1] != '\n') return SmtpLineStatus.BareLineBreak;
-        if (at > MaximumLineOctets - 2) return SmtpLineStatus.TooLong;
+        if (at > maximum - 2) return SmtpLineStatus.TooLong;
         length = at;
         return SmtpLineStatus.Complete;
     }
@@ -37,7 +43,8 @@ public static class SmtpCommandParser
     /// is not used. A listener without sign-in reads neither.</param>
     public static SmtpParse Parse(ReadOnlySpan<byte> line, bool submission = false)
     {
-        if (line.Length > MaximumLineOctets - 2) return Refuse(500, "5.5.6", "Line too long");
+        var maximum = submission && IsSignIn(line) ? MaximumSignInLineOctets : MaximumLineOctets;
+        if (line.Length > maximum - 2) return Refuse(500, "5.5.6", "Line too long");
         var ascii = true;
         foreach (var b in line)
         {

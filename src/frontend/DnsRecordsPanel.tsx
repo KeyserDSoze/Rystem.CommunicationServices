@@ -7,11 +7,11 @@ import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
 import {Action,Card,Muted,Subtitle,useColors} from "./ui";
 
-export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC",return_path:"MX",inbound:"MX"};
+export const recordNames:Record<api.DnsPurpose,string>={ownership:"",dkim:"DKIM",spf:"SPF",dmarc:"DMARC",return_path:"MX",inbound:"MX",client_discovery:"SRV"};
 export const titles:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipTitle",dkim:"dnsDkimTitle",spf:"dnsSpfTitle",dmarc:"dnsDmarcTitle",
-  return_path:"dnsReturnTitle",inbound:"dnsInboundTitle"};
+  return_path:"dnsReturnTitle",inbound:"dnsInboundTitle",client_discovery:"dnsClientTitle"};
 const reasons:Record<api.DnsPurpose,TextKey>={ownership:"dnsOwnershipWhy",dkim:"dnsDkimWhy",spf:"dnsSpfWhy",dmarc:"dnsDmarcWhy",
-  return_path:"dnsReturnWhy",inbound:"dnsInboundWhy"};
+  return_path:"dnsReturnWhy",inbound:"dnsInboundWhy",client_discovery:"dnsClientWhy"};
 const statuses:Record<api.DnsStatus,{label:TextKey;mark:string;tone?:"good"|"warn"|"bad"}>={
   published:{label:"dnsPublished",mark:"✓",tone:"good"},missing:{label:"dnsMissing",mark:"✕",tone:"bad"},
   different:{label:"dnsDifferent",mark:"!",tone:"warn"},conflict:{label:"dnsConflict",mark:"!",tone:"bad"},
@@ -38,6 +38,12 @@ function remedy(record:api.DnsRecord,view:api.DnsView):TextKey|null{
 export function mailExchange(value:string):{priority:string;host:string}{
   const space=value.indexOf(" ");
   return {priority:value.slice(0,space),host:value.slice(space+1)};
+}
+
+// A service value is "priority weight port target"; DNS services ask for each part apart.
+function service(value:string):{priority:string;weight:string;port:string;host:string}{
+  const [priority="",weight="",port="",host=""]=value.split(" ");
+  return {priority,weight,port,host};
 }
 
 // What to copy. An SPF record that exists is extended or left to its owner, never joined by a second one.
@@ -67,18 +73,21 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
   const {value,addTerm}=shownValue(record);
   const spf=record.purpose==="spf",done=record.check?.status==="published";
   const mail=record.type==="MX"&&value!==null?mailExchange(value):null;
+  const srv=record.type==="SRV"&&value!==null?service(value):null;
+  // Several service records share one purpose: the service name tells them apart.
+  const title=t(titles[record.purpose])+(record.type==="SRV"?" ("+record.name.split(".")[0]+")":"");
   // A correct record needs no work: only its status is shown until asked for.
   const open=!done||expanded;
   const tone=status?.tone?c[status.tone]:c.text;
   return <Card testID={"dns-record-"+record.purpose} gap="$2" borderLeftWidth={4} borderLeftColor={(status?.tone?tone:c.strong) as never}>
     <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
-      <Paragraph fontWeight="700" flexShrink={1}>{t(titles[record.purpose])}</Paragraph>
+      <Paragraph fontWeight="700" flexShrink={1}>{title}</Paragraph>
       <Paragraph fontSize={12} lineHeight={18} color={c.muted as never} borderWidth={1} borderColor={c.border as never} borderRadius={20} paddingHorizontal={8}>
-        {t(record.purpose==="inbound"?"dnsRequiredReceive":record.requirement==="required"?"dnsRequired":"dnsRecommended")}</Paragraph>
+        {t(record.purpose==="inbound"?"dnsRequiredReceive":record.purpose==="client_discovery"?"dnsOptional":record.requirement==="required"?"dnsRequired":"dnsRecommended")}</Paragraph>
     </XStack>
     <XStack flexWrap="wrap" justifyContent="space-between" alignItems="center" gap="$2">
       <Paragraph fontSize={14} fontWeight="700" color={tone as never}>{status?status.mark+" "+t(status.label):"○ "+t("dnsNotCheckedYet")}</Paragraph>
-      {done&&<Action kind="quiet" expanded={open} label={t(open?"hideRecord":"showRecord")+": "+t(titles[record.purpose])}
+      {done&&<Action kind="quiet" expanded={open} label={t(open?"hideRecord":"showRecord")+": "+title}
         onPress={()=>setExpanded(!expanded)}>{t(open?"hideRecord":"showRecord")}</Action>}
     </XStack>
     {open&&<YStack gap="$2">
@@ -96,9 +105,15 @@ function RecordCard({record,view,language,dark,busy,onSaveInclude,onDelivery}:{
         <CopyField language={language} label={t("dnsType")} value={record.type} block/>
         <CopyField language={language} label={t("dnsName")} value={record.relativeName} block/>
         {mail&&<CopyField language={language} label={t("dnsPriority")} value={mail.priority} block/>}
-        {value!==null&&<CopyField language={language} label={t("dnsValue")} value={mail?mail.host:value} block/>}
+        {srv&&<>
+          <CopyField language={language} label={t("dnsPriority")} value={srv.priority} block/>
+          <CopyField language={language} label={t("dnsWeight")} value={srv.weight} block/>
+          <CopyField language={language} label={t("dnsPort")} value={srv.port} block/>
+          <CopyField language={language} label={t("dnsTarget")} value={srv.host} block/>
+        </>}
+        {value!==null&&!srv&&<CopyField language={language} label={t("dnsValue")} value={mail?mail.host:value} block/>}
         {addTerm&&view.spfInclude.value&&<CopyField language={language} label={t("dnsSpfAdd")} value={"include:"+view.spfInclude.value} block/>}
-        {narrow&&<Action kind="quiet" expanded={detailed} label={t(detailed?"fewerDetails":"moreDetails")+": "+t(titles[record.purpose])}
+        {narrow&&<Action kind="quiet" expanded={detailed} label={t(detailed?"fewerDetails":"moreDetails")+": "+title}
           onPress={()=>setDetailed(!detailed)}>{t(detailed?"fewerDetails":"moreDetails")}</Action>}
         {(!narrow||detailed)&&<>
           <CopyField language={language} label={t("dnsFullName")} value={record.name} block/>

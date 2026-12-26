@@ -103,6 +103,25 @@ if(runtimeProfile is RuntimeProfile.HealthOnly or RuntimeProfile.DatabaseCheck o
     return;
 }
 
+// The publicly reachable mail settings page: no administration, no other capability than its own.
+if(runtimeProfile==RuntimeProfile.MailUser)
+{
+    using var userBackendCertificate=PrivateBackendTls.Configure(builder);
+    builder.Services.AddHealthChecks();
+    builder.Services.AddMailClientHosts().AddMailIdentity().AddMailUser();
+    builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 16 * 1024);
+    await using var userApp=builder.Build();
+    if(RuntimeProfiles.Read(userApp.Configuration,userApp.Environment.IsProduction())!=runtimeProfile)
+        throw new InvalidOperationException("Runtime profile changed during host construction.");
+    using(var startup=new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+        await userApp.Services.ValidateMailUserAsync(startup.Token);
+    userApp.MapHealthChecks("/api/health");
+    userApp.MapGet("/api/ready",ApplicationReadiness.CheckMailUserAsync);
+    userApp.MapMailUserEndpoints();
+    await userApp.RunAsync();
+    return;
+}
+
 // Only the serving host may load explicit version-pinned runtime secrets.
 if(!offlineCommand && !builder.Configuration.GetValue<bool>("Administration:InitializeOnly") &&
     builder.Configuration.GetValue("Administration:Enabled",true))
@@ -168,6 +187,7 @@ builder.Services.AddSingleton<IDnsLookup>(sp =>
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Create(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
 builder.Services.AddMail();
+builder.Services.AddMailUser();
 builder.Services.AddSingleton<DnsRecordsService>();
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp.GetRequiredService<IConfiguration>()));
 // Null without a configured key: service principal secrets are then neither saved nor used.
@@ -367,6 +387,9 @@ if (app.Configuration.GetValue<bool>(MailConfiguration.Enabled)) _ = app.Service
 if (enabled && !app.Services.GetRequiredService<SecondFactorPolicy>().Required &&
     !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
     throw new InvalidOperationException("Administration:RequireMfa can be false only in Development or Testing.");
+var mailUserEnabled = app.Configuration.GetValue<bool>(MailUserConfiguration.Enabled);
+if (mailUserEnabled && !enabled)
+    throw new InvalidOperationException("The mail settings page runs with the administration or in the MailUser profile.");
 var publicEmailEnabled = app.Configuration.GetValue<bool>("EmailPublicApi:Enabled");
 if (publicEmailEnabled && !enabled)
     throw new InvalidOperationException("Public email API requires initialized administration and tenant security.");
@@ -427,6 +450,8 @@ if (enabled)
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();
+    if (mailUserEnabled)
+        await app.Services.ValidateMailUserAsync(CancellationToken.None);
 
     if (app.Configuration.GetValue<bool>("EmailDkim:Enabled"))
         _ = app.Services.GetRequiredService<IDkimKeyGenerator>();
@@ -453,6 +478,7 @@ if (enabled)
     app.UseAuthorization();
     if(RuntimeProfiles.MapsAdministration(runtimeProfile)) app.MapAdminEndpoints();
     if (publicEmailEnabled) app.MapPublicEmailEndpoints();
+    if (mailUserEnabled) app.MapMailUserEndpoints();
 }
 else
 {

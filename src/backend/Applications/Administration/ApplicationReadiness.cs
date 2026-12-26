@@ -1,4 +1,5 @@
 using Npgsql;
+using Rystem.CommunicationServices.Business.Mail.Users;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 
 namespace Rystem.CommunicationServices.Applications.Administration;
@@ -37,6 +38,21 @@ public static class ApplicationReadiness
             // in the public probe. Startup guards still validate actual privileges.
         }
         return Unavailable();
+    }
+
+    /// <summary>The public mail settings process reaches the database with its own role.</summary>
+    public static async Task<IResult> CheckMailUserAsync(HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            await http.RequestServices.GetRequiredService<IMailUserStore>().DiscoveryAsync("ready.invalid",deadline.Token);
+            return Results.Ok(new {ready=true});
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested) { throw; }
+        catch(Exception) { return Unavailable(); }
     }
 
     private static IResult Unavailable()=>Results.Json(new {ready=false},statusCode:StatusCodes.Status503ServiceUnavailable);

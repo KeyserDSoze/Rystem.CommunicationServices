@@ -54,7 +54,7 @@ run "foundation_only" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.capability) == 20
+    condition     = length(azurerm_user_assigned_identity.capability) == 21
     error_message = "One identity per database capability, so the shared grant files apply unchanged."
   }
 
@@ -113,7 +113,7 @@ run "jobs_after_images" {
   }
 
   assert {
-    condition     = length(split(" ", local.jobs["db-prepare"].env["PRINCIPALS"])) == 21 && strcontains(local.jobs["db-prepare"].env["PRINCIPALS"], "rystem_owner=")
+    condition     = length(split(" ", local.jobs["db-prepare"].env["PRINCIPALS"])) == 22 && strcontains(local.jobs["db-prepare"].env["PRINCIPALS"], "rystem_owner=")
     error_message = "Owner and every capability role are mapped to their identity."
   }
 
@@ -791,6 +791,37 @@ run "mail_server_release" {
   assert {
     condition     = alltrue([for name in ["api", "dns", "retention"] : !anytrue([for key in keys(local.apps[name].env) : startswith(key, "Mail__") || startswith(key, "ContentStorage__")])])
     error_message = "Other workloads are unchanged."
+  }
+
+  # Mail users are not administrators: their page is public, and nothing else is served there.
+  assert {
+    condition     = toset(keys(azurerm_container_app.app)) == toset(["portal", "api", "dispatch", "dns", "retention", "user"]) && azurerm_container_app.app["user"].ingress[0].external_enabled && length(azurerm_container_app.app["user"].ingress[0].ip_security_restriction) == 0 && !azurerm_container_app.app["user"].ingress[0].allow_insecure_connections && azurerm_container_app.app["user"].ingress[0].target_port == 8080 && length(azurerm_container_app.app["portal"].ingress[0].ip_security_restriction) == 2
+    error_message = "The page of mail users is public while the portal admits only the operator addresses."
+  }
+
+  assert {
+    condition     = local.apps["user"].env["HostRuntime__Profile"] == "MailUser" && local.apps["user"].env["Administration__Enabled"] == "false" && jsonencode(local.apps["user"].capabilities) == jsonencode(["PostgresMailUser"]) && strcontains(local.apps["user"].env["ConnectionStrings__PostgresMailUser"], "Username=rystem_mail_user;") && length([for key in keys(local.apps["user"].env) : key if startswith(key, "ConnectionStrings__")]) == 1
+    error_message = "The public page connects with its own database capability and no other."
+  }
+
+  assert {
+    condition     = local.apps["user"].env["MailUser__Enabled"] == "true" && local.apps["user"].env["MailUser__PublicUrl"] == "https://acme-mail-user.calm-sea-00000000.westeurope.azurecontainerapps.io" && local.apps["user"].env["MailUser__TrustedProxyAddress"] == "127.0.0.1" && local.apps["user"].env["MailPlatform__ImapHostName"] == "imap.example.com" && local.apps["user"].env["MailPlatform__SubmissionHostName"] == "smtp.example.com" && local.apps["user"].env["ContentStorage__Mode"] == "AzureManagedIdentity" && toset(values(local.apps["user"].secret_env)) == toset(["backend-pfx", "backend-pfx-password", "content-encryption-key"]) && contains(keys(azurerm_role_assignment.app_secret), "user/content-encryption-key") && !contains(keys(azurerm_role_assignment.app_secret), "user/dkim-wrapping-key") && contains(keys(azurerm_role_assignment.app_secret), "user/backend-ca")
+    error_message = "The page reads the content key and its certificate, and no key of sending or DNS."
+  }
+
+  assert {
+    condition     = local.apps["portal"].env["MailUser__PublicUrl"] == local.apps["user"].env["MailUser__PublicUrl"] && !contains(keys(local.apps["portal"].env), "MailUser__Enabled") && output.user_url == local.apps["user"].env["MailUser__PublicUrl"]
+    error_message = "Invitations of the portal point to the public page, which the portal does not serve."
+  }
+
+  assert {
+    condition     = strcontains(local.nginx["user"], "server_name ${local.apps["user"].edge.public_host};") && strcontains(local.nginx["user"], "if ($host != ${local.apps["user"].edge.public_host}) { return 421; }") && strcontains(local.nginx["user"], "proxy_set_header Host ${local.apps["user"].edge.public_host};") && strcontains(local.nginx["user"], "if ($user_route = denied) { return 404; }") && strcontains(local.nginx["user"], "location / { return 404; }") && strcontains(local.nginx["user"], "listen 8080 default_server;") && strcontains(local.nginx["user"], "listen 8081;") && strcontains(local.nginx["user"], "proxy_pass https://127.0.0.1:8443;") && strcontains(local.nginx["user"], "proxy_ssl_verify on;") && strcontains(local.nginx["user"], "real_ip_header X-Forwarded-For;") && !strcontains(local.nginx["user"], "example.test") && !strcontains(local.nginx["user"], "/tls/") && !strcontains(local.nginx["user"], "-proxy.conf") && !strcontains(local.nginx["user"], "application:8443") && !strcontains(local.nginx["user"], "/api/admin") && !strcontains(local.nginx["portal"], "/api/user") && !strcontains(local.nginx["api"], "/api/user") && local.apps["user"].edge.image == "portal_edge"
+    error_message = "The user edge forwards only the routes of mail users; the other edges forward none of them."
+  }
+
+  assert {
+    condition     = strcontains(local.grant_sql, file("${path.module}/../../../deploy/database/roles/rystem_mail_user.sql")) && strcontains(local.principals, "rystem_mail_user=")
+    error_message = "The page's role is created and granted."
   }
 
   assert {

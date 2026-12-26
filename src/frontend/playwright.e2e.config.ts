@@ -10,13 +10,16 @@ export default defineConfig({
   outputDir:state+"/results",
   use:{baseURL:`https://${info.host}:${info.adminPort}`,trace:"off",screenshot:"off",video:"off",
     ...devices["Desktop Chrome"],permissions:["clipboard-read","clipboard-write"],
-    // Trust this run's edge key only; nothing is installed and no other error is ignored.
-    launchOptions:{args:["--ignore-certificate-errors-spki-list="+info.spkiPin]}},
+    // Trust this run's edge key only; nothing is installed and no other error is ignored. The stack's identity
+    // provider has a name that only the stack resolves.
+    launchOptions:{args:["--ignore-certificate-errors-spki-list="+info.spkiPin,
+      `--host-resolver-rules=MAP id.rystem-e2e-bounce.org:8443 127.0.0.1:${info.idpPort}`]}},
   projects:[{name:"portal",testMatch:/portal\.spec\.ts/},
     {name:"send",testMatch:/send\.spec\.ts/,dependencies:["portal"]},
     {name:"setup",testMatch:/setup\.spec\.ts/,dependencies:["portal"]},
     {name:"apply",testMatch:/dns-apply\.spec\.ts/,dependencies:["portal"]},
     {name:"mail",testMatch:/mail\.spec\.ts/,dependencies:["portal"]},
+    {name:"userpage",testMatch:/user-page\.spec\.ts/,dependencies:["mail"]},
     // Last: it moves the platform organization from the relay to direct delivery.
-    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","mail"]}]
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage"]}]
 });

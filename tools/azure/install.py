@@ -541,7 +541,7 @@ class Installer:
             self.apply(images, release)
             print("Reverse DNS is not set yet; Azure may not see the record. Run the installer again later.")
 
-    def mail_summary(self, mail):
+    def mail_summary(self, mail, user_url):
         name = mail["hostnames"][0]
         print(f"\nMail server: {name} ({mail['public_ip']}). Add your receiving domains in the portal; it shows the "
               "MX and other records of each.")
@@ -549,6 +549,8 @@ class Installer:
             print(f"Direct delivery: in 'Platform delivery' add a sending address with public address "
                   f"{mail['public_ip']}, local address {mail['private_ip']} and EHLO name {name}, and publish\n"
                   f"  v=spf1 ip4:{mail['public_ip']} -all\nunder the SPF record name you enter there.")
+        if user_url:
+            print(f"Page of mail users (public): {user_url}")
         print("Back up the content encryption key of the key vault: without it stored mail cannot be read.")
 
     def install(self):
@@ -626,7 +628,7 @@ class Installer:
               "Sign in as 'admin' with the initial password, change it and enroll the second factor.\n"
               f"Keep {self.state.name} private and backed up: it describes the installation.")
         if deployed:
-            self.mail_summary(mail)
+            self.mail_summary(mail, outputs.get("user_url"))
         if running and not wanted:
             print("The mail server was removed. Make sure no MX record still points to it.")
 

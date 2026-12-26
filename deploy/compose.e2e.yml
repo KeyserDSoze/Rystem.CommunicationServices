@@ -1,4 +1,5 @@
-# Disposable local stack: real backend, portal edge, public API edge, PostgreSQL, a DNS stub, a
+# Disposable local stack: real backend, portal edge, public API edge, the edge of the mail settings page, a
+# synthetic identity provider, PostgreSQL, a DNS stub, a
 # simulated Azure DNS over the stub's records, a mail capture, and for direct delivery a delivery host,
 # a receiving server and the bounce listener. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
 # reaches Azure.
@@ -68,6 +69,7 @@ services:
       RYSTEM_MAIL_MAINTENANCE_PASSWORD: ${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}
       RYSTEM_MAIL_AUTH_PASSWORD: ${RYSTEM_MAIL_AUTH_PASSWORD:?}
       RYSTEM_MAIL_SUBMIT_PASSWORD: ${RYSTEM_MAIL_SUBMIT_PASSWORD:?}
+      RYSTEM_MAIL_USER_PASSWORD: ${RYSTEM_MAIL_USER_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
       RYSTEM_INBOUND_MAIL: "true"
@@ -105,8 +107,9 @@ services:
       ASPNETCORE_Kestrel__Certificates__Default__Password: ${PFX_PASSWORD:?}
       # The Data Protection key ring, which the second factor secrets need after a restart.
       HOME: /state
-      # The only certificate this process has to trust is the capture server's.
-      SSL_CERT_FILE: /tls/relay.crt
+      # The only certificates this process has to trust: the capture server's and, for the identity provider,
+      # this run's authority.
+      SSL_CERT_FILE: /tls/trust.crt
       Administration__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.11
       EmailTemplates__Enabled: "true"
       EmailPublicApi__Enabled: "true"
@@ -128,6 +131,12 @@ services:
       Mail__Enabled: "true"
       Mail__MaintenanceEnabled: "true"
       MailPlatform__MxHostName: mx.rystem-e2e-bounce.org
+      # The page of mail users, published apart from the portal (009), and the stack's identity provider, whose
+      # private address is reached only because it is named here.
+      MailUser__Enabled: "true"
+      MailUser__PublicUrl: https://my.${RYSTEM_HOST:?}:${RYSTEM_USER_PORT:?}
+      MailUser__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.18
+      MailIdentity__AllowedPrivateHosts__0: id.rystem-e2e-bounce.org
       # The settings the portal shows for a mail program.
       MailPlatform__ImapHostName: imap.rystem-e2e-bounce.org
       MailPlatform__SubmissionHostName: smtp.rystem-e2e-bounce.org
@@ -161,9 +170,10 @@ services:
       ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
       ConnectionStrings__PostgresDnsProvisioning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_dns_provisioning;Password=${RYSTEM_DNS_PROVISIONING_PASSWORD:?}"
       ConnectionStrings__PostgresMailMaintenance: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_mail_maintenance;Password=${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}"
+      ConnectionStrings__PostgresMailUser: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_user;Password=${RYSTEM_MAIL_USER_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/application.pfx:/tls/application.pfx:ro
-      - ${RYSTEM_STATE:?}/tls/relay.crt:/tls/relay.crt:ro
+      - ${RYSTEM_STATE:?}/tls/trust.crt:/tls/trust.crt:ro
       - application-state:/state
       - content:/content
     networks:
@@ -189,6 +199,48 @@ services:
     networks:
       stack:
         ipv4_address: ${RYSTEM_SUBNET:?}.11
+    restart: unless-stopped
+
+  # The public edge of the mail settings page and of mail program discovery: nothing of the administration.
+  user-edge:
+    <<: *hardening
+    image: nginx:stable-alpine
+    user: "101:101"
+    entrypoint: [nginx]
+    command: [-g, daemon off;]
+    ports:
+      - "127.0.0.1:${RYSTEM_USER_PORT:?}:8443"
+    volumes:
+      - ${RYSTEM_STATE:?}/nginx/user-nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/user-proxy.conf:/etc/nginx/user-proxy.conf:ro
+      - ${RYSTEM_STATE:?}/portal:/portal:ro
+      - ${RYSTEM_STATE:?}/tls/edge.crt:/tls/edge.crt:ro
+      - ${RYSTEM_STATE:?}/tls/edge.key:/tls/edge.key:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/upstream-ca.crt:ro
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.18
+    restart: unless-stopped
+
+  # An organization's identity provider for the stack, synthetic (tools/e2e/oidc_provider.py). Published on
+  # loopback for the browser, which is told where its name is.
+  idp:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/oidc_provider.py, --issuer, "https://id.rystem-e2e-bounce.org:8443",
+      --cert, /tls/edge.crt, --key, /tls/edge.key]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "127.0.0.1:${RYSTEM_IDP_PORT:?}:8443"
+    volumes:
+      - ../tools/e2e/oidc_provider.py:/tools/oidc_provider.py:ro
+      - ${RYSTEM_STATE:?}/tls/edge.crt:/tls/edge.crt:ro
+      - ${RYSTEM_STATE:?}/tls/edge.key:/tls/edge.key:ro
+    networks:
+      stack:
+        aliases: [id.rystem-e2e-bounce.org]
     restart: unless-stopped
 
   email-edge:
@@ -388,11 +440,15 @@ services:
       Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
       ConnectionStrings__PostgresMailAuth: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_auth;Password=${RYSTEM_MAIL_AUTH_PASSWORD:?}"
       ConnectionStrings__PostgresMailAccess: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8;Username=rystem_mail_access;Password=${RYSTEM_MAIL_ACCESS_PASSWORD:?}"
+      # Sign-in with the stack's identity provider.
+      MailIdentity__AllowedPrivateHosts__0: id.rystem-e2e-bounce.org
+      SSL_CERT_FILE: /tls/ca.crt
     ports:
       - "127.0.0.1:${RYSTEM_IMAP_PORT:?}:9930"
     volumes:
       - ${RYSTEM_STATE:?}/tls/mail.crt:/certificates/fullchain.pem:ro
       - ${RYSTEM_STATE:?}/tls/mail.key:/certificates/privkey.pem:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
       - content:/content
     healthcheck:
       test: [CMD, dotnet, MailHost.dll, --health-probe]
@@ -426,12 +482,15 @@ services:
       Certificates__Hosts__0__KeyPath: /certificates/privkey.pem
       ConnectionStrings__PostgresMailAuth: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_auth;Password=${RYSTEM_MAIL_AUTH_PASSWORD:?}"
       ConnectionStrings__PostgresMailSubmit: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_submit;Password=${RYSTEM_MAIL_SUBMIT_PASSWORD:?}"
+      MailIdentity__AllowedPrivateHosts__0: id.rystem-e2e-bounce.org
+      SSL_CERT_FILE: /tls/ca.crt
     ports:
       - "127.0.0.1:${RYSTEM_SMTPS_PORT:?}:4650"
       - "127.0.0.1:${RYSTEM_SUBMISSION_PORT:?}:5870"
     volumes:
       - ${RYSTEM_STATE:?}/tls/mail.crt:/certificates/fullchain.pem:ro
       - ${RYSTEM_STATE:?}/tls/mail.key:/certificates/privkey.pem:ro
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
       - content:/content
     healthcheck:
       test: [CMD, dotnet, MailHost.dll, --health-probe]

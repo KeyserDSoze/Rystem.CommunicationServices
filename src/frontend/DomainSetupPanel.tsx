@@ -78,7 +78,7 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
         const keys=await api.listDkimKeys(domain);
         for(const key of keys.filter(k=>published.some(x=>x.key?.id===k.id))){recorded=true;await api.verifyDkimKey(domain,key);}
       }
-      const direct=checked.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="dkim"&&x.purpose!=="inbound");
+      const direct=checked.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="dkim"&&x.purpose!=="inbound"&&x.purpose!=="client_discovery");
       if(checked.transport==="direct"&&direct.some(x=>x.purpose==="return_path")&&direct.every(x=>x.check?.status==="published")){
         // Sending is accepted at once rather than at the next scheduled check, which also covers a failure here.
         try{await api.checkSenderReadiness(domain.id);}
@@ -132,7 +132,8 @@ export function DomainSetupPanel({domain,language,dark,busy,perform,onBack,onSel
   const wrong=(x:api.DnsRecord)=>!!x.check&&x.check.status!=="published"&&x.check.status!=="unavailable";
   const unknown=(x:api.DnsRecord)=>!x.check||x.check.status==="unavailable";
   const named=(records:api.DnsRecord[])=>[...new Set(records.map(x=>recordNames[x.purpose]||t("itemOwnershipRecord")))];
-  const published=view.records.filter(x=>x.purpose!=="ownership");
+  // Records that only spare typing into a mail program are not something the domain is missing.
+  const published=view.records.filter(x=>x.purpose!=="ownership"&&x.purpose!=="client_discovery");
   const toComplete=named(published.filter(wrong)),toCheck=named(published.filter(unknown));
   // Only where mail leaves without them; direct delivery requires them.
   const trust=named(published.filter(x=>wrong(x)&&x.requirement==="recommended")).filter(x=>x==="SPF"||x==="DMARC");

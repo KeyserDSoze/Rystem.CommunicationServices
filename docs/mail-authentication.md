@@ -16,7 +16,7 @@ People read and send their mailbox from Outlook, Thunderbird, Apple Mail or a ph
 | Incoming server (IMAP) | The name shown in the portal, port 993, SSL/TLS |
 | Outgoing server (SMTP) | The name shown in the portal, port 465 SSL/TLS, or 587 with STARTTLS |
 
-There is no automatic configuration yet: the settings are typed by hand. To **send**, the address also needs a sender identity (**Senders**) on a verified domain with DKIM signing on, and a delivery method (**Delivery**).
+People can also create their own app passwords on the [page of mail users](mail-user-page.md), sign in with their organization's identity provider, and let some mail programs find the settings by themselves. To **send**, the address also needs a sender identity (**Senders**) on a verified domain with DKIM signing on, and a delivery method (**Delivery**).
 
 Revoking an app password, disabling the user, the mailbox, the domain or the organization stops it at once for new sign-ins, and within 60 seconds for open sessions.
 
@@ -72,8 +72,6 @@ Nothing changes until the settings above are present. There is no schema downgra
 
 `python3 tools/e2e/stack.py up` also starts both hosts, on `127.0.0.1:9993` (IMAP), `9465` and `9587` (SMTP), with a certificate of that run only. See [getting started](getting-started.md).
 
-## Not available
+## Sign-in without an app password
 
-- Sign-in with the organization's identity provider (OIDC, `OAUTHBEARER`, `XOAUTH2`).
-- Automatic configuration (autoconfig, Autodiscover, SRV records).
-- Self-service: people do not create their own app passwords.
+IMAP and submission also accept the access token of the organization's identity provider (`OAUTHBEARER`, `XOAUTH2`), for identities linked to the mailbox's owner: [identity providers](mail-user-page.md#identity-provider-openid-connect).

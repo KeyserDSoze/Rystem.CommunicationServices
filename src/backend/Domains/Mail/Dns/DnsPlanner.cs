@@ -27,7 +27,7 @@ public static class DnsPlanner
         // Only what the platform wrote is ever removed, and only when nothing is asked at that name any more.
         foreach (var value in owned.Where(x => !desired.Any(d => d.Name == x.Name && d.Type == x.Type)))
             if (zone.Any(x => x.Name == value.Name && x.Type == value.Type && !x.Unmanaged && x.Values.Contains(value.Value, StringComparer.Ordinal)))
-                plan.Add(new(value.Name, value.Type, DnsChangeKind.Remove, [], [value.Value], value.Type == DnsRecordType.Mx));
+                plan.Add(new(value.Name, value.Type, DnsChangeKind.Remove, [], [value.Value], Redirects(value.Type)));
         return plan;
     }
 
@@ -52,11 +52,15 @@ public static class DnsPlanner
         name.Contains("._domainkey.", StringComparison.Ordinal) ? DnsPurpose.Dkim
         : name.StartsWith("_dmarc.", StringComparison.Ordinal) ? DnsPurpose.Dmarc
         : name.StartsWith("_rystem-verification.", StringComparison.Ordinal) ? DnsPurpose.Ownership
+        : type == DnsRecordType.Srv ? DnsPurpose.ClientDiscovery
         // Besides the ownership, key and policy names, only the return path has a mail server.
         : type == DnsRecordType.Mx ? DnsPurpose.ReturnPath : DnsPurpose.Spf;
 
     public static StringComparer Comparer(DnsRecordType type) =>
-        type == DnsRecordType.Mx ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        type is DnsRecordType.Mx or DnsRecordType.Srv ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    // Changing where mail or mail programs go always needs approval.
+    private static bool Redirects(DnsRecordType type) => type is DnsRecordType.Mx or DnsRecordType.Srv;
 
     private static DnsPlanChange Undo(DnsAppliedChange change, IReadOnlyList<DnsZoneRecordSet> zone,
         IReadOnlyList<DnsOwnedValue> owned)
@@ -83,7 +87,7 @@ public static class DnsPlanner
         if (prior.Length == 0)
         {
             if (present.Length == 0) return competing.Length == 0 || written.Length == 0 ? Result(DnsChangeKind.Satisfied) : Changed();
-            return Ours() ? Result(DnsChangeKind.Remove, remove: present, approval: change.Type == DnsRecordType.Mx) : Changed();
+            return Ours() ? Result(DnsChangeKind.Remove, remove: present, approval: Redirects(change.Type)) : Changed();
         }
         if (written.Length > 0)
         {
@@ -98,7 +102,7 @@ public static class DnsPlanner
         if (change.Purpose == DnsPurpose.Dkim) return Result(DnsChangeKind.Blocked, DnsRecordReason.KeyRevoked);
         if (change.Purpose != DnsPurpose.Ownership && competing.Length > 0) return Changed();
         return Result(values.Length == 0 ? DnsChangeKind.Create : DnsChangeKind.AddValue, add: missing,
-            approval: change.Type == DnsRecordType.Mx);
+            approval: Redirects(change.Type));
 
         bool Same(string[] first, string[] second) => first.Length == second.Length && first.All(x => second.Contains(x, comparer));
     }
@@ -124,6 +128,12 @@ public static class DnsPlanner
             // An inbound domain may not keep another exchanger beside this one.
             if (values.Contains(value, StringComparer.OrdinalIgnoreCase) && (record.Purpose != DnsPurpose.Inbound || values.Length == 1))
                 return Result(DnsChangeKind.Satisfied);
+            return values.Length == 0 ? Add() : Result(DnsChangeKind.Replace, add: [value], remove: values, approval: true);
+        }
+        if (record.Type == DnsRecordType.Srv)
+        {
+            // Another server at the same name could receive the passwords of mail programs: replacing it is approved.
+            if (values.Any(x => DnsRecordStatus.SameService(x, value))) return Result(DnsChangeKind.Satisfied);
             return values.Length == 0 ? Add() : Result(DnsChangeKind.Replace, add: [value], remove: values, approval: true);
         }
         switch (record.Purpose)

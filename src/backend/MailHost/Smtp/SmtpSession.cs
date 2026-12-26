@@ -120,7 +120,8 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
 
         private async Task<bool> CommandAsync()
         {
-            var line = await LineAsync();
+            // A token makes a sign-in line long.
+            var line = await LineAsync(Submission && secured && signedIn is null);
             var parsed = SmtpCommandParser.Parse(line, Submission);
             // It may carry a password.
             if (Submission) line.AsSpan().Clear();
@@ -202,7 +203,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
             };
             if (!secured && owner.Certificates.Select(profile.Certificate, null) is not null) lines.Add("STARTTLS");
             // Never offered where the password would cross the network in the clear.
-            if (Submission && secured && signedIn is null) lines.Add("AUTH PLAIN LOGIN");
+            if (Submission && secured && signedIn is null) lines.Add("AUTH PLAIN LOGIN OAUTHBEARER XOAUTH2");
             return new(250, null, lines.ToArray());
         }
 
@@ -337,7 +338,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
         private Task AnswerAsync(SmtpReply reply) =>
             Submission && reply.Code == 421 ? throw new Ending("refused", reply) : SendAsync(reply);
 
-        private const int MaximumSasl = 1024;
+        private const int MaximumSasl = 1024, MaximumBearerSasl = 6144;
 
         private async Task AuthenticateAsync(string argument)
         {
@@ -359,8 +360,17 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
             }
             var initial = parts.Length == 2 ? parts[1] : null;
             SaslCredentials? credentials;
-            switch (parts[0].ToUpperInvariant())
+            var mechanism = parts[0].ToUpperInvariant();
+            var token = mechanism is "OAUTHBEARER" or "XOAUTH2";
+            switch (mechanism)
             {
+                case "OAUTHBEARER" or "XOAUTH2":
+                {
+                    if (await ResponseAsync(initial, "", MaximumBearerSasl) is not { } message) return;
+                    credentials = mechanism == "XOAUTH2" ? SaslBearer.ParseXOAuth2(message) : SaslBearer.ParseOAuthBearer(message);
+                    CryptographicOperations.ZeroMemory(message);
+                    break;
+                }
                 case "PLAIN":
                 {
                     if (await ResponseAsync(initial, "") is not { } message) return;
@@ -384,17 +394,23 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
                     await ProtocolErrorAsync(new(504, "5.5.4", "Unrecognized authentication type"));
                     return;
             }
-            var signIn = credentials is null ? new(SmtpSignInResult.Failed) : await SignInAsync(credentials);
+            var signIn = credentials is null ? new(SmtpSignInResult.Failed) : await SignInAsync(credentials, token);
             SmtpMetrics.Authentications.Add(1,
                 new KeyValuePair<string, object?>("result", signIn.Result.ToString().ToLowerInvariant()));
             switch (signIn.Result)
             {
                 case SmtpSignInResult.Success:
                     (handler, signedIn, room) = (signIn.Handler, signIn.Lease, signIn.Room);
-                    if (signIn.Current is { } current) watching = WatchAsync(current);
+                    if (signIn.Current is { } current) watching = WatchAsync(current, signIn.Expires);
                     await SendAsync(new(235, "2.7.0", "Authentication successful"));
                     break;
                 case SmtpSignInResult.Failed or SmtpSignInResult.Throttled:
+                    // RFC 7628: the error comes first, and the client answers it before the reply.
+                    if (token && credentials is not null && signIn.Result == SmtpSignInResult.Failed)
+                    {
+                        await SendAsync(new(334, null, SaslBearer.InvalidToken));
+                        (await LineAsync()).AsSpan().Clear();
+                    }
                     // Guessing is slowed down and then sent away; every node also counts (009-FR-008).
                     signInFailures++;
                     await Task.Delay(profile.SignInFailureDelay * signInFailures, owner.Time, lifetime.Token);
@@ -412,11 +428,16 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
             }
         }
 
-        private async Task<SmtpSignIn> SignInAsync(SaslCredentials credentials)
+        private async Task<SmtpSignIn> SignInAsync(SaslCredentials credentials, bool token)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            try { return await owner.Authentication!.SignInAsync(credentials.User, credentials.Secret, client, deadline.Token); }
+            try
+            {
+                return token
+                    ? await owner.Authentication!.SignInWithTokenAsync(credentials.User, credentials.Secret, client, deadline.Token)
+                    : await owner.Authentication!.SignInAsync(credentials.User, credentials.Secret, client, deadline.Token);
+            }
             catch (Exception ex) when (!lifetime.IsCancellationRequested)
             {
                 owner.Logger.LogWarning("SMTP session {Session}: authentication is unavailable: {Error}.", id, ex.GetType().Name);
@@ -426,7 +447,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
 
         /// <summary>Looks again from time to time at what allowed the sign-in, however little the client says
         /// (009-AC-04). A check that cannot be made is repeated, and after too long the session ends.</summary>
-        private async Task WatchAsync(Func<CancellationToken, Task<bool>> current)
+        private async Task WatchAsync(Func<CancellationToken, Task<bool>> current, DateTimeOffset? expires)
         {
             var retry = profile.Revalidate < TimeSpan.FromSeconds(5) ? profile.Revalidate : TimeSpan.FromSeconds(5);
             var (checkedAt, pause) = (owner.Time.GetTimestamp(), profile.Revalidate);
@@ -434,6 +455,9 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
             {
                 try
                 {
+                    // A token is looked at again when it ends, however far away the next check is.
+                    if (expires - owner.Time.GetUtcNow() is { } left && left < pause)
+                        pause = left > TimeSpan.Zero ? left + TimeSpan.FromMilliseconds(1) : TimeSpan.Zero;
                     await Task.Delay(pause, owner.Time, lifetime.Token);
                     var asked = owner.Time.GetTimestamp();
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -469,13 +493,13 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
 
         /// <summary>One SASL response: the initial one, or the line answering the challenge.</summary>
         /// <returns>Null when the exchange was already refused.</returns>
-        private async Task<byte[]?> ResponseAsync(string? initial, string challenge)
+        private async Task<byte[]?> ResponseAsync(string? initial, string challenge, int maximum = MaximumSasl)
         {
             var text = initial;
             if (text is null)
             {
                 await SendAsync(new(334, null, challenge));
-                var line = await LineAsync();
+                var line = await LineAsync(token: maximum > MaximumSasl);
                 text = Encoding.Latin1.GetString(line);
                 line.AsSpan().Clear();
             }
@@ -484,7 +508,7 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
                 await ProtocolErrorAsync(new(501, "5.7.0", "Authentication cancelled"));
                 return null;
             }
-            var response = SaslText.Decode(text, MaximumSasl);
+            var response = SaslText.Decode(text, maximum);
             if (response is null) await ProtocolErrorAsync(new(501, "5.5.2", "Cannot decode the response"));
             return response;
         }
@@ -548,13 +572,17 @@ public sealed class SmtpSession(SmtpProfile profile, IInboundMailHandler? handle
         }
 
         /// <summary>One command line. The whole line has one deadline, however slowly it arrives.</summary>
-        private async Task<byte[]> LineAsync()
+        private async Task<byte[]> LineAsync(bool signingIn = false, bool token = false)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, withdrawn.Token);
             deadline.CancelAfter(Patience());
             while (true)
             {
-                var status = SmtpCommandParser.FindLine(input.AsSpan(start, end - start), out var length);
+                var buffered = input.AsSpan(start, end - start);
+                // A token answering a challenge is a line without a command in front of it.
+                var maximum = token || signingIn && SmtpCommandParser.IsSignIn(buffered)
+                    ? SmtpCommandParser.MaximumSignInLineOctets : SmtpCommandParser.MaximumLineOctets;
+                var status = SmtpCommandParser.FindLine(buffered, out var length, maximum);
                 switch (status)
                 {
                     case SmtpLineStatus.Complete:

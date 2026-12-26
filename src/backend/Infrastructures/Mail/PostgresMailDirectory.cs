@@ -16,7 +16,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail;
 /// <summary>The mail directory on the tenant role (008): every change locks the organization and the acting
 /// administrator, is audited, and can read no message content. The one thing it writes into a mailbox is the notice
 /// to a user about their app passwords (OQ-031).</summary>
-public sealed class PostgresMailDirectory(TenantDatabase database, IContentStore? content = null,
+public sealed partial class PostgresMailDirectory(TenantDatabase database, IContentStore? content = null,
     ILogger<PostgresMailDirectory>? logger = null) : IMailDirectory
 {
     private const int MaximumMailboxes = 10_000, MaximumAliases = 10_000, MaximumPrincipals = 10_000;
@@ -417,8 +417,6 @@ public sealed class PostgresMailDirectory(TenantDatabase database, IContentStore
         }
     }
 
-    private sealed record StoredNotice(ContentReference Content, string Metadata);
-
     /// <summary>Records and writes the message of a notice; nothing is visible to the user until it is delivered.</summary>
     private async Task<(MailOutcome, StoredNotice?)> StoreNoticeAsync(MembershipActor actor, Guid principalId,
         AccessNotice notice, Func<TenantTransaction, Task<MailOutcome>> check, CancellationToken ct)
@@ -437,14 +435,8 @@ public sealed class PostgresMailDirectory(TenantDatabase database, IContentStore
             if (content is null) return (MailOutcome.NoticeUnavailable, null);
             await scope.Transaction.CommitAsync(ct);
         }
-        using var message = AccessNoticeMessage.Create(notice, address);
-        try
-        {
-            var reference = await content.PutAsync(new(actor.TenantId, id), message, AccessNoticeMessage.MaximumBytes, ct);
-            message.Position = 0;
-            return (MailOutcome.Success, new(reference, (await MailMetadata.ReadAsync(message, ct)).ToJson()));
-        }
-        catch (ContentUnavailableException) { return (MailOutcome.NoticeUnavailable, null); }
+        return await NoticeContent.WriteAsync(content!, actor.TenantId, id, notice, address, ct) is { } stored
+            ? (MailOutcome.Success, stored) : (MailOutcome.NoticeUnavailable, null);
     }
 
     private static async Task<bool> DeliverNoticeAsync(TenantTransaction scope, MembershipActor actor, Guid principalId,

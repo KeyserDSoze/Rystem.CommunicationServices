@@ -98,10 +98,18 @@ public sealed class CloudflareDnsZoneProvider : HttpDnsZoneProvider<IReadOnlyLis
                 if (ZoneText.Name(item.GetProperty("name").GetString()!) != key.Name ||
                     item.GetProperty("type").GetString() != Type(key.Type)) continue;
                 var content = item.GetProperty("content").GetString()!;
+                // The content of a service record leaves out its priority; its parts are all in "data".
+                string Service()
+                {
+                    var data = item.GetProperty("data");
+                    int Part(string name) => data.GetProperty(name).GetInt32();
+                    return $"{Part("priority")} {Part("weight")} {Part("port")} {ZoneText.Name(data.GetProperty("target").GetString()!)}";
+                }
                 records.Add(new(item.GetProperty("id").GetString()!, key.Type switch
                 {
                     DnsRecordType.Txt => ZoneText.Unquote(content, 10),
                     DnsRecordType.Mx => ZoneText.Mx(item.GetProperty("priority").GetInt32().ToString(), content),
+                    DnsRecordType.Srv => Service(),
                     _ => ZoneText.Name(content)
                 }));
                 ttl = item.GetProperty("ttl").GetInt32();
@@ -136,6 +144,15 @@ public sealed class CloudflareDnsZoneProvider : HttpDnsZoneProvider<IReadOnlyLis
                 var parts = value.Split(' ');
                 record["priority"] = int.Parse(parts[0]);
                 record["content"] = parts[1];
+            }
+            else if (change.Key.Type == DnsRecordType.Srv)
+            {
+                var parts = value.Split(' ');
+                record["data"] = new Dictionary<string, object>
+                {
+                    ["priority"] = int.Parse(parts[0]), ["weight"] = int.Parse(parts[1]), ["port"] = int.Parse(parts[2]),
+                    ["target"] = parts[3]
+                };
             }
             else record["content"] = ZoneText.Quote(value, null);
             return record;

@@ -46,6 +46,7 @@ jobs:
       - run: bash tools/containers/run-smoke.sh
       - run: bash tools/containers/run-edge-smoke.sh
       - run: bash tools/containers/run-admin-edge-smoke.sh
+      - run: bash tools/containers/run-user-edge-smoke.sh
   portal-e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -184,6 +184,23 @@ public abstract class DnsZoneProviderContractTests
     }
 
     [Fact]
+    public async Task Service_records_of_mail_programs_are_written_replaced_and_removed()
+    {
+        using var zone = Create();
+        var key = new DnsRecordKey("_imaps._tcp." + Zone, DnsRecordType.Srv);
+        Assert.Equal(DnsProviderStatus.Success, await Apply(zone, Add(key, null, "0 1 993 imap.platform.test")));
+        Assert.Equal(["0 1 993 imap.platform.test"], (await Read(zone, key))!.Values);
+        Assert.Equal(["0 1 993 imap.platform.test"], zone.Values(key));
+        // Targets are host names: their case does not matter.
+        Assert.Equal(DnsProviderStatus.Success, await Apply(zone,
+            new(key, 3600, ["0 1 993 mail.platform.test"], ["0 1 993 IMAP.platform.test"], await Read(zone, key))));
+        Assert.Equal(["0 1 993 mail.platform.test"], zone.Values(key));
+        Assert.Equal(DnsProviderStatus.Success, await Apply(zone,
+            new(key, 3600, [], ["0 1 993 mail.platform.test"], await Read(zone, key))));
+        Assert.Null(zone.Values(key));
+    }
+
+    [Fact]
     public async Task An_alias_or_routing_set_is_reported_and_never_written()
     {
         using var zone = Create();

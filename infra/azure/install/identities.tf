@@ -21,6 +21,7 @@ locals {
     PostgresMailAuth                = "rystem_mail_auth"
     PostgresMailSubmit              = "rystem_mail_submit"
     PostgresMailMaintenance         = "rystem_mail_maintenance"
+    PostgresMailUser                = "rystem_mail_user"
   }
 
   # owner: schema owner, used only by the database jobs; admin: database administrator,
@@ -48,7 +49,7 @@ resource "azurerm_user_assigned_identity" "capability" {
 
 # One vault reader per workload that reads secrets, and the portal's key ring identity.
 resource "azurerm_user_assigned_identity" "secrets" {
-  for_each            = toset(["portal", "api", "dispatch", "keyring"])
+  for_each            = toset(concat(["portal", "api", "dispatch", "keyring"], local.mail_server ? ["user"] : []))
   name                = "${var.name}-${each.key}-secrets"
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name

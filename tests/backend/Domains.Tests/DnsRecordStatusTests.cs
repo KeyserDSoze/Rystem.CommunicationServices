@@ -128,4 +128,20 @@ public sealed class DnsRecordStatusTests
         Assert.Equal(5, check.Observed.Count);
         Assert.All(check.Observed, x => Assert.Equal(1000, x.Length));
     }
+
+    [Theory]
+    [InlineData("0 1 993 IMAP.platform.net.", DnsRecordState.Published, DnsRecordReason.None)]
+    [InlineData("10 5 993 imap.platform.net", DnsRecordState.Published, DnsRecordReason.None)]
+    [InlineData("0 1 143 imap.platform.net", DnsRecordState.Different, DnsRecordReason.ValueMismatch)]
+    [InlineData("0 1 993 imap.other.net", DnsRecordState.Different, DnsRecordReason.ValueMismatch)]
+    public void A_service_record_is_published_when_port_and_host_match(string observed, DnsRecordState state, DnsRecordReason reason)
+    {
+        var record = new DesiredDnsRecord("srv_imaps", DnsPurpose.ClientDiscovery, "_imaps._tcp.acme.org", DnsRecordType.Srv,
+            "0 1 993 imap.platform.net", DnsRequirement.Recommended);
+
+        var check = DnsRecordStatus.Evaluate(record, new(true, [observed]));
+
+        Assert.Equal((state, reason), (check.State, check.Reason));
+        Assert.Equal(DnsRecordState.Missing, DnsRecordStatus.Evaluate(record, new(true, [])).State);
+    }
 }

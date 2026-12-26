@@ -43,7 +43,8 @@ async function refusal(response: Response): Promise<{ code?: ErrorCode; detail?:
 const auth = "/api/admin/auth";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function request(path: string, method: "GET" | "POST", body?: unknown, csrf?: string) {
+// A null token is only for the mail settings page before it has a session.
+async function request(path: string, method: "GET" | "POST", body?: unknown, csrf?: string | null) {
   // Anything may be different after a change: a read on its way is not shared any more.
   if (method === "POST") pendingReadiness = null;
   const controller = new AbortController();
@@ -52,8 +53,10 @@ async function request(path: string, method: "GET" | "POST", body?: unknown, csr
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method === "POST") {
       headers["Content-Type"] = "application/json";
-      if (!csrf) throw new ApiFailure(400);
-      headers["X-CSRF-TOKEN"] = csrf;
+      if (csrf !== null) {
+        if (!csrf) throw new ApiFailure(400);
+        headers["X-CSRF-TOKEN"] = csrf;
+      }
     }
     const response = await fetch(path, {
       method, headers, credentials: "same-origin", cache: "no-store",
@@ -680,13 +683,13 @@ export async function testPlatformRelay():Promise<RelayTestResult>{
 }
 
 // The answer of DnsProvisioningEndpoints.cs.
-export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc"|"return_path"|"inbound";
+export type DnsPurpose="ownership"|"dkim"|"spf"|"dmarc"|"return_path"|"inbound"|"client_discovery";
 export type DnsStatus="published"|"missing"|"different"|"conflict"|"unavailable"|"not_configured";
 const dnsReasons=["not_found","value_mismatch","multiple_records","cname_conflict","name_doubled","quoted_value","dns_unavailable",
   "not_configured","spf_include_missing","spf_invalid","spf_redirect","spf_too_many_lookups","spf_allows_all","dmarc_invalid"] as const;
 export type DnsReason=typeof dnsReasons[number];
 export interface DnsCheck {status:DnsStatus;reason:DnsReason|null;observed:string[];suggestedValue:string|null}
-export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT"|"MX";value:string|null;ttl:number;
+export interface DnsRecord {id:string;purpose:DnsPurpose;name:string;relativeName:string;type:"TXT"|"MX"|"SRV";value:string|null;ttl:number;
   requirement:"required"|"recommended";key:{id:string;status:"pending"|"active"|"retiring";publicationVerified:boolean}|null;check:DnsCheck|null}
 export type DnsDriftState="missing"|"changed"|"not_published";
 /** What the scheduled comparison found about records the portal published. */
@@ -710,8 +713,8 @@ function dnsRecord(value:unknown,domainName:string):DnsRecord{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsRecord>,key=x.key;
  // Only names of this domain are ever shown as records to create.
- if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound"] as const)||!text(x.name,253)||
-   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!==(x.purpose==="return_path"||x.purpose==="inbound"?"MX":"TXT")||
+ if(!text(x.id,64)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound","client_discovery"] as const)||!text(x.name,253)||
+   !(x.name===domainName||x.name.endsWith("."+domainName))||!text(x.relativeName,253)||x.type!==(x.purpose==="return_path"||x.purpose==="inbound"?"MX":x.purpose==="client_discovery"?"SRV":"TXT")||
    !(x.value===null||text(x.value,4096))||typeof x.ttl!=="number"||!Number.isSafeInteger(x.ttl)||x.ttl<1||
    !oneOf(x.requirement,["required","recommended"] as const)||
    !(key===null||!!key&&nonemptyId(key.id)&&oneOf(key.status,["pending","active","retiring"] as const)&&typeof key.publicationVerified==="boolean"))
@@ -740,7 +743,7 @@ function dnsView(value:unknown,id:string):DnsView{
    !(x.transport===null||oneOf(x.transport,["platform_relay","tenant_relay","direct"] as const))||
    !include||!(include.value===null||text(include.value,253))||
    !(include.source===null||oneOf(include.source,["platform","organization"] as const))||typeof include.editable!=="boolean"||
-   !oneOf(x.dkim,["disabled","none","present"] as const)||!Array.isArray(x.records)||x.records.length<1||x.records.length>16||
+   !oneOf(x.dkim,["disabled","none","present"] as const)||!Array.isArray(x.records)||x.records.length<1||x.records.length>20||
    !(x.checkedAt===null||validDate(x.checkedAt)))throw new ApiFailure(0);
  const domainName=x.domain,records=x.records.map(r=>dnsRecord(r,domainName));
  if(new Set(records.map(r=>r.id)).size!==records.length)throw new ApiFailure(0);
@@ -766,12 +769,13 @@ export async function saveSpfInclude(id:string,spfInclude:string|null):Promise<D
  return dnsView(await request(path+"/settings","POST",{spfInclude},await token()),id);
 }
 
-export const dnsConsentVersion="dns-consent-v1";
+export const dnsConsentVersion="dns-consent-v2";
 export type DnsProvider="azure_dns"|"cloudflare"|"route53"|"google_cloud_dns";
 export type DnsCredentialKind="managed_identity"|"service_principal"|"api_token"|"access_key"|"service_account";
 export type DnsConnectionState="active"|"check_failed"|"revoked";
 export type DnsProviderCheck="success"|"unauthorized"|"zone_not_found"|"conflict"|"rate_limited"|"unavailable"|"uncertain";
-export type DnsWritableType="TXT"|"MX";
+export const dnsWritableTypes=["TXT","MX","SRV"] as const;
+export type DnsWritableType=typeof dnsWritableTypes[number];
 export interface DnsConnection {id:string;provider:DnsProvider;credential:DnsCredentialKind;zoneResourceId:string;zoneName:string;
   recordTypes:DnsWritableType[];status:DnsConnectionState;lastCheck:DnsProviderCheck|null;checkedAt:string|null;createdAt:string;revokedAt:string|null}
 /** `providers` lists those a new connection can be made to; `enabled` says whether any integration is on. */
@@ -787,8 +791,8 @@ function dnsConnection(value:unknown):DnsConnection{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsConnection>;
  if(!nonemptyId(x.id)||!oneOf(x.provider,Object.keys(dnsCredentials) as DnsProvider[])||!oneOf(x.credential,dnsCredentials[x.provider])||
-   !text(x.zoneResourceId,500)||!text(x.zoneName,253)||!Array.isArray(x.recordTypes)||x.recordTypes.length<1||x.recordTypes.length>2||
-   !x.recordTypes.every(type=>oneOf(type,["TXT","MX"] as const))||!oneOf(x.status,["active","check_failed","revoked"] as const)||
+   !text(x.zoneResourceId,500)||!text(x.zoneName,253)||!Array.isArray(x.recordTypes)||x.recordTypes.length<1||x.recordTypes.length>dnsWritableTypes.length||
+   !x.recordTypes.every(type=>oneOf(type,dnsWritableTypes))||!oneOf(x.status,["active","check_failed","revoked"] as const)||
    !(x.lastCheck===null||oneOf(x.lastCheck,providerChecks))||
    !(x.checkedAt===null||validDate(x.checkedAt))||!validDate(x.createdAt)||!(x.revokedAt===null||validDate(x.revokedAt)))throw new ApiFailure(0);
  return {id:x.id,provider:x.provider,credential:x.credential,zoneResourceId:x.zoneResourceId,zoneName:x.zoneName,recordTypes:x.recordTypes,
@@ -870,7 +874,7 @@ const values=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=50&&x.every(
 function dnsChange(value:unknown):DnsChange{
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<DnsChange>;
- if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound"] as const)||!text(x.name,253)||!text(x.type,8)||
+ if(!nonemptyId(x.id)||!oneOf(x.purpose,["ownership","dkim","spf","dmarc","return_path","inbound","client_discovery"] as const)||!text(x.name,253)||!text(x.type,8)||
    !oneOf(x.kind,["create","add_value","satisfied","replace","remove","manual","blocked"] as const)||
    !values(x.add)||!values(x.remove)||!values(x.current)||typeof x.requiresApproval!=="boolean"||
    !(x.reason===null||text(x.reason,64)))throw new ApiFailure(0);
@@ -1348,12 +1352,13 @@ function mailServer(value:unknown):MailServer|null{
   if(!text(x.host,253)||!count(x.port))throw new ApiFailure(0);
   return {host:x.host,port:x.port};
 }
-export async function readMailConnection():Promise<MailConnection>{
-  const x=object<{imap:unknown;submission:{startTlsPort?:unknown}|null}>(await request(mail+"/connection","GET"));
+function mailConnection(value:unknown):MailConnection{
+  const x=object<{imap:unknown;submission:{startTlsPort?:unknown}|null}>(value);
   const outgoing=mailServer(x.submission),startTls=x.submission?.startTlsPort;
   if(outgoing&&!count(startTls))throw new ApiFailure(0);
   return {imap:mailServer(x.imap),submission:outgoing?{...outgoing,startTlsPort:startTls as number}:null};
 }
+export async function readMailConnection():Promise<MailConnection>{return mailConnection(await request(mail+"/connection","GET"));}
 export async function listAppPasswords(userId:string):Promise<AppPassword[]>{
   return list(object<{appPasswords:unknown}>(await request(mail+"/users/"+mailId(userId)+"/app-passwords","GET")).appPasswords,100,appPassword);
 }
@@ -1366,3 +1371,95 @@ export async function createAppPassword(userId:string,name:string,scopes:MailSco
 export async function revokeAppPassword(id:string){await mailPost("/app-passwords/"+mailId(id)+"/revoke",{});}
 export async function readMailSettings():Promise<MailSettings>{return mailSettings(await request(mail+"/settings","GET"));}
 export async function saveMailSettings(value:MailSettings){await mailPost("/settings",value);}
+
+export interface IdentityProvider {id:string;name:string;issuer:string;clientId:string|null;audiences:string[];requiredScope:string|null;
+  algorithms:string[];linkByEmail:boolean;enabled:boolean}
+export type IdentityProviderValue=Omit<IdentityProvider,"id">;
+export const signingAlgorithms=["RS256","RS384","RS512","PS256","PS384","PS512","ES256","ES384","ES512"] as const;
+const optionalText=(x:unknown,maximum:number):x is string|null=>x===null||text(x,maximum);
+const httpsUrl=(x:unknown):x is string=>text(x,4096)&&x.startsWith("https://");
+function identityProvider(value:unknown):IdentityProvider{
+  const x=object<IdentityProvider>(value);
+  if(!nonemptyId(x.id)||!text(x.name,100)||!httpsUrl(x.issuer)||!optionalText(x.clientId,255)||!optionalText(x.requiredScope,100)||
+    typeof x.linkByEmail!=="boolean"||typeof x.enabled!=="boolean")throw new ApiFailure(0);
+  return {id:x.id,name:x.name,issuer:x.issuer,clientId:x.clientId,requiredScope:x.requiredScope,linkByEmail:x.linkByEmail,enabled:x.enabled,
+    audiences:list(x.audiences,10,entry=>{if(!text(entry,255))throw new ApiFailure(0);return entry;}),
+    algorithms:list(x.algorithms,signingAlgorithms.length,entry=>{if(!oneOf(entry,signingAlgorithms))throw new ApiFailure(0);return entry;})};
+}
+export async function listIdentityProviders():Promise<{redirectUri:string|null;userPageUrl:string|null;providers:IdentityProvider[]}>{
+  const x=object<{redirectUri:unknown;userPageUrl:unknown;providers:unknown}>(await request(mail+"/identity-providers","GET"));
+  if(!(x.redirectUri===null||httpsUrl(x.redirectUri))||!(x.userPageUrl===null||httpsUrl(x.userPageUrl)))throw new ApiFailure(0);
+  return {redirectUri:x.redirectUri,userPageUrl:x.userPageUrl,providers:list(x.providers,100,identityProvider)};
+}
+export async function createIdentityProvider(value:IdentityProviderValue){await mailPost("/identity-providers",value);}
+export async function updateIdentityProvider(id:string,value:IdentityProviderValue){await mailPost("/identity-providers/"+mailId(id),value);}
+export async function deleteIdentityProvider(id:string){await mailPost("/identity-providers/"+mailId(id)+"/delete",{});}
+export async function checkIdentityProvider(id:string):Promise<boolean>{
+  const x=object<{reachable:unknown}>(await mailPost("/identity-providers/"+mailId(id)+"/check",{}));
+  if(typeof x.reachable!=="boolean")throw new ApiFailure(0);
+  return x.reachable;
+}
+/** The code is returned only here. */
+export async function createInvitation(userId:string):Promise<{code:string;expiresAt:string;url:string}>{
+  const x=object<{code:string;expiresAt:string;url:string}>(await mailPost("/users/"+mailId(userId)+"/invitations",{}));
+  if(!text(x.code,100)||!validDate(x.expiresAt)||!httpsUrl(x.url))throw new ApiFailure(0);
+  return {code:x.code,expiresAt:x.expiresAt,url:x.url};
+}
+export interface LinkedIdentity {id:string;providerId:string;providerName:string;subject:string;createdBy:string;createdAt:string;lastUsedAt:string|null}
+function linkedIdentity(value:unknown):LinkedIdentity{
+  const x=object<LinkedIdentity>(value);
+  if(!nonemptyId(x.id)||!nonemptyId(x.providerId)||!text(x.providerName,100)||!text(x.subject,255)||!text(x.createdBy,32)||
+    !validDate(x.createdAt)||!optionalDate(x.lastUsedAt))throw new ApiFailure(0);
+  return {id:x.id,providerId:x.providerId,providerName:x.providerName,subject:x.subject,createdBy:x.createdBy,createdAt:x.createdAt,lastUsedAt:x.lastUsedAt};
+}
+export async function listIdentities(userId:string):Promise<LinkedIdentity[]>{
+  return list(object<{identities:unknown}>(await request(mail+"/users/"+mailId(userId)+"/identities","GET")).identities,100,linkedIdentity);
+}
+export async function linkIdentity(userId:string,providerId:string,subject:string){
+  await mailPost("/users/"+mailId(userId)+"/identities",{providerId:mailId(providerId),subject});
+}
+export async function unlinkIdentity(id:string){await mailPost("/identities/"+mailId(id)+"/delete",{});}
+
+// The mail settings page of a mail user. It never calls the administration.
+const user="/api/user";
+export interface MailUserSession {address:string;displayName:string;csrfToken:string;connection:MailConnection}
+export async function mailUserSession():Promise<MailUserSession|null>{
+  let value:unknown;
+  try{value=await request(user+"/session","GET");}
+  catch(failure){if(failure instanceof ApiFailure&&failure.status===401)return null;throw failure;}
+  const x=object<MailUserSession>(value);
+  if(!text(x.address,254)||!text(x.displayName,100)||!text(x.csrfToken,200))throw new ApiFailure(0);
+  return {address:x.address,displayName:x.displayName,csrfToken:x.csrfToken,connection:mailConnection(x.connection)};
+}
+export async function mailSignInOptions(address:string):Promise<{id:string;name:string}[]>{
+  const x=object<{providers:unknown}>(await request(user+"/sign-in/options","POST",{address},null));
+  return list(x.providers,100,entry=>{
+    const provider=object<{id:string;name:string}>(entry);
+    if(!nonemptyId(provider.id)||!text(provider.name,100))throw new ApiFailure(0);
+    return {id:provider.id,name:provider.name};
+  });
+}
+export async function redeemInvitation(address:string,code:string){await request(user+"/invitation","POST",{address,code},null);}
+/** The address at the identity provider where the sign-in continues. */
+export async function startProviderSignIn(address:string,providerId:string):Promise<string>{
+  const x=object<{url:unknown}>(await request(user+"/oidc/start","POST",{address,providerId:mailId(providerId)},null));
+  if(!httpsUrl(x.url))throw new ApiFailure(0);
+  return x.url;
+}
+export async function unlinkedIdentifier():Promise<string|null>{
+  try{
+    const x=object<{subject:unknown}>(await request(user+"/oidc/unlinked","GET"));
+    return text(x.subject,255)?x.subject:null;
+  }catch(failure){if(failure instanceof ApiFailure&&failure.status===404)return null;throw failure;}
+}
+export async function ownAppPasswords():Promise<AppPassword[]>{
+  return list(object<{appPasswords:unknown}>(await request(user+"/app-passwords","GET")).appPasswords,100,appPassword);
+}
+/** The password is returned only here. */
+export async function createOwnAppPassword(csrf:string,name:string,scopes:MailScope[],expiresInDays:number|null){
+  const x=object<{password:string}>(await request(user+"/app-passwords","POST",{name,scopes,expiresInDays},csrf));
+  if(!text(x.password,200))throw new ApiFailure(0);
+  return x.password;
+}
+export async function revokeOwnAppPassword(csrf:string,id:string){await request(user+"/app-passwords/"+mailId(id)+"/revoke","POST",{},csrf);}
+export async function mailUserSignOut(csrf:string){await request(user+"/sign-out","POST",{},csrf);}

@@ -20,7 +20,7 @@ public abstract class DnsProvisioningFixture : TransportFixture
     protected const string Domains = "/api/admin/email/domains";
     protected const string Zone = "rystem.com";
     protected const string Name = "mail.rystem.com";
-    protected const string Consent = "dns-consent-v1";
+    protected const string Consent = "dns-consent-v2";
     protected const string Resource = "/subscriptions/" + FakeAzureDns.Subscription + "/resourceGroups/" +
         FakeAzureDns.ResourceGroup + "/providers/Microsoft.Network/dnsZones/" + Zone;
     protected static readonly string IdentityClientId = "8a7e5c3d-1111-4222-8333-944455556666";

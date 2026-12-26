@@ -83,7 +83,7 @@ public sealed class DnsOperationService(IDnsOperationQueue queue, IDnsZoneProvid
     private static bool Present(IReadOnlyList<DnsRecordSet> sets, DnsPlannedChange change)
     {
         var values = sets.FirstOrDefault(x => x.Key == new DnsRecordKey(change.Name, change.Type))?.Values ?? [];
-        var comparer = change.Type == DnsRecordType.Mx ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var comparer = DnsPlanner.Comparer(change.Type);
         return change.Add.All(x => values.Contains(x, comparer)) &&
             change.Remove.Except(change.Add, comparer).All(x => !values.Contains(x, comparer));
     }

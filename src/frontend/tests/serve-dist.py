@@ -13,6 +13,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(FRONTEND / "dist"), **kwargs)
 
+    # As the public edge of the mail settings page does.
+    def translate_path(self, path):
+        return super().translate_path("/index.html" if path.split("?")[0] == "/user" else path)
+
     def end_headers(self):
         for name, value in HEADERS:
             self.send_header(name, value)

@@ -33,6 +33,7 @@ MAIL_ROLES = {
     "PostgresMailAuth": "rystem_mail_auth",
     "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance",
+    "PostgresMailUser": "rystem_mail_user",
 }
 
 def unique_object(pairs):

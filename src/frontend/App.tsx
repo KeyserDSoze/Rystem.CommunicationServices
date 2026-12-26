@@ -32,10 +32,17 @@ import { Language, TextKey, translate } from "./i18n";
 import { errorKey } from "./errors";
 import { CopyField } from "./CopyField";
 import { GettingStartedPanel } from "./GettingStartedPanel";
+import { UserPage } from "./UserPage";
 
 const config = createTamagui(defaultConfig);
 
 export default function App() {
+  // The page of mail users is published apart from the administration and shares nothing with it.
+  const userPage = typeof window !== "undefined" && window.location?.pathname === "/user";
+  return userPage ? <UserPage config={config}/> : <Portal/>;
+}
+
+function Portal() {
   const systemTheme = useColorScheme();
   const [theme, setTheme] = useState<"light" | "dark">(systemTheme === "dark" ? "dark" : "light");
   const [language, setLanguage] = useState<Language>("en");

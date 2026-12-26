@@ -29,7 +29,18 @@ public static class PostgresMailRoleGuard
 
     private static readonly string[] Auth =
         ["rystem_mail_auth_reserve()/3", "rystem_mail_auth_lookup()/2", "rystem_mail_auth_succeeded()/6", "rystem_mail_auth_check()/4",
-            "rystem_mail_auth_refund()/3"];
+            "rystem_mail_auth_refund()/3", "rystem_mail_identity_providers()/1", "rystem_mail_token_link()/3",
+            "rystem_mail_token_check()/4"];
+
+    private static readonly string[] User =
+    [
+        "rystem_mail_auth_reserve()/3", "rystem_mail_auth_refund()/3", "rystem_mail_auth_succeeded()/6",
+        "rystem_mail_identity_providers()/1", "rystem_mail_token_link()/3", "rystem_mail_user_discovery()/1",
+        "rystem_mail_user_attempt()/6", "rystem_mail_user_attempt_take()/1", "rystem_mail_user_session_open()/4",
+        "rystem_mail_user_invited()/3", "rystem_mail_user_session()/1", "rystem_mail_user_end()/1",
+        "rystem_mail_user_passwords()/1", "rystem_mail_user_notice_prepare()/2", "rystem_mail_user_password_add()/14",
+        "rystem_mail_user_password_revoke()/2", "rystem_mail_user_link_prepare()/4", "rystem_mail_user_link_by_email()/10"
+    ];
 
     private static readonly string[] Submit =
         ["rystem_submit_check()/4", "rystem_submit_reserve()/1", "rystem_submit_enqueue()/10"];
@@ -39,6 +50,9 @@ public static class PostgresMailRoleGuard
 
     public static Task ValidateAuthAsync(NpgsqlDataSource source, CancellationToken ct) =>
         ValidateAsync(source, Auth, "The mail authentication role (PostgresMailAuth) does not have exactly its grants.", ct);
+
+    public static Task ValidateUserAsync(NpgsqlDataSource source, CancellationToken ct) =>
+        ValidateAsync(source, User, "The mail user role (PostgresMailUser) does not have exactly its grants.", ct);
 
     public static Task ValidateAccessAsync(NpgsqlDataSource source, CancellationToken ct) =>
         ValidateAsync(source, Access, "The mail access role (PostgresMailAccess) does not have exactly its grants.", ct);

@@ -20,6 +20,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "cookie": self.headers.get("Cookie"),
             "csrf": self.headers.get("X-CSRF-TOKEN"),
             "authorization": self.headers.get("Authorization"),
+            "origin": self.headers.get("Origin"),
             "idempotency": self.headers.get("Idempotency-Key")
         }).encode()
         self.send_response(200)

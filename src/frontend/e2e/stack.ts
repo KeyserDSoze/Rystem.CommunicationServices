@@ -6,10 +6,16 @@ export const state=process.env.RYSTEM_E2E_STATE??"";
 if(!state)throw new Error("Set RYSTEM_E2E_STATE, or run tools/e2e/run-portal-e2e.sh.");
 const root=resolve(__dirname,"../../..");
 export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
-  {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;receiverPort:number;subnet:string;mailPassword:string;spkiPin:string};
+  {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;receiverPort:number;subnet:string;mailPassword:string;spkiPin:string;
+    userPort:number;idpPort:number};
+/** The mail settings page, on a name of its own, and the stack's synthetic identity provider. */
+export const userOrigin=`https://my.${info.host}:${info.userPort}`;
+export const identityIssuer="https://id.rystem-e2e-bounce.org:8443";
+/** What the mail test leaves for the test of the mail settings page. */
+export const memberSession=state+"/member-session.json";
 
-/** Publishes a record in the stack's DNS stub; an MX value is "preference host". */
-export function publish(name:string,value:string,type:"TXT"|"MX"|"A"|"PTR"="TXT"){
+/** Publishes a record in the stack's DNS stub; an MX value is "preference host", an SRV value its four parts. */
+export function publish(name:string,value:string,type:"TXT"|"MX"|"A"|"PTR"|"SRV"="TXT"){
   execFileSync("python3",[root+"/tools/e2e/dns_stub.py","add","--records",state+"/dns/records.json","--type",type,name,value]);
 }
 /** Removes every record of a name from the stub, as replacing a record does. */

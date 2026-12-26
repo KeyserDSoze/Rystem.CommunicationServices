@@ -183,3 +183,23 @@ test("the warning about outside changes is in Italian too",async({page})=>{
   await openSetup(page,"it");
   await expect(page.getByTestId("dns-drift")).toContainText("Modificati fuori dal portale");
 });
+
+test("the servers of mail programs are shown as optional service records, part by part",async({page})=>{
+  const api=mockApi({services:true});
+  await api.attach(page);
+  await openSetup(page);
+
+  const record=card(page,"client_discovery").filter({hasText:"_imaps"});
+  await expect(record).toContainText("Mail program setup (_imaps)");
+  await expect(record).toContainText("Optional");
+  await expect(record).toContainText("Lets mail programs find the server from the email address.");
+  await expect(card(page,"client_discovery")).toHaveCount(2);
+  const part=async(label:string)=>{
+    await record.getByRole("button",{name:"Copy "+label,exact:true}).click();
+    return page.evaluate(()=>navigator.clipboard.readText());
+  };
+  expect([await part("Type"),await part("Name (host)"),await part("Priority"),await part("Weight"),await part("Port"),await part("Target server")])
+    .toEqual(["SRV","_imaps._tcp.mail","0","1","993","imap.platform.test"]);
+  // Nothing waits for them: they are not listed as missing.
+  await expect(page.getByTestId("dns-summary")).not.toContainText("SRV");
+});

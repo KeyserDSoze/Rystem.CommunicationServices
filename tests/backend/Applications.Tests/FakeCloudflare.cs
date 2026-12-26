@@ -41,6 +41,11 @@ public sealed class FakeCloudflare : FakeProviderHttp, IZoneHarness
                 record["priority"] = int.Parse(value.Split(' ')[0]);
                 record["content"] = value.Split(' ')[1];
             }
+            else if (key.Type == DnsRecordType.Srv)
+            {
+                var parts = value.Split(' ');
+                Service(record, int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts[3]);
+            }
             else record["content"] = key.Type == DnsRecordType.Txt ? Quote(value) : value;
             Records.Add(record);
         }
@@ -56,8 +61,17 @@ public sealed class FakeCloudflare : FakeProviderHttp, IZoneHarness
     {
         var values = Records.Where(x => Text(x, "name") == key.Name && Text(x, "type") == key.Type.ToString().ToUpperInvariant())
             .Select(x => key.Type == DnsRecordType.Mx ? x["priority"]!.GetValue<int>() + " " + Text(x, "content")
+                : key.Type == DnsRecordType.Srv ? $"{x["data"]!["priority"]} {x["data"]!["weight"]} {x["data"]!["port"]} {x["data"]!["target"]}"
                 : key.Type == DnsRecordType.Txt ? Unquote(Text(x, "content")) : Text(x, "content")).ToArray();
         return values.Length == 0 ? null : values;
+    }
+
+    // An SRV record is given as its parts; the content Cloudflare shows is made from them.
+    private static void Service(JsonObject record, int priority, int weight, int port, string target)
+    {
+        record["priority"] = priority;
+        record["content"] = $"{weight}\t{port}\t{target}";
+        record["data"] = new JsonObject { ["priority"] = priority, ["weight"] = weight, ["port"] = port, ["target"] = target };
     }
 
     private static string Text(JsonObject record, string name) => record[name]!.GetValue<string>();
@@ -137,8 +151,17 @@ public sealed class FakeCloudflare : FakeProviderHttp, IZoneHarness
         foreach (var post in body["posts"]?.AsArray() ?? [])
         {
             var record = Record(post!["type"]!.GetValue<string>(), post["name"]!.GetValue<string>(), post["ttl"]!.GetValue<int>());
-            record["content"] = post["content"]!.GetValue<string>();
-            if (post["priority"] is { } priority) record["priority"] = priority.GetValue<int>();
+            if (post["type"]!.GetValue<string>() == "SRV")
+            {
+                if (post["data"] is not { } data) return Error(HttpStatusCode.BadRequest, 9106);
+                Service(record, data["priority"]!.GetValue<int>(), data["weight"]!.GetValue<int>(), data["port"]!.GetValue<int>(),
+                    data["target"]!.GetValue<string>());
+            }
+            else
+            {
+                record["content"] = post["content"]!.GetValue<string>();
+                if (post["priority"] is { } priority) record["priority"] = priority.GetValue<int>();
+            }
             if (Records.Except(removed).Any(x => Text(x, "name") == Text(record, "name") && Text(x, "type") == Text(record, "type") &&
                     Text(x, "content") == Text(record, "content")))
                 return Error(HttpStatusCode.BadRequest, 81058);

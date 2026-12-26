@@ -11,7 +11,6 @@ public static class DesiredDnsRecords
     private const string DmarcDefault = "v=DMARC1; p=none";
     private const string ReturnPathPreference = "10";
 
-    /// <remarks>Submission, IMAP and autodiscovery records come with feature 009.</remarks>
     public static IReadOnlyList<DesiredDnsRecord> Compose(DomainRegistration domain, IReadOnlyList<DkimDnsKey> keys,
         IReadOnlyList<SenderDnsRequirement> sending, DomainMailCapabilities capabilities)
     {
@@ -28,7 +27,24 @@ public static class DesiredDnsRecords
         if (capabilities.Inbound)
             records.Add(new("inbound_mx", DnsPurpose.Inbound, domain.Name, DnsRecordType.Mx,
                 capabilities.InboundHost is null ? null : ReturnPathPreference + " " + capabilities.InboundHost, DnsRequirement.Required));
+        records.AddRange(ForClients(domain.Name, capabilities));
         return records;
+    }
+
+    // Mail programs find the servers by service records (RFC 6186, RFC 8314) and Outlook by the autodiscover one.
+    // Settings can always be typed by hand, so nothing waits for them. Only TLS ports are named.
+    private static IEnumerable<DesiredDnsRecord> ForClients(string domain, DomainMailCapabilities capabilities)
+    {
+        DesiredDnsRecord Service(string id, string name, int weight, int port, string host) => new(id, DnsPurpose.ClientDiscovery,
+            name + "._tcp." + domain, DnsRecordType.Srv, $"0 {weight} {port} {host}", DnsRequirement.Recommended);
+        if (capabilities is { Imap: true, ImapHost: { } imap }) yield return Service("srv_imaps", "_imaps", 1, 993, imap);
+        if (capabilities is { Submission: true, SubmissionHost: { } smtp })
+        {
+            yield return Service("srv_submissions", "_submissions", 1, 465, smtp);
+            yield return Service("srv_submission", "_submission", 1, 587, smtp);
+        }
+        if (capabilities is { Autodiscovery: true, AutodiscoverHost: { } web })
+            yield return Service("srv_autodiscover", "_autodiscover", 0, 443, web);
     }
 
     public static DesiredDnsRecord ForSending(SenderDnsRequirement need)

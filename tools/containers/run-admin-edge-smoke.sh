@@ -183,6 +183,9 @@ for action in verify settings; do
   test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$records/$action")" = 200
   test "$(request -o /dev/null -w '%{http_code}' "$records/$action")" = 404
 done
+for path in /user /api/user/session /api/user/oidc/callback /autodiscover/autodiscover.xml /mail/config-v1.1.xml; do
+  test "$(request -o /dev/null -w '%{http_code}' "$url$path")" = 404
+done
 reset="$url/api/admin/organizations/current/administrators/00000000-0000-0000-0000-000000000001/reset"
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$reset")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$reset")" = 404
@@ -255,13 +258,15 @@ require_headers 413 --data-binary @"$work/oversize" "$templates"
 # Mailbox administration: exact reads and changes, nothing else.
 mail="$url/api/admin/mail"
 for path in "$mail/domains" "$mail/mailboxes" "$mail/mailboxes/$id" "$mail/aliases" "$mail/users" "$mail/settings" \
-  "$mail/connection" "$mail/users/$id/app-passwords"; do
+  "$mail/connection" "$mail/users/$id/app-passwords" "$mail/identity-providers" "$mail/users/$id/identities"; do
   test "$(request -o /dev/null -w '%{http_code}' "$path")" = 200
 done
 for path in "$mail/mailboxes" "$mail/mailboxes/$id" "$mail/mailboxes/$id/delete" "$mail/mailboxes/$id/access" \
   "$mail/aliases" "$mail/aliases/$id" "$mail/aliases/$id/delete" "$mail/users" "$mail/users/$id" "$mail/settings" \
   "$mail/domains/$id/enable" "$mail/domains/$id/check" "$mail/domains/$id/disable" "$mail/domains/$id/catch-all" \
-  "$mail/users/$id/app-passwords" "$mail/app-passwords/$id/revoke"; do
+  "$mail/users/$id/app-passwords" "$mail/app-passwords/$id/revoke" "$mail/users/$id/invitations" "$mail/users/$id/identities" \
+  "$mail/identity-providers" "$mail/identity-providers/$id" "$mail/identity-providers/$id/check" \
+  "$mail/identity-providers/$id/delete" "$mail/identities/$id/delete"; do
   test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$path")" = 200
 done
 for path in "$mail/mailboxes/$id/delete" "$mail/mailboxes/$id/messages" "$mail/domains/$id/enable"; do

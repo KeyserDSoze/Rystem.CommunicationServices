@@ -211,7 +211,7 @@ public static class DnsProvisioningEndpoints
     {
         var types = request.RecordTypes?.Select(x => x switch
         {
-            "TXT" => DnsRecordType.Txt, "MX" => DnsRecordType.Mx, _ => (DnsRecordType?)null
+            "TXT" => DnsRecordType.Txt, "MX" => DnsRecordType.Mx, "SRV" => DnsRecordType.Srv, _ => (DnsRecordType?)null
         }).ToArray() ?? [];
         DnsCredentialKind? kind = request.Credential switch
         {

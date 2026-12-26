@@ -10,6 +10,7 @@ One command installs the platform (specification [007](../specs/007-deployment/s
 |---|---|
 | Public sending API | The Internet, over TLS |
 | Administration portal | Only your operator IP addresses, over TLS, with mandatory second factor |
+| Settings page of mail users (only with a mail server) | The Internet, over TLS |
 | Dispatch (relay), DNS refresh and retention workers | Nothing |
 | PostgreSQL, Key Vault, key storage | Only inside the virtual network |
 | Container registry | Entra ID sign-in only (it holds the built public code) |
@@ -216,7 +217,8 @@ Run the installer as usual, also on an existing installation. It additionally:
    If the zone has CAA records, they must allow `letsencrypt.org`;
 3. installs Docker and certbot on the server, obtains one certificate for the names (HTTP-01 on port 80; renewed automatically and picked up without restart), starts the containers and checks that they are healthy. The first time takes some minutes, mostly for the virus signatures;
 4. sets the reverse DNS;
-5. switches mailboxes on in the portal.
+5. switches mailboxes on in the portal;
+6. publishes the settings page of mail users as its own application, `<name>-user`, and prints its address.
 
 If the certificate cannot be obtained, nothing on the server starts: fix the records and run the installer again. Let's Encrypt allows only a few failed attempts per hour.
 
@@ -227,6 +229,15 @@ If the certificate cannot be obtained, nothing on the server starts: fix the rec
 3. Test with synthetic mailboxes: receive from an outside provider, read with a mail program, send a reply.
 
 **Direct delivery**, only if outbound port 25 is open: under *Platform delivery*, fill in the direct delivery settings ([direct delivery](direct-mx-operations.md)). The installer prints the public address, the local address and the name to enter for the sending address, and the SPF value `v=spf1 ip4:<public address> -all` to publish under the SPF record name you choose. The default blocklist (`zen.spamhaus.org`) may refuse queries from some networks; the check then stays *could not be decided*.
+
+### Page of mail users
+
+Mail users are not administrators and are not on your operator addresses, so their page ([mail user page](mail-user-page.md)) is a separate, public application on `https://<name>-user.<environment domain>/user`. It serves only that page, the sign-in with an organization's identity provider and the automatic settings of mail programs; every administration route answers *not found* there, and the portal serves none of the user routes. It connects to the database as `rystem_mail_user`, which can only run the functions of that page.
+
+- Organizations with an identity provider register `https://<name>-user.<environment domain>/api/user/oidc/callback` as its redirect address. Others send each user a one-time code from *Mailbox users*.
+- The page holds the content key and may write the mail storage, because every new app password is announced in the user's Inbox. Its database login reads no mail, but someone who takes over this application could delete or overwrite stored content (deleted blobs stay recoverable for 30 days).
+- It has no custom host name. The domain setup names it in the `_autodiscover._tcp` record Outlook looks up; Thunderbird's per-domain lookup (`autoconfig.<domain>`) is not offered.
+- Not yet tried on Azure.
 
 ### Keys, stored mail and backup
 
@@ -245,6 +256,8 @@ West Europe, EUR, without VAT, 730 hours, from the [Azure retail prices API](htt
 | Standard SSD 64 GiB (E6, locally redundant) | €4.38 |
 | Static public IPv4 address (€0.0046/h) | €3.36 |
 | **Total** | **about €65** |
+
+The page of mail users is one more always-on Container Apps replica (0.5 vCPU, 1 GiB), billed like the others in the table above.
 
 Plus stored mail (hot, locally redundant: €0.0179 per GB), disk and storage operations (cents) and outbound traffic beyond the free allowance. Without `mail_server` nothing is added.
 

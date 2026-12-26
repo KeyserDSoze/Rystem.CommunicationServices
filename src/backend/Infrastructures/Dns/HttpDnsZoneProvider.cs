@@ -109,7 +109,7 @@ public abstract class HttpDnsZoneProvider<TSource> : IDnsZoneProvider
 
     private async Task<DnsProviderStatus> ApplyAsync(DnsSetChange change, CancellationToken ct)
     {
-        if (change.Key.Type is not (DnsRecordType.Txt or DnsRecordType.Mx) || !InZone(change.Key.Name))
+        if (change.Key.Type is not (DnsRecordType.Txt or DnsRecordType.Mx or DnsRecordType.Srv) || !InZone(change.Key.Name))
             return DnsProviderStatus.Unauthorized;
         Found? current = null;
         async Task Read(CancellationToken token)

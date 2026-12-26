@@ -110,4 +110,31 @@ public sealed class DnsDesiredRecordsTests
         var change = Assert.Single(DnsPlanner.Plan([inbound], [new(Name, DnsRecordType.Mx, ["10 old.example.org"])], []));
         Assert.Equal((DnsChangeKind.Replace, true), (change.Kind, change.RequiresApproval));
     }
+
+    [Fact]
+    public void A_domain_with_mail_programs_lists_the_service_records_of_rfc_6186_and_8314()
+    {
+        var records = DesiredDnsRecords.Compose(Domain(), [], [], new(Imap: true, Submission: true, Autodiscovery: true,
+            ImapHost: "imap.platform.net", SubmissionHost: "smtp.platform.net", AutodiscoverHost: "mail.platform.net"));
+
+        Assert.Equal(
+            [
+                ("srv_imaps", "_imaps._tcp.mail.acme.org", "0 1 993 imap.platform.net"),
+                ("srv_submissions", "_submissions._tcp.mail.acme.org", "0 1 465 smtp.platform.net"),
+                ("srv_submission", "_submission._tcp.mail.acme.org", "0 1 587 smtp.platform.net"),
+                ("srv_autodiscover", "_autodiscover._tcp.mail.acme.org", "0 0 443 mail.platform.net")
+            ],
+            records.Skip(1).Select(x => (x.Id, x.Name, x.Value!)));
+        Assert.All(records.Skip(1), x => Assert.Equal((DnsRecordType.Srv, DnsPurpose.ClientDiscovery, DnsRequirement.Recommended),
+            (x.Type, x.Purpose, x.Requirement)));
+    }
+
+    [Fact]
+    public void Nothing_is_asked_for_a_server_that_is_not_configured()
+    {
+        var records = DesiredDnsRecords.Compose(Domain(), [], [], new(Imap: true, Submission: true, Autodiscovery: true,
+            SubmissionHost: "smtp.platform.net"));
+
+        Assert.Equal(["ownership", "srv_submissions", "srv_submission"], records.Select(x => x.Id));
+    }
 }

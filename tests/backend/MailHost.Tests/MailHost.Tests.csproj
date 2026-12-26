@@ -17,6 +17,7 @@
     <Compile Include="../Applications.Tests/Mail/MailLab.cs" Link="Shared/MailLab.cs" />
     <Compile Include="../Applications.Tests/Mail/FakeClamd.cs" Link="Shared/FakeClamd.cs" />
     <Compile Include="../Applications.Tests/Mail/SubmissionLab.cs" Link="Shared/SubmissionLab.cs" />
+    <Compile Include="../Applications.Tests/Mail/FakeIdentityProvider.cs" Link="Shared/FakeIdentityProvider.cs" />
     <Compile Include="../Applications.Tests/SyntheticCertificates.cs" Link="Shared/SyntheticCertificates.cs" />
   </ItemGroup>
 </Project>

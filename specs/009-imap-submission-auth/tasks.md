@@ -8,7 +8,7 @@
 
 - [ ] T001 Record the current solution test baseline in `specs/evidenze.md` (not a Red phase).
 - [ ] T002 Record owner decisions on the Proposed defaults in `specs/questioni-aperte.md` (OQ-007).
-- [ ] T003 Write `adr/NNNN-mail-authentication-and-imap-capabilities.md` (next free number), including the token library choice. Open: [ADR 0271](../../adr/0271-mail-access-app-passwords-imap-and-submission.md) records what was built; no token library is chosen.
+- [ ] T003 Write `adr/NNNN-mail-authentication-and-imap-capabilities.md` (next free number), including the token library choice. Open: [ADR 0271](../../adr/0271-mail-access-app-passwords-imap-and-submission.md) records what was built and [ADR 0273](../../adr/0273-mail-user-page-identity-providers-and-discovery.md) the token library; the IMAP capability ADR asked here is not written.
 
 ## Phase 1 — Authentication core (009-P1) [US1]
 
@@ -17,19 +17,19 @@ Requires 008-P2.
 ### Tests first
 
 - [x] T004 [P] [US1] Failing app password format, digest and scope tests in `tests/backend/Domains.Tests/Mail/AppPasswordTests.cs` (009-AC-01).
-- [ ] T005 [P] [US1] Failing SASL `PLAIN`/`OAUTHBEARER`/`XOAUTH2` parsing and fuzz tests in `tests/backend/Domains.Tests/Mail/SaslMessageTests.cs`. Partial: `PLAIN` only.
-- [ ] T006 [P] [US1] Failing token validation tests (issuer mix-up, audience, expiry, algorithms, unknown `kid`, size) and SSRF/outage tests in `tests/backend/Applications.Tests/Mail/TenantTokenValidatorTests.cs` (009-AC-02).
+- [x] T005 [P] [US1] Failing SASL `PLAIN`/`OAUTHBEARER`/`XOAUTH2` parsing and fuzz tests in `tests/backend/Domains.Tests/Mail/SaslMessageTests.cs`. The fuzzing of the two bearer formats was added after their code.
+- [x] T006 [P] [US1] Failing token validation tests (issuer mix-up, audience, expiry, algorithms, unknown `kid`, size) and SSRF/outage tests in `tests/backend/Applications.Tests/Mail/TenantTokenValidatorTests.cs` (009-AC-02).
 - [x] T007 [P] [US1] Failing PostgreSQL tests for role restriction, throttling across two instances and non-enumeration in `tests/backend/Applications.Tests/Mail/MailAuthenticationStoreTests.cs` (009-AC-03).
-- [ ] T008 [P] [US1] Failing admin and self-service endpoint tests (issue once, revoke, audit, CSRF, cross-tenant) in `tests/backend/Applications.Tests/Mail/MailCredentialEndpointTests.cs`. Partial: administrator endpoints; no self-service.
+- [x] T008 [P] [US1] Failing admin and self-service endpoint tests (issue once, revoke, audit, CSRF, cross-tenant). In `MailAdminHttpTests.cs`, `MailIdentityHttpTests.cs`, `MailUserHttpTests.cs` and `MailUserOidcHttpTests.cs`.
 
 ### Implementation
 
-- [ ] T009 [US1] Implement `src/backend/Domains/Mail/Sasl/` and app password primitives.
-- [ ] T010 [US1] Implement `src/backend/Business/Mail/Authentication/{MailAuthenticationService.cs,IMailCredentialStore.cs,ITenantTokenValidator.cs}`.
-- [ ] T011 [US1] Add credentials, identity provider, link and throttle tables with RLS and functions in the next migration; update `RuntimeDatabaseGuard.cs`, `RestoredDatabaseVerification.cs`, `docs/database-runtime.md`. Partial: credentials and throttle only, no identity provider tables.
-- [ ] T012 [US1] Implement `src/backend/Infrastructures/Mail/{PostgresMailCredentialStore.cs,OidcTenantTokenValidator.cs}`.
-- [ ] T013 [US1] Implement `src/backend/Applications/Mail/{MailCredentialEndpoints.cs,MailIdentityProviderEndpoints.cs}` and the REST authentication handler used by 008-P6.
-- [ ] T014 [US1] Failing Playwright test `src/frontend/tests/mail-credentials.spec.ts`, then `AppPasswordPanel.tsx`, `MailIdentityPanel.tsx`, navigation and EN/IT strings. Partial: app passwords and connection settings; no identity panel.
+- [x] T009 [US1] Implement SASL and app password primitives, in `src/backend/Domains/Mail/Authentication/`.
+- [x] T010 [US1] Implement `src/backend/Business/Mail/Authentication/{MailAuthentication.cs,TokenValidation.cs}` and `Business/Mail/Users/`.
+- [x] T011 [US1] Add credentials, identity provider, link and throttle tables with RLS and functions in migrations 064 and 069; update `RuntimeDatabaseGuard.cs`, `RestoredDatabaseVerification.cs`, `docs/database-runtime.md`.
+- [x] T012 [US1] Implement `src/backend/Infrastructures/Mail/{PostgresMailCredentialStore.cs,Identity/OidcProviderClient.cs}`.
+- [ ] T013 [US1] Implement `src/backend/Applications/Mail/{MailCredentialEndpoints.cs,MailIdentityProviderEndpoints.cs}` and the REST authentication handler used by 008-P6. Partial: administrator, identity and self-service endpoints; no REST handler, as 008 phase 6 is not built.
+- [x] T014 [US1] Failing Playwright tests, then the app password and identity panels, the page of mail users, navigation and EN/IT strings (`tests/{mail-credentials,mail-identity,mail-user}.spec.ts`).
 - [x] T051 [US1] (009-FR-032, OQ-031) Failing tests first in `tests/backend/Applications.Tests/Mail/AppPasswordNoticeTests.cs` and `src/frontend/tests/mail-credentials.spec.ts`; then the notice (`Domains/Mail/Mailboxes/AccessNotice.cs`, `AdministrationMigration065.cs`, `PostgresMailDirectory.cs`), its tenant-role grants and the portal statement.
 
 ## Phase 2 — IMAP grammar and session shell (009-P2) [US2]
@@ -91,8 +91,8 @@ Requires 008-P7 and 004-P2.
 
 ## Phase 6 — Client discovery (009-P6) [US4]
 
-- [ ] T037 [US4] Failing tests for XML formats, request bounds, XML entity attacks and non-enumeration in `tests/backend/Applications.Tests/Mail/MailDiscoveryTests.cs` (009-AC-12).
-- [ ] T038 [US4] Implement `src/backend/Applications/Mail/MailDiscoveryEndpoints.cs`, NGINX locations in `deploy/nginx/`, and `IDomainMailCapabilities` for submission, IMAP and autodiscovery so 005 shows and verifies the records.
+- [x] T037 [US4] Failing tests for XML formats, request bounds, XML entity attacks and non-enumeration in `tests/backend/Applications.Tests/Mail/MailDiscoveryTests.cs` and `Domains.Tests/Mail/ClientAccessTests.cs` (009-AC-12).
+- [x] T038 [US4] Implement `src/backend/Applications/Mail/MailDiscoveryEndpoints.cs`, the NGINX routes in `deploy/nginx/user-nginx.conf`, and `IDomainMailCapabilities` for submission, IMAP and autodiscovery so 005 shows and verifies the records.
 
 ## Phase 7 — Interoperability and release gate (009-P7)
 
@@ -101,13 +101,13 @@ Requires 008-P7 and 004-P2.
 - [x] T041 Redaction tests for IMAP, submission and authentication logs and telemetry.
 - [ ] T042 [P] Meet the 007 host contract with tests and add `imap` and `submission` services to the 007 `deploy/compose.stack.yml`.
 - [x] T043 Write `docs/imap.md`, `docs/mail-submission.md`, `docs/mail-authentication.md` with client setup and limits.
-- [ ] T044 Independent security review of parsers and authentication. Partial: two reviews by AI agents, not by a person; their serious and moderate findings are fixed.
+- [ ] T044 Independent security review of parsers and authentication. Partial: reviews by AI agents, not by a person; the last one covered the page of mail users and sign-in with identity providers.
 
 ## External acceptance (needs real infrastructure)
 
 - [ ] T045 [EXT] Thunderbird: autoconfiguration, sync, search, move, drafts, send, idle.
 - [ ] T046 [EXT] Outlook (desktop and mobile) and Autodiscover behavior; record versions and gaps.
 - [ ] T047 [EXT] Apple Mail on macOS and iOS; record versions and gaps.
-- [ ] T048 [EXT] Real identity providers (at least two) with token login from a configurable client.
+- [ ] T048 [EXT] Real identity providers (at least two) with token login from a configurable client. Tested with a synthetic provider only.
 - [ ] T049 [EXT] Public endpoints with trusted certificates (006), DNS records (005) and external TLS scan.
 - [ ] T050 Record deployment evidence in `specs/evidenze.md` before enabling either listener in production.

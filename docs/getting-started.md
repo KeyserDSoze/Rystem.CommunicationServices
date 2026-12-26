@@ -31,6 +31,8 @@ The stack also runs a [delivery host](direct-mx-operations.md), the [bounce list
 
 The stack runs the [IMAP](imap.md) and [submission](mail-submission.md) hosts too. Create an app password for a mailbox user (*Mailbox users*, then *Mail programs and app passwords*) and connect a mail program to `127.0.0.1` with the ports printed at start and the certificate of the run.
 
+The [page of mail users](mail-user-page.md) is served on its own port (`Mail users` in the printed list). Sign in there with a one-time code from *Mailbox users*, then *Sign-in*. The stack also runs a synthetic identity provider (`tools/e2e/oidc_provider.py`) for the automated tests; it accepts anybody and must never be used elsewhere.
+
 `stack.py status` prints the addresses again; a lost temporary password means `down` and `up`. If a port is taken, another one is chosen and printed. On a remote machine, forward the three ports first, for example `ssh -L 9443:127.0.0.1:9443 -L 9444:127.0.0.1:9444 -L 9445:127.0.0.1:9445 user@host`.
 
 Secrets and certificates are generated for each run and kept in `~/.local/state/rystem-e2e/` (readable by you only) until `down`.

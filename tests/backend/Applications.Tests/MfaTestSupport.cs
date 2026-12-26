@@ -12,6 +12,7 @@ internal sealed class TestClock : TimeProvider
     private DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30 * 30);
     public override DateTimeOffset GetUtcNow() => now;
     public void NextStep() => now = now.AddSeconds(30);
+    public void Advance(TimeSpan by) => now += by;
     public string Code(byte[] secret, int offset = 0) => Totp.Code(secret, Totp.Step(now) + offset);
 }
 

@@ -12,7 +12,7 @@ const change=(id:string,purpose:string,recordName:string,kind:string,extra:objec
   add:[] as string[],remove:[] as string[],current:[] as string[],requiresApproval:false,reason:null,...extra});
 
 interface Options {connections?:object[];enabled?:boolean;simulated?:boolean;blocked?:string|null;refusal?:{status:number;code:string};
-  pending?:number;state?:string;language?:"en"|"it";history?:object[];undo?:object[]}
+  pending?:number;state?:string;language?:"en"|"it";history?:object[];undo?:object[];more?:object[]}
 
 async function setup(page:Page,options:Options={},state:Partial<State>={}){
   const api=mockApi(state);
@@ -21,7 +21,7 @@ async function setup(page:Page,options:Options={},state:Partial<State>={}){
   let waiting=options.pending??1;
   const changes=[change(dmarcChange,"dmarc","_dmarc."+name,"create",{add:[dmarcValue]}),
     change(spfChange,"spf",name,"replace",{add:[newSpf],remove:[oldSpf],current:[oldSpf],requiresApproval:true,reason:"spf_include_missing"}),
-    change("cccccccc-cccc-4ccc-8ccc-cccccccccccc","ownership",txtName,"satisfied",{current:[txtValue]})];
+    change("cccccccc-cccc-4ccc-8ccc-cccccccccccc","ownership",txtName,"satisfied",{current:[txtValue]}),...options.more??[]];
   const operation=(current:string)=>({id:operationId,planId,connectionId,state:current,createdAt:"2026-12-24T10:00:00Z",completedAt:null,rollbackOf:null,
     results:current==="pending"?[]:[{changeId:dmarcChange,name:"_dmarc."+name,type:"TXT",state:"applied",added:[dmarcValue],removed:[]},
       {changeId:spfChange,name,type:"TXT",state:current==="applied"?"applied":"conflict",added:[newSpf],removed:[oldSpf]}]});
@@ -29,7 +29,7 @@ async function setup(page:Page,options:Options={},state:Partial<State>={}){
   await page.route(/\/api\/admin\/email\/(dns\/connections|domains\/[^/]+\/dns\/(plans|operations))/,route=>{
     const request=route.request(),path=new URL(request.url()).pathname;
     if(path==="/api/admin/email/dns/connections")return route.fulfill({json:{azureDns:{enabled:options.enabled??true,managedIdentity:true,servicePrincipal:true},
-      providers:{cloudflare:options.enabled??true,route53:false,googleCloudDns:false},simulated:options.simulated??false,consentVersion:"dns-consent-v1",connections:options.connections??[connection]}});
+      providers:{cloudflare:options.enabled??true,route53:false,googleCloudDns:false},simulated:options.simulated??false,consentVersion:"dns-consent-v2",connections:options.connections??[connection]}});
     if(path===dns+"/operations"&&request.method()==="GET")return route.fulfill({json:options.history??[]});
     if(path===dns+"/operations/"+operationId)return route.fulfill({json:operation(waiting-->0?"applying":options.state??"applied")});
     posts.push({path,body:request.postDataJSON()});
@@ -70,6 +70,15 @@ test("one preview and one confirmation publish the changes, existing values only
   expect(posts[1]).toEqual({path:"/api/admin/email/domains/"+domainId+"/dns/plans/"+planId+"/apply",body:{approvedChangeIds:[spfChange]}});
   // The records are checked again by themselves.
   await expect.poll(()=>api.state.calls.filter(x=>x.endsWith("/dns/verify")).length).toBeGreaterThan(checks);
+});
+
+test("a service record of mail programs is previewed like the others",async({page})=>{
+  const value="0 1 993 imap.platform.test";
+  await setup(page,{more:[change("dddddddd-dddd-4ddd-8ddd-dddddddddddd","client_discovery","_imaps._tcp."+name,"create",{type:"SRV",add:[value]})]},
+    {services:true});
+  await panel(page).getByRole("button",{name:"Preview changes in Azure DNS",exact:true}).click();
+  await expect(panel(page)).toContainText("Mail program setup · SRV · _imaps._tcp."+name);
+  await expect(panel(page)).toContainText(value);
 });
 
 test("without approval only safe changes are sent, and a conflict is reported",async({page})=>{

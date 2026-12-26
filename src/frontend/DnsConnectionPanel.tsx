@@ -134,7 +134,7 @@ function ConnectionForm({view,language,dark,busy,perform,onChanged}:{
   const toggle=(type:api.DnsWritableType)=>{
     // What was accepted named other record types.
     setAccepted(false);
-    setTypes((["TXT","MX"] as const).filter(x=>x===type?!types.includes(x):types.includes(x)));
+    setTypes(api.dnsWritableTypes.filter(x=>x===type?!types.includes(x):types.includes(x)));
   };
   const submit=()=>{
     const input:api.NewDnsConnection={provider,credential:kind,zoneResourceId:resource,recordTypes:types,
@@ -191,9 +191,10 @@ function ConnectionForm({view,language,dark,busy,perform,onChanged}:{
     <Actions>
       <Action disabled={busy} pressed={types.includes("TXT")} onPress={()=>toggle("TXT")}>{t("dnsTxtRecords")}</Action>
       <Action disabled={busy} pressed={types.includes("MX")} onPress={()=>toggle("MX")}>{t("dnsMxRecords")}</Action>
+      <Action disabled={busy} pressed={types.includes("SRV")} onPress={()=>toggle("SRV")}>{t("dnsSrvRecords")}</Action>
     </Actions>
     {types.length>0&&<Action disabled={busy} pressed={accepted} onPress={()=>setAccepted(!accepted)}>
-      {(accepted?"☑ ":"☐ ")+t(types.length===2?"dnsConsentTxtMx":types[0]==="TXT"?"dnsConsentTxt":"dnsConsentMx")}</Action>}
+      {(accepted?"☑ ":"☐ ")+t("dnsConsent").replace("{types}",new Intl.ListFormat(language).format(types))}</Action>}
     <Action kind="primary" disabled={busy||!complete} onPress={submit}>{t("dnsConnect")}</Action>
   </Card>;
 }

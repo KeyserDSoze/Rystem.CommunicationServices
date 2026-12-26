@@ -14,6 +14,8 @@ internal sealed record LoopbackRecord(string Owner, int Type, byte[] Data)
     public static LoopbackRecord Ptr(string owner, string target) => new(owner, 12, Name(target));
     public static LoopbackRecord Mx(string owner, int preference, string exchange) =>
         new(owner, 15, [(byte)(preference >> 8), (byte)preference, .. Name(exchange)]);
+    public static LoopbackRecord Srv(string owner, int priority, int weight, int port, string target) => new(owner, 33,
+        [(byte)(priority >> 8), (byte)priority, (byte)(weight >> 8), (byte)weight, (byte)(port >> 8), (byte)port, .. Name(target)]);
     public static LoopbackRecord Txt(string owner, params string[] strings) =>
         new(owner, 16, strings.SelectMany(x => new[] { (byte)Encoding.UTF8.GetByteCount(x) }.Concat(Encoding.UTF8.GetBytes(x))).ToArray());
 

@@ -211,4 +211,28 @@ public sealed class DnsPlannerTests
     [InlineData("bounce.acme.org", DnsRecordType.Txt, DnsPurpose.Spf)]
     public void What_the_platform_wrote_is_told_by_its_name_and_type(string name, DnsRecordType type, DnsPurpose purpose) =>
         Assert.Equal(purpose, DnsPlanner.PurposeOf(name, type));
+
+    private static readonly DesiredDnsRecord Srv = new("srv_imaps", DnsPurpose.ClientDiscovery, "_imaps._tcp.acme.org",
+        DnsRecordType.Srv, "0 1 993 imap.platform.net", DnsRequirement.Recommended);
+
+    private static DnsZoneRecordSet Service(params string[] values) => new(Srv.Name, DnsRecordType.Srv, values);
+
+    [Fact]
+    public void A_service_record_is_created_kept_or_replaced_only_with_approval()
+    {
+        Expect(One(Srv), DnsChangeKind.Create, add: [Srv.Value!]);
+        Expect(One(Srv, Service("0 1 993 IMAP.platform.net")), DnsChangeKind.Satisfied);
+        Expect(One(Srv, Service("0 1 993 imap.other.net")), DnsChangeKind.Replace, approval: true,
+            add: [Srv.Value!], remove: ["0 1 993 imap.other.net"]);
+    }
+
+    [Fact]
+    public void A_service_record_the_platform_wrote_is_told_apart_from_other_purposes()
+    {
+        foreach (var name in new[] { "_imaps._tcp.acme.org", "_submissions._tcp.acme.org", "_submission._tcp.acme.org", "_autodiscover._tcp.acme.org" })
+            Assert.Equal(DnsPurpose.ClientDiscovery, DnsPlanner.PurposeOf(name, DnsRecordType.Srv));
+        var removed = Assert.Single(DnsPlanner.Plan([], [Service("0 1 993 imap.platform.net")],
+            [new(Srv.Name, DnsRecordType.Srv, "0 1 993 imap.platform.net")]));
+        Expect(removed, DnsChangeKind.Remove, approval: true, remove: ["0 1 993 imap.platform.net"]);
+    }
 }

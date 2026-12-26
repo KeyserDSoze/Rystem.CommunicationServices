@@ -16,7 +16,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
         "rystem_dns_provisioning", "rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
-        "rystem_mail_auth", "rystem_mail_submit"
+        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -105,6 +105,13 @@ public sealed class DeploymentRoleProvisioningTests
             // Signing in to a mailbox (009).
             await using var signIn = new PostgresMailCredentialStore(As("rystem_mail_auth"));
             await signIn.ValidateAsync(Ct);
+
+            // The mail settings page of mail users (009), and no other role passes for it.
+            await using var page = NpgsqlDataSource.Create(As("rystem_mail_user"));
+            await PostgresMailRoleGuard.ValidateUserAsync(page, Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMailRoleGuard.ValidateAuthAsync(page, Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresMailRoleGuard.ValidateUserAsync(
+                NpgsqlDataSource.Create(As("rystem_mail_auth")), Ct));
 
             // Submission (009): the role the submission host queues mail with.
             await using var submission = new PostgresSubmissionStore(As("rystem_mail_submit"));

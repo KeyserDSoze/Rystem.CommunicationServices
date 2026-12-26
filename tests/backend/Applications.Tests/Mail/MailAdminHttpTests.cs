@@ -75,6 +75,39 @@ public sealed class MailAdminHttpTests : TransportFixture
         }
     }
 
+    [Theory]
+    [InlineData("https://mail-settings.platform.test", true)]
+    // Outlook only looks for its settings on the usual HTTPS port.
+    [InlineData("https://mail-settings.platform.test:8443", false)]
+    public async Task The_domain_setup_names_the_servers_of_mail_programs_once_there_are_mailboxes(string page, bool outlook)
+    {
+        await using var host = Host(new()
+        {
+            ["Mail:Enabled"] = "true", ["MailPlatform:MxHostName"] = "mx.platform.test",
+            ["MailPlatform:ImapHostName"] = "imap.platform.test", ["MailPlatform:SubmissionHostName"] = "smtp.platform.test",
+            ["MailUser:PublicUrl"] = page
+        }).WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton<IDnsLookup>(dns)));
+        using var admin = await PlatformAsync(host);
+        var tenant = (Guid)(await ScalarAsync("SELECT tenant_id FROM administrators LIMIT 1"))!;
+        var domain = await DomainAsync(tenant, "mail.test");
+        async Task<(string Name, string? Value, string? Status)[]> ServicesAsync() =>
+            (await ReadAsync(admin, $"/api/admin/email/domains/{domain}/dns")).GetProperty("records").EnumerateArray()
+                .Where(x => x.GetProperty("type").GetString() == "SRV").Select(x => (x.GetProperty("name").GetString()!,
+                    x.GetProperty("value").GetString(), x.GetProperty("check") is { ValueKind: System.Text.Json.JsonValueKind.Object } check
+                        ? check.GetProperty("status").GetString() : null)).ToArray();
+
+        Assert.Empty(await ServicesAsync());
+        await CreatedAsync(admin, Boxes, Box(domain, "info"));
+
+        (string, string)[] expected =
+        [
+            ("_imaps._tcp.mail.test", "0 1 993 imap.platform.test"), ("_submissions._tcp.mail.test", "0 1 465 smtp.platform.test"),
+            ("_submission._tcp.mail.test", "0 1 587 smtp.platform.test"),
+            .. outlook ? new[] { ("_autodiscover._tcp.mail.test", "0 0 443 mail-settings.platform.test") } : []
+        ];
+        Assert.Equal(expected, (await ServicesAsync()).Select(x => (x.Name, x.Value!)));
+    }
+
     [Fact]
     public async Task An_administrator_sets_up_receiving_with_mailboxes_users_and_aliases()
     {

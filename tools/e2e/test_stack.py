@@ -46,7 +46,8 @@ class Files(unittest.TestCase):
         self.assertEqual("x", (self.folder / "kept").read_text())
 
     def test_the_real_edge_configurations_are_renamed_and_nothing_else(self):
-        for source, name in (("admin-nginx.conf", "admin.example.test"), ("nginx.conf", "mail.example.test")):
+        for source, name in (("admin-nginx.conf", "admin.example.test"), ("nginx.conf", "mail.example.test"),
+                             ("user-nginx.conf", "user.example.test")):
             original = (stack.ROOT / "deploy/nginx" / source).read_text()
             renamed = stack.rename_edge(original, name, "rystem.localhost")
             self.assertEqual(2, renamed.count("rystem.localhost"))
@@ -84,7 +85,8 @@ class Compose(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.secrets = stack.new_secrets()
         environment = stack.environment(Path(folder.name), cls.secrets,
-            {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587},
+            {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587,
+             "user": 9448, "idp": 9449},
             "10.213.0", "rystem.localhost")
         env = Path(folder.name) / "env"
         env.write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
@@ -96,7 +98,7 @@ class Compose(unittest.TestCase):
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}
-        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission"},
+        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission", "user-edge", "idp"},
                          {name for name, ports in published.items() if ports})
         self.assertEqual({"127.0.0.1"}, {ip for ports in published.values() for ip in ports})
 
@@ -123,14 +125,15 @@ class Compose(unittest.TestCase):
 
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
-                     "delivery", "receiver", "egress", "mx", "bouncer", "sender", "imap", "submission", "client"):
+                     "delivery", "receiver", "egress", "mx", "bouncer", "sender", "imap", "submission", "client",
+                     "user-edge", "idp"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client"):
+                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client", "user-edge", "idp"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
@@ -218,6 +221,29 @@ class Compose(unittest.TestCase):
         self.assertEqual(("imap.rystem-e2e-bounce.org", "smtp.rystem-e2e-bounce.org"),
                          (application["MailPlatform__ImapHostName"], application["MailPlatform__SubmissionHostName"]))
         self.assertEqual(["tools"], self.services["client"]["profiles"])
+
+    def test_the_mail_settings_page_has_its_own_edge_and_restricted_role(self):
+        edge = self.services["user-edge"]
+        self.assertEqual([("10.213.0.18", ["/etc/nginx/nginx.conf", "/etc/nginx/user-proxy.conf"])],
+                         [(edge["networks"]["stack"]["ipv4_address"],
+                           [x["target"] for x in edge["volumes"] if x["target"].startswith("/etc/")])])
+        application = self.services["application"]["environment"]
+        self.assertEqual(("true", "https://my.rystem.localhost:9448", "10.213.0.18"), (application["MailUser__Enabled"],
+            application["MailUser__PublicUrl"], application["MailUser__TrustedProxyAddress"]))
+        self.assertIn("Username=rystem_mail_user;", application["ConnectionStrings__PostgresMailUser"])
+        self.assertEqual(self.secrets["RYSTEM_MAIL_USER_PASSWORD"],
+                         self.services["provision"]["environment"]["RYSTEM_MAIL_USER_PASSWORD"])
+
+    def test_the_identity_provider_is_the_stack_s_own_and_named_to_the_platform(self):
+        provider = self.services["idp"]
+        self.assertIn("id.rystem-e2e-bounce.org", provider["networks"]["stack"]["aliases"])
+        self.assertIn("https://id.rystem-e2e-bounce.org:8443", provider["command"])
+        # A private address is reached only because the operator names it.
+        for name in ("application", "imap", "submission"):
+            settings = self.services[name]["environment"]
+            self.assertEqual("id.rystem-e2e-bounce.org", settings["MailIdentity__AllowedPrivateHosts__0"], name)
+        for name in ("imap", "submission"):
+            self.assertEqual("/tls/ca.crt", self.services[name]["environment"]["SSL_CERT_FILE"], name)
 
     def test_the_simulated_dns_provider_exists_only_in_this_stack(self):
         application = self.services["application"]

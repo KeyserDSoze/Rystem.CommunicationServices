@@ -47,6 +47,21 @@ public sealed class DnsConnectionHttpTests : DnsProvisioningFixture
     }
 
     [Fact]
+    public async Task Service_records_are_one_of_the_types_an_administrator_can_consent_to()
+    {
+        azure.Secret = Secret;
+        await using var host = ProvisioningHost();
+        using var browser = await PlatformAsync(host);
+        await RegisterAsync(browser);
+
+        var created = await CreateAsync(browser, ServicePrincipal(Secret, types: ["TXT", "MX", "SRV"]));
+
+        Assert.Equal(["TXT", "MX", "SRV"], created.GetProperty("recordTypes").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["TXT", "MX", "SRV"], Assert.Single((await ReadAsync(browser, Connections)).GetProperty("connections")
+            .EnumerateArray()).GetProperty("recordTypes").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
     public async Task A_connection_is_saved_after_consent_and_its_secret_never_comes_back()
     {
         azure.Secret = Secret;
@@ -61,6 +76,8 @@ public sealed class DnsConnectionHttpTests : DnsProvisioningFixture
 
         Refused(await PostJsonAsync(browser, Connections, ServicePrincipal(Secret, accepted: false)), HttpStatusCode.BadRequest, "consent_required");
         Refused(await PostJsonAsync(browser, Connections, ServicePrincipal(Secret, consent: "dns-consent-v0")), HttpStatusCode.BadRequest, "consent_required");
+        // What was agreed to before service records could be written does not cover the text shown now.
+        Refused(await PostJsonAsync(browser, Connections, ServicePrincipal(Secret, consent: "dns-consent-v1")), HttpStatusCode.BadRequest, "consent_required");
         Assert.Empty(azure.Requests);
 
         var created = await CreateAsync(browser, ServicePrincipal(Secret));
@@ -79,7 +96,7 @@ public sealed class DnsConnectionHttpTests : DnsProvisioningFixture
             Assert.DoesNotContain(Secret, text);
         Assert.DoesNotContain(FakeAzureDns.Token, logs.Text);
         Assert.False(listed.TryGetProperty("clientSecret", out _));
-        Assert.Equal("1", await TextAsync("SELECT count(*) FROM email_dns_consents WHERE consent_version='dns-consent-v1'"));
+        Assert.Equal("1", await TextAsync("SELECT count(*) FROM email_dns_consents WHERE consent_version='dns-consent-v2'"));
     }
 
     [Fact]

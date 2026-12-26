@@ -118,6 +118,7 @@ public sealed class Route53DnsZoneProvider : HttpDnsZoneProvider<Route53DnsZoneP
         DnsRecordType.Txt => ZoneText.Unquote(raw, 8),
         DnsRecordType.Mx => raw.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var preference, var exchange]
             ? ZoneText.Mx(preference, exchange) : raw,
+        DnsRecordType.Srv => ZoneText.Srv(raw),
         _ => ZoneText.Name(raw)
     };
 

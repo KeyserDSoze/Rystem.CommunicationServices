@@ -134,6 +134,7 @@ class FakeAzure:
                 "vault_id": VAULT_ID,
                 "deployment": self.deployment or {"images": None, "app_release": None},
                 "portal_url": "https://portal.example",
+                "user_url": "https://user.example" if self.mail else None,
                 "api_url": "https://api.example",
                 "api_custom_domain": self.custom_domain,
                 "mail_server": self.mail,
@@ -516,7 +517,7 @@ class MailServerTests(Installation):
         self.assertIn("/opt/rystem/mail.sh deploy", script)
         released = self.position(lambda call: call[0] == "applied" and '"mail": true' in call[1])
         self.assertLess(released, self.server_step("deploy"))
-        for text in ("mail.example.com", ADDRESS, "letsencrypt.org"):
+        for text in ("mail.example.com", ADDRESS, "letsencrypt.org", "https://user.example"):
             self.assertIn(text, output)
         registered = [call[call.index("--namespace") + 1] for call in self.commands("az", "provider", "register")]
         self.assertIn("Microsoft.Compute", registered)

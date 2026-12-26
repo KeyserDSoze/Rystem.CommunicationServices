@@ -73,6 +73,7 @@ public sealed class DnsDomainResolver : IDomainDns, IDnsLookup
             DnsRecordType.Txt => QueryType.TXT,
             DnsRecordType.Ns => QueryType.NS,
             DnsRecordType.Ptr => QueryType.PTR,
+            DnsRecordType.Srv => QueryType.SRV,
             _ => throw new NotSupportedException("This record type is not looked up yet.")
         };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -139,6 +140,7 @@ public sealed class DnsDomainResolver : IDomainDns, IDnsLookup
             (DnsRecordType.Txt, TxtRecord t) => new(string.Concat(t.Text), ttl),
             (DnsRecordType.Ns, NsRecord n) => new(Plain(n.NSDName.Value), ttl),
             (DnsRecordType.Ptr, PtrRecord p) => new(Plain(p.PtrDomainName.Value), ttl),
+            (DnsRecordType.Srv, SrvRecord s) => new($"{s.Priority} {s.Weight} {s.Port} {Plain(s.Target.Value)}", ttl),
             _ => null
         };
     }

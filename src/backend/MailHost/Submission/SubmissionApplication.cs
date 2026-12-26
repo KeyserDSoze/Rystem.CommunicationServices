@@ -69,7 +69,7 @@ public static class SubmissionApplication
         var services = builder.Services;
         services.AddCertificateSource(configuration);
         services.AddSingleton(_ => new PostgresMailCredentialStore(credentials));
-        services.AddSingleton<IMailAuthenticator>(x => new MailAuthenticationService(x.GetRequiredService<PostgresMailCredentialStore>()));
+        services.AddTokenAuthentication(configuration);
         services.AddSingleton(_ => new PostgresSubmissionStore(submissions));
         // Before the listeners: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresMailCredentialStore>(),
@@ -88,8 +88,8 @@ public static class SubmissionApplication
             var limiter = new ConnectionLimiter(options.Limits, TimeProvider.System);
             TcpListenerService Listener(bool implicitTls)
             {
-                var session = new SmtpSession(Profile(options, implicitTls), null, certificates, TimeProvider.System,
-                    logger, authentication);
+                var session = new SmtpSession(Profile(options, implicitTls), null, certificates,
+                    x.GetService<TimeProvider>() ?? TimeProvider.System, logger, authentication);
                 return new(new(options.ListenAddress, implicitTls ? options.ImplicitTlsPort : options.Port)
                 {
                     Limiter = limiter, Proxy = options.Proxy, Drain = options.Drain,

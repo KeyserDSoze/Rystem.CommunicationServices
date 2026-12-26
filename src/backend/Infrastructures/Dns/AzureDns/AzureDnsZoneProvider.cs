@@ -118,7 +118,7 @@ public sealed class AzureDnsZoneProvider : IDnsZoneProvider
 
     private async Task<DnsProviderStatus> ApplyAsync(DnsSetChange change, CancellationToken ct)
     {
-        if (change.Key.Type is not (DnsRecordType.Txt or DnsRecordType.Mx) || Relative(change.Key.Name) is null)
+        if (change.Key.Type is not (DnsRecordType.Txt or DnsRecordType.Mx or DnsRecordType.Srv) || Relative(change.Key.Name) is null)
             return DnsProviderStatus.Unauthorized;
         Found? current = null;
         var status = await RunAsync(false, async token => current = await FindAsync(reader, change.Key, token), ct);
@@ -151,6 +151,23 @@ public sealed class AzureDnsZoneProvider : IDnsZoneProvider
                 await (await writer.GetDnsTxtRecordAsync(name, ct)).Value.DeleteAsync(WaitUntil.Completed, match, ct);
             else await writer.GetDnsTxtRecords().CreateOrUpdateAsync(WaitUntil.Completed, name, data, match, absent, ct);
         }
+        else if (change.Key.Type == DnsRecordType.Srv)
+        {
+            var data = current?.Srv ?? new DnsSrvRecordData { TtlInSeconds = change.Ttl };
+            foreach (var record in data.DnsSrvRecords.Where(x => change.Remove.Contains(Srv(x), StringComparer.OrdinalIgnoreCase)).ToArray())
+                data.DnsSrvRecords.Remove(record);
+            foreach (var value in change.Add.Where(x => !data.DnsSrvRecords.Any(r => Srv(r).Equals(x, StringComparison.OrdinalIgnoreCase))))
+            {
+                var parts = value.Split(' ');
+                data.DnsSrvRecords.Add(new()
+                {
+                    Priority = int.Parse(parts[0]), Weight = int.Parse(parts[1]), Port = int.Parse(parts[2]), Target = parts[3] + "."
+                });
+            }
+            if (data.DnsSrvRecords.Count == 0)
+                await (await writer.GetDnsSrvRecordAsync(name, ct)).Value.DeleteAsync(WaitUntil.Completed, match, ct);
+            else await writer.GetDnsSrvRecords().CreateOrUpdateAsync(WaitUntil.Completed, name, data, match, absent, ct);
+        }
         else
         {
             var data = current?.Mx ?? new DnsMXRecordData { TtlInSeconds = change.Ttl };
@@ -167,7 +184,8 @@ public sealed class AzureDnsZoneProvider : IDnsZoneProvider
         }
     }
 
-    private sealed record Found(DnsRecordSet Set, DnsTxtRecordData? Txt = null, DnsMXRecordData? Mx = null);
+    private sealed record Found(DnsRecordSet Set, DnsTxtRecordData? Txt = null, DnsMXRecordData? Mx = null,
+        DnsSrvRecordData? Srv = null);
 
     private async Task<Found?> FindAsync(DnsZoneResource from, DnsRecordKey key, CancellationToken ct)
     {
@@ -183,6 +201,9 @@ public sealed class AzureDnsZoneProvider : IDnsZoneProvider
                 case DnsRecordType.Mx:
                     var mx = (await from.GetDnsMXRecordAsync(name, ct)).Value.Data;
                     return new(Set(key, mx.TtlInSeconds, mx.DnsMXRecords.Select(Mx), mx.ETag, mx.TargetResourceId), Mx: mx);
+                case DnsRecordType.Srv:
+                    var srv = (await from.GetDnsSrvRecordAsync(name, ct)).Value.Data;
+                    return new(Set(key, srv.TtlInSeconds, srv.DnsSrvRecords.Select(Srv), srv.ETag, srv.TargetResourceId), Srv: srv);
                 case DnsRecordType.Cname:
                     var cname = (await from.GetDnsCnameRecordAsync(name, ct)).Value.Data;
                     return new(Set(key, cname.TtlInSeconds, cname.Cname is { } target ? [Name(target)] : [], cname.ETag,
@@ -203,6 +224,8 @@ public sealed class AzureDnsZoneProvider : IDnsZoneProvider
 
     private static string Name(string value) => value.TrimEnd('.').ToLowerInvariant();
     private static string Mx(DnsMXRecordInfo record) => $"{record.Preference} {Name(record.Exchange)}";
+    private static string Srv(DnsSrvRecordInfo record) =>
+        $"{record.Priority} {record.Weight} {record.Port} {Name(record.Target)}";
 
     /// <summary>A TXT character-string holds 255 bytes; a value is split only there.</summary>
     private static IEnumerable<string> Segments(string value)

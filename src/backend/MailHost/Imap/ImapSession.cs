@@ -21,8 +21,9 @@ internal sealed partial class ImapSession(ImapServer server, Socket socket, IPAd
     private const int LineBeforeSignIn = 8 * 1024, LineAfterSignIn = 64 * 1024, LiteralBeforeSignIn = 1024;
     private const int LiteralsAfterSignIn = 64 * 1024, MaximumLiterals = 32, MaximumDiscard = 256 * 1024;
     private const int MaximumNonSynchronizing = 4096, MaximumBadCommands = 10, MaximumFailures = 3, MaximumSasl = 1024;
+    private const int MaximumBearerSasl = 6144;
     private const string Offered = "IMAP4rev1 LITERAL- SASL-IR";
-    private const string BeforeSignIn = Offered + " AUTH=PLAIN ID";
+    private const string BeforeSignIn = Offered + " AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2 ID";
     private const string AfterSignIn = Offered +
         " ID IDLE NAMESPACE UNSELECT CHILDREN UIDPLUS MOVE SPECIAL-USE QUOTA QUOTA=RES-STORAGE QUOTA=RES-MESSAGE";
     // How long a session goes on without a check that succeeded (009-AC-04).
@@ -220,13 +221,24 @@ internal sealed partial class ImapSession(ImapServer server, Socket socket, IPAd
     private TimeSpan Retry => Options.Revalidate > TimeSpan.Zero && Options.Revalidate < TimeSpan.FromSeconds(5)
         ? Options.Revalidate : TimeSpan.FromSeconds(5);
 
-    private TimeSpan UntilCheck => unverified ? Retry - Time.GetElapsedTime(attemptedAt)
-        : (Options.Revalidate > TimeSpan.Zero ? Options.Revalidate : TimeSpan.FromSeconds(30)) - Time.GetElapsedTime(checkedAt);
+    private TimeSpan UntilCheck
+    {
+        get
+        {
+            var next = unverified ? Retry - Time.GetElapsedTime(attemptedAt)
+                : (Options.Revalidate > TimeSpan.Zero ? Options.Revalidate : TimeSpan.FromSeconds(30)) -
+                    Time.GetElapsedTime(checkedAt);
+            return identity?.Expires - Time.GetUtcNow() is { } left && left < next ? left : next;
+        }
+    }
+
+    private bool TokenEnded => identity?.Expires <= Time.GetUtcNow();
 
     /// <returns>Whether a command may run: the last check is recent enough and succeeded.</returns>
     private async Task<bool> VerifiedAsync()
     {
-        if (unverified ? Time.GetElapsedTime(attemptedAt) >= Retry : Time.GetElapsedTime(checkedAt) >= Options.Revalidate)
+        if (TokenEnded || (unverified ? Time.GetElapsedTime(attemptedAt) >= Retry
+                : Time.GetElapsedTime(checkedAt) >= Options.Revalidate))
             await RevalidateAsync();
         return !unverified;
     }
@@ -526,7 +538,8 @@ internal sealed partial class ImapSession(ImapServer server, Socket socket, IPAd
 
     private async Task AuthenticateAsync(string tag, ImapCommand command)
     {
-        if (command.Argument != "PLAIN")
+        var token = command.Argument is "OAUTHBEARER" or "XOAUTH2";
+        if (command.Argument != "PLAIN" && !token)
         {
             await NoAsync(tag, "[CANNOT] Unsupported authentication mechanism");
             return;
@@ -540,25 +553,32 @@ internal sealed partial class ImapSession(ImapServer server, Socket socket, IPAd
             var line = await CommandLineAsync(loginBy);
             text = line is null ? "*" : Encoding.Latin1.GetString(line);
         }
-        if (SaslText.Decode(text, MaximumSasl) is not { } message)
+        if (SaslText.Decode(text, token ? MaximumBearerSasl : MaximumSasl) is not { } message)
         {
             await BadAsync(tag, "Authentication cancelled");
             return;
         }
-        var credentials = SaslPlain.Parse(message);
+        var credentials = command.Argument switch
+        {
+            "OAUTHBEARER" => SaslBearer.ParseOAuthBearer(message),
+            "XOAUTH2" => SaslBearer.ParseXOAuth2(message),
+            _ => SaslPlain.Parse(message)
+        };
         CryptographicOperations.ZeroMemory(message);
         if (credentials is null) await FailedAsync(tag, MailAuthStatus.Failed);
-        else await SignInAsync(tag, credentials.User, credentials.Secret);
+        else await SignInAsync(tag, credentials.User, credentials.Secret, token);
     }
 
-    private async Task SignInAsync(string tag, string user, string secret)
+    private async Task SignInAsync(string tag, string user, string secret, bool token = false)
     {
         MailAuthResult result;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(abort);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            result = await server.Authenticator.AuthenticateAsync(user, secret, MailScopes.Imap, client, deadline.Token);
+            result = token
+                ? await server.Authenticator.AuthenticateTokenAsync(user, secret, MailScopes.Imap, client, deadline.Token)
+                : await server.Authenticator.AuthenticateAsync(user, secret, MailScopes.Imap, client, deadline.Token);
         }
         catch (Exception ex) when (!abort.IsCancellationRequested)
         {
@@ -568,6 +588,14 @@ internal sealed partial class ImapSession(ImapServer server, Socket socket, IPAd
         ImapMetrics.Authentications.Add(1, new KeyValuePair<string, object?>("result", result.Status.ToString().ToLowerInvariant()));
         if (result.Status != MailAuthStatus.Success)
         {
+            // RFC 7628: the error comes first, and the client answers it before the tagged reply.
+            if (token && result.Status == MailAuthStatus.Failed)
+            {
+                response.Raw("+ " + SaslBearer.InvalidToken).End();
+                await SendAsync();
+                await FlushAsync();
+                await CommandLineAsync(loginBy);
+            }
             await FailedAsync(tag, result.Status);
             return;
         }

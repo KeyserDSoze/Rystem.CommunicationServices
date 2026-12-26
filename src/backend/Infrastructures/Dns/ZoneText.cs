@@ -21,8 +21,12 @@ internal static partial class ZoneText
 
     public static string Mx(string preference, string exchange) => $"{preference} {Name(exchange)}";
 
-    public static bool Holds(IEnumerable<string> values, DnsRecordType type, string value) => values.Contains(value,
-        type == DnsRecordType.Mx ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    /// <summary>"priority weight port target" as one value; a value in another shape is kept as written.</summary>
+    public static string Srv(string value) => value.Split(' ', StringSplitOptions.RemoveEmptyEntries) is
+        [var priority, var weight, var port, var target] ? $"{priority} {weight} {port} {Name(target)}" : value;
+
+    public static bool Holds(IEnumerable<string> values, DnsRecordType type, string value) =>
+        values.Contains(value, DnsPlanner.Comparer(type));
 
     /// <summary>TXT as quoted character-strings of at most 255 bytes.</summary>
     /// <param name="radix">The base of <c>\nnn</c> for bytes outside printable ASCII, or null to send them as they are.</param>

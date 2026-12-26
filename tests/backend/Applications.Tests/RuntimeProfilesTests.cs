@@ -22,6 +22,13 @@ public sealed class RuntimeProfilesTests
         if(profile=="DnsRefresh") values["EmailDns:RefreshEnabled"]="true";
         if(profile=="Retention") values["EmailOutbox:RetentionEnabled"]="true";
         if(profile=="DnsProvisioning") values["EmailDns:Provisioning:Enabled"]="true";
+        if(profile=="MailUser")
+        {
+            values["Administration:Enabled"]="false";
+            values["MailUser:Enabled"]="true";
+            values["MailUser:TrustedProxyAddress"]="127.0.0.1";
+            values["BackendTls:Mode"]="ExplicitPfx";
+        }
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
@@ -31,6 +38,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("Dispatch",false)]
     [InlineData("DnsRefresh",false)]
     [InlineData("Retention",false)]
+    [InlineData("MailUser",false)]
     public void IsolatedProfilesRequireExactFlags(string profile,bool admin)
     {
         var config=Config(profile);
@@ -162,5 +170,44 @@ public sealed class RuntimeProfilesTests
         health["Administration:Enabled"]="false";
         health["Mail:MaintenanceEnabled"]="true";
         Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(health,true));
+    }
+
+    [Theory]
+    [InlineData("Administration")]
+    [InlineData("EmailApi")]
+    [InlineData("Dispatch")]
+    [InlineData("DnsRefresh")]
+    [InlineData("Retention")]
+    [InlineData("DnsProvisioning")]
+    [InlineData("HealthOnly")]
+    public void TheMailSettingsPageBelongsToItsOwnProfile(string profile)
+    {
+        var config=Config(profile);
+        if(profile=="HealthOnly") config["Administration:Enabled"]="false";
+        config["MailUser:Enabled"]="true";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
+
+    [Theory]
+    [InlineData("Administration:Enabled","true")]
+    [InlineData("Administration:Enabled",null)]
+    [InlineData("Administration:InitialPassword","synthetic")]
+    [InlineData("Administration:AllowDevelopmentDefaults","true")]
+    [InlineData("MailUser:Enabled","false")]
+    [InlineData("Mail:Enabled","true")]
+    [InlineData("Mail:MaintenanceEnabled","true")]
+    [InlineData("EmailPublicApi:Enabled","true")]
+    [InlineData("EmailDns:Provisioning:Enabled","true")]
+    [InlineData("DataProtection:Mode","AzureBlobKeyVault")]
+    [InlineData("KeyVaultSecrets:Mode","VersionPinned")]
+    [InlineData("BackendTls:Mode","Default")]
+    [InlineData("MailUser:TrustedProxyAddress",null)]
+    public void ThePublicPageProfileServesNothingElse(string key,string? value)
+    {
+        var config=Config("MailUser");
+        Assert.Equal(RuntimeProfile.MailUser,RuntimeProfiles.Read(config,true));
+        Assert.False(RuntimeProfiles.MapsAdministration(RuntimeProfile.MailUser));
+        config[key]=value;
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
     }
 }

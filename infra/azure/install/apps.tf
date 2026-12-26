@@ -2,6 +2,9 @@ locals {
   portal_name = "${var.name}-portal"
   api_name    = "${var.name}-api"
   portal_host = "${local.portal_name}.${azurerm_container_app_environment.this.default_domain}"
+  # The page of mail users is published apart from the portal, which only operators may open (009).
+  user_name = "${var.name}-user"
+  user_host = "${local.user_name}.${azurerm_container_app_environment.this.default_domain}"
   # Managed certificates are refused behind IP restrictions, so only the open API takes a custom name.
   api_platform_host = "${local.api_name}.${azurerm_container_app_environment.this.default_domain}"
   api_host          = coalesce(var.api_hostname, local.api_platform_host)
@@ -39,6 +42,13 @@ locals {
       include = "include /etc/nginx/email-proxy.conf;"
       name    = "mail.example.test"
       host    = local.api_host
+    }
+    user = {
+      main    = file("${path.module}/../../../deploy/nginx/user-nginx.conf")
+      proxy   = file("${path.module}/../../../deploy/nginx/user-proxy.conf")
+      include = "include /etc/nginx/user-proxy.conf;"
+      name    = "user.example.test"
+      host    = local.user_host
     }
   }
 
@@ -103,9 +113,44 @@ locals {
     MailPlatform__MxHostName         = try(local.mail_hosts.mx, "")
     MailPlatform__ImapHostName       = try(local.mail_hosts.imap, "")
     MailPlatform__SubmissionHostName = try(local.mail_hosts.submission, "")
+    # Invitations and Outlook discovery name the page of mail users.
+    MailUser__PublicUrl = "https://${local.user_host}"
   } : key => value if local.mail_release }
 
-  workloads = {
+  # Public, with its own database capability only; it keeps no administrative route and no key of sending or DNS.
+  user_workload = { for name, app in {
+    user = {
+      profile      = "MailUser"
+      capabilities = ["PostgresMailUser"]
+      cpu          = 0.4
+      memory       = "0.8Gi"
+      resolver     = null
+      edge = {
+        image       = "portal_edge"
+        public_host = local.user_host
+        cpu         = 0.1
+        memory      = "0.2Gi"
+        secret_env  = { UPSTREAM_CA_PEM = "backend-ca" }
+      }
+      settings = merge({
+        Administration__Enabled          = "false"
+        MailUser__Enabled                = "true"
+        MailUser__PublicUrl              = "https://${local.user_host}"
+        MailUser__TrustedProxyAddress    = "127.0.0.1"
+        MailPlatform__ImapHostName       = try(local.mail_hosts.imap, "")
+        MailPlatform__SubmissionHostName = try(local.mail_hosts.submission, "")
+      }, local.shared_content)
+      secret_env = merge({
+        BackendTls__PfxBase64 = "backend-pfx"
+        BackendTls__Password  = "backend-pfx-password"
+      }, local.content_secret)
+      secrets_identity = "user"
+      identity_ids     = local.content_identity
+      max_replicas     = 1
+    }
+  } : name => app if local.mail_release }
+
+  workloads = merge({
     portal = {
       profile = "Administration"
       capabilities = concat(["Postgres", "PostgresTenant"], local.dns_apply ? ["PostgresDnsProvisioning"] : [],
@@ -245,7 +290,7 @@ locals {
       identity_ids     = []
       max_replicas     = 1
     }
-  }
+  }, local.user_workload)
 
   apps = { for name, app in local.workloads : name => merge(app, {
     env = merge(

@@ -1,5 +1,5 @@
 import {expect,test,type Page} from "@playwright/test";
-import {deliver,info,mailProgram,platformSession,publish,storedContent,verifyDkim} from "./stack";
+import {deliver,info,mailProgram,memberSession,platformSession,publish,storedContent,verifyDkim} from "./stack";
 import {button,copied,copiedFrom,field,firstAccess,secretValue,watch} from "./support";
 
 const domain="rystem-e2e-mail.org",remote="rystem-e2e-sender.org",mxHost="mx.rystem-e2e-bounce.org";
@@ -197,5 +197,7 @@ test("a mailbox is created, receives mail, and a mail program reads it and repli
   await expect(member.getByText("Revoked",{exact:true})).toBeVisible();
   expect(read()).toEqual({signedIn:false});
   expect(seen.problems).toEqual([]);
+  // The test of the mail settings page continues with this organization.
+  await own.storageState({path:memberSession});
   await own.close();
 });

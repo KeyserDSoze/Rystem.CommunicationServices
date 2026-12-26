@@ -4,6 +4,7 @@ import {AdminField} from "./AdminField";
 import * as api from "./api";
 import {AppPasswordPanel} from "./AppPasswordPanel";
 import {Language,TextKey,translate} from "./i18n";
+import {IdentityProviderPanel,UserSignInPanel} from "./MailIdentityPanel";
 import {MailOff,useMailLoad} from "./mailUi";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
 import {Perform} from "./useAutoLoad";
@@ -14,15 +15,22 @@ export function MailUserPanel({language,dark,busy,perform}:{language:Language;da
   const [name,setName]=useState("");
   const [renaming,setRenaming]=useState<{id:string;name:string}|null>(null);
   const [programs,setPrograms]=useState<api.MailUser|null>(null);
+  const [signIn,setSignIn]=useState<api.MailUser|null>(null);
+  const [providers,setProviders]=useState(false);
   const t=(key:TextKey)=>translate(language,key);
   const {state,reload}=useMailLoad(busy,perform,async()=>{setUsers(await api.listMailUsers());setRenaming(null);});
   const change=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
 
   if(state==="off")return <MailOff language={language}/>;
   if(programs)return <AppPasswordPanel key={programs.id} language={language} dark={dark} busy={busy} perform={perform} user={programs} onClose={()=>setPrograms(null)}/>;
+  if(signIn)return <UserSignInPanel key={signIn.id} language={language} dark={dark} busy={busy} perform={perform} user={signIn} onClose={()=>setSignIn(null)}/>;
+  if(providers)return <IdentityProviderPanel language={language} dark={dark} busy={busy} perform={perform} onClose={()=>setProviders(false)}/>;
   return <YStack gap="$3">
     <Muted>{t("muIntro")}</Muted>
-    <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadMailUsers")}</Action>
+    <Actions>
+      <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadMailUsers")}</Action>
+      <Action disabled={busy} onPress={()=>setProviders(true)}>{t("idTitle")}</Action>
+    </Actions>
     {state==="ready"&&<>
       <Card>
         <Subtitle>{t("addMailUser")}</Subtitle>
@@ -43,6 +51,7 @@ export function MailUserPanel({language,dark,busy,perform}:{language:Language;da
           </Actions>
         </>:<Actions>
           <Action disabled={busy} onPress={()=>setPrograms(user)}>{t("apOpen")}</Action>
+          <Action disabled={busy} label={t("idSignInOf")+" "+user.displayName} onPress={()=>setSignIn(user)}>{t("idSignIn")}</Action>
           <Action disabled={busy} onPress={()=>setRenaming({id:user.id,name:user.displayName})}>{t("editDisplayName")}</Action>
           <Action disabled={busy} onPress={()=>change(()=>api.updateMailUser(user.id,user.displayName,!user.enabled))}>{t(user.enabled?"disable":"enable")}</Action>
         </Actions>}

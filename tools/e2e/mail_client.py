@@ -4,8 +4,9 @@
 
 "read" signs in over IMAP with implicit TLS and returns the folders and the messages of the inbox.
 "send" signs in over SMTP, with implicit TLS or STARTTLS ("security": "tls" | "starttls"), writes one message
-and, when it was accepted, keeps a copy in Sent over IMAP, as mail programs do. The answers are printed as JSON;
-the password is never printed.
+and, when it was accepted, keeps a copy in Sent over IMAP, as mail programs do.
+"signin" signs in over both without writing anything, with "password" or with the "token" of an identity
+provider (OAUTHBEARER over IMAP, XOAUTH2 over SMTP). The answers are printed as JSON; neither is ever printed.
 """
 import argparse
 import email
@@ -79,6 +80,36 @@ def compose(request):
     return message.as_bytes(policy=message.policy.clone(linesep="\r\n"))
 
 
+def sign_in_only(request, context):
+    """Whether IMAP and submission accept the password or the token."""
+    user, token = request["user"], request.get("token")
+    reading = imaplib.IMAP4_SSL(*IMAP, ssl_context=context, timeout=30)
+    try:
+        if token:
+            # RFC 7628: a refusal is a challenge that the client answers with a single control character.
+            answers = iter([f"n,a={user},\x01auth=Bearer {token}\x01\x01".encode()])
+            reading.authenticate("OAUTHBEARER", lambda _: next(answers, b"\x01"))
+        else:
+            reading.login(user, request["password"])
+        read_access = True
+    except imaplib.IMAP4.error:
+        read_access = False
+    reading.shutdown()
+    with smtplib.SMTP_SSL(SMTP, SMTP_PORTS["tls"], local_hostname="client.example.test", timeout=30,
+                          context=context) as sending:
+        sending.ehlo()
+        try:
+            if token:
+                sending.auth("XOAUTH2", lambda challenge=None:
+                             "" if challenge else f"user={user}\x01auth=Bearer {token}\x01\x01")
+            else:
+                sending.login(user, request["password"])
+            send_access = True
+        except smtplib.SMTPAuthenticationError:
+            send_access = False
+    return {"imap": read_access, "smtp": send_access}
+
+
 def reply(code, text):
     return f"{code} {text.decode('ascii', 'replace')}"
 
@@ -129,7 +160,8 @@ def main():
     options = parser.parse_args()
     request = json.load(sys.stdin)
     context = ssl.create_default_context(cafile=options.ca)
-    print(json.dumps({"read": read, "send": send}[request["action"]](request, context)))
+    actions = {"read": read, "send": send, "signin": sign_in_only}
+    print(json.dumps(actions[request["action"]](request, context)))
 
 
 if __name__ == "__main__":

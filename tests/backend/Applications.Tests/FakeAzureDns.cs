@@ -70,6 +70,12 @@ public sealed class FakeAzureDns : HttpMessageHandler, IZoneHarness
                 properties["MXRecords"] = new JsonArray(values.Select(x => (JsonNode)new JsonObject
                     { ["preference"] = int.Parse(x.Split(' ')[0]), ["exchange"] = x.Split(' ')[1] + "." }).ToArray());
                 break;
+            case DnsRecordType.Srv:
+                properties["SRVRecords"] = new JsonArray(values.Select(x => x.Split(' ')).Select(x => (JsonNode)new JsonObject
+                {
+                    ["priority"] = int.Parse(x[0]), ["weight"] = int.Parse(x[1]), ["port"] = int.Parse(x[2]), ["target"] = x[3] + "."
+                }).ToArray());
+                break;
             case DnsRecordType.Cname:
                 properties["CNAMERecord"] = new JsonObject { ["cname"] = values.Single() + "." };
                 break;
@@ -91,6 +97,8 @@ public sealed class FakeAzureDns : HttpMessageHandler, IZoneHarness
                 string.Concat(x!["value"]!.AsArray().Select(v => v!.GetValue<string>()))).ToArray(),
             DnsRecordType.Mx => properties["MXRecords"]!.AsArray().Select(x =>
                 x!["preference"]!.GetValue<int>() + " " + x["exchange"]!.GetValue<string>().TrimEnd('.')).ToArray(),
+            DnsRecordType.Srv => properties["SRVRecords"]!.AsArray().Select(x => $"{x!["priority"]!.GetValue<int>()} " +
+                $"{x["weight"]!.GetValue<int>()} {x["port"]!.GetValue<int>()} {x["target"]!.GetValue<string>().TrimEnd('.')}").ToArray(),
             _ => [properties["CNAMERecord"]!["cname"]!.GetValue<string>().TrimEnd('.')]
         };
     }

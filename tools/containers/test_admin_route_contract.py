@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parents[2]
 APP=ROOT/"src/backend/Applications"
 ID="00000000-0000-4000-8000-000000000001"
 
-def routes():
+def routes(area="/api/admin/"):
     result=set()
     for path in sorted(APP.rglob("*Endpoints.cs")):
         groups={}
@@ -24,7 +24,7 @@ def routes():
                 receiver,method,relative=endpoint.groups()
                 prefix="" if receiver=="app" else groups[receiver]
                 route=prefix+relative
-                if route.startswith("/api/admin/"):
+                if route.startswith(area):
                     concrete=re.sub(r'\{\w+:int\}','1',re.sub(r'\{\w+:guid\}',ID,route))
                     if re.search(r'\{[^}]+\}',concrete):
                         raise ValueError("Unsupported administrative route parameter")
@@ -33,17 +33,17 @@ def routes():
                 raise ValueError("Nonliteral administrative endpoint needs explicit review")
     return result
 
-def ingress_rules():
-    config=(ROOT/"deploy/nginx/admin-nginx.conf").read_text()
-    block=config.split('map "$request_method:$uri" $admin_route {',1)[1].split("\n    }",1)[0]
+def ingress_rules(name="admin-nginx.conf",variable="admin_route"):
+    config=(ROOT/"deploy/nginx"/name).read_text()
+    block=config.split('map "$request_method:$uri" $'+variable+' {',1)[1].split("\n    }",1)[0]
     result=[]
     for line in block.splitlines():
         if not line.strip() or line.strip()=="default denied;":
             continue
-        match=re.fullmatch(r'\s*"~(\^.+\$)"\s+(read|write|list|audit|messages);\s*',line)
+        match=re.fullmatch(r'\s*"~(\*?)(\^.+\$)"\s+(read|write|list|audit|messages|callback|autoconfig);\s*',line)
         if not match:
             raise ValueError("Unsupported ingress map rule")
-        result.append((re.compile(match[1]),match[2]))
+        result.append((re.compile(match[2],re.IGNORECASE if match[1] else 0),match[3]))
     return result
 
 class AdminRouteContract(unittest.TestCase):
@@ -78,6 +78,41 @@ class AdminRouteContract(unittest.TestCase):
                       "POST:/api/admin/mail/connection","DELETE:/api/admin/mail/users/"+ID+"/app-passwords"):
             with self.subTest(route=route):
                 self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
+
+    # The mail settings page of mail users is public where the portal is not (009): neither edge serves the other.
+    def test_the_user_edge_admits_every_user_route_and_nothing_else(self):
+        user=ingress_rules("user-nginx.conf","user_route")
+        admin=ingress_rules()
+        actual=routes("/api/user/")
+        self.assertGreaterEqual(len(actual),9)
+        for route in sorted(actual):
+            with self.subTest(route=route):
+                self.assertEqual(1,sum(bool(pattern.fullmatch(route)) for pattern,_ in user))
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in admin))
+        for route in sorted(routes())+["GET:/api/admin","GET:/api/admin/auth/csrf","POST:/api/admin/auth/login",
+                "GET:/api/health","GET:/api/ready","POST:/api/email/messages","GET:/api/email/openapi.json",
+                "GET:/api/user","GET:/api/user/unknown","DELETE:/api/user/session","GET:/api/user/oidc/start",
+                "POST:/api/user/oidc/callback","POST:/api/user/app-passwords/not-a-guid/revoke",
+                "GET:/index.php","GET:/.env","POST:/mail/config-v1.1.xml","GET:/autodiscover/autodiscover.xml"]:
+            with self.subTest(route=route):
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in user))
+        for route in ("GET:/.well-known/autoconfig/mail/config-v1.1.xml","GET:/mail/config-v1.1.xml",
+                      "POST:/autodiscover/autodiscover.xml","POST:/Autodiscover/Autodiscover.xml","GET:/api/user/oidc/callback"):
+            with self.subTest(route=route):
+                self.assertEqual(1,sum(bool(pattern.fullmatch(route)) for pattern,_ in user))
+
+    def test_the_user_edge_holds_nothing_of_the_administration(self):
+        config=(ROOT/"deploy/nginx/user-nginx.conf").read_text()
+        proxy=(ROOT/"deploy/nginx/user-proxy.conf").read_text()
+        for text in (config,proxy):
+            self.assertNotIn("/api/admin",text)
+            self.assertNotIn("admin-proxy.conf",text)
+        for name in ("nginx.conf","admin-nginx.conf"):
+            self.assertNotIn("/api/user",(ROOT/"deploy/nginx"/name).read_text())
+        self.assertIn("access_log off;",config)
+        self.assertIn('proxy_set_header Authorization "";',proxy)
+        self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;",proxy)
+        self.assertIn("proxy_ssl_verify on;",proxy)
 
     def test_public_proxy_does_not_reference_admin(self):
         config=(ROOT/"deploy/nginx/nginx.conf").read_text()

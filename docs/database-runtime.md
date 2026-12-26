@@ -724,3 +724,11 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 By hand: apply every file under `deploy/database/roles/` again, and `deploy/database/optional/email_templates.sql` where templates are on. `rystem_outbox_status` now executes three functions (status, recipients and events). No role can write or read the event tables directly: events are appended by triggers inside the transaction of the change.
 
 Mail accepted before schema 68 keeps its state and recipient outcomes and has no events; events exist for what happens from the upgrade on and are removed after 30 days by the outbox retention worker. For app passwords the web application needs the same `ContentStorage__*` settings as the mail hosts, because it writes the notice into the mailbox.
+
+### Schema 69: page of mail users, identity providers and SRV records (ADR 0273)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it now needs `RYSTEM_MAIL_USER_PASSWORD` for the new login `rystem_mail_user`, also where the page is not used) and `provision.sh grant` with the same optional variables as before, copy the updated `admin-nginx.conf` and start the new images of every process together. The page stays off until [configured](mail-user-page.md#for-the-operator).
+
+By hand: apply every file under `deploy/database/roles/` again. `rystem_mail_user` gets exactly `roles/rystem_mail_user.sql` (functions only, no table); `rystem_tenant` and `rystem_mail_auth` get the additions in their files. Startup refuses a role with more or less.
+
+Existing DNS connections keep writing TXT and MX only; connect a zone again to let the platform write SRV records. The consent text changed (`dns-consent-v2`), so reload portal pages that were open during the upgrade.

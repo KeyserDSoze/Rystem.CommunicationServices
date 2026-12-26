@@ -620,3 +620,20 @@ CI for `d665e0b` on tag `test-20261225-imap`: `CI` 51834782187, `Frontend CI` 51
 | Found by the rehearsal | The two faults of the "Red" row, both fixed. Everything else that failed was a fault of the stand-ins or of the private test copy. |
 | Not exercised | No Azure subscription, so no real identities, vault, Blob, registry, Entra database login, security group, reverse DNS or run command. No real Let's Encrypt, public DNS, external provider or desktop or phone mail program. Outbound port 25 and the server reaching its own public address on port 25 are unverified. No load test, no independent security review. CI not run. |
 | Open | T090 (real subscription), T091 (alerts, served certificate expiry, restore drill). |
+
+## Page of mail users, identity provider sign-in and automatic settings (009), 2026-12-26
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `32106d5` (schema 68), not committed. Adds schema 69. |
+| Built | Public page `/user` (EN/IT) with one-time codes and OpenID Connect sign-in; own app passwords and connection settings; `OAUTHBEARER`/`XOAUTH2` on IMAP and submission; portal configuration of identity providers, links and codes; autoconfig, Autodiscover and SRV records, shown and written by the DNS providers; `MailUser` runtime profile, NGINX edge and database role; public application on the Azure installation ([ADR 0273](../adr/0273-mail-user-page-identity-providers-and-discovery.md), [docs](../docs/mail-user-page.md)). |
+| Red | Seen failing before the code: user page and identity panels 14 (Playwright); unlinked identifier kept out of the address 7; SRV backend 16, portal 14; user edge smoke; end-to-end stack definition 5; Azure mail-server release run and 2 installer tests; security findings 9 (backend), 2 (domain), 2 (portal). No failing counts are recorded for the domain rules, provider client, HTTP API, token sign-in and discovery, so none are claimed. |
+| Added after the code | The fuzzing of the two bearer SASL formats and the SRV answer of the DNS stand-in. |
+| Security review | One read-only review by a separate AI agent of the public surface and OIDC: no critical or high finding; one medium (unbounded notices and rows by create/revoke) and six low (throttle lockout, provider marked unavailable by an aborted request, the page's ID token usable as a mail token, trusted proxy not required, unlinked identity linked again by address, notice wording). All fixed. Not a review by a person. |
+| Found by the final runs | The new test fixture did not close its hosts, so the full run failed 240 tests with `too many clients`; fixed in the fixture. |
+| Green, backend | `dotnet test -c Release -m:1` on the solution, PostgreSQL 17: Applications 1763 passed and 2 skipped, Domains 1305, MailHost 548. |
+| Green, frontend | Typecheck and build pass; `npm test` 236, `npm run test:dev` 8. |
+| Azure (offline) | `tools/azure` 105; `terraform test` of `infra/azure/install` 28 of 28 (mocked provider, Terraform 1.12.2). |
+| Tools and smoke | e2e 59, containers 64 (10 skipped), psl 11, dnssec 11, smtp 6, backup 2; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and `run-user-edge-smoke` pass. `check-compose.sh` still fails here (`KeyError: 'create_host_path'`, local Compose 2.40.3); a temporary copy tolerating the missing key passes. |
+| End to end | `./tools/e2e/run-portal-e2e.sh`: 8 of 8, including the user page with one-time code and sign-in against the synthetic identity provider, a mail client signing in with a token, and a real lookup of the SRV records in the DNS stand-in. |
+| Not tried | Real identity providers, real mail programs (tokens or automatic settings), real DNS provider APIs for SRV, and any Azure deployment of the public page. |

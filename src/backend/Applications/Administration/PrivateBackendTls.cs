@@ -17,7 +17,8 @@ public static class PrivateBackendTls
         var config=builder.Configuration;
         var mode=config["BackendTls:Mode"];
         if(mode is null or "Default") return null;
-        if(mode!="ExplicitPfx" || !config.GetValue("Administration:Enabled",true) ||
+        // Only the public mail settings process serves TLS without the administration.
+        if(mode!="ExplicitPfx" || !config.GetValue("Administration:Enabled",true) && config["HostRuntime:Profile"]!="MailUser" ||
             config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
             !string.IsNullOrEmpty(config["urls"]) ||
             config.GetSection("Kestrel:Endpoints").GetChildren().Any() ||

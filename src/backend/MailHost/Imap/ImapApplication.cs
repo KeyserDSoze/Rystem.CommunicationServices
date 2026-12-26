@@ -47,7 +47,7 @@ public static class ImapApplication
         var services = builder.Services;
         services.AddCertificateSource(configuration);
         services.AddSingleton(_ => new PostgresMailCredentialStore(credentials));
-        services.AddSingleton<IMailAuthenticator>(x => new MailAuthenticationService(x.GetRequiredService<PostgresMailCredentialStore>()));
+        services.AddTokenAuthentication(configuration);
         services.AddSingleton(_ => new PostgresMailboxStore(mailboxes, content, scanner));
         services.AddSingleton<IMailboxStore>(x => x.GetRequiredService<PostgresMailboxStore>());
         services.AddSingleton(x =>

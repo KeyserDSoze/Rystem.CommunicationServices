@@ -31,7 +31,8 @@ import dns_stub
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "compose.e2e.yml"
-PORTS = {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587}
+PORTS = {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587,
+         "user": 9448, "idp": 9449}
 MARKER = "stack.json"
 # The MX of the recipient domain the end-to-end test delivers to.
 RECEIVER_HOST = "mx.rystem-e2e-receiver.org"
@@ -40,6 +41,13 @@ BOUNCE_HOST = "mx.rystem-e2e-bounce.org"
 # Mail programs read and send through these names (009).
 IMAP_HOST = "imap.rystem-e2e-bounce.org"
 SUBMISSION_HOST = "smtp.rystem-e2e-bounce.org"
+# The stack's synthetic identity provider.
+IDP_HOST = "id.rystem-e2e-bounce.org"
+
+
+def user_host(host):
+    """The mail settings page has a name of its own, so that it shares no origin with the portal."""
+    return "my." + host
 
 
 class StackError(Exception):
@@ -114,7 +122,8 @@ def environment(state, values, ports, subnet, host):
     return {**values, "RYSTEM_STATE": str(state), "RYSTEM_SUBNET": subnet, "RYSTEM_HOST": host,
             "RYSTEM_ADMIN_PORT": ports["admin"], "RYSTEM_API_PORT": ports["api"], "RYSTEM_MAIL_PORT": ports["mail"],
             "RYSTEM_RECEIVER_PORT": ports["receiver"], "RYSTEM_IMAP_PORT": ports["imap"],
-            "RYSTEM_SMTPS_PORT": ports["smtps"], "RYSTEM_SUBMISSION_PORT": ports["submission"]}
+            "RYSTEM_SMTPS_PORT": ports["smtps"], "RYSTEM_SUBMISSION_PORT": ports["submission"],
+            "RYSTEM_USER_PORT": ports["user"], "RYSTEM_IDP_PORT": ports["idp"]}
 
 
 def run(*command, cwd=ROOT, env=None, what=None):
@@ -158,7 +167,8 @@ def certificates(folder, host):
 
     key_and("-x509", "-days", "30", "-subj", "/CN=Rystem local stack (one run)", "-keyout", "ca.key", "-out", "ca.crt",
             "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-    for name, names in (("edge", f"DNS:{host},IP:127.0.0.1"), ("application", "DNS:application.internal"),
+    for name, names in (("edge", f"DNS:{host},DNS:{user_host(host)},DNS:{IDP_HOST},IP:127.0.0.1"),
+                        ("application", "DNS:application.internal"),
                         ("mx", "DNS:" + BOUNCE_HOST),
                         # Also valid on the loopback ports a real mail program connects to.
                         ("mail", f"DNS:{IMAP_HOST},DNS:{SUBMISSION_HOST},DNS:localhost,IP:127.0.0.1")):
@@ -181,6 +191,7 @@ def make_tls(folder, host, password):
     openssl = certificates(folder, host)
     openssl("pkcs12", "-export", "-inkey", "application.key", "-in", "application.crt", "-out", "application.pfx",
             "-passout", "env:PFX_PASSWORD", env={"PFX_PASSWORD": password})
+    (folder / "trust.crt").write_text((folder / "relay.crt").read_text() + (folder / "ca.crt").read_text())
     for leftover in ("ca.key", "ca.srl", "edge.csr", "application.csr", "mx.csr", "mail.csr", "application.key", "application.crt",
                      "extensions"):
         (folder / leftover).unlink(missing_ok=True)
@@ -220,6 +231,8 @@ def wait_until_ready(info, state):
     probes = {
         "Portal": lambda: get(info["adminPort"], "/api/admin/auth/csrf", context, {"Host": info["host"]}),
         "Public API": lambda: get(info["apiPort"], "/api/email/openapi.json", context, {"Host": info["host"]}),
+        "Mail settings page": lambda: get(info["userPort"], "/user", context, {"Host": user_host(info["host"])}),
+        "Identity provider": lambda: get(info["idpPort"], "/.well-known/openid-configuration", context),
         "Mail capture": lambda: get(info["mailPort"], "/api/v1/info", headers={"Authorization": authorization}),
         "Receiving server": lambda: get(info["receiverPort"], "/api/v1/info", headers={"Authorization": authorization})
     }
@@ -252,6 +265,8 @@ def describe(info, state):
   Captured mail  http://127.0.0.1:{info['mailPort']}   user rystem   password {info['mailPassword']}
   Direct mail    http://127.0.0.1:{info['receiverPort']}   same user and password (docs/getting-started.md)
   Public API     https://{host}:{info['apiPort']}
+  Mail users     https://{user_host(host)}:{info['userPort']}/user   (a one-time code from Mailbox users)
+  Identity       https://{IDP_HOST}:8443, synthetic, for the tests (docs/getting-started.md)
   Mail programs  IMAP 127.0.0.1:{info['imapPort']} (TLS), SMTP 127.0.0.1:{info['smtpsPort']} (TLS) or {info['submissionPort']} (STARTTLS),
                  with an app password made in the portal and the certificate below
   Certificate    {ca}
@@ -285,9 +300,11 @@ def up(project, state, host):
         step("Generating certificates")
         pin = make_tls(state / "tls", host, values["PFX_PASSWORD"])
         (state / "nginx").mkdir(mode=0o755)
-        for name, placeholder in (("admin-nginx.conf", "admin.example.test"), ("nginx.conf", "mail.example.test")):
+        for name, placeholder, served in (("admin-nginx.conf", "admin.example.test", host),
+                                          ("nginx.conf", "mail.example.test", host),
+                                          ("user-nginx.conf", "user.example.test", user_host(host))):
             target = state / "nginx" / name
-            target.write_text(rename_edge((ROOT / "deploy/nginx" / name).read_text(), placeholder, host))
+            target.write_text(rename_edge((ROOT / "deploy/nginx" / name).read_text(), placeholder, served))
             target.chmod(0o644)
         # The simulated provider, an unprivileged container user, writes here; the parent folder is private.
         (state / "dns").mkdir(mode=0o777)
@@ -298,14 +315,16 @@ def up(project, state, host):
         step("Building the application image (slow the first time)")
         compose(project, state, "build", "application", "verify", "delivery", what="Image build")
         step("Starting PostgreSQL, DNS stub, simulated Azure DNS and mail capture")
-        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit", "receiver", "egress")
+        compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit", "receiver", "egress",
+                "idp")
         step("Creating database roles, migrating and granting")
         compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
         compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")
         compose(project, state, "run", "--rm", "-T", "migrate", what="Migration")
         compose(project, state, "run", "--rm", "-T", "provision", "grant", what="Grants")
         step("Starting the application and the edges")
-        compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge", "delivery")
+        compose(project, state, "up", "-d", "--no-build", "application", "admin-portal", "email-edge", "user-edge",
+                "delivery")
         step("Starting the bounce listener")
         compose(project, state, "up", "-d", "--no-build", "--wait", "mx", what="Bounce listener start")
         step("Starting the hosts for mail programs")
@@ -313,14 +332,15 @@ def up(project, state, host):
         info = {"project": project, "host": host, "adminPort": ports["admin"], "apiPort": ports["api"],
                 "mailPort": ports["mail"], "receiverPort": ports["receiver"], "subnet": subnet,
                 "imapPort": ports["imap"], "smtpsPort": ports["smtps"], "submissionPort": ports["submission"],
+                "userPort": ports["user"], "idpPort": ports["idp"],
                 "mailPassword": values["MAIL_UI_PASSWORD"], "spkiPin": pin,
                 "option": "" if project == "rystem-try" else f" --project {project} --state {state}"}
         wait_until_ready(info, state)
     except BaseException:
         if (state / "env").exists():
             try:
-                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "delivery",
-                              "mx", "imap", "submission"))
+                print(compose(project, state, "logs", "--no-color", "--tail", "30", "application", "admin-portal", "user-edge",
+                              "idp", "delivery", "mx", "imap", "submission"))
             except StackError:
                 pass
         down(project, state)

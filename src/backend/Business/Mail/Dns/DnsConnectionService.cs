@@ -24,8 +24,8 @@ public sealed class DnsConnectionService(IDnsConnectionStore store, IDnsZoneProv
     DnsProvisioningSettings settings, TimeProvider clock)
 {
     /// <summary>Changes whenever what the administrator agrees to changes.</summary>
-    public const string ConsentVersion = "dns-consent-v1";
-    private static readonly DnsRecordType[] Writable = [DnsRecordType.Txt, DnsRecordType.Mx];
+    public const string ConsentVersion = "dns-consent-v2";
+    private static readonly DnsRecordType[] Writable = [DnsRecordType.Txt, DnsRecordType.Mx, DnsRecordType.Srv];
 
     public bool ServicePrincipalAvailable => Available(DnsProviderKind.AzureDns);
 

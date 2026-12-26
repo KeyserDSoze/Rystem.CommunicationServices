@@ -177,12 +177,14 @@ public static class MailAdminEndpoints
         Done(await directory.RevokeAppPasswordAsync(TransportEndpoints.Actor(http), id, ct));
 
     // TLS only; there is no unencrypted port to offer (009-FR-009, FR-022).
-    private static IResult Connection(MailClientHosts hosts) => Results.Ok(new
+    private static IResult Connection(MailClientHosts hosts) => Results.Ok(ConnectionSettings(hosts));
+
+    internal static object ConnectionSettings(MailClientHosts hosts) => new
     {
         imap = hosts.ImapHostName is { } imap ? new { host = imap, port = 993, security = "tls" } : null,
         submission = hosts.SubmissionHostName is { } smtp
             ? new { host = smtp, port = 465, security = "tls", startTlsPort = 587 } : null
-    });
+    };
 
     private static async Task<IResult> ReadSettings(HttpContext http, IMailDirectory directory, CancellationToken ct)
     {
@@ -200,12 +202,12 @@ public static class MailAdminEndpoints
         messages = x.Messages, quotaMessages = x.QuotaMessages, retentionDays = x.RetentionDays
     };
 
-    private static IResult Done(MailOutcome outcome) => outcome == MailOutcome.Success ? Results.NoContent() : Failure(outcome);
+    internal static IResult Done(MailOutcome outcome) => outcome == MailOutcome.Success ? Results.NoContent() : Failure(outcome);
 
-    private static IResult Created(MailOutcome outcome, Guid id) => outcome == MailOutcome.Success
+    internal static IResult Created(MailOutcome outcome, Guid id) => outcome == MailOutcome.Success
         ? Results.Json(new { id }, statusCode: StatusCodes.Status201Created) : Failure(outcome);
 
-    private static IResult Failure(MailOutcome outcome)
+    internal static IResult Failure(MailOutcome outcome)
     {
         static IResult Refused(int status, string code) => AdminError.Result(status, code);
         return outcome switch

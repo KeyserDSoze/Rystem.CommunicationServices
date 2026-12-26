@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, DnsProvisioning, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, DnsProvisioning, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck, MailUser }
 
 public static class RuntimeProfiles
 {
@@ -23,6 +23,7 @@ public static class RuntimeProfiles
             "DatabaseCheck"=>RuntimeProfile.DatabaseCheck,
             "KeyRingCheck"=>RuntimeProfile.KeyRingCheck,
             "ProxyCheck"=>RuntimeProfile.ProxyCheck,
+            "MailUser"=>RuntimeProfile.MailUser,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
@@ -34,6 +35,12 @@ public static class RuntimeProfiles
             if(profile==RuntimeProfile.ProxyCheck) _=ProxyCheckConfiguration.Parse(config);
             return profile;
         }
+        if(profile==RuntimeProfile.MailUser)
+        {
+            ValidateMailUser(config,production,offline);
+            return profile;
+        }
+        RequireFlag(config,"MailUser:Enabled",false);
         if(!production || offline || !config.GetValue("Administration:Enabled",true) ||
             config.GetValue<bool>("Administration:InitializeOnly") ||
             config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
@@ -82,6 +89,30 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled","EmailDns:Provisioning:Enabled",
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","MailUser:Enabled"})
+            RequireFlag(config,flag,false);
+    }
+
+    // Public where the administration is not: it serves the mail settings page and mail program discovery, over TLS
+    // to its edge, with the mail user capability alone.
+    private static void ValidateMailUser(IConfiguration config,bool production,bool offline)
+    {
+        if(!production || offline || config.GetValue("Administration:Enabled",true) ||
+            config.GetValue<bool>("Administration:InitializeOnly") ||
+            config.GetValue<bool>("Administration:AllowDevelopmentDefaults") ||
+            !string.IsNullOrEmpty(config["Administration:InitialPassword"]) ||
+            config["DataProtection:Mode"] is not (null or "Default") ||
+            config["KeyVaultSecrets:Mode"] is not (null or "Disabled") ||
+            config["BackendTls:Mode"]!="ExplicitPfx")
+            throw new InvalidOperationException("The mail user profile runs without administration, behind TLS.");
+        // Its edge names the visitor: without that, every visitor is one, and one can use up everybody's attempts.
+        if(string.IsNullOrEmpty(config["MailUser:TrustedProxyAddress"]))
+            throw new InvalidOperationException("The mail user profile requires MailUser:TrustedProxyAddress.");
+        RequireFlag(config,"MailUser:Enabled",true);
+        foreach(var flag in new[]{
+            "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
+            "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
+            "EmailDsn:IntakeEnabled","EmailDkim:Enabled","EmailDns:Provisioning:Enabled",
             "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled"})
             RequireFlag(config,flag,false);
     }

@@ -166,6 +166,24 @@ public sealed class SmtpCommandParserTests
     }
 
     [Fact]
+    public void Only_a_sign_in_of_a_submission_listener_may_be_long()
+    {
+        var token = new string('a', 7000);
+        var line = Encoding.ASCII.GetBytes("auth XOAUTH2 " + token + "\r\n");
+        Assert.Equal(SmtpLineStatus.TooLong, SmtpCommandParser.FindLine(line, out _));
+        Assert.Equal(SmtpLineStatus.Complete,
+            SmtpCommandParser.FindLine(line, out var length, SmtpCommandParser.MaximumSignInLineOctets));
+        Assert.Equal("XOAUTH2 " + token, SmtpCommandParser.Parse(line.AsSpan(0, length), submission: true).Command!.Argument);
+        Assert.Equal(500, SmtpCommandParser.Parse(line.AsSpan(0, length)).Error!.Code);
+        Assert.Equal(500, SmtpCommandParser.Parse(Encoding.ASCII.GetBytes("NOOP " + token), submission: true).Error!.Code);
+        Assert.Equal(500, SmtpCommandParser.Parse(
+            Encoding.ASCII.GetBytes("AUTH PLAIN " + new string('a', 8192)), submission: true).Error!.Code);
+        Assert.True(SmtpCommandParser.IsSignIn("Auth "u8));
+        Assert.False(SmtpCommandParser.IsSignIn("AUTH"u8));
+        Assert.False(SmtpCommandParser.IsSignIn("NOOP AUTH "u8));
+    }
+
+    [Fact]
     public void A_reply_is_one_or_more_lines_of_the_same_code()
     {
         Assert.Equal("250 2.1.0 Ok\r\n", Encoding.ASCII.GetString(new SmtpReply(250, "2.1.0", "Ok").ToBytes()));

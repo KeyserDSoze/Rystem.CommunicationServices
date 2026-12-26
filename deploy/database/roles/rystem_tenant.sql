@@ -100,3 +100,10 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_mail_notice_prepare(uuid, uuid, uuid),
 -- App passwords (009): issued and revoked here; the salt and digest are never read back.
 GRANT SELECT(tenant_id, id, principal_id, name, scopes, created_at, expires_at, revoked_at, last_used_at, last_used_protocol),
     INSERT, UPDATE(revoked_at) ON rystem.mail_app_passwords TO rystem_tenant;
+-- Identity providers and linked identities of mail users (009), and the one-time codes for their settings page. A
+-- code's digest is never read back; sessions stay out of reach.
+GRANT SELECT, INSERT, UPDATE(name, client_id, audiences, required_scope, algorithms, link_by_email, enabled), DELETE
+    ON rystem.mail_identity_providers TO rystem_tenant;
+GRANT SELECT, INSERT, DELETE ON rystem.mail_identity_links TO rystem_tenant;
+GRANT SELECT(tenant_id, id, principal_id, created_by, created_at, expires_at, used_at, revoked_at), INSERT, UPDATE(revoked_at)
+    ON rystem.mail_user_invitations TO rystem_tenant;

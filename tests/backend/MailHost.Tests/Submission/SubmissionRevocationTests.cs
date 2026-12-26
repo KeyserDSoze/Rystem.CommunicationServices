@@ -192,6 +192,13 @@ public sealed class SubmissionRevocationTests : SubmissionHostFixture
             return Inner.AuthenticateAsync(user, secret, scope, source, ct);
         }
 
+        public Task<MailAuthResult> AuthenticateTokenAsync(string user, string token, MailScopes scope, IPAddress source,
+            CancellationToken ct)
+        {
+            Interlocked.Increment(ref SignIns);
+            return Inner.AuthenticateTokenAsync(user, token, scope, source, ct);
+        }
+
         public Task<bool> IsCurrentAsync(MailIdentity identity, MailScopes scope, CancellationToken ct)
         {
             Interlocked.Increment(ref Checks);

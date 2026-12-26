@@ -54,7 +54,7 @@ public sealed class MailboxMigrationTests : PostgresHostFixture
             SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname=current_schema() AND c.relkind='r' AND c.relname LIKE 'mail\_%' AND NOT c.relrowsecurity
             """));
-        Assert.Equal(19L, await Scalar("""
+        Assert.Equal(25L, await Scalar("""
             SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname=current_schema() AND c.relkind='r' AND c.relname LIKE 'mail\_%'
             """));

@@ -33,6 +33,9 @@ export function mockApi(overrides:Partial<State>={}){
       records.push(record("dmarc","dmarc","_dmarc."+name,dmarcValue,"recommended"));
       // Asked for once receiving is turned on for the domain.
       if(state.inbound)records.push(record("inbound_mx","inbound",name,"10 mx.platform.test","required",{type:"MX"}));
+      // Asked for once the domain has mailboxes and mail program access is published.
+      if(state.services)records.push(record("srv_imaps","client_discovery","_imaps._tcp."+name,"0 1 993 imap.platform.test","recommended",{type:"SRV"}),
+        record("srv_submissions","client_discovery","_submissions._tcp."+name,"0 1 465 smtp.platform.test","recommended",{type:"SRV"}));
     }
     return {domainId,domain:name,zone,claimed:state.verified,verified:state.verified,enabled:state.enabled,policyAllowed:true,
       transport:state.transport,spfInclude:{value:state.spfInclude,
@@ -74,7 +77,7 @@ export function mockApi(overrides:Partial<State>={}){
 }
 export interface State {
   verified:boolean;enabled:boolean;transport:string|null;spfInclude:string|null;key:"pending"|"active"|null;keyVerified:boolean;
-  inbound?:boolean;
+  inbound?:boolean;services?:boolean;
   dkim:boolean;checks:Record<string,Check>;throttled:boolean;senders:number;calls:string[];settings:(string|null)[];
   drift?:{checkedAt:string|null;failure:string|null;records:object[]};
 }

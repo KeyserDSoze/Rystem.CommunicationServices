@@ -30,10 +30,10 @@ public sealed class ImapHostTests : ImapHostFixture
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
 
         await using var wire = await world.WireAsync(host);
-        Assert.Equal("* OK [CAPABILITY IMAP4rev1 LITERAL- SASL-IR AUTH=PLAIN ID] Ready", wire.Greeting);
+        Assert.Equal("* OK [CAPABILITY IMAP4rev1 LITERAL- SASL-IR AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2 ID] Ready", wire.Greeting);
         Assert.True(wire.Tls.SslProtocol is SslProtocols.Tls12 or SslProtocols.Tls13);
         var capability = await wire.CommandAsync("a", "CAPABILITY");
-        Assert.Equal(["* CAPABILITY IMAP4rev1 LITERAL- SASL-IR AUTH=PLAIN ID", "a OK CAPABILITY completed"], capability);
+        Assert.Equal(["* CAPABILITY IMAP4rev1 LITERAL- SASL-IR AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2 ID", "a OK CAPABILITY completed"], capability);
         Assert.Equal("b OK NOOP completed", Assert.Single(await wire.CommandAsync("b", "noop")));
         var logout = await wire.CommandAsync("c", "LOGOUT");
         Assert.StartsWith("* BYE ", logout[0]);

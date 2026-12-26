@@ -71,6 +71,15 @@ public sealed class BoundedDnsZoneProviderTests
     }
 
     [Fact]
+    public async Task Service_records_are_read_and_written_only_when_consented()
+    {
+        var key = new DnsRecordKey("_submissions._tcp.mail.example.test", DnsRecordType.Srv);
+        Assert.Equal(DnsProviderStatus.Unauthorized, await Write(Bounded(), key.Name, key.Type));
+        Assert.Equal(DnsProviderStatus.Success, await Write(Bounded(DnsRecordType.Srv), key.Name, key.Type));
+        Assert.Equal(DnsProviderStatus.Success, (await Bounded().ReadAsync([key], default)).Status);
+    }
+
+    [Fact]
     public async Task A_refused_change_keeps_its_place_and_the_others_are_applied()
     {
         var result = await Bounded().ApplyAsync([

@@ -56,6 +56,14 @@ public sealed class DnsLookupTests : IDisposable
     }
 
     [Fact]
+    public async Task Service_answers_are_read_as_they_are_published()
+    {
+        Serve(LoopbackRecord.Srv("_imaps._tcp.example.test", 0, 1, 993, "IMAP.platform.test"));
+        var result = await Lookup("_imaps._tcp.example.test", DnsRecordType.Srv);
+        Assert.Equal("0 1 993 imap.platform.test", Assert.Single(result.Answers).Value);
+    }
+
+    [Fact]
     public async Task Cnames_are_followed_within_the_response_and_by_asking_again()
     {
         server.Answer = (name, _, _) => name switch

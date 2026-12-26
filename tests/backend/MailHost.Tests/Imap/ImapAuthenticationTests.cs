@@ -52,7 +52,7 @@ public sealed class ImapAuthenticationTests : ImapHostFixture
         Assert.StartsWith("a BAD ", (await wire.UntilAsync("a"))[^1]);
         Assert.StartsWith("b BAD ", (await wire.CommandAsync("b", "AUTHENTICATE PLAIN !!!!"))[^1]);
         Assert.StartsWith("c BAD ", (await wire.CommandAsync("c", "AUTHENTICATE PLAIN YQ="))[^1]);
-        Assert.StartsWith("d NO [CANNOT] ", (await wire.CommandAsync("d", "AUTHENTICATE XOAUTH2 YQ=="))[^1]);
+        Assert.StartsWith("d NO [CANNOT] ", (await wire.CommandAsync("d", "AUTHENTICATE CRAM-MD5 YQ=="))[^1]);
         Assert.StartsWith("e NO [AUTHENTICATIONFAILED] ", (await wire.CommandAsync("e", "AUTHENTICATE PLAIN ="))[^1]);
         Assert.StartsWith("f BAD ", (await wire.CommandAsync("f", "SELECT INBOX"))[^1]);
     }

@@ -26,6 +26,11 @@ output "portal_url" {
   value       = "https://${local.portal_host}"
 }
 
+output "user_url" {
+  description = "Public settings page of mail users. Null before the release with mail."
+  value       = local.mail_release ? "https://${local.user_host}" : null
+}
+
 output "api_url" {
   description = "Public sending API."
   value       = "https://${local.api_host}"

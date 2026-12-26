@@ -1,3 +1,4 @@
+using Rystem.CommunicationServices.Domains.Mail.Dns;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -57,8 +58,8 @@ public sealed class InMemoryDnsZoneProvider(string zone, IReadOnlyList<string> n
             return DnsProviderStatus.Conflict;
         }
         Writes.Add(change);
-        var values = (current?.Values ?? []).Except(change.Remove, StringComparer.Ordinal)
-            .Union(change.Add, StringComparer.Ordinal).ToArray();
+        var comparer = DnsPlanner.Comparer(change.Key.Type);
+        var values = (current?.Values ?? []).Except(change.Remove, comparer).Union(change.Add, comparer).ToArray();
         Seed(change.Key, current?.Ttl ?? change.Ttl, values);
         return fault == ZoneFault.LostAnswerAfterWrite ? DnsProviderStatus.Uncertain : DnsProviderStatus.Success;
     }

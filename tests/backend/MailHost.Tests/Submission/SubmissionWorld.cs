@@ -100,14 +100,15 @@ internal sealed class SubmissionWorld : IAsyncDisposable
     }
 
     /// <summary>A signed-in MailKit client, as a mail program would connect.</summary>
-    public async Task<SmtpClient> ClientAsync(WebApplicationFactory<Program> host, bool implicitTls)
+    public async Task<SmtpClient> ClientAsync(WebApplicationFactory<Program> host, bool implicitTls, SaslMechanism? mechanism = null)
     {
         var client = new SmtpClient { ServerCertificateValidationCallback = Trusted, CheckCertificateRevocation = false, Timeout = 30_000 };
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback, PortOf(host, implicitTls));
         await client.ConnectAsync(socket, HostName, PortOf(host, implicitTls),
             implicitTls ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls);
-        await client.AuthenticateAsync(Address, Password);
+        if (mechanism is null) await client.AuthenticateAsync(Address, Password);
+        else await client.AuthenticateAsync(mechanism);
         return client;
     }
 

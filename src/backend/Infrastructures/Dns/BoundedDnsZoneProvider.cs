@@ -41,7 +41,7 @@ public sealed class BoundedDnsZoneProvider : IDnsZoneProvider
     // Conflicts are looked for with CNAME, and delegations with NS also between a domain and the zone.
     private bool Readable(DnsRecordKey key) => key.Type switch
     {
-        DnsRecordType.Txt or DnsRecordType.Mx or DnsRecordType.Cname => Owned(key.Name),
+        DnsRecordType.Txt or DnsRecordType.Mx or DnsRecordType.Srv or DnsRecordType.Cname => Owned(key.Name),
         DnsRecordType.Ns => Owned(key.Name) || Name(key.Name) && key.Name != ZoneName && AtOrBelow(key.Name, ZoneName) &&
             domains.Any(x => AtOrBelow(x, key.Name)),
         _ => false

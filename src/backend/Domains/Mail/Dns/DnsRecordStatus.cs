@@ -63,6 +63,13 @@ public static class DnsRecordStatus
                 if (values.Count == 0) return Missing();
                 return values[0] == expected ? Result(DnsRecordState.Published, DnsRecordReason.None, values)
                     : Result(DnsRecordState.Different, Quoted(values[0]) ? DnsRecordReason.QuotedValue : DnsRecordReason.ValueMismatch, values);
+            case DnsPurpose.ClientDiscovery:
+                if (values.Count == 0) return Missing();
+                if (!values.Any(x => SameService(x, expected)))
+                    return Result(DnsRecordState.Different, DnsRecordReason.ValueMismatch, values);
+                return values.All(x => SameService(x, expected))
+                    ? Result(DnsRecordState.Published, DnsRecordReason.None, values)
+                    : Result(DnsRecordState.Conflict, DnsRecordReason.MultipleRecords, values);
             case DnsPurpose.ReturnPath or DnsPurpose.Inbound:
                 // Any preference will do, but no other host may take the mail.
                 var exchange = Exchange(expected);
@@ -108,7 +115,7 @@ public static class DnsRecordStatus
 
     // Only what concerns this record is compared and shown: never the other TXT values of the name.
     private static IReadOnlyList<string> Relevant(DesiredDnsRecord record, IReadOnlyList<string> values) =>
-        record.Purpose is DnsPurpose.Dkim or DnsPurpose.ReturnPath or DnsPurpose.Inbound ? values : values.Where(value =>
+        record.Purpose is DnsPurpose.Dkim or DnsPurpose.ReturnPath or DnsPurpose.Inbound or DnsPurpose.ClientDiscovery ? values : values.Where(value =>
         {
             var text = Quoted(value) ? value[1..^1] : value;
             return record.Purpose switch
@@ -118,6 +125,14 @@ public static class DnsRecordStatus
                 _ => IsDmarc(text)
             };
         }).ToArray();
+
+    /// <summary>"priority weight port target": the same port on the same host, whatever the order among them.</summary>
+    internal static bool SameService(string first, string second)
+    {
+        static string? Endpoint(string value) => value.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, _, var port, var host]
+            ? port + " " + host.TrimEnd('.').ToLowerInvariant() : null;
+        return Endpoint(first) is { } one && one == Endpoint(second);
+    }
 
     // "10 host" as an MX answer is written.
     private static string Exchange(string value) => value[(value.LastIndexOf(' ') + 1)..].TrimEnd('.').ToLowerInvariant();

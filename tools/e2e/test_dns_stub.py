@@ -141,6 +141,19 @@ class Records(unittest.TestCase):
         self.assertEqual((0, []), (flags & 0x000F, answers))
         self.assertEqual(3, parse(dns_stub.answer(question("other.example-e2e.org", A), records, 512))[1] & 0x000F)
 
+    def test_service_records_of_mail_programs_are_answered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "records.json"
+            dns_stub.add(path, "_imaps._tcp.example-e2e.org", "0 1 993 imap.example-e2e.org", "SRV")
+            records = dns_stub.load(path)
+        data = struct.pack("!3H", 0, 1, 993) + b"\4imap\x0bexample-e2e\3org\0"
+        reply = dns_stub.answer(question("_imaps._tcp.example-e2e.org", 33), records, 512)
+        self.assertEqual((0, 1), (struct.unpack("!H", reply[2:4])[0] & 0x000F, struct.unpack("!H", reply[6:8])[0]))
+        self.assertTrue(reply.endswith(struct.pack("!2HIH", 33, 1, 0, len(data)) + data))
+        for value in ("imap.example-e2e.org", "0 1 70000 imap.example-e2e.org"):
+            with self.assertRaises(ValueError):
+                dns_stub.add(Path("unused"), "_imaps._tcp.example-e2e.org", value, "SRV")
+
     def test_unusable_typed_values_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "records.json"

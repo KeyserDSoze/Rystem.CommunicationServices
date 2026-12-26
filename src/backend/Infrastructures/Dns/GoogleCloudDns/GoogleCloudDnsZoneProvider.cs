@@ -132,6 +132,7 @@ public sealed class GoogleCloudDnsZoneProvider : HttpDnsZoneProvider<GoogleCloud
             DnsRecordType.Txt => ZoneText.Unquote(x, 10),
             DnsRecordType.Mx => x.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var preference, var exchange]
                 ? ZoneText.Mx(preference, exchange) : x,
+            DnsRecordType.Srv => ZoneText.Srv(x),
             _ => ZoneText.Name(x)
         }).ToArray();
         var ttl = set["ttl"]?.GetValue<int>() ?? 0;

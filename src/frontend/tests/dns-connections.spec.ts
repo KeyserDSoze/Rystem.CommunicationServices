@@ -24,7 +24,7 @@ async function mock(page:Page,overrides:Partial<State>={}){
     state.calls.push({method,path,body});
     if(method==="GET")return route.fulfill({json:{azureDns:{enabled:state.enabled,managedIdentity:state.managedIdentity,
       servicePrincipal:state.servicePrincipal},
-      providers:{cloudflare:false,route53:false,googleCloudDns:false},simulated:state.simulated,consentVersion:"dns-consent-v1",connections:state.connections}});
+      providers:{cloudflare:false,route53:false,googleCloudDns:false},simulated:state.simulated,consentVersion:"dns-consent-v2",connections:state.connections}});
     if(state.refusal)return route.fulfill({status:state.refusal.status,json:{code:state.refusal.code}});
     if(path.endsWith("/revoke")){state.connections=[connection({status:"revoked",revokedAt:"2026-12-24T11:00:00Z"})];return route.fulfill({status:204});}
     if(path.endsWith("/check"))state.connections=[connection({status:"check_failed",lastCheck:"unauthorized"})];
@@ -57,7 +57,7 @@ test("a service principal is saved only after consent and the secret is cleared"
   await expect(page.getByTestId("dns-connection")).toContainText("acme.org");
   await expect(page.getByTestId("dns-connection")).toContainText("Working");
   expect(posts(state)[0].body).toEqual({provider:"azure_dns",credential:"service_principal",zoneResourceId:resource,recordTypes:["TXT","MX"],
-    consentVersion:"dns-consent-v1",accepted:true,directoryId:directory,applicationId:application,clientSecret:secret});
+    consentVersion:"dns-consent-v2",accepted:true,directoryId:directory,applicationId:application,clientSecret:secret});
   await expect(page.getByLabel("Client secret",{exact:true})).toHaveCount(0);
   expect(await page.content()).not.toContain(secret);
 });
@@ -72,7 +72,7 @@ test("a managed identity sends no secret and an unassigned zone is explained",as
   await page.getByRole("button",{name:"Connect zone",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("has not assigned this zone to your organization");
   expect(posts(state)[0].body).toEqual({provider:"azure_dns",credential:"managed_identity",zoneResourceId:resource,recordTypes:["TXT"],
-    consentVersion:"dns-consent-v1",accepted:true});
+    consentVersion:"dns-consent-v2",accepted:true});
 });
 
 test("a connection can be checked, given a new secret and revoked after confirmation",async({page})=>{
@@ -118,4 +118,23 @@ test("the whole consent can be read before accepting it, also on a narrow screen
     await page.setViewportSize({width,height:800});
     expect(await consent.evaluate(x=>({clipped:x.scrollWidth>x.clientWidth+1,wrap:getComputedStyle(x).whiteSpace!=="nowrap"}))).toEqual({clipped:false,wrap:true});
   }
+});
+
+test("service records can be allowed too, and the consent names every type",async({page})=>{
+  const state=await mock(page);
+  await page.getByRole("button",{name:"Platform identity",exact:true}).click();
+  await page.getByLabel("Zone resource ID",{exact:true}).fill(resource);
+  await page.getByRole("button",{name:/I allow the platform to create and change TXT and MX records/}).click();
+  await page.getByRole("button",{name:"SRV records",exact:true}).click();
+  // What was accepted did not name them.
+  await expect(page.getByRole("button",{name:"Connect zone",exact:true})).toBeDisabled();
+  await page.getByRole("button",{name:/I allow the platform to create and change TXT, MX, and SRV records/}).click();
+  await page.getByRole("button",{name:"Connect zone",exact:true}).click();
+  await expect.poll(()=>posts(state).length).toBe(1);
+  expect(posts(state)[0].body).toMatchObject({recordTypes:["TXT","MX","SRV"],consentVersion:"dns-consent-v2"});
+});
+
+test("a connection that may write service records is listed with them",async({page})=>{
+  await mock(page,{connections:[connection({recordTypes:["TXT","MX","SRV"]})]});
+  await expect(page.getByTestId("dns-connection")).toContainText("TXT, MX, SRV");
 });

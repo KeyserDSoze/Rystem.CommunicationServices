@@ -3,11 +3,11 @@ for anything else: it answers only what was added to its record file, and the na
 given for the simulated DNS provider.
 
     dns_stub.py serve  --records FILE [--address A --port N] [--name-server HOST ...]
-    dns_stub.py add    --records FILE [--type TXT|MX|A|AAAA|PTR] NAME VALUE
+    dns_stub.py add    --records FILE [--type TXT|MX|A|AAAA|PTR|SRV] NAME VALUE
     dns_stub.py remove --records FILE NAME
     dns_stub.py list   --records FILE
 
-An MX value is "preference host". The file maps a name to its TXT values and "TYPE name" to the others.
+An MX value is "preference host", an SRV value "priority weight port target". The file maps a name to its TXT values and "TYPE name" to the others.
 """
 import argparse
 import ipaddress
@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 
 NS, TXT, OPT = 2, 16, 41
-TYPES = {1: "A", 12: "PTR", 15: "MX", 28: "AAAA"}
+TYPES = {1: "A", 12: "PTR", 15: "MX", 28: "AAAA", 33: "SRV"}
 KINDS = ("TXT", *TYPES.values())
 NXDOMAIN, TRUNCATED = 3, 0x0200
 MAXIMUM_VALUE = 4096
@@ -63,6 +63,9 @@ def data_of(kind, value):
         return ipaddress.IPv6Address(value).packed
     if kind == "PTR":
         return encode_name(normalize(value))
+    if kind == "SRV":
+        priority, weight, port, target = value.split(" ")
+        return struct.pack("!3H", int(priority), int(weight), int(port)) + encode_name(normalize(target))
     preference, host = value.split(" ")
     return struct.pack("!H", int(preference)) + encode_name(normalize(host))
 
