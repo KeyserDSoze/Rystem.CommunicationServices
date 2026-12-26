@@ -1,3 +1,4 @@
+using Rystem.CommunicationServices.Applications.Administration;
 using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Email;
@@ -52,12 +53,18 @@ builder.Services.AddSingleton<IDnsLookup>(sp =>
 });
 builder.Services.AddSingleton<DeliveryHostedService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DeliveryHostedService>());
-builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = DeliveryHostedService.DrainTimeout + TimeSpan.FromSeconds(30));
+builder.Services.AddOptions<HostOptions>().Configure<DeliveryOptions>((x, options) =>
+    x.ShutdownTimeout = options.Drain + TimeSpan.FromSeconds(30));
 
 var app = builder.Build();
 // A wrong setting stops the process before anything listens.
-app.Services.GetRequiredService<DeliveryHostedService>().Prepare();
+var delivery = app.Services.GetRequiredService<DeliveryHostedService>();
+delivery.Prepare();
 app.MapGet("/api/health", () => Results.Ok());
+app.MapGet("/health/live", () => Results.Ok());
+app.MapGet("/health/ready", () => delivery.Ready ? Results.Ok() : Results.StatusCode(503));
+if (app.Configuration.GetValue<bool>(ScalingMetrics.Setting) && app.Services.GetRequiredService<DeliveryOptions>().Enabled)
+    app.MapScalingMetrics(ScalingMetrics.Cached("rystem_delivery_backlog", delivery.BacklogAsync));
 await app.RunAsync();
 return 0;
 

@@ -1,6 +1,5 @@
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 using System.Security.Cryptography;
-using Azure.Core;
-using Azure.Identity;
 using Azure.Storage.Blobs;
 using Microsoft.Extensions.Configuration;
 using Rystem.CommunicationServices.Business.Mail;
@@ -233,9 +232,8 @@ public static class ContentStorageConfiguration
             if (!Uri.TryCreate(configuration["ContentStorage:Azure:ContainerUri"], UriKind.Absolute, out var uri) ||
                 uri.Scheme != Uri.UriSchemeHttps || uri.Query.Length > 0 || uri.UserInfo.Length > 0)
                 throw new InvalidOperationException("ContentStorage:Azure:ContainerUri is the HTTPS address of a private container.");
-            TokenCredential credential = configuration["ContentStorage:Azure:ManagedIdentityClientId"] is { Length: > 0 } client
-                ? new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(client))
-                : new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
+            var credential = AzureIdentity.Read(configuration)
+                .Credential(configuration["ContentStorage:Azure:ManagedIdentityClientId"]);
             return new EncryptedContentStore(new AzureBlobContentBackend(new BlobContainerClient(uri, credential)), keys);
         }
         throw new InvalidOperationException("ContentStorage:Mode is Local or AzureManagedIdentity.");

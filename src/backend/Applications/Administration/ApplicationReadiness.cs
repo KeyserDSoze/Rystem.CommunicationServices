@@ -20,6 +20,7 @@ public static class ApplicationReadiness
     public static async Task<IResult> CheckDatabaseAsync(HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="no-store";
+        if(Stopping(http)) return Unavailable();
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try
@@ -44,6 +45,7 @@ public static class ApplicationReadiness
     public static async Task<IResult> CheckMailUserAsync(HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="no-store";
+        if(Stopping(http)) return Unavailable();
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try
@@ -54,6 +56,10 @@ public static class ApplicationReadiness
         catch(OperationCanceledException) when(ct.IsCancellationRequested) { throw; }
         catch(Exception) { return Unavailable(); }
     }
+
+    // A replica that is being removed takes no new work.
+    private static bool Stopping(HttpContext http)=>
+        http.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.IsCancellationRequested;
 
     private static IResult Unavailable()=>Results.Json(new {ready=false},statusCode:StatusCodes.Status503ServiceUnavailable);
 }

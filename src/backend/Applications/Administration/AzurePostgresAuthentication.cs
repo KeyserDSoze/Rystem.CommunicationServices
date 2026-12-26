@@ -1,6 +1,6 @@
 using Azure.Core;
-using Azure.Identity;
 using Npgsql;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 using System.Text.RegularExpressions;
 
 namespace Rystem.CommunicationServices.Applications.Administration;
@@ -63,7 +63,7 @@ public static class AzurePostgresAuthentication
         foreach(var variable in new[]{"PGPASSWORD","PGPASSFILE","PGSSLCERT","PGSSLKEY","PGSSLROOTCERT","PGOPTIONS"})
             if(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)))
                 throw new InvalidOperationException("Ambient PostgreSQL configuration is not allowed in managed identity mode.");
-        var credential=new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(id.ToString("D")));
+        var credential=AzureIdentity.Read(config).Credential(id.ToString("D"));
         var builder=new NpgsqlDataSourceBuilder(settings.ConnectionString);
         builder.UsePeriodicPasswordProvider((_,ct)=>ReadTokenAsync(credential,ct),
             TimeSpan.FromMinutes(2),TimeSpan.FromSeconds(10));

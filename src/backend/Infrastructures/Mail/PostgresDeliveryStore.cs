@@ -26,12 +26,13 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
     [
         ("rystem_delivery_claim", 1), ("rystem_delivery_route", 4), ("rystem_delivery_begin", 8),
         ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5), ("rystem_delivery_content", 4),
-        ("rystem_delivery_return_path", 4), ("rystem_delivery_unsubscribe", 4)
+        ("rystem_delivery_return_path", 4), ("rystem_delivery_unsubscribe", 4), ("rystem_delivery_backlog", 1)
     ];
     private static readonly (string Name, int Arguments)[] DeliveryHost =
     [
         .. Dispatcher, ("rystem_delivery_reserve", 6), ("rystem_delivery_finish", 6), ("rystem_delivery_heartbeat", 3),
-        ("rystem_delivery_preflight_claim", 2), ("rystem_delivery_preflight_complete", 5)
+        ("rystem_delivery_preflight_claim", 2), ("rystem_delivery_preflight_complete", 5),
+        ("rystem_delivery_direct_ready", 2)
     ];
 
     /// <summary>The dispatcher inside the web application, whose other database roles it must differ from.</summary>
@@ -276,6 +277,24 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("tls", NpgsqlDbType.Text,
             (object?)tls?.ToString().ToLowerInvariant() ?? DBNull.Value);
         command.Parameters.AddWithValue("throttled", throttled);
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    /// <summary>Units of these kinds that are due now.</summary>
+    public async Task<long> BacklogAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT rystem_delivery_backlog(@kinds)");
+        command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
+        return await command.ExecuteScalarAsync(ct) is long count ? count : 0;
+    }
+
+    /// <summary>Whether this host takes direct mail now: false while another one can send it and this one cannot.</summary>
+    public async Task<bool> DirectReadyAsync(DeliveryNode node, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand("SELECT rystem_delivery_direct_ready(@node,@addresses)");
+        Bind(command, node);
         return await command.ExecuteScalarAsync(ct) is true;
     }
 

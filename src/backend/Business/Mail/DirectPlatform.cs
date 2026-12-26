@@ -83,7 +83,8 @@ public sealed class DirectPlatformService(IDirectPlatformStore store)
     public Task<DirectOutcome> SaveAddressAsync(MembershipActor actor, DirectAddressInput input, CancellationToken ct)
     {
         var publicAddress = Address(input.PublicAddress);
-        var local = Address(input.LocalAddress);
+        // 0.0.0.0: the host is behind a NAT gateway and has no fixed address of its own.
+        var local = input.LocalAddress?.Trim() == "0.0.0.0" ? "0.0.0.0" : Address(input.LocalAddress);
         var ehlo = HostName.Normalize(input.EhloName);
         if (input.Id == Guid.Empty || publicAddress is null || local is null || ehlo is null || input.Enabled is null ||
             input.Paused is null || input.StaticConfirmed is null || input.Warmup is null ||

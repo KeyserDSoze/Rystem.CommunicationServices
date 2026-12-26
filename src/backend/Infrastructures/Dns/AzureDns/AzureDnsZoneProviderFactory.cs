@@ -1,14 +1,15 @@
 using Azure.Core;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Mail.Dns;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 
 namespace Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
 
 public sealed class AzureDnsZoneProviderFactory(AzureDnsHttp http, string? managedIdentityClientId,
-    Func<DnsZoneAccess, TokenCredential>? credentials = null) : IDnsZoneProviderFactory
+    Func<DnsZoneAccess, TokenCredential>? credentials = null, AzureIdentity? workload = null) : IDnsZoneProviderFactory
 {
     private readonly Lazy<TokenCredential> identity = new(() =>
-        AzureDnsCredentialFactory.ManagedIdentity(managedIdentityClientId!, http.Handler));
+        AzureDnsCredentialFactory.ManagedIdentity(managedIdentityClientId!, http.Handler, workload));
 
     public DnsSealedCredential Seal(DnsProviderKind provider, DnsCredentialKind credential, DnsCredentialInput input)
     {

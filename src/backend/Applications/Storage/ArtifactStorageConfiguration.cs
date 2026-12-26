@@ -1,4 +1,4 @@
-using Azure.Identity;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 using Azure.Storage.Blobs;
 using Rystem.CommunicationServices.Business.Storage;
 using Rystem.CommunicationServices.Infrastructures.Storage;
@@ -33,7 +33,7 @@ public static class ArtifactStorageConfiguration
         {
             case "AzureManagedIdentity":
                 var (container,clientId)=ValidateAzure(config);
-                var credential=new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D")));
+                var credential=AzureIdentity.Read(config).Credential(clientId.ToString("D"));
                 var options=new BlobClientOptions();
                 options.Diagnostics.IsLoggingContentEnabled=false;
                 options.Diagnostics.IsLoggingEnabled=false;

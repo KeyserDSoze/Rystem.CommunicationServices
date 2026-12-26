@@ -45,9 +45,9 @@ public sealed class DirectAdminHttpTests : TransportFixture
     };
 
     private static object Address(long revision, Guid? id = null, string publicAddress = "93.184.215.14",
-        string ehlo = "Out.platform.test", bool enabled = true) => new
+        string ehlo = "Out.platform.test", bool enabled = true, string local = "10.0.0.5") => new
     {
-        id, publicAddress, localAddress = "10.0.0.5", ehloName = ehlo, enabled, paused = false, staticConfirmed = true,
+        id, publicAddress, localAddress = local, ehloName = ehlo, enabled, paused = false, staticConfirmed = true,
         warmup = true, expectedRevision = revision
     };
 
@@ -125,6 +125,18 @@ public sealed class DirectAdminHttpTests : TransportFixture
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(platform, Addresses, Address(1, id, enabled: false))).Status);
         Assert.Equal("version_conflict", await CodeAsync(platform, Addresses, Address(1, id), HttpStatusCode.Conflict));
         Assert.Equal("not_found", await CodeAsync(platform, Addresses, Address(1, Guid.NewGuid()), HttpStatusCode.NotFound));
+    }
+
+    // A pod behind a NAT gateway has no fixed local address: mail leaves from whichever the pod has.
+    [Fact]
+    public async Task Behind_a_translating_gateway_a_sending_address_names_no_local_address()
+    {
+        await using var host = DirectHost();
+        using var platform = await PlatformAsync(host);
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(platform, Addresses, Address(0, local: "0.0.0.0"))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await SendAsync(platform, Addresses, Address(0, publicAddress: "93.184.215.15", local: "::"))).Status);
     }
 
     [Fact]

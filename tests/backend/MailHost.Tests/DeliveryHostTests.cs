@@ -104,12 +104,14 @@ public sealed class DeliveryHostTests : IAsyncLifetime
     /// <summary>The lab organization, and everything outside it that a delivery host talks to.</summary>
     private sealed class World(DirectLab direct, FakeSmtpPeer peer, WebApplication echo, FakeDns dns) : IAsyncDisposable
     {
+        public string OtherEgressUrl => echo.Urls.Single() + "/other";
         public DirectLab Direct => direct;
         public DeliveryLab Lab => direct.Lab;
         public FakeSmtpPeer Peer => peer;
         public FakeDns Dns => dns;
 
-        public WebApplicationFactory<Program> Host(bool enabled = true, string kinds = "direct") =>
+        public WebApplicationFactory<Program> Host(bool enabled = true, string kinds = "direct",
+            params (string Key, string? Value)[] changes) =>
             new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");
@@ -130,7 +132,8 @@ public sealed class DeliveryHostTests : IAsyncLifetime
                     ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(direct.Lab.WrappingKey),
                     ["ConnectionStrings:PostgresDelivery"] = direct.HostConnection,
                     ["ConnectionStrings:PostgresDkimSigning"] = direct.Lab.SigningConnection
-                })
+                }.Concat(changes.Select(x => KeyValuePair.Create(x.Key, x.Value)))
+                    .GroupBy(x => x.Key).Select(x => x.Last()))
                     builder.UseSetting(key, value);
                 builder.ConfigureTestServices(services => services.AddSingleton<IDnsLookup>(dns).AddSingleton(peer.Trust));
             });
@@ -155,6 +158,7 @@ public sealed class DeliveryHostTests : IAsyncLifetime
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         var echo = builder.Build();
         echo.MapGet("/ip", () => Public);
+        echo.MapGet("/other", () => "93.184.215.99");
         await echo.StartAsync();
         var dns = new FakeDns()
             .Mx("probe.test", 10, "localhost").A("localhost", "127.0.0.1")
@@ -240,6 +244,124 @@ public sealed class DeliveryHostTests : IAsyncLifetime
         Assert.Equal("pending:0", await UnitsAsync(world));
         Assert.Equal(0L, await world.Lab.ScalarAsync<long>("SELECT count(*) FROM email_delivery_nodes"));
         Assert.Equal(0, world.Peer.Connections);
+    }
+
+    [Fact]
+    public void How_long_attempts_in_flight_may_take_to_finish_is_a_setting()
+    {
+        var egress = ("EmailDelivery:EgressCheckUrl", (string?)"https://echo.example/ip");
+        Assert.Equal(TimeSpan.FromSeconds(120), Read("Production", Direct(egress)).Drain);
+        Assert.Equal(TimeSpan.FromSeconds(45), Read("Production", Direct(egress, ("EmailDelivery:DrainSeconds", "45"))).Drain);
+        foreach (var wrong in new[] { "0", "601", "soon" })
+            Assert.Throws<InvalidOperationException>(() =>
+                Read("Production", Direct(egress, ("EmailDelivery:DrainSeconds", wrong))));
+    }
+
+    [Fact]
+    public void Behind_a_translating_gateway_the_host_names_no_local_address()
+    {
+        var options = Read("Production", ("MailHost:Role", "delivery"), ("EmailDelivery:Enabled", "true"),
+            ("EmailDelivery:TranslatedEgress", "true"), ("EmailDelivery:EgressCheckUrl", "https://echo.example/ip"));
+
+        Assert.Equal([IPAddress.Any], options.LocalAddresses);
+    }
+
+    [Theory]
+    // Named addresses and translation contradict each other.
+    [InlineData("EmailDelivery:LocalAddresses", "203.0.113.5")]
+    // Without the echo service nothing confirms which public address mail leaves from.
+    [InlineData("EmailDelivery:EgressCheckUrl", null)]
+    public void Translated_egress_that_cannot_be_checked_stops_the_host(string key, string? value)
+    {
+        (string, string?)[] values =
+        [
+            ("MailHost:Role", "delivery"), ("EmailDelivery:Enabled", "true"), ("EmailDelivery:TranslatedEgress", "true"),
+            ("EmailDelivery:EgressCheckUrl", "https://echo.example/ip")
+        ];
+        Assert.Throws<InvalidOperationException>(() =>
+            Read("Production", values.Where(x => x.Item1 != key).Append((key, value)).ToArray()));
+    }
+
+    [Fact]
+    public async Task A_replica_behind_a_translating_gateway_checks_its_egress_and_delivers()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.ExecuteAsync("UPDATE email_direct_addresses SET local_address='0.0.0.0', checks_revision=checks_revision+1");
+        await world.Lab.EnqueueAsync("translated", "first@example.org");
+        await using var host = world.Host(changes:
+            [("EmailDelivery:LocalAddresses", null), ("EmailDelivery:TranslatedEgress", "true")]);
+        using var client = host.CreateClient();
+
+        await UntilAsync(async () => (await UnitsAsync(world)) == "accepted:1");
+
+        Assert.Single(world.Peer.Messages);
+    }
+
+    [Fact]
+    public async Task A_replica_whose_address_checks_fail_leaves_the_mail_to_the_others()
+    {
+        await using var world = await WorldAsync();
+        await using (var good = world.Host())
+        using (good.CreateClient())
+            await UntilAsync(() => PassedAsync(world));
+        await world.Lab.EnqueueAsync("shared", "first@example.org");
+        // Its way out is another public address: the checks of this replica fail.
+        await using var broken = world.Host(changes:
+            [("EmailDelivery:NodeName", "node-2"), ("EmailDelivery:EgressCheckUrl", world.OtherEgressUrl)]);
+        using var brokenClient = broken.CreateClient();
+        await UntilAsync(() => world.Lab.ScalarAsync<bool>(
+            "SELECT EXISTS (SELECT 1 FROM email_delivery_preflights WHERE node='node-2' AND checked_at IS NOT NULL AND NOT passed)"));
+
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Assert.Equal("pending:0", await UnitsAsync(world));
+
+        await using var again = world.Host();
+        using var againClient = again.CreateClient();
+        await UntilAsync(async () => (await UnitsAsync(world)) == "accepted:1");
+        Assert.Single(world.Peer.Messages);
+    }
+
+    [Fact]
+    public async Task The_delivery_role_has_probes_and_is_alive_but_not_ready_while_it_drains()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("probe", "first@example.org");
+        world.Peer.FinalReplyDelay = TimeSpan.FromSeconds(8);
+        await using var host = world.Host();
+        host.UseKestrel(x => x.Listen(IPAddress.Loopback, 0));
+        using var client = host.CreateClient();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+        await UntilAsync(() => Task.FromResult(world.Peer.Messages.Count == 1));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
+
+        host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        // Time for a server that stopped listening first to have done so, well inside the eight seconds of the attempt.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+        Assert.Equal("handing_off:1", await UnitsAsync(world));
+        await UntilAsync(async () => (await UnitsAsync(world)) == "accepted:1");
+    }
+
+    [Fact]
+    public async Task The_delivery_role_tells_the_autoscaler_how_much_mail_is_due()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.EnqueueAsync("one", "first@example.org");
+        await world.Lab.EnqueueAsync("two", "second@example.org");
+        await using var holding = new NpgsqlConnection(Scoped);
+        await holding.OpenAsync();
+        await using var transaction = await holding.BeginTransactionAsync();
+        await using (var hold = new NpgsqlCommand("SELECT 1 FROM email_outbox_deliveries FOR UPDATE", holding, transaction))
+            await hold.ExecuteNonQueryAsync();
+        await using var host = world.Host(changes: [("Scaling:MetricsEnabled", "true")]);
+        using var client = host.CreateClient();
+
+        var response = await client.GetAsync("/metrics/scaling");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\nrystem_delivery_backlog 2\n", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]

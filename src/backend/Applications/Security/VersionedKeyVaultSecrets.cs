@@ -1,5 +1,5 @@
-using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 using System.Text.RegularExpressions;
 
 namespace Rystem.CommunicationServices.Applications.Security;
@@ -89,7 +89,7 @@ public static class VersionedKeyVaultSecrets
         options.Diagnostics.IsDistributedTracingEnabled=false;
         options.Retry.MaxRetries=1;
         options.Retry.NetworkTimeout=TimeSpan.FromSeconds(10);
-        var credential=new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(settings.ClientId.ToString("D")));
+        var credential=AzureIdentity.Read(config).Credential(settings.ClientId.ToString("D"));
         var client=new SecretClient(settings.Vault,credential,options);
         var values=await ReadAllAsync(settings,async(reference,token)=>
         {

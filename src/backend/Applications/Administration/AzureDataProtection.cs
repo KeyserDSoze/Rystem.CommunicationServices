@@ -1,6 +1,6 @@
-using Azure.Identity;
 using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.DataProtection;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 using System.Text.RegularExpressions;
 
 namespace Rystem.CommunicationServices.Applications.Administration;
@@ -45,7 +45,7 @@ public static class AzureDataProtection
     public static void Configure(IServiceCollection services,IConfiguration config)
     {
         var settings=Parse(config);
-        var credential=new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(settings.ClientId.ToString("D")));
+        var credential=AzureIdentity.Read(config).Credential(settings.ClientId.ToString("D"));
         var options=new BlobClientOptions();
         options.Diagnostics.IsLoggingEnabled=false;
         options.Diagnostics.IsLoggingContentEnabled=false;

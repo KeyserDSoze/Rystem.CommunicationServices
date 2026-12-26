@@ -20,7 +20,7 @@ public sealed record ListenerSettings(IPAddress Address, int Port)
 /// <param name="serve">Socket, client address, the signal to finish up and the signal to stop at once.</param>
 public sealed class TcpListenerService(ListenerSettings settings,
     Func<Socket, IPAddress, CancellationToken, CancellationToken, Task> serve, TimeProvider time, ILogger logger)
-    : IHostedService
+    : IHostedLifecycleService
 {
     private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(10);
     private readonly ConnectionLimiter limiter = settings.Limiter ?? new(settings.Limits, time);
@@ -33,6 +33,7 @@ public sealed class TcpListenerService(ListenerSettings settings,
 
     public IPEndPoint? Endpoint { get; private set; }
     public bool Accepting => accepting is { IsCompleted: false } && !draining.IsCancellationRequested;
+    public (int Open, int Maximum) Connections => limiter.Node;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -120,6 +121,12 @@ public sealed class TcpListenerService(ListenerSettings settings,
         await socket.SendAsync(settings.Busy, SocketFlags.None, deadline.Token);
         socket.Shutdown(SocketShutdown.Send);
     }
+
+    // The drain runs before anything is stopped, so that the health port answers while it lasts.
+    public Task StoppingAsync(CancellationToken cancellationToken) => StopAsync(cancellationToken);
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {

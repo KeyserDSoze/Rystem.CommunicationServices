@@ -15,6 +15,9 @@ public sealed class ConnectionLimiter(ConnectionLimits limits, TimeProvider time
     private readonly Dictionary<IPAddress, Source> sources = [];
     private int total;
 
+    /// <summary>Connections held now, and how many this node may hold.</summary>
+    public (int Open, int Maximum) Node => (Math.Min(Volatile.Read(ref total), limits.Total), limits.Total);
+
     private sealed class Source
     {
         public int Open, Recent;

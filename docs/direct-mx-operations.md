@@ -53,11 +53,13 @@ docker compose --env-file <paths file> -f deploy/compose.delivery.yml up -d deli
 | `EmailDelivery__Enabled` | Off by default; a disabled host touches nothing. |
 | `EmailDelivery__Kinds` | `direct` (default), `platform_relay`, `tenant_relay`. A host with relay kinds also needs the relay settings and credential key of the application. |
 | `EmailDelivery__LocalAddresses` | The addresses of this host. A sending address is used only by the host that has its local address. |
+| `EmailDelivery__TranslatedEgress` | Instead of local addresses, for hosts behind a NAT gateway with one public address: [running several replicas](scaling.md#delivery-behind-a-nat-gateway). |
+| `EmailDelivery__DrainSeconds` | Time attempts in flight get on shutdown, 1–600, default 120. |
 | `EmailDelivery__MaxConcurrency` | Attempts in flight on this host, 1–32, default 4. |
 
 Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. The [Azure installation](azure-install.md#mail-server-optional) does this when `direct_delivery` is on.
 
-Stopping the host lets attempts in flight finish for up to two minutes; keep `stop_grace_period` above that. A message whose transfer was cut off is recorded as *uncertain* and is never sent again.
+Stopping the host lets attempts in flight finish within the drain time, two minutes by default; keep `stop_grace_period` above that. A message whose transfer was cut off is recorded as *uncertain* and is never sent again. Several hosts share the queue; `/health/live` and `/health/ready` answer on the health address.
 
 ## Setting it up in the portal
 

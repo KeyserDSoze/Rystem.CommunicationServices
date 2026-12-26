@@ -131,6 +131,15 @@ Ubuntu LTS defined in Terraform, no inbound public access until bounce reception
 
 **Kubernetes** (007-PD-13): one Helm chart, chosen over Kustomize and static manifests for input validation and per-role parameters without duplication. Services of type `LoadBalancer` with TCP passthrough and no Ingress controller (Ingress NGINX was retired in March 2026); `externalTrafficPolicy: Local` or PROXY v2; health port probes; drain with `preStop` and grace period; default-deny network policies with port 25 egress only for `delivery`; secrets copied by an init container because secret volumes use symbolic links and the host checks require regular files with exact modes; external database and object store; dedicated egress node pool.
 
+The owner decision of 2026-12-26 makes this the Azure installation ([ADR 0274](../../adr/0274-azure-kubernetes-installation-and-scaling.md)), on AKS with workload identity, and composable: presets for node pools, replicas, autoscaling, database, SLA tier, zones, mail roles and direct delivery, each field overridable and validated together. The application side is done (schema 70); the chart, the AKS Terraform and the installer are not. What they have to provide:
+
+- Probes: web `/api/health` (liveness) and `/api/ready`; mx, imap, submission and delivery `/health/live` and `/health/ready` on 8081 (`ASPNETCORE_URLS=http://0.0.0.0:8081` for delivery).
+- `terminationGracePeriodSeconds` of at least the `preStop` sleep plus the drain time plus 30 s.
+- One shared Data Protection key ring, initialized before the portal has a second replica; migrations and grants as a job before the replicas.
+- Scaling: CPU for web; `GET /metrics/scaling` for delivery and dispatch (due units, the same figure from every pod) and for mx, imap and submission (connections per pod, to be summed).
+- Connections: `replicas × Σ pool sizes`, plus one notification connection per IMAP pod, within `max_connections`, counting surge pods of a rolling update. LISTEN does not work through transaction pooling.
+- Delivery: a NAT gateway with exactly one public IPv4 address and PTR for its nodes, port 25 egress only from delivery pods.
+
 **AWS**: EKS, NLB, NAT gateway Elastic IPs, RDS, S3, port 25 and reverse DNS requests. The current S3 configuration accepts only static keys.
 
 **Google Cloud**: GKE plus `delivery` on VMs with reserved addresses because PTR exists only on VM interfaces. Cloud Storage documents `x-goog-if-generation-match` for create-only writes and third parties report that S3-style `If-None-Match` is not enforced, so a native adapter is required.
@@ -151,7 +160,7 @@ Referenced by features 004 and 009; applies to every target.
 | `delivery` | none | none |
 
 - Disabled unless explicitly enabled; non-root, so containers never bind ports below 1024.
-- Private health port 8081 with `/health/live` and `/health/ready`, never published publicly, and a self-probe command for container health checks.
+- Private health port 8081 with `/health/live` and `/health/ready`, never published publicly, and a self-probe command for container health checks. With `Scaling:MetricsEnabled`, `/metrics/scaling` on the same port.
 - `MailHost:ProxyProtocol:Mode` is `Off` or `Required`; headers are honoured only from `MailHost:ProxyProtocol:TrustedPeers`. When off, the TCP peer is the client address.
 - On termination: fail readiness, stop accepting or claiming, finish within the drain deadline (007-PD-16); unfinished fenced delivery attempts become `uncertain`.
 - Managed-identity database connections, pinned vault secrets or protected key files, per-role privilege verification.

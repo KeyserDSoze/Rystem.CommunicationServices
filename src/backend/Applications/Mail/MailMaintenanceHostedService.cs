@@ -22,6 +22,7 @@ public sealed class MailMaintenanceHostedService(IConfiguration configuration, I
                 ? value : throw new InvalidOperationException("Mail:MaintenanceEnabled needs ConnectionStrings:PostgresMailMaintenance.");
             var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction())
                 ?? throw new InvalidOperationException("Mail:MaintenanceEnabled needs ContentStorage:Mode.");
+            database = DatabasePools.Bounded(configuration, "PostgresMailMaintenance", database);
             store = new(configuration["DatabaseAuthentication:Mode"] switch
             {
                 null or "Password" => NpgsqlDataSource.Create(database),

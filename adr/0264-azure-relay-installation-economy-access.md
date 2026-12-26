@@ -2,6 +2,8 @@
 
 Status: accepted for the access design (product owner, 2026-12-24); the remaining choices are proposed until reviewed. Issue #290. Amends the access defaults of specs 006 and 007.
 
+The product owner decided on 2026-12-26 that AKS replaces this installation ([ADR 0274](0274-azure-kubernetes-installation-and-scaling.md)); it stays the only installer until the Kubernetes one exists.
+
 ## Decision
 
 - The sending API and the administration portal use Azure Container Apps external ingress. The portal has an operator IP allow list and mandatory MFA. There is no Application Gateway, web application firewall or VPN.

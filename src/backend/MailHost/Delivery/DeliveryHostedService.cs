@@ -11,12 +11,12 @@ using Rystem.CommunicationServices.MailHost.Hosting;
 
 namespace Rystem.CommunicationServices.MailHost.Delivery;
 
-/// <summary>Claims and delivers queued units, and keeps the checks of this host's sending addresses current. On
-/// shutdown it claims nothing more and lets the attempts in flight finish.</summary>
+/// <summary>Claims and delivers queued units, and keeps the checks of this host's sending addresses current. Any
+/// number of hosts share the queue. On shutdown it claims nothing more and lets the attempts in flight finish,
+/// while the health endpoints still answer.</summary>
 public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvider services,
-    ILogger<DeliveryHostedService> logger) : IHostedService, IAsyncDisposable
+    IHostApplicationLifetime lifetime, ILogger<DeliveryHostedService> logger) : IHostedLifecycleService, IAsyncDisposable
 {
-    public static readonly TimeSpan DrainTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan BusyDelay = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RecoveryDelay = TimeSpan.FromSeconds(30);
@@ -30,6 +30,14 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     private readonly List<Task> running = [];
     private QueuedSigner? signer;
     private Prepared? prepared;
+    private volatile bool healthy;
+    private volatile bool takesDirect;
+
+    /// <summary>Delivering, with its last checks passed and not being removed.</summary>
+    public bool Ready => healthy && !stopping.IsCancellationRequested && !lifetime.ApplicationStopping.IsCancellationRequested;
+
+    /// <summary>Units of this host's kinds that are due now.</summary>
+    public Task<long> BacklogAsync(CancellationToken ct) => prepared!.Store.BacklogAsync(options.Kinds, ct);
 
     /// <summary>Reads what the role needs before the host runs, so that a wrong setting stops the process before
     /// anything starts.</summary>
@@ -76,10 +84,14 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         var node = new DeliveryNode(options.NodeName, options.LocalAddresses);
         // Without content storage, submitted messages wait for a host that has it.
         var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction());
-        var delivery = new DeliveryService(store, new MimeKitEmailComposer(policy), signer, transport, policy,
-            TimeProvider.System, credentials, EmailDeliveryConfiguration.Destinations(configuration, environment),
-            null, store, node, options.Kinds, new PostgresSubmittedContentReader(store, content));
+        DeliveryService Service(IReadOnlyCollection<TransportKind> kinds) => new(store, new MimeKitEmailComposer(policy),
+            signer, transport, policy, TimeProvider.System, credentials,
+            EmailDeliveryConfiguration.Destinations(configuration, environment), null, store, node, kinds,
+            new PostgresSubmittedContentReader(store, content));
         var direct = options.Kinds.Contains(TransportKind.Direct);
+        var delivery = Service(options.Kinds);
+        // What it claims while another host can send direct mail and this one cannot.
+        var others = direct ? Service(options.Kinds.Where(x => x != TransportKind.Direct).ToArray()) : delivery;
         var preflight = new PreflightRunner(lookup, network, new DeliveryPreflightEnvironment(options.EgressCheckUrl, signer));
 
         await store.HeartbeatAsync(node, options.Kinds, cancellationToken);
@@ -90,14 +102,21 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
             running.Add(Task.Run(() => CheckAsync(store, node, null, own), CancellationToken.None));
         }
         for (var i = 0; i < options.MaxConcurrency; i++)
-            running.Add(Task.Run(() => DeliverAsync(delivery), CancellationToken.None));
+            running.Add(Task.Run(() => DeliverAsync(() => !direct || takesDirect ? delivery : others), CancellationToken.None));
     }
+
+    // Before anything is stopped, the web server with the health endpoints included.
+    public Task StoppingAsync(CancellationToken cancellationToken) => StopAsync(cancellationToken);
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        if (stopping.IsCancellationRequested) return;
         await stopping.CancelAsync();
         var all = Task.WhenAll(running);
-        try { await all.WaitAsync(DrainTimeout, cancellationToken); }
+        try { await all.WaitAsync(options.Drain, cancellationToken); }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
             // What is still in flight is recorded as it stands: uncertain when data may have left.
@@ -153,16 +172,22 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
                             logger.LogInformation("Sending address checks completed: {Outcome}.",
                                 PreflightRules.Passed(results) ? "passed" : "not passed");
                     }
+                if (preflight is not null) takesDirect = await store.DirectReadyAsync(node, stopping.Token);
+                healthy = true;
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
-            catch (Exception) { logger.LogWarning("Delivery host checks failed; they are tried again."); }
+            catch (Exception)
+            {
+                healthy = false;
+                logger.LogWarning("Delivery host checks failed; they are tried again.");
+            }
             checkedOnce.TrySetResult();
             try { await Task.Delay(CheckDelay, stopping.Token); }
             catch (OperationCanceledException) { break; }
         }
     }
 
-    private async Task DeliverAsync(DeliveryService delivery)
+    private async Task DeliverAsync(Func<DeliveryService> current)
     {
         // Mail queued before a restart would otherwise be put back before the addresses were checked.
         try { await checkedOnce.Task.WaitAsync(stopping.Token); }
@@ -172,7 +197,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
             var delay = RecoveryDelay;
             try
             {
-                var result = await delivery.RunOnceAsync(draining.Token);
+                var result = await current().RunOnceAsync(draining.Token);
                 delay = result switch
                 {
                     DispatchCycleResult.Idle => IdleDelay,

@@ -115,7 +115,7 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 - [ ] T068 Extend `tools/backup` and `tools/azure` recovery checks, tests first, for message content references and delayed object deletion.
 - [ ] T069 Add failing tests, then the webhook sender worker (profile `Webhooks`, identity, `PostgresWebhookDispatch` grants, webhook secret key slot). 007-PD-17. Needs 003 webhooks.
 
-## Phase 11 — Kubernetes (after MVP)
+## Phase 11 — Kubernetes (the Azure installation since 2026-12-26)
 
 - [ ] T070 [US6] Add failing tests in `tools/kubernetes/test_chart.py`: input schema, hardening, roles off by default, no bundled data services, Services and PROXY values, probes, grace periods, disruption budgets, default-deny policies.
 - [ ] T071 [US6] Add `deploy/helm/rystem-mail/` chart, schema and web, database job and worker templates.
@@ -147,3 +147,12 @@ Covers for this installation T042–T046 and T048 (with certificates obtained on
 - [x] T089 [US1] Document inputs, DNS, keys, cost, removal and limits in `docs/azure-install.md`.
 - [ ] T090 [GM-B] Run it on a real subscription: certificate, identities, reverse DNS, receive and send with external providers and mail programs.
 - [ ] T091 [US4] Alerts for the mail server, served certificate expiry and a tested restore of stored mail.
+
+## Phase 14 — AKS, round 1: the application runs in several copies (owner decision 2026-12-26)
+
+[ADR 0274](../../adr/0274-azure-kubernetes-installation-and-scaling.md). Evidence in `specs/evidenze.md`.
+
+- [x] T092 [US6] Failing tests, then drain of the web dispatcher, delivery and listeners, probes while draining, and the shared key ring requirement on Kubernetes. 007-FR-030, FR-032.
+- [x] T093 [US6] Failing tests, then explicit workload identity and bounded database pools. 007-FR-033.
+- [x] T094 [US6] Failing tests, then schema 70: scaling signals, direct-delivery turns, translated egress and cleanup of hosts that are gone.
+- [ ] T095 [US6] Failing tests, then the Helm chart, AKS Terraform and installer with the economy and high-availability presets (with T070–T074). 007-FR-031.

@@ -8,6 +8,8 @@ namespace Rystem.CommunicationServices.MailHost.Delivery;
 public sealed record DeliveryOptions(bool Enabled, IReadOnlyList<TransportKind> Kinds, string NodeName,
     IReadOnlyList<IPAddress> LocalAddresses, Uri? EgressCheckUrl, int MaxConcurrency, int Port, bool Lab)
 {
+    public TimeSpan Drain { get; init; } = TimeSpan.FromMinutes(2);
+
     public static DeliveryOptions Read(IConfiguration configuration, IHostEnvironment environment)
     {
         if (!string.Equals(configuration["MailHost:Role"], nameof(MailHostRole.Delivery), StringComparison.OrdinalIgnoreCase))
@@ -34,20 +36,35 @@ public sealed record DeliveryOptions(bool Enabled, IReadOnlyList<TransportKind> 
         if (!Regex.IsMatch(node, "^[a-z0-9][a-z0-9.-]{0,62}$"))
             throw new InvalidOperationException("EmailDelivery:NodeName has lowercase letters, digits, dots and hyphens.");
 
+        // Behind a NAT gateway, as on Kubernetes, a replica has no fixed address of its own: mail leaves from
+        // whichever it has, and the gateway must translate all of them to the one public sending address.
+        var translated = configuration.GetValue<bool>("EmailDelivery:TranslatedEgress");
         var addresses = Values(configuration, "EmailDelivery:LocalAddresses").Select(Address).Distinct().ToArray();
+        if (translated && addresses.Length > 0)
+            throw new InvalidOperationException(
+                "EmailDelivery:TranslatedEgress and EmailDelivery:LocalAddresses exclude each other.");
+        if (translated) addresses = [IPAddress.Any];
         if (kinds.Contains(TransportKind.Direct) && addresses.Length == 0)
-            throw new InvalidOperationException("Direct delivery requires EmailDelivery:LocalAddresses.");
+            throw new InvalidOperationException(
+                "Direct delivery requires EmailDelivery:LocalAddresses or EmailDelivery:TranslatedEgress.");
 
         Uri? egress = null;
         if (configuration["EmailDelivery:EgressCheckUrl"] is { Length: > 0 } url &&
             (!Uri.TryCreate(url, UriKind.Absolute, out egress) ||
                 egress.Scheme != Uri.UriSchemeHttps && !(testing && egress.Scheme == Uri.UriSchemeHttp)))
             throw new InvalidOperationException("EmailDelivery:EgressCheckUrl must be an https URL.");
+        // Only the echo service shows which public address the gateway gives to mail.
+        if (translated && egress is null && kinds.Contains(TransportKind.Direct))
+            throw new InvalidOperationException("EmailDelivery:TranslatedEgress requires EmailDelivery:EgressCheckUrl.");
 
         var concurrency = configuration.GetValue("EmailDelivery:MaxConcurrency", 4);
         if (concurrency is < 1 or > 32 || port is < 1 or > 65535)
             throw new InvalidOperationException("EmailDelivery:MaxConcurrency is between 1 and 32.");
-        return new(true, kinds, node, addresses, egress, concurrency, port, lab);
+        var drain = configuration.GetValue("EmailDelivery:DrainSeconds", 120);
+        if (drain is < 1 or > 600)
+            throw new InvalidOperationException("EmailDelivery:DrainSeconds is between 1 and 600.");
+        return new(true, kinds, node, addresses, egress, concurrency, port, lab)
+            { Drain = TimeSpan.FromSeconds(drain) };
     }
 
     // "a,b" or a list.

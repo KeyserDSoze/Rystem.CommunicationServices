@@ -12,6 +12,7 @@ public static class DatabaseSources
         var connection=config.GetConnectionString(name);
         if(string.IsNullOrWhiteSpace(connection))
             throw new InvalidOperationException("Required database capability is missing.");
+        connection=DatabasePools.Bounded(config,name,connection);
         return config["DatabaseAuthentication:Mode"] switch
         {
             null or "Password" => NpgsqlDataSource.Create(connection),

@@ -1,20 +1,23 @@
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Identity;
+using Rystem.CommunicationServices.Infrastructures.Cloud;
 
 namespace Rystem.CommunicationServices.Infrastructures.Dns.AzureDns;
 
 /// <summary>The two credentials a connection may use. Never the ambient default chain (005-FR-009).</summary>
 public static class AzureDnsCredentialFactory
 {
-    public static TokenCredential ManagedIdentity(string clientId, HttpMessageHandler transport)
+    public static TokenCredential ManagedIdentity(string clientId, HttpMessageHandler transport,
+        AzureIdentity? identity = null)
     {
         if (string.IsNullOrWhiteSpace(clientId)) throw new ArgumentException("A managed identity client ID is required.");
-        var options = new ManagedIdentityCredentialOptions(ManagedIdentityId.FromUserAssignedClientId(clientId))
-            { Transport = Transport(transport) };
-        options.Retry.MaxRetries = 1;
-        options.Retry.NetworkTimeout = TimeSpan.FromSeconds(5);
-        return new ManagedIdentityCredential(options);
+        return (identity ?? AzureIdentity.Managed).Credential(clientId, options =>
+        {
+            options.Transport = Transport(transport);
+            options.Retry.MaxRetries = 1;
+            options.Retry.NetworkTimeout = TimeSpan.FromSeconds(5);
+        });
     }
 
     public static TokenCredential ServicePrincipal(Guid directory, Guid application, string secret,

@@ -29,7 +29,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     /// (RFC 5321 asks minutes). Both stay inside the leases of the claim and of the handoff.</summary>
     public static readonly TimeSpan DirectFenceBudget = TimeSpan.FromSeconds(80);
     public static readonly TimeSpan DirectSessionBudget = TimeSpan.FromMinutes(6);
-    private static readonly TransportKind[] Kinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
+    /// <summary>What a dispatcher that is not a delivery host claims.</summary>
+    public static readonly IReadOnlyList<TransportKind> RelayKinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
     private readonly RelayDestinationRules rules = destinations ?? new();
     private readonly Func<double> sample = jitter ?? Random.Shared.NextDouble;
 
@@ -39,7 +40,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         DeliveryLease? lease;
         using (var claim = Linked(PreparationBudget, stoppingToken))
         {
-            try { lease = await store.ClaimAsync(claimed ?? Kinds, claim.Token); }
+            try { lease = await store.ClaimAsync(claimed ?? RelayKinds, claim.Token); }
             catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
         }
         if (lease is null) return DispatchCycleResult.Idle;

@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/007-deployment`
 **Created**: 2026-12-24
-**Status**: Draft — the relay (GM-A) installation and the optional mail server exist as code with offline tests; they have not been deployed to a real subscription and no gate is passed
+**Status**: Draft — the relay (GM-A) installation and the optional mail server exist as code with offline tests; the application is ready to run in several copies (ADR 0274), the AKS installation that replaces both is not written; nothing has been deployed to a real subscription and no gate is passed
 **Input**: Product-owner decisions: the MVP is an admin portal to configure domains, DNS and settings plus secure REST email sending that recipients accept as legitimate, **installed on Azure**, with both relay and direct-MX delivery. The local Docker Compose stack is a development and test environment only. Kubernetes and other clouds follow. Also [ADR 0250](../../adr/0250-expanded-email-platform-scope.md) and [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)
 
 **Owner decisions of 2026-12-24** (replace the earlier proposed defaults on access):
@@ -11,6 +11,10 @@
 2. **Economy access**: the public API and the admin portal are published by Azure Container Apps ingress with free managed certificates; the portal is restricted to an operator IP allow list, in addition to mandatory MFA. **No Application Gateway and no VPN** (about EUR 435 per month less).
 
 **Owner decision of 2026-12-25**: the portal and the API stay on Container Apps as above. The mail server is an option of the same installation, off by default: `mx`, `imap`, `submission`, optionally `delivery`, and ClamAV on **one Linux VM** with 8 GB RAM, a static public IP and a disk ([ADR 0264](../../adr/0264-azure-relay-installation-economy-access.md), amendment).
+
+**Owner decision of 2026-12-26** ([ADR 0274](../../adr/0274-azure-kubernetes-installation-and-scaling.md)): everything runs on **Azure Kubernetes Service**, and everything must scale with traffic. AKS **replaces** the Container Apps and mail VM installation above; where the two differ, this decision wins.
+
+**Owner requirement of 2026-12-26**: the AKS installation is **composable**. Each operator chooses node sizes and counts, per-service minimum and maximum replicas and autoscaling on or off, database size and high availability, cluster SLA tier and zones, and mail roles and direct delivery on or off, with ready presets (economy, high availability) that can be overridden field by field.
 
 The Azure-first MVP changes the target order recorded in ADR 0250, ADR 0252 and `questioni-aperte.md` (Docker/on-premises and Kubernetes first). Those records need an update before implementation.
 
@@ -83,17 +87,20 @@ As a developer, I want a Compose stack with the same roles and provisioning, so 
 1. **007-AC-15** **Given** a clean machine, **when** the documented command runs, **then** migration, the same grant files and every role guard pass and a synthetic send succeeds.
 2. **007-AC-16** **Given** the stack, **when** ports are inspected, **then** only loopback ports are published and it is documented as not for production.
 
-### User Story 6 — Kubernetes (Priority: P2) [007-US-06]
+### User Story 6 — Azure Kubernetes Service (Priority: P0) [007-US-06]
 
-As a platform operator, I want to install on my own cluster with a versioned package.
+As a platform operator, I want to install on AKS with a versioned package that I compose to my size and budget, and that follows the traffic.
 
-**Why this priority**: First target after the Azure MVP.
-**Independent Test**: Install on a disposable cluster with enforcing network policies; delete and scale pods during active sessions.
+**Why this priority**: Owner decision of 2026-12-26; it replaces the Container Apps and mail VM installation. The same package stays usable on another Kubernetes cluster where only Azure services are swapped.
+**Independent Test**: Install the economy preset and the high-availability preset on disposable clusters with enforcing network policies; override single fields; add and remove pods during active sessions and deliveries.
 
 **Acceptance Scenarios**
 
 1. **007-AC-17** **Given** valid values and existing secrets, **when** the package is installed, **then** ports 25, 465, 587 and 993 reach the matching roles with TLS terminated by MailHost and the client IP preserved.
 2. **007-AC-18** **Given** a pod is terminated during SMTP or IMAP activity, **when** it drains, **then** no acknowledged message is lost.
+3. **007-AC-21** **Given** several replicas of a service, **when** replicas are added or removed under load, **then** every message is handed over once, sessions continue, tenant limits still hold and the database connection limit is not exceeded.
+4. **007-AC-22** **Given** a preset, **when** the operator overrides node sizes or counts, replicas, autoscaling, database size or high availability, SLA tier, zones, mail roles or direct delivery, **then** only those choices change, and an inconsistent combination is refused before anything is created.
+5. **007-AC-23** **Given** one replica of each selected service and autoscaling off, **when** installed, **then** the installation is complete and supported.
 
 ### User Story 7 — AWS and Google Cloud (Priority: P3) [007-US-07]
 
@@ -170,6 +177,13 @@ As a platform operator, I want reviewed packaging for other providers without ch
 - **007-FR-026**: Every MailHost role MUST meet the [host contract](plan.md#mailhost-host-contract): TLS terminated in MailHost, real client IP (preserved or through PROXY protocol v2 from trusted peers only), fixed container ports, private health endpoints and bounded drain without losing acknowledged work.
 - **007-FR-027**: A target MUST be documented as supported only after its gate evidence is recorded for an identified revision and environment.
 
+#### Kubernetes and scaling
+
+- **007-FR-030**: No application role MAY assume a number of replicas or a set of installed roles. Limits that protect accounts or tenants MUST hold across replicas; workers MUST be safe to run more than once; sessions and protected data MUST be readable by every replica.
+- **007-FR-031**: The AKS installation MUST be composable as in the owner requirement of 2026-12-26, with presets overridable field by field and validated before resources are created.
+- **007-FR-032**: Every role MUST offer liveness and readiness, report not ready while draining, and let work in flight finish within a configurable time. Scaling signals beyond CPU (due delivery units, open connections) MUST carry no tenant data and be off unless configured.
+- **007-FR-033**: Database pools MUST be bounded per capability and configurable, and the installation MUST refuse replica maximums whose connections exceed what the database allows.
+
 ### Cloud provider constraints
 
 Verified against provider documentation on 2026-12-24. Re-verify before each external acceptance.
@@ -188,7 +202,7 @@ Chosen so work is not blocked; not approved product decisions.
 
 | ID | Proposed default (review) |
 |---|---|
-| 007-PD-01 | Web portal, API and non-delivery workers run on Azure Container Apps (Consumption), in a virtual network; AKS is not used for the MVP. |
+| 007-PD-01 | **Owner decision 2026-12-26** (replaces "Container Apps, not AKS"): every workload runs on AKS; Azure PostgreSQL, Blob and Key Vault stay outside the cluster. The Container Apps and mail VM installation is retired when the AKS one is accepted. |
 | 007-PD-02 | GM-B only: one small Linux VM in the VNet (the mail VM) runs the `delivery` role and its resolver. GM-A has no VM: the resolver is a sidecar of the portal and DNS refresh workloads. |
 | 007-PD-03 | The subscription is Enterprise Agreement or MCA-E, so the mail VM sends directly with its own static public IP. Otherwise: `delivery` for direct-MX runs on an operator-supplied Linux host outside Azure with static IP and PTR, connected through a site-to-site VPN and authenticating to Azure with an Azure Arc managed identity. |
 | 007-PD-04 | **Owner decision 2026-12-24**: the public API is Container Apps external ingress; no Application Gateway and no WAF. An NGINX sidecar keeps the existing route admission and rate limits. |
@@ -197,13 +211,13 @@ Chosen so work is not blocked; not approved product decisions.
 | 007-PD-07 | MVP relay sending starts on the existing Container Apps dispatch worker; it is retired when the `delivery` role is accepted. |
 | 007-PD-08 | MVP content is text and HTML; attachments, mailboxes, IMAP and inbound mail other than bounce reception are not part of it. |
 | 007-PD-09 | **Owner decision 2026-12-24**: free managed certificates. A custom API name gets an Azure managed certificate; the portal uses the platform host name and certificate, because a managed certificate cannot be issued or renewed for an app with IP restrictions. The internal edge-to-application certificate is generated inside the network and kept in Key Vault. The bounce listener (GM-B) uses operator certificate files; in-house ACME follows feature 006 after the MVP. |
-| 007-PD-10 | Single region, zone redundancy not enabled; one replica per workload (the API may scale to three). |
+| 007-PD-10 | Single region. **Owner requirement 2026-12-26**: zones, SLA tier, replicas, autoscaling and database high availability are the operator's choice; the economy preset runs one replica of each without them. |
 | 007-PD-11 | Upgrades are stop-and-migrate within a maintenance window. |
 | 007-PD-12 | IPv4 only for mail egress and ingress. |
-| 007-PD-13 | Kubernetes packaging is one Helm chart. |
+| 007-PD-13 | Kubernetes packaging is one Helm chart; on AKS the infrastructure is Terraform and the installer offers the presets. |
 | 007-PD-14 | Local and Kubernetes object storage is SeaweedFS S3 for tests; production clusters use an external S3-compatible store that passes conformance. |
-| 007-PD-15 | Order after the MVP: remaining mail roles on Azure, Kubernetes, AWS, Google Cloud. |
-| 007-PD-16 | Drain deadline 120 s for SMTP and delivery, 30 s for IMAP; the platform stop timeout is longer. |
+| 007-PD-15 | Order: AKS (owner decision 2026-12-26), then AWS and Google Cloud. |
+| 007-PD-16 | Drain deadlines are settings (1–600 s): 120 s by default for MX, delivery and the web dispatcher, 30 s for submission and IMAP; the platform stop timeout is longer. |
 | 007-PD-17 | After the MVP, the webhook sender of feature 003 runs as its own Container Apps worker (runtime profile `Webhooks`, one replica, no ingress, own identity and database role). |
 | 007-PD-18 | Economy data tier: PostgreSQL Burstable B1ms (32 GiB, 35-day point-in-time restore), Basic registry, locally redundant blob storage, local Terraform state. A larger database SKU is a configuration change. |
 | 007-PD-19 | The application is told not to require authenticated DNS data: the resolver rejects invalid DNSSEC, and unsigned customer zones stay usable. |

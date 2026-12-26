@@ -200,7 +200,8 @@ builder.Services.AddSingleton<IDnsZoneProviderFactory>(sp =>
     var http = sp.GetRequiredService<AzureDnsHttp>();
     var azure = new AzureDnsZoneProviderFactory(http,
         sp.GetRequiredService<IConfiguration>()[DnsProvisioningConfiguration.ManagedIdentityClientId],
-        DnsProvisioningConfiguration.Credentials(http));
+        DnsProvisioningConfiguration.Credentials(http),
+        Rystem.CommunicationServices.Infrastructures.Cloud.AzureIdentity.Read(sp.GetRequiredService<IConfiguration>()));
     return new DnsZoneProviderFactory(azure, sp.GetRequiredService<DnsProviderHttp>());
 });
 builder.Services.AddSingleton<PostgresDnsZoneGrantStore>();
@@ -287,6 +288,13 @@ builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Emai
 builder.Services.AddSingleton(sp => new PostgresDeliveryStore(DatabaseSources.Create(sp,"PostgresOutboxWorker")));
 builder.Services.AddSingleton(sp => new PostgresDkimSigningStore(DatabaseSources.Create(sp,"PostgresDkimSigning")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService>();
+builder.Services.AddOptions<HostOptions>().Configure<IConfiguration>((options,config)=>
+{
+    // The host must wait at least as long as the dispatcher may take to finish.
+    if(config.GetValue<bool>("EmailOutbox:DispatchEnabled"))
+        options.ShutdownTimeout=Rystem.CommunicationServices.Applications.Email.OutboxDispatchHostedService.DrainTimeout(config)+
+            TimeSpan.FromSeconds(30);
+});
 builder.Services.AddSingleton(sp => new PostgresFeedbackCorrelationStore(DatabaseSources.Create(sp,"PostgresFeedbackCorrelation")));
 builder.Services.AddSingleton(sp => new PostgresRecipientBounceStore(DatabaseSources.Create(sp,"PostgresRecipientBounce")));
 builder.Services.AddHostedService<Rystem.CommunicationServices.Applications.Email.DsnIntakeHostedService>();
@@ -378,6 +386,14 @@ if (app.Configuration.GetValue<bool>("Administration:InitializeOnly"))
     return;
 }
 
+// Pods share no disk unless given one. A key ring of a pod's own would sign people out on every other replica and
+// make second factor secrets unreadable as soon as the pod is replaced.
+if(app.Environment.IsProduction() && RuntimeProfiles.MapsAdministration(runtimeProfile) &&
+    app.Configuration.GetValue("Administration:Enabled",true) &&
+    !string.IsNullOrEmpty(app.Configuration["KUBERNETES_SERVICE_HOST"]) &&
+    app.Configuration["DataProtection:Mode"] is null or "Default")
+    throw new InvalidOperationException(
+        "On Kubernetes every replica needs the same shared Data Protection key ring: set DataProtection:Mode.");
 // This is an explicit serving-host gate, never used by offline initialization or restore verification.
 if(RuntimeProfiles.MapsAdministration(runtimeProfile))
     KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
@@ -396,6 +412,10 @@ if (publicEmailEnabled && !enabled)
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
 app.MapGet("/api/ready",ApplicationReadiness.CheckAsync).AllowAnonymous();
+if(app.Configuration.GetValue<bool>(ScalingMetrics.Setting) && app.Configuration.GetValue<bool>("EmailOutbox:DispatchEnabled"))
+    app.MapScalingMetrics(ScalingMetrics.Cached("rystem_delivery_backlog",
+        ct=>app.Services.GetRequiredService<PostgresDeliveryStore>()
+            .BacklogAsync(Rystem.CommunicationServices.Business.Mail.DeliveryService.RelayKinds,ct)));
 if (enabled)
 {
     _ = app.Services.GetRequiredService<DomainAdmissionPolicy>();

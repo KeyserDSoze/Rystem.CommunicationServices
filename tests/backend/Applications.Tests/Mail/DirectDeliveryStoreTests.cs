@@ -222,6 +222,40 @@ public sealed class DirectDeliveryStoreTests : PostgresHostFixture
         Assert.Equal("leased:1 pending:0:rate_limited", await direct.WaitingAsync());
     }
 
+    // Replicas are named after their pod, so hosts come and go.
+    [Fact]
+    public async Task The_checks_of_a_host_that_is_gone_are_forgotten_after_a_week()
+    {
+        await using var direct = await LabAsync();
+        await direct.Lab.ExecuteAsync("""
+            INSERT INTO email_delivery_preflights(node,address_id,checked_at)
+                SELECT n.name,a.id,clock_timestamp()-n.age FROM email_direct_addresses a,
+                    (VALUES ('pod-gone',interval '8 days'),('pod-recent',interval '1 day')) n(name,age)
+            """);
+
+        await direct.Host.HeartbeatAsync(direct.Node, [TransportKind.Direct], Ct);
+
+        Assert.Equal("node-1,pod-recent",
+            await direct.Lab.ScalarAsync<string>("SELECT string_agg(node,',' ORDER BY node) FROM email_delivery_preflights"));
+    }
+
+    [Fact]
+    public async Task A_host_without_a_usable_address_takes_direct_mail_only_when_no_live_host_has_one()
+    {
+        await using var direct = await LabAsync();
+        var other = new DeliveryNode("node-2", direct.Node.LocalAddresses);
+        Task<bool> Ready(DeliveryNode node) => direct.Host.DirectReadyAsync(node, Ct);
+        await direct.Host.HeartbeatAsync(direct.Node, [TransportKind.Direct], Ct);
+        await direct.Host.HeartbeatAsync(other, [TransportKind.Direct], Ct);
+
+        Assert.True(await Ready(direct.Node));
+        Assert.False(await Ready(other));
+
+        await direct.Lab.ExecuteAsync("UPDATE email_delivery_nodes SET seen_at=clock_timestamp()-interval '3 minutes' WHERE name='node-1'");
+        // Nobody alive can send it: whoever claims the mail records why it waits.
+        Assert.True(await Ready(other));
+    }
+
     [Fact]
     public async Task A_host_uses_only_the_addresses_bound_to_it()
     {

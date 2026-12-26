@@ -639,3 +639,17 @@ CI for `d665e0b` on tag `test-20261225-imap`: `CI` 51834782187, `Frontend CI` 51
 | Not tried | Real identity providers, real mail programs (tokens or automatic settings), real DNS provider APIs for SRV, and any Azure deployment of the public page. |
 
 CI for `2487709` on tag `test-20261226-userpage`: `CI` 51908337559 failed, `Frontend CI` and `Azure Terraform validation` passed. Two intermittent failures: the delivery role checked its database settings only while the host was starting, so the test host could report a disposed object instead of the reason; the user page journey looked for one "Revoked" label although the mail journey had already revoked a password of the same user, and passed locally only when it looked before the second label appeared. Fixed in `76d9cd8` (the new `A_wrong_setting_stops_a_role_before_anything_starts` failed for delivery first; MailHost 552 passed, end-to-end 8/8). CI on tag `test-20261226-userpage-2`: `CI` 51912212563, `Frontend CI` 51912212675 and `Azure Terraform validation` 51912212694 passed.
+
+## The application runs in several copies (007 phase 14, T092–T094), 2026-12-26
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `e2caecf` (schema 69), not committed. Adds schema 70. |
+| Built | For AKS round 1 ([ADR 0274](../adr/0274-azure-kubernetes-installation-and-scaling.md), [docs](../docs/scaling.md)): drain of the web dispatcher, delivery and listeners with probes answering meanwhile; probes on the delivery role; shared key ring required on Kubernetes; `AzureIdentity:Mode=WorkloadIdentity`; bounded database pools; `/metrics/scaling`; translated egress; direct mail left to hosts whose checks pass; checks of hosts that are gone removed. No Helm chart, AKS Terraform or installer. |
+| Found | Stopping the web dispatcher cancelled the SMTP handoff in flight: the peer had the message and it was recorded `uncertain`. The mx health port closed before the listener had drained. A delivery replica with failing address checks deferred mail that another one could send. |
+| Red | Seen failing before the code: web dispatcher drain, its setting and its backlog figure (3); translated sending address, direct-mail turn, cleanup of gone hosts and schema 70 (4); mail host drain, probes, figures, drain setting and translated egress (11); pool sizes, identity settings, readiness while stopping and the Kubernetes key ring (failures seen, not counted). Checked against the code removed again: the delivery drain with a real server (connection refused) and the workload identity token exchange. |
+| Passed at first run | A session started on one replica continues on another with a shared ring; two dispatching replicas send every message once. |
+| Green, backend | `dotnet test -c Release -m:1` on the solution, PostgreSQL 17: Applications 1797 passed and 2 skipped, Domains 1305, MailHost 565. |
+| Tools and smoke | containers 64 (10 skipped), e2e 59, `tools/azure` 105, backup 2; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and `run-user-edge-smoke` pass. `check-compose.sh` still fails here (`KeyError: 'create_host_path'`, local Compose 2.40.3); a temporary copy tolerating the missing key passes. |
+| End to end | `./tools/e2e/run-portal-e2e.sh`: 8 of 8. The frontend did not change; its own checks were not rerun. |
+| Not tried | Any Kubernetes cluster, Azure subscription, workload identity against Entra ID, NAT gateway, KEDA or Prometheus, load test, independent review, CI. |

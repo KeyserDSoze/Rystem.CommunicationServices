@@ -13,13 +13,25 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
     ILogger<OutboxDispatchHostedService> logger) : BackgroundService
 {
     private DeliveryService? dispatcher;
+    // The attempt in flight has its own signal: stopping the process must not cut off a message being handed over.
+    private readonly CancellationTokenSource draining=new();
     public static readonly TimeSpan ActiveDelay=TimeSpan.FromSeconds(1);
     public static readonly TimeSpan IdleDelay=TimeSpan.FromSeconds(5);
     public static readonly TimeSpan RecoveryDelay=TimeSpan.FromSeconds(30);
 
+    /// <summary>How long a stopping dispatcher lets the attempt in flight take.</summary>
+    public static TimeSpan DrainTimeout(IConfiguration configuration)
+    {
+        var seconds=configuration.GetValue("EmailOutbox:DrainSeconds",120);
+        if(seconds is < 1 or > 600)
+            throw new InvalidOperationException("EmailOutbox:DrainSeconds is between 1 and 600.");
+        return TimeSpan.FromSeconds(seconds);
+    }
+
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         if (!configuration.GetValue<bool>("EmailOutbox:DispatchEnabled")) return;
+        _=DrainTimeout(configuration);
         if (!configuration.GetValue("Administration:Enabled",true) || !configuration.GetValue<bool>("EmailDkim:Enabled"))
             throw new InvalidOperationException("Outbox dispatch requires initialized administration and enabled DKIM.");
         var environment=services.GetRequiredService<IHostEnvironment>();
@@ -59,7 +71,7 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
             var cycle=telemetry.Start(EmailWorker.Dispatch);
             try
             {
-                var result=await dispatcher.RunOnceAsync(stoppingToken);
+                var result=await dispatcher.RunOnceAsync(draining.Token);
                 delay=result switch
                 {
                     DispatchCycleResult.Idle=>IdleDelay,
@@ -77,7 +89,7 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
                 else if(result!=DispatchCycleResult.Idle)
                     logger.LogInformation("Outbox dispatch cycle outcome: {Outcome}.",result);
             }
-            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
+            catch(OperationCanceledException) when(draining.IsCancellationRequested) { cycle.Complete(WorkerOutcome.Stopped); break; }
             catch(Exception)
             {
                 // No exception objects, message identifiers, payload, credentials or SMTP replies.
@@ -87,5 +99,26 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
             try { await Task.Delay(delay,stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
         }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if(dispatcher is null) return;
+        // Ends the waiting between cycles; nothing more is claimed.
+        var stopped=base.StopAsync(CancellationToken.None);
+        try { await stopped.WaitAsync(DrainTimeout(configuration),cancellationToken); }
+        catch(Exception ex) when(ex is TimeoutException or OperationCanceledException)
+        {
+            // What is still in flight is recorded as it stands: uncertain when data may have left.
+            logger.LogWarning("The outbox attempt in flight did not finish in time and is being cut off.");
+            await draining.CancelAsync();
+            await stopped.WaitAsync(TimeSpan.FromSeconds(15),CancellationToken.None);
+        }
+    }
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        draining.Dispose();
     }
 }

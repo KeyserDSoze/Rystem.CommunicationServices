@@ -40,6 +40,7 @@ public static class MxApplication
         app.MapGet("/health/live", () => Results.Ok());
         app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken ct) =>
             await ReadyAsync(services, options, ct) ? Results.Ok() : Results.StatusCode(503));
+        if (options.Enabled) app.MapConnectionMetrics(services => services.GetRequiredService<TcpListenerService>().Connections);
         return app;
     }
 

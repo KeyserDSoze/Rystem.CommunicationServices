@@ -4,6 +4,8 @@ Multi-tenant, self-hosted communication platform. First bounded context: outboun
 
 ## Current state
 
+Every role can run as several copies: [running several replicas](docs/scaling.md). The Azure installation moves to Kubernetes ([ADR 0274](adr/0274-azure-kubernetes-installation-and-scaling.md)).
+
 Initial domain authorization policy, four backend layer projects, minimal ASP.NET Core HTTP host and xUnit unit/integration test suites. PostgreSQL administration persistence and bootstrap use cases are implemented and covered by real-database tests. Admin HTTP authentication, database startup, CSRF and persistent sessions are implemented. Organization provisioning, tenant-aware login and creation audit are implemented; [organization API](docs/organizations.md). Tenant administrator creation, listing, enable/disable, last-active protection and session revocation are implemented; [administrator membership API](docs/administrators.md). No live mail transport, full organization lifecycle, portal or production deployment yet.
 
 ```sh

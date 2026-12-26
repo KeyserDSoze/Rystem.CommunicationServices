@@ -14,13 +14,19 @@ using Rystem.CommunicationServices.MailHost.Smtp;
 namespace Rystem.CommunicationServices.MailHost.Submission;
 
 /// <summary>The two listeners of submission: STARTTLS and implicit TLS. They drain together.</summary>
-public sealed record SubmissionListeners(TcpListenerService StartTls, TcpListenerService ImplicitTls) : IHostedService
+public sealed record SubmissionListeners(TcpListenerService StartTls, TcpListenerService ImplicitTls)
+    : IHostedLifecycleService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await StartTls.StartAsync(cancellationToken);
         await ImplicitTls.StartAsync(cancellationToken);
     }
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => StopAsync(cancellationToken);
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken) =>
         Task.WhenAll(StartTls.StopAsync(cancellationToken), ImplicitTls.StopAsync(cancellationToken));
@@ -49,6 +55,9 @@ public static class SubmissionApplication
         app.MapGet("/health/live", () => Results.Ok());
         app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken ct) =>
             await ReadyAsync(services, options, ct) ? Results.Ok() : Results.StatusCode(503));
+        // Both ports share one count.
+        if (options.Enabled)
+            app.MapConnectionMetrics(services => services.GetRequiredService<SubmissionListeners>().StartTls.Connections);
         return app;
     }
 

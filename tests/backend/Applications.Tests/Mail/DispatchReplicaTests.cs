@@ -1,0 +1,152 @@
+using System.Diagnostics;
+using System.Net;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Xunit;
+
+namespace Rystem.CommunicationServices.Tests.Mail;
+
+/// <summary>The web application's dispatcher with several copies and while one of them is removed.</summary>
+[Collection("DKIM signing")]
+public sealed class DispatchReplicaTests : PostgresHostFixture
+{
+    private static CancellationToken Ct => CancellationToken.None;
+
+    private async Task<(DeliveryLab Lab, Dictionary<string, string?> Settings)> LabAsync(FakeSmtpPeer peer)
+    {
+        var lab = await DeliveryLab.CreateAsync(ScopedConnection, schema, null);
+        await lab.SelectAsync(Domains.Mail.TransportKind.PlatformRelay);
+        return (lab, new()
+        {
+            ["EmailOutbox:DispatchEnabled"] = "true",
+            ["EmailDkim:Enabled"] = "true",
+            ["EmailDkim:WrappingKeyId"] = "synthetic",
+            ["EmailDkim:WrappingKeyBase64"] = Convert.ToBase64String(lab.WrappingKey),
+            ["EmailSmtp:Host"] = "localhost",
+            ["EmailSmtp:Port"] = peer.Port.ToString(),
+            ["EmailSmtp:Tls"] = "StartTls",
+            ["ConnectionStrings:PostgresOutboxWorker"] = lab.WorkerConnection,
+            ["ConnectionStrings:PostgresDkimSigning"] = lab.SigningConnection
+        });
+    }
+
+    private WebApplicationFactory<Program> Dispatcher(Dictionary<string, string?> settings, FakeSmtpPeer peer) =>
+        MakeFactory(Initial).WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            builder.ConfigureTestServices(services => services.AddSingleton(peer.Trust));
+        });
+
+    private static async Task UntilAsync(Func<Task<bool>> done)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!await done())
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(40), "The expected state was not reached in time.");
+            await Task.Delay(100);
+        }
+    }
+
+    private static Task<string> StatesAsync(DeliveryLab lab) => lab.ScalarAsync<string>(
+        "SELECT string_agg(state || ':' || attempts, ' ' ORDER BY state) FROM email_outbox_deliveries");
+
+    [Fact]
+    public async Task Stopping_a_dispatcher_lets_the_message_in_flight_finish()
+    {
+        await using var peer = new FakeSmtpPeer { FinalReplyDelay = TimeSpan.FromSeconds(3) };
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        await lab.EnqueueAsync("drain", "first@example.org");
+        var host = Dispatcher(settings, peer);
+        using (host.CreateClient())
+        {
+            await UntilAsync(() => Task.FromResult(peer.Messages.Count == 1));
+            await host.DisposeAsync();
+        }
+
+        Assert.Equal("accepted:1", await StatesAsync(lab));
+    }
+
+    [Fact]
+    public async Task How_long_a_stopping_dispatcher_waits_is_a_setting()
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        settings["EmailOutbox:DrainSeconds"] = "45";
+        await using (var host = Dispatcher(settings, peer))
+        using (host.CreateClient())
+            Assert.Equal(TimeSpan.FromSeconds(75),
+                host.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout);
+
+        settings["EmailOutbox:DrainSeconds"] = "0";
+        await using var wrong = Dispatcher(settings, peer);
+        Assert.ThrowsAny<Exception>(() => wrong.CreateClient());
+    }
+
+    [Fact]
+    public async Task Two_dispatching_replicas_send_every_message_once()
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        for (var i = 0; i < 4; i++) await lab.EnqueueAsync("both-" + i, $"person{i}@example.org");
+        await using var first = Dispatcher(settings, peer);
+        await using var second = Dispatcher(settings, peer);
+        using var one = first.CreateClient();
+        using var two = second.CreateClient();
+
+        await UntilAsync(async () => await lab.ScalarAsync<long>(
+            "SELECT count(*) FROM email_outbox_deliveries WHERE state='accepted' AND attempts=1") == 4);
+
+        Assert.Equal(4, peer.Messages.Count);
+    }
+
+    [Fact]
+    public async Task The_dispatcher_tells_the_autoscaler_how_much_mail_is_due()
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        for (var i = 0; i < 4; i++) await lab.EnqueueAsync("queued-" + i, $"person{i}@example.org");
+        await lab.ExecuteAsync("""
+            UPDATE email_outbox_deliveries SET next_attempt_at=clock_timestamp()+interval '1 hour'
+            WHERE message_id IN (SELECT id FROM email_outbox WHERE idempotency_key='queued-3')
+            """);
+        // Held rows are counted and cannot be claimed, so the figure does not move while it is read.
+        await using var holding = new NpgsqlConnection(ScopedConnection);
+        await holding.OpenAsync();
+        await using var transaction = await holding.BeginTransactionAsync();
+        await using (var hold = new NpgsqlCommand("SELECT 1 FROM email_outbox_deliveries FOR UPDATE", holding, transaction))
+            await hold.ExecuteNonQueryAsync();
+        settings["Scaling:MetricsEnabled"] = "true";
+        await using var host = Dispatcher(settings, peer);
+        using var client = host.CreateClient();
+
+        var response = await client.GetAsync("/metrics/scaling");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Contains("# TYPE rystem_delivery_backlog gauge\n", text, StringComparison.Ordinal);
+        Assert.Contains("\nrystem_delivery_backlog 3\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Scaling_figures_are_off_unless_asked_for()
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        await using var host = Dispatcher(settings, peer);
+        using var client = host.CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/metrics/scaling")).StatusCode);
+    }
+}

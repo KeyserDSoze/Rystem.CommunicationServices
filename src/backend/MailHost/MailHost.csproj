@@ -5,6 +5,8 @@
     <ProjectReference Include="../Infrastructures/Infrastructures.csproj" />
     <!-- The same settings are read the same way as in the web application, without depending on its host. -->
     <Compile Include="../Applications/Administration/AzurePostgresAuthentication.cs" Link="Shared/AzurePostgresAuthentication.cs" />
+    <Compile Include="../Applications/Administration/DatabasePools.cs" Link="Shared/DatabasePools.cs" />
+    <Compile Include="../Applications/Administration/ScalingMetrics.cs" Link="Shared/ScalingMetrics.cs" />
     <Compile Include="../Applications/Email/DkimConfiguration.cs" Link="Shared/DkimConfiguration.cs" />
     <Compile Include="../Applications/Email/DnsResolverConfiguration.cs" Link="Shared/DnsResolverConfiguration.cs" />
     <Compile Include="../Applications/Email/EmailDeliveryConfiguration.cs" Link="Shared/EmailDeliveryConfiguration.cs" />

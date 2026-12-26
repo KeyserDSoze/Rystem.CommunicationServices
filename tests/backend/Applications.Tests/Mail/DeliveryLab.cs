@@ -21,10 +21,12 @@ internal sealed class DeliveryLab : IAsyncDisposable
         + "rystem_delivery_begin(uuid,uuid,uuid,uuid,uuid,bigint,bigint,bigint), "
         + "rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision), "
         + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision), rystem_delivery_content(uuid,uuid,uuid,uuid), "
-        + "rystem_delivery_return_path(uuid,uuid,uuid,uuid), rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid)";
+        + "rystem_delivery_return_path(uuid,uuid,uuid,uuid), rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid), "
+        + "rystem_delivery_backlog(integer[])";
     public const string HostFunctions = WorkerFunctions + ", rystem_delivery_reserve(uuid,uuid,uuid,uuid,text,text[]), "
         + "rystem_delivery_finish(uuid,uuid,uuid,uuid,text,boolean), rystem_delivery_heartbeat(text,text[],integer[]), "
-        + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb)";
+        + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb), "
+        + "rystem_delivery_direct_ready(text,text[])";
     public const string EnqueueFunctions = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), "
         + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea)";
     public const string RelayPassword = "synthetic-relay-password";
