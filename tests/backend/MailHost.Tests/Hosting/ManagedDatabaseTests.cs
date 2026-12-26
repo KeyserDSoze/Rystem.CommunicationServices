@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace Rystem.CommunicationServices.MailHost.Tests.Hosting;
@@ -49,12 +51,14 @@ public sealed class ManagedDatabaseTests
         return settings;
     }
 
-    private static string Failure(Dictionary<string, string?> settings)
+    private static string Failure(Dictionary<string, string?> settings, IHostedService? first = null)
     {
         using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
             foreach (var (key, value) in settings) builder.UseSetting(key, value);
+            if (first is not null)
+                builder.ConfigureServices(services => services.Insert(0, ServiceDescriptor.Singleton(first)));
         });
         return Assert.ThrowsAny<Exception>(() => host.CreateClient()).ToString();
     }
@@ -104,5 +108,33 @@ public sealed class ManagedDatabaseTests
         var settings = Settings(role);
         settings["DatabaseAuthentication:Mode"] = "DefaultAzureCredential";
         Assert.Contains("Unsupported database authentication mode.", Failure(settings));
+    }
+
+    [Theory]
+    [InlineData("mx")]
+    [InlineData("imap")]
+    [InlineData("submission")]
+    [InlineData("delivery")]
+    public void A_wrong_setting_stops_a_role_before_anything_starts(string role)
+    {
+        foreach (var (key, value) in new[]
+        {
+            ("DatabaseAuthentication:Mode", "DefaultAzureCredential"),
+            ("ConnectionStrings:" + Capabilities[role][^1], Azure + "x;Password=synthetic-secret")
+        })
+        {
+            var settings = Settings(role);
+            settings[key] = value;
+            var probe = new StartProbe();
+            Failure(settings, probe);
+            Assert.False(probe.Started);
+        }
+    }
+
+    private sealed class StartProbe : IHostedService
+    {
+        public bool Started { get; private set; }
+        public Task StartAsync(CancellationToken cancellationToken) { Started = true; return Task.CompletedTask; }
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

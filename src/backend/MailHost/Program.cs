@@ -50,12 +50,13 @@ builder.Services.AddSingleton<IDnsLookup>(sp =>
         config.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
         environment.IsDevelopment() || environment.IsEnvironment("Testing"));
 });
-builder.Services.AddHostedService<DeliveryHostedService>();
+builder.Services.AddSingleton<DeliveryHostedService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DeliveryHostedService>());
 builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = DeliveryHostedService.DrainTimeout + TimeSpan.FromSeconds(30));
 
 var app = builder.Build();
 // A wrong setting stops the process before anything listens.
-_ = app.Services.GetRequiredService<DeliveryOptions>();
+app.Services.GetRequiredService<DeliveryHostedService>().Prepare();
 app.MapGet("/api/health", () => Results.Ok());
 await app.RunAsync();
 return 0;

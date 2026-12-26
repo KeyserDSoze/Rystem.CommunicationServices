@@ -68,7 +68,8 @@ test("a mail user sets up a mail program without the administrator's portal",asy
   expect(mailProgram({action:"signin",user:address,password})).toEqual({imap:true,smtp:true});
   await button(user,"Revoke Phone").click();
   await button(user,"Confirm revocation").click();
-  await expect(user.getByText("Revoked",{exact:true})).toBeVisible();
+  // The mail journey already revoked one password of this user: wait for the second.
+  await expect(user.getByText("Revoked",{exact:true})).toHaveCount(2);
   expect(mailProgram({action:"signin",user:address,password})).toEqual({imap:false,smtp:false});
   await button(user,"Sign out").click();
 

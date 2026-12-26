@@ -29,16 +29,14 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     private readonly List<IAsyncDisposable> owned = [];
     private readonly List<Task> running = [];
     private QueuedSigner? signer;
+    private Prepared? prepared;
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    /// <summary>Reads what the role needs before the host runs, so that a wrong setting stops the process before
+    /// anything starts.</summary>
+    public void Prepare()
     {
-        if (!options.Enabled)
-        {
-            logger.LogInformation("Delivery is not enabled on this host.");
-            return;
-        }
+        if (!options.Enabled || prepared is not null) return;
         var configuration = services.GetRequiredService<IConfiguration>();
-        var environment = services.GetRequiredService<IHostEnvironment>();
         _ = MailDatabase.Managed(configuration);
         if (!configuration.GetValue<bool>("EmailDkim:Enabled"))
             throw new InvalidOperationException("Delivery requires enabled DKIM.");
@@ -50,6 +48,20 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         owned.Add(store);
         var signing = new PostgresDkimSigningStore(keys);
         owned.Add(signing);
+        prepared = new(protector, database, keys, store, signing);
+    }
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!options.Enabled)
+        {
+            logger.LogInformation("Delivery is not enabled on this host.");
+            return;
+        }
+        Prepare();
+        var (protector, database, keys, store, signing) = prepared!;
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var environment = services.GetRequiredService<IHostEnvironment>();
         await store.ValidateHostAsync(keys, cancellationToken);
         await signing.ValidateHostAsync(database, cancellationToken);
 
@@ -102,6 +114,9 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         stopping.Dispose();
         draining.Dispose();
     }
+
+    private sealed record Prepared(DkimKeyProtector Protector, NpgsqlDataSource Database, NpgsqlDataSource Keys,
+        PostgresDeliveryStore Store, PostgresDkimSigningStore Signing);
 
     private static NpgsqlDataSource Source(IConfiguration configuration, string name) =>
         configuration.GetConnectionString(name) is { Length: > 0 } connection
