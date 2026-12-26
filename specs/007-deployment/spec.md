@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/007-deployment`
 **Created**: 2026-12-24
-**Status**: Draft — the relay (GM-A) installation and the optional mail server exist as code with offline tests; the application is ready to run in several copies (ADR 0274), the AKS installation that replaces both is not written; nothing has been deployed to a real subscription and no gate is passed
+**Status**: Draft — the AKS installation (ADR 0275: Helm chart, Terraform, installer) exists with offline tests and a local rehearsal and replaces the Container Apps and mail VM installation; where this document still describes those, AKS applies. Nothing has been deployed to a real subscription and no gate is passed
 **Input**: Product-owner decisions: the MVP is an admin portal to configure domains, DNS and settings plus secure REST email sending that recipients accept as legitimate, **installed on Azure**, with both relay and direct-MX delivery. The local Docker Compose stack is a development and test environment only. Kubernetes and other clouds follow. Also [ADR 0250](../../adr/0250-expanded-email-platform-scope.md) and [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)
 
 **Owner decisions of 2026-12-24** (replace the earlier proposed defaults on access):
@@ -159,7 +159,7 @@ As a platform operator, I want reviewed packaging for other providers without ch
 - **007-FR-016**: Where the subscription does not permit outbound port 25, the `delivery` role MUST run for direct-MX on a host outside Azure (002-FR-049) or direct-MX is unavailable; relay MUST NOT be substituted implicitly and no database endpoint is exposed publicly.
 - **007-FR-017**: Production direct-MX MUST have the bounce-only listener on Azure: the `mx` role of feature 004 for the return-path domain only, without mailboxes, object storage or content scanning, using operator certificate files (006-US-02). This also applies when `delivery` runs outside Azure.
 - **007-FR-018**: The deployment MUST provide a DNSSEC-validating resolver on a private or loopback address to workloads that query DNS.
-- **007-FR-028**: The Azure mail server MUST be optional and off by default, expose only TCP 25, 465, 587, 993 and 80 (certificates) with no SSH unless operator ranges are listed, be deployed without a management port, use managed identities for database, storage, registry and vault, and receive no secret through Terraform, its settings or command lines. Removing it MUST need an explicit instruction and MUST keep stored mail and its key.
+- **007-FR-028**: The Azure mail server MUST be optional and off by default, expose only TCP 25, 465, 587 and 993 beside the HTTPS page of mail users (certificates use DNS challenges), be deployed without a management port, use workload identities for database, storage and vault, and receive no secret through Terraform, its settings or command lines. Removing it MUST need an explicit instruction and MUST keep stored mail and its key.
 - **007-FR-029**: Mail hosts MUST be stopped while an upgrade changes the database, and MUST start by themselves, with secrets read again, after a restart or a crash of the server.
 
 #### Lifecycle and operations

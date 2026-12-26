@@ -1,0 +1,15 @@
+{{- $v := .Values -}}
+{{- $budget := include "rystem.budget" . | fromYaml -}}
+{{- $needed := 0 -}}
+{{- $parts := list -}}
+{{- range $name, $connections := $budget -}}
+{{- $needed = add $needed (int $connections) -}}
+{{- $parts = append $parts (printf "%s %d" $name (int $connections)) -}}
+{{- end -}}
+{{- $available := sub (sub (int $v.database.maxConnections) (int $v.database.reservedConnections)) (int $v.database.spareConnections) -}}
+{{- if gt (int $needed) (int $available) -}}
+{{- fail (printf "The replica limits may need %d database connections; only %d of max_connections %d are usable (%s). Lower maxReplicas or database.poolSize, or choose a larger database." (int $needed) (int $available) (int $v.database.maxConnections) (join ", " $parts)) -}}
+{{- end -}}
+{{- if and $v.mail.directDelivery (not $v.mail.enabled) -}}
+{{- fail "mail.directDelivery needs mail.enabled." -}}
+{{- end -}}

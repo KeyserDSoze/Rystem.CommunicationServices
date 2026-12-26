@@ -30,4 +30,4 @@ Then delete the file. Deliver the temporary password securely; the administrator
 
 ## Azure
 
-Run the same image once as a job (for example an Azure Container Apps job with a manual trigger) with the argument `--reset-administrator`, on the private network of the database, with the settings above supplied as job secrets and the owner identity or connection that initialization uses. Remove the job's secrets after the run. Packaged infrastructure for this job belongs to specification 007 and is not provided yet; no Azure run has been performed.
+Run the same image once as a job (on the [Azure installation](azure-install.md), a Kubernetes Job in the `rystem` namespace) with the argument `--reset-administrator`, with the settings above and the owner identity or connection that the database jobs use. Remove the job and its secrets after the run. The chart does not provide this job yet, and the namespace denies network traffic by default, so it also needs a network policy that lets it reach the database. No Azure run has been performed.

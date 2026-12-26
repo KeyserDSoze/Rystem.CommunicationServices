@@ -1,0 +1,116 @@
+{{- if .Values.mail.enabled }}
+{{- $v := .Values }}
+{{- $service := $v.services.clamav }}
+# The virus scanner. Each replica keeps its own signature database on a small disk.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clamav
+  labels:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  serviceName: clamav
+  podManagementPolicy: Parallel
+  {{- if or $v.maintenance (not $service.autoscaling) }}
+  replicas: {{ $service.minReplicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clamav
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clamav
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "rystem.podSecurity" (dict "group" 101) | nindent 8 }}
+      {{- if $v.highAvailability }}
+      topologySpreadConstraints:
+        {{- range $key := list "topology.kubernetes.io/zone" "kubernetes.io/hostname" }}
+        - maxSkew: 1
+          topologyKey: {{ $key }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: clamav
+        {{- end }}
+      {{- end }}
+      initContainers:
+        # clamd refuses to start without signatures. A stored copy is kept if the update fails.
+        - name: signatures
+          image: {{ include "rystem.image" (dict "root" . "name" "clamav") }}
+          command: ["/bin/sh", "-c", "freshclam --foreground || test -f /var/lib/clamav/main.cvd || test -f /var/lib/clamav/main.cld"]
+          volumeMounts:
+            - {name: signatures, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            {{- include "rystem.containerSecurity" 100 | nindent 12 }}
+          resources:
+            requests: {cpu: 100m, memory: 1Gi}
+            limits: {memory: 3Gi}
+      containers:
+        - name: clamd
+          image: {{ include "rystem.image" (dict "root" . "name" "clamav") }}
+          command: ["clamd", "--foreground"]
+          ports:
+            - {containerPort: 3310, name: clamd}
+          startupProbe:
+            tcpSocket: {port: 3310}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: 3310}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: 3310}
+            periodSeconds: 30
+            failureThreshold: 6
+          volumeMounts:
+            - {name: signatures, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            {{- include "rystem.containerSecurity" 100 | nindent 12 }}
+          resources:
+            {{- toYaml $v.resources.clamav | nindent 12 }}
+        - name: freshclam
+          image: {{ include "rystem.image" (dict "root" . "name" "clamav") }}
+          command: ["freshclam", "--daemon", "--foreground", "--checks=12"]
+          volumeMounts:
+            - {name: signatures, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            {{- include "rystem.containerSecurity" 100 | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 128Mi}
+            limits: {memory: 1536Mi}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: signatures
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if $service.storageClass }}
+        storageClassName: {{ $service.storageClass }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $service.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: clamav
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - {name: clamd, port: 3310, targetPort: 3310}
+{{- end }}

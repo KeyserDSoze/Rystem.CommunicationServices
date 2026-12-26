@@ -11,7 +11,11 @@ SCRIPT = Path(__file__).resolve().parents[2] / "infra" / "azure" / "images" / "d
 OBJECT_ID = "bbbbbbbb-0000-4000-8000-000000000001"
 
 WGET = """#!/bin/sh
-printf '{"access_token": "synthetic-token", "expires_on": "1"}'
+printf '%s\\n' "$*" >> "$CALLS/../wget"
+for argument in "$@"; do
+  case "$argument" in --post-file=*) cat "${argument#--post-file=}" >> "$CALLS/../posted"; echo >> "$CALLS/../posted" ;; esac
+done
+printf '{"token_type":"Bearer","access_token": "synthetic-token"}'
 """
 PSQL = """#!/bin/sh
 count=$(ls "$CALLS" | wc -l)
@@ -30,11 +34,14 @@ class DatabaseJobTests(unittest.TestCase):
         for name, text in (("wget", WGET), ("psql", PSQL)):
             (root / name).write_text(text)
             (root / name).chmod(0o755)
+        (root / "token").write_text("service-account-token")
         result = subprocess.run(
             ["sh", str(SCRIPT)], capture_output=True, text=True, env={
                 "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "CALLS": str(calls), "PGDATABASE": "rystem",
-                "IDENTITY_ENDPOINT": "http://identity.invalid", "IDENTITY_HEADER": "synthetic",
+                "AZURE_TENANT_ID": "tenant", "AZURE_FEDERATED_TOKEN_FILE": str(root / "token"),
                 "ADMIN_NAME": "mail-admin", "ADMIN_CLIENT_ID": "1", "OWNER_CLIENT_ID": "2", **environment})
+        self.wget = (root / "wget").read_text() if (root / "wget").is_file() else ""
+        self.posted = (root / "posted").read_text() if (root / "posted").is_file() else ""
         return result, [path.read_text() for path in sorted(calls.iterdir())]
 
     def prepare(self, principals=f"rystem_owner={OBJECT_ID}"):
@@ -87,6 +94,17 @@ class DatabaseJobTests(unittest.TestCase):
                 result, calls = self.prepare(principals)
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual([], calls)
+
+    def test_tokens_are_exchanged_for_the_service_account_token_without_putting_it_on_a_command_line(self):
+        result, _ = self.prepare()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("https://login.microsoftonline.com/tenant/oauth2/v2.0/token", self.wget)
+        self.assertNotIn("service-account-token", self.wget)
+        self.assertIn("client_id=1&", self.posted)
+        self.assertIn("client_id=2&", self.posted)
+        self.assertIn("client_assertion=service-account-token", self.posted)
+        self.assertIn("grant_type=client_credentials", self.posted)
+        self.assertIn("scope=https%3A%2F%2Fossrdbms-aad.database.windows.net%2F.default", self.posted)
 
     def test_grant_runs_as_the_schema_owner(self):
         result, calls = self.run_step(DATABASE_STEP="grant", GRANT_SQL=json.dumps("GRANT 1;"))

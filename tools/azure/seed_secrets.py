@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot job inside the virtual network: create the runtime secrets that do not exist yet.
+"""One-shot job inside the cluster: create the runtime secrets that do not exist yet.
 
 Wrapping keys are never replaced. Only the loopback TLS chain between the edge sidecar and the
 application is renewed, when incomplete or within a year of expiry. No value is printed.
@@ -12,7 +12,6 @@ import secrets
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 
@@ -21,6 +20,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+import workload_identity
 
 WRAPPING_KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key")
 # Encrypts stored mail; only with a mail server. A lost key means lost mail.
@@ -37,22 +38,19 @@ class SeedError(Exception):
 
 
 class Vault:
-    """Key Vault data plane with the job's managed identity, over the private endpoint."""
+    """Key Vault data plane with a workload identity, over the private endpoint."""
 
-    def __init__(self, vault_uri, identity_endpoint, identity_header, client_id, sleep=time.sleep):
+    def __init__(self, vault_uri, client_id, environ, sleep=time.sleep):
         self.vault_uri = vault_uri
-        self.identity_endpoint = identity_endpoint
-        self.identity_header = identity_header
         self.client_id = client_id
+        self.environ = environ
         self.sleep = sleep
+        self.token = None
 
     def _token(self):
-        query = urllib.parse.urlencode({"resource": "https://vault.azure.net", "client_id": self.client_id,
-                                        "api-version": "2019-08-01"})
-        request = urllib.request.Request(f"{self.identity_endpoint}?{query}",
-                                         headers={"X-IDENTITY-HEADER": self.identity_header})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)["access_token"]
+        if self.token is None:
+            self.token = workload_identity.token(self.client_id, "https://vault.azure.net/.default", self.environ)
+        return self.token
 
     def _call(self, method, name, body=None):
         # A new role assignment takes a few minutes to reach the vault.
@@ -146,8 +144,7 @@ def seed(vault, host, now, content=False):
 
 def main():
     try:
-        vault = Vault(os.environ["VAULT_URI"], os.environ["IDENTITY_ENDPOINT"], os.environ["IDENTITY_HEADER"],
-                      os.environ["AZURE_CLIENT_ID"])
+        vault = Vault(os.environ["VAULT_URI"], os.environ["AZURE_CLIENT_ID"], os.environ)
         seed(vault, os.environ["BACKEND_TLS_HOST"], datetime.datetime.now(datetime.timezone.utc),
              content=os.environ.get("CONTENT_ENCRYPTION_KEY") == "create")
     except KeyError as missing:

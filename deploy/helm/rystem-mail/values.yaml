@@ -1,0 +1,139 @@
+# Settings of the chart. tools/azure/install.py writes all of them from the Terraform outputs, a preset
+# (tools/azure/presets) and the operator's settings; see docs/azure-install.md.
+images:
+  # Registry of the installation. Every image is selected by its digest.
+  registry: ""
+  application: {repository: rystem/application, digest: ""}
+  mailhost: {repository: rystem/mailhost, digest: ""}
+  portalEdge: {repository: rystem/portal-edge, digest: ""}
+  apiEdge: {repository: rystem/api-edge, digest: ""}
+  resolver: {repository: rystem/resolver, digest: ""}
+  database: {repository: rystem/database, digest: ""}
+  tools: {repository: rystem/seed, digest: ""}
+  clamav: {repository: rystem/clamav, digest: ""}
+
+# Public names. The mail names are needed only with mail.enabled.
+hostnames: {portal: "", api: "", user: "", mx: "", imap: "", submission: ""}
+
+portal:
+  # Public IPv4 ranges (CIDR) allowed to open the portal. Empty: the portal is public.
+  allowedRanges: []
+
+azure:
+  tenantId: ""
+  keyVaultName: ""
+  keyVaultUri: ""
+  storageAccount: ""
+  dataProtectionContainer: dataprotection
+  contentContainer: mail-content
+  dataProtectionKeyVersion: ""
+  # Database administrator identity, used only to map principals.
+  adminName: ""
+  loadBalancer:
+    resourceGroup: ""
+    publicIpNames: {portal: "", api: "", user: "", mail: ""}
+  # Client IDs of the user-assigned identities; principals are their object IDs, used by the database job.
+  identities:
+    capabilities: {}
+    principals: {}
+    owner: ""
+    admin: ""
+    seed: ""
+    content: ""
+    keyring: ""
+    dns: ""
+    secrets: {portal: "", api: "", user: "", dispatch: "", mail: "", delivery: ""}
+
+database:
+  host: ""
+  name: rystem
+  # Connections each capability of a process may open. The chart refuses replica limits that could need more
+  # than maxConnections - reservedConnections - spareConnections.
+  poolSize: 3
+  maxConnections: 429
+  # Azure keeps 15 for itself.
+  reservedConnections: 15
+  spareConnections: 10
+
+network:
+  databaseCidr: 10.60.4.0/24
+  endpointsCidr: 10.60.5.0/24
+  # Never reached through the rules that open the internet.
+  privateCidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+  # Ports of SMTP relays the dispatcher may use. Port 25 is opened for direct delivery only.
+  relayPorts: [465, 587, 2525]
+
+mail:
+  enabled: false
+  directDelivery: false
+  egressCheckUrl: ""
+
+features:
+  emailTemplates: false
+  spfInclude: ""
+  # azure_dns, cloudflare, route53, google_cloud_dns: one-click DNS apply in the portal.
+  dnsProviders: []
+
+certificates:
+  issuer:
+    # ACME with DNS-01 in an Azure DNS zone, through cert-manager and workload identity.
+    create: true
+    name: rystem
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ""
+    dnsZone: {subscriptionId: "", resourceGroup: "", name: ""}
+    acmeClientId: ""
+  # Use another issuer instead: {name, kind, group}.
+  issuerRef: {}
+
+autoscaling:
+  # KEDA is installed by tools/azure/install.py, 2.20 or later (kedacore/keda#7641).
+  kedaNamespace: keda
+
+# Spread replicas over nodes and zones.
+highAvailability: false
+# true scales everything that uses the database to zero, for a database change.
+maintenance: false
+
+jobs:
+  enabled: true
+  # "seed" renders only the job that creates the runtime secrets.
+  only: ""
+
+global:
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# autoscaling false keeps minReplicas. CPU targets are percent of the request.
+services:
+  portal: {autoscaling: true, minReplicas: 1, maxReplicas: 2, cpuTarget: 80}
+  api: {autoscaling: true, minReplicas: 1, maxReplicas: 3, cpuTarget: 70}
+  user: {autoscaling: true, minReplicas: 1, maxReplicas: 2, cpuTarget: 80}
+  # backlogTarget: due relay deliveries per replica.
+  dispatch: {autoscaling: true, minReplicas: 1, maxReplicas: 2, backlogTarget: 100}
+  dns: {autoscaling: false, minReplicas: 1, maxReplicas: 1, cpuTarget: 80}
+  retention: {autoscaling: false, minReplicas: 1, maxReplicas: 1, cpuTarget: 80}
+  # connectionsTarget: open connections per replica.
+  mx: {autoscaling: true, minReplicas: 1, maxReplicas: 2, connectionsTarget: 50}
+  imap: {autoscaling: true, minReplicas: 1, maxReplicas: 2, connectionsTarget: 500}
+  submission: {autoscaling: true, minReplicas: 1, maxReplicas: 2, connectionsTarget: 100}
+  delivery: {autoscaling: true, minReplicas: 1, maxReplicas: 2, backlogTarget: 500}
+  # Each replica holds the whole signature database in memory.
+  clamav: {autoscaling: false, minReplicas: 1, maxReplicas: 1, cpuTarget: 80, storage: 4Gi, storageClass: ""}
+
+resources:
+  portal: {requests: {cpu: 150m, memory: 256Mi}, limits: {memory: 1Gi}}
+  api: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 1Gi}}
+  user: {requests: {cpu: 50m, memory: 160Mi}, limits: {memory: 768Mi}}
+  dispatch: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 768Mi}}
+  dns: {requests: {cpu: 25m, memory: 128Mi}, limits: {memory: 512Mi}}
+  retention: {requests: {cpu: 25m, memory: 128Mi}, limits: {memory: 512Mi}}
+  mx: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+  imap: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1536Mi}}
+  submission: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1536Mi}}
+  delivery: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1Gi}}
+  clamav: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 4Gi}}
+  edge: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
+  unbound: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
+  job: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

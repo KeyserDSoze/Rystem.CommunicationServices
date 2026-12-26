@@ -10,8 +10,7 @@ terraform {
 }
 
 provider "azurerm" {
-  # Vault, storage and database have no public data plane: the installing workstation
-  # only talks to the management API.
+  # Vault, storage and database have no public data plane; the cluster is managed with kubectl and Helm.
   features {
     storage {
       data_plane_available = false

@@ -1,0 +1,50 @@
+{{- $root := . -}}
+{{- $v := .Values -}}
+{{- if $v.certificates.issuer.create }}
+{{- $issuer := $v.certificates.issuer }}
+# ACME with DNS-01: needs no ingress controller and works before the names point anywhere.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $issuer.name }}
+spec:
+  acme:
+    server: {{ $issuer.server }}
+    email: {{ required "certificates.issuer.email is required" $issuer.email | quote }}
+    privateKeySecretRef:
+      name: {{ $issuer.name }}-acme-account
+    solvers:
+      - dns01:
+          # A name outside the zone delegates its _acme-challenge record to it with a CNAME.
+          cnameStrategy: Follow
+          azureDNS:
+            environment: AzurePublicCloud
+            subscriptionID: {{ required "certificates.issuer.dnsZone.subscriptionId is required" $issuer.dnsZone.subscriptionId | quote }}
+            resourceGroupName: {{ required "certificates.issuer.dnsZone.resourceGroup is required" $issuer.dnsZone.resourceGroup | quote }}
+            hostedZoneName: {{ required "certificates.issuer.dnsZone.name is required" $issuer.dnsZone.name | quote }}
+            managedIdentity:
+              clientID: {{ required "certificates.issuer.acmeClientId is required" $issuer.acmeClientId | quote }}
+{{- end }}
+{{- $names := dict "portal" (list (include "rystem.host" (dict "root" $root "name" "portal"))) "api" (list (include "rystem.host" (dict "root" $root "name" "api"))) }}
+{{- if $v.mail.enabled }}
+{{- $_ := set $names "user" (list (include "rystem.host" (dict "root" $root "name" "user"))) }}
+{{- $_ := set $names "mail" (uniq (list (include "rystem.host" (dict "root" $root "name" "mx")) (include "rystem.host" (dict "root" $root "name" "imap")) (include "rystem.host" (dict "root" $root "name" "submission")))) }}
+{{- end }}
+{{- $reference := $v.certificates.issuerRef }}
+{{- if not $reference }}{{ $reference = dict "name" $v.certificates.issuer.name "kind" "Issuer" "group" "cert-manager.io" }}{{ end }}
+{{- range $name, $hosts := $names }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+spec:
+  secretName: {{ $name }}-tls
+  dnsNames:
+    {{- toYaml $hosts | nindent 4 }}
+  privateKey:
+    rotationPolicy: Always
+  usages: [digital signature, key encipherment, server auth]
+  issuerRef:
+    {{- toYaml $reference | nindent 4 }}
+{{- end }}

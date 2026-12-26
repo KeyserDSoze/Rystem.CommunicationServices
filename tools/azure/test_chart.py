@@ -1,0 +1,575 @@
+"""Contract tests of deploy/helm/rystem-mail: what `helm template` renders for an installation."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - reported by the skip below
+    yaml = None
+
+ROOT = Path(__file__).resolve().parents[2]
+CHART = ROOT / "deploy" / "helm" / "rystem-mail"
+HELM = os.environ.get("HELM") or shutil.which("helm")
+REQUIRED = os.environ.get("REQUIRE_HELM") == "1"
+ROLE_FILES = sorted(path.stem for path in (ROOT / "deploy" / "database" / "roles").glob("*.sql"))
+
+
+def guid(number):
+    return f"aaaaaaaa-0000-4000-8000-{number:012d}"
+
+
+# Capability name -> database role, the same table as the chart and Terraform.
+CAPABILITIES = {
+    "Postgres": "rystem_auth", "PostgresTenant": "rystem_tenant", "PostgresApiKeyIngress": "rystem_api_key_ingress",
+    "PostgresApiKeyAuthentication": "rystem_api_key_auth", "PostgresApiKeySendAuthorization": "rystem_api_key_send",
+    "PostgresEmailOutbox": "rystem_outbox_enqueue", "PostgresOutboxStatus": "rystem_outbox_status",
+    "PostgresDnsWorker": "rystem_dns_worker", "PostgresOutboxRetention": "rystem_outbox_retention",
+    "PostgresOutboxWorker": "rystem_outbox_worker", "PostgresDkimSigning": "rystem_signing",
+    "PostgresFeedbackCorrelation": "rystem_feedback_correlation", "PostgresRecipientBounce": "rystem_bounce_feedback",
+    "PostgresDnsProvisioning": "rystem_dns_provisioning", "PostgresMx": "rystem_mx",
+    "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
+    "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
+    "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
+}
+IDS = {name: guid(number) for number, name in enumerate(CAPABILITIES, 100)}
+IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav")
+WEB = {"portal", "api", "dispatch", "dns", "retention"}
+MAIL = {"user", "mx", "imap", "submission"}
+
+
+def values(mail=False, direct=False, **overrides):
+    document = {
+        "images": {"registry": "mailacr.azurecr.io",
+                   **{name: {"digest": "sha256:" + f"{index:x}" * 64} for index, name in enumerate(IMAGES, 1)}},
+        "hostnames": {"portal": "portal.example.com", "api": "api.example.com", "user": "user.example.com",
+                      "mx": "mx.example.com", "imap": "imap.example.com", "submission": "smtp.example.com"},
+        "azure": {
+            "tenantId": guid(1), "keyVaultName": "mail-kv", "keyVaultUri": "https://mail-kv.vault.azure.net/",
+            "storageAccount": "mailstorage", "dataProtectionKeyVersion": "c" * 32, "adminName": "mail-admin",
+            "loadBalancer": {"resourceGroup": "mail-rg", "publicIpNames": {
+                "portal": "mail-portal", "api": "mail-api", "user": "mail-user", "mail": "mail-mail"}},
+            "identities": {
+                "capabilities": IDS, "principals": {"rystem_owner": guid(50),
+                                                    **{role: IDS[name] for name, role in CAPABILITIES.items()}},
+                "owner": guid(2), "admin": guid(3), "seed": guid(4), "content": guid(5), "keyring": guid(6),
+                "dns": guid(7),
+                "secrets": {name: guid(number) for number, name in
+                            enumerate(("portal", "api", "user", "dispatch", "mail", "delivery"), 20)},
+            },
+        },
+        "database": {"host": "mail-pg.postgres.database.azure.com"},
+        "certificates": {"issuer": {"email": "operations@example.com", "acmeClientId": guid(8), "dnsZone": {
+            "subscriptionId": guid(9), "resourceGroup": "dns-rg", "name": "example.com"}}},
+        "mail": {"enabled": mail or direct, "directDelivery": direct,
+                 "egressCheckUrl": "https://ip.example.net" if direct else ""},
+    }
+    return merge(document, overrides)
+
+
+def merge(base, extra):
+    result = dict(base)
+    for key, value in extra.items():
+        result[key] = merge(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) else value
+    return result
+
+
+@unittest.skipUnless(REQUIRED or (HELM and yaml), "needs helm and PyYAML")
+class ChartTest(unittest.TestCase):
+    cache = {}
+
+    def helm(self, document, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "values.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            return subprocess.run([HELM, "template", "rystem", str(CHART), "--namespace", "rystem",
+                                   "--values", str(path), *arguments], capture_output=True, text=True)
+
+    def render(self, document=None, *arguments):
+        document = values() if document is None else document
+        key = json.dumps([document, arguments], sort_keys=True)
+        if key not in self.cache:
+            result = self.helm(document, *arguments)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.cache[key] = [item for item in yaml.safe_load_all(result.stdout) if item]
+        return self.cache[key]
+
+    def refused(self, document, expected):
+        result = self.helm(document)
+        self.assertNotEqual(0, result.returncode, "the chart accepted the settings")
+        self.assertRegex(result.stderr, expected)
+
+    def of(self, objects, kind):
+        return {item["metadata"]["name"]: item for item in objects if item["kind"] == kind}
+
+    def workloads(self, objects):
+        """Every pod template by name: deployments, stateful sets and jobs."""
+        found = {}
+        for item in objects:
+            if item["kind"] in ("Deployment", "StatefulSet", "Job"):
+                found[item["metadata"]["name"]] = item["spec"]["template"]
+        return found
+
+    def containers(self, template):
+        return {c["name"]: c for c in template["spec"].get("initContainers", []) + template["spec"]["containers"]}
+
+    def env(self, container):
+        return {item["name"]: item.get("value") for item in container.get("env", [])}
+
+
+class Composition(ChartTest):
+    def test_without_mail_only_the_portal_the_api_and_the_workers_run(self):
+        objects = self.render()
+        self.assertEqual(WEB, set(self.of(objects, "Deployment")))
+        self.assertEqual({}, self.of(objects, "StatefulSet"))
+        self.assertEqual({"portal", "api"}, {name for name, service in self.of(objects, "Service").items()
+                                             if service["spec"]["type"] == "LoadBalancer"})
+
+    def test_mail_adds_the_listeners_the_user_page_and_the_scanner(self):
+        objects = self.render(values(mail=True))
+        self.assertEqual(WEB | MAIL, set(self.of(objects, "Deployment")))
+        self.assertEqual({"clamav"}, set(self.of(objects, "StatefulSet")))
+
+    def test_direct_delivery_adds_the_delivery_role(self):
+        objects = self.render(values(direct=True))
+        self.assertIn("delivery", self.of(objects, "Deployment"))
+        env = self.env(self.containers(self.workloads(objects)["delivery"])["application"])
+        self.assertEqual("true", env["EmailDelivery__TranslatedEgress"])
+        self.assertEqual("direct", env["EmailDelivery__Kinds"])
+        self.assertEqual("https://ip.example.net", env["EmailDelivery__EgressCheckUrl"])
+        self.assertEqual("http://0.0.0.0:8081", env["ASPNETCORE_URLS"])
+        for absent in ("EmailDelivery__LocalAddresses", "EmailDelivery__NodeName"):
+            self.assertNotIn(absent, env)
+
+    def test_missing_settings_are_refused(self):
+        for document, expected in (
+                (values(images={"application": {"digest": ""}}), "images.application.digest"),
+                (values(images={"application": {"digest": "latest"}}), "images.application.digest"),
+                (values(hostnames={"portal": ""}), "hostnames.portal"),
+                (values(mail=True, hostnames={"mx": ""}), "hostnames.mx"),
+                (merge(values(direct=True), {"mail": {"egressCheckUrl": ""}}), "egressCheckUrl")):
+            self.refused(document, expected)
+
+    def test_mistyped_and_impossible_values_are_refused_by_the_schema(self):
+        for arguments in (("--set", "services.api.maxReplica=3"), ("--set", "services.api.minReplicas=0"),
+                          ("--set", "services.webmail.maxReplicas=3"), ("--set", "portal.allowedRange[0]=203.0.113.1/32"),
+                          ("--set", "mail.enable=true"), ("--set-string", "highAvailability=yes"),
+                          ("--set-string", "maintenance=false"), ("--set", "database.poolSize=0"),
+                          ("--set", "resource.api.limits.memory=2Gi")):
+            with self.subTest(arguments=arguments):
+                result = self.helm(values(), *arguments)
+                self.assertNotEqual(0, result.returncode, "the chart accepted the setting")
+                self.assertRegex(result.stderr, "schema")
+
+    def test_every_image_is_selected_by_digest(self):
+        for objects in (self.render(values(direct=True)),):
+            for name, template in self.workloads(objects).items():
+                for container in self.containers(template).values():
+                    self.assertRegex(container["image"], r"^mailacr\.azurecr\.io/rystem/[a-z-]+@sha256:[0-9a-f]{64}$",
+                                     name)
+
+
+class Security(ChartTest):
+    def setUp(self):
+        self.objects = self.render(values(direct=True))
+        self.pods = self.workloads(self.objects)
+
+    def test_no_container_is_privileged_or_runs_as_root(self):
+        for name, template in self.pods.items():
+            spec = template["spec"]
+            self.assertIs(True, spec["securityContext"]["runAsNonRoot"], name)
+            self.assertEqual("RuntimeDefault", spec["securityContext"]["seccompProfile"]["type"], name)
+            self.assertIs(False, spec["automountServiceAccountToken"], name)
+            for container in self.containers(template).values():
+                context = container["securityContext"]
+                self.assertIs(False, context["allowPrivilegeEscalation"], name)
+                self.assertEqual(["ALL"], context["capabilities"]["drop"], name)
+                self.assertIs(True, context["readOnlyRootFilesystem"], name)
+                self.assertNotIn("privileged", context, name)
+
+    def test_every_container_has_requests_and_a_memory_limit(self):
+        for name, template in self.pods.items():
+            for container in self.containers(template).values():
+                self.assertIn("memory", container["resources"]["requests"], f"{name}/{container['name']}")
+                self.assertIn("cpu", container["resources"]["requests"], f"{name}/{container['name']}")
+                self.assertIn("memory", container["resources"]["limits"], f"{name}/{container['name']}")
+
+    def test_secrets_are_read_from_the_vault_into_memory_and_never_stored_in_the_cluster(self):
+        self.assertEqual({}, self.of(self.objects, "Secret"))
+        for name, template in self.pods.items():
+            text = json.dumps(template)
+            self.assertNotIn("secretKeyRef", text, name)
+            for volume in template["spec"].get("volumes", []):
+                if volume["name"] == "secrets":
+                    self.assertEqual("Memory", volume["emptyDir"]["medium"], name)
+        api = self.containers(self.pods["api"])
+        reader = api["secrets"]
+        self.assertEqual(["python", "/pod_secrets.py"], reader["command"])
+        self.assertEqual(guid(21), self.env(reader)["AZURE_CLIENT_ID"])
+        wanted = json.loads(self.env(reader)["SECRETS"])
+        self.assertEqual({"BackendTls__PfxBase64": "backend-pfx", "BackendTls__Password": "backend-pfx-password"},
+                         wanted["env"])
+        self.assertEqual({"backend-ca": "backend-ca"}, wanted["files"])
+        self.assertIn(". /run/secrets/env", " ".join(api["application"]["command"]))
+
+    def test_each_workload_reads_only_its_own_secrets(self):
+        expected = {
+            "portal": {"backend-pfx", "backend-pfx-password", "backend-ca", "dkim-wrapping-key", "relay-credential-key",
+                       "content-encryption-key"},
+            "api": {"backend-pfx", "backend-pfx-password", "backend-ca"},
+            "user": {"backend-pfx", "backend-pfx-password", "backend-ca", "content-encryption-key"},
+            "dispatch": {"dkim-wrapping-key", "relay-credential-key", "content-encryption-key"},
+            "mx": {"content-encryption-key"}, "imap": {"content-encryption-key"},
+            "submission": {"content-encryption-key"},
+            "delivery": {"content-encryption-key", "dkim-wrapping-key"},
+        }
+        for name, secrets in expected.items():
+            wanted = json.loads(self.env(self.containers(self.pods[name])["secrets"])["SECRETS"])
+            self.assertEqual(secrets, set(wanted["env"].values()) | set(wanted["files"].values()), name)
+        for name in ("dns", "retention", "clamav"):
+            self.assertNotIn("secrets", self.containers(self.pods[name]), name)
+
+    def test_each_capability_connects_with_its_own_identity_and_a_bounded_pool(self):
+        env = self.env(self.containers(self.pods["api"])["application"])
+        connections = {key.split("__")[1] for key in env if key.startswith("ConnectionStrings__")}
+        self.assertEqual({"Postgres", "PostgresTenant", "PostgresApiKeyIngress", "PostgresApiKeyAuthentication",
+                          "PostgresApiKeySendAuthorization", "PostgresEmailOutbox", "PostgresOutboxStatus"},
+                         connections)
+        for capability in connections:
+            connection = env[f"ConnectionStrings__{capability}"]
+            self.assertIn(f"Username={CAPABILITIES[capability]};", connection)
+            self.assertIn("SSL Mode=VerifyFull;Maximum Pool Size=3", connection)
+            self.assertEqual(IDS[capability], env[f"DatabaseAuthentication__ManagedIdentityClientIds__{capability}"])
+        self.assertEqual("WorkloadIdentity", env["AzureIdentity__Mode"])
+
+    def test_every_application_process_is_told_which_resolver_to_use(self):
+        # The application refuses to start in production without one, also where it resolves nothing.
+        pods = self.workloads(self.render(values(mail=True, direct=True)))
+        for name in ("portal", "api", "user", "dispatch", "dns", "retention", "mx", "delivery"):
+            env = self.env(self.containers(pods[name])["application"])
+            self.assertEqual("127.0.0.1", env.get("EmailDns__ResolverAddress"), name)
+            self.assertEqual("5353", env.get("EmailDns__ResolverPort"), name)
+
+    def test_pods_that_use_azure_are_marked_for_workload_identity_with_their_own_account(self):
+        accounts = set(self.of(self.objects, "ServiceAccount"))
+        for name, template in self.pods.items():
+            if name == "clamav":
+                self.assertNotIn("azure.workload.identity/use", template["metadata"]["labels"])
+                continue
+            self.assertEqual(name, template["spec"]["serviceAccountName"])
+            self.assertIn(name, accounts)
+            self.assertEqual("true", template["metadata"]["labels"]["azure.workload.identity/use"], name)
+
+
+class Network(ChartTest):
+    def setUp(self):
+        self.objects = self.render(values(direct=True))
+        self.policies = self.of(self.objects, "NetworkPolicy")
+
+    def rules(self, direction):
+        for name, policy in self.policies.items():
+            for rule in policy["spec"].get(direction, []):
+                yield name, policy, rule
+
+    def test_everything_is_denied_unless_allowed(self):
+        deny = self.policies["default-deny"]["spec"]
+        self.assertEqual({}, deny["podSelector"])
+        self.assertEqual(["Ingress", "Egress"], deny["policyTypes"])
+        self.assertNotIn("ingress", deny)
+        self.assertNotIn("egress", deny)
+
+    def test_only_direct_delivery_may_reach_port_25(self):
+        reaching = {name for name, _, rule in self.rules("egress")
+                    if not rule.get("ports") and any("ipBlock" in peer for peer in rule.get("to", []))
+                    or any(port["port"] == 25 for port in rule.get("ports", []))}
+        self.assertEqual({"delivery"}, reaching)
+        self.assertNotIn("delivery", self.of(self.render(values(mail=True)), "NetworkPolicy"))
+
+    def test_rules_that_open_the_internet_exclude_private_and_metadata_addresses(self):
+        for name, _, rule in self.rules("egress"):
+            for peer in rule.get("to", []):
+                block = peer.get("ipBlock")
+                if block and block["cidr"] == "0.0.0.0/0":
+                    self.assertIn("169.254.0.0/16", block["except"], name)
+                    self.assertIn("10.0.0.0/8", block["except"], name)
+
+    def test_only_the_autoscaler_reads_the_scaling_metrics(self):
+        for name, role in (("mx", 8081), ("imap", 8081), ("submission", 8081), ("delivery", 8081), ("dispatch", 8080)):
+            rules = [rule for rule in self.policies[name]["spec"].get("ingress", [])
+                     if any(port["port"] == role for port in rule["ports"])]
+            self.assertEqual(1, len(rules), name)
+            peer = rules[0]["from"][0]
+            # The installer's own KEDA; the AKS add-on version adds up the figures of other services.
+            self.assertEqual({"kubernetes.io/metadata.name": "keda"}, peer["namespaceSelector"]["matchLabels"])
+            self.assertEqual({"app": "keda-operator"}, peer["podSelector"]["matchLabels"])
+
+    def test_public_services_keep_the_client_address_and_a_fixed_public_address(self):
+        services = self.of(self.objects, "Service")
+        public = {name: service for name, service in services.items() if service["spec"]["type"] == "LoadBalancer"}
+        self.assertEqual({"portal", "api", "user", "mx", "imap", "submission"}, set(public))
+        for name, service in public.items():
+            self.assertEqual("Local", service["spec"]["externalTrafficPolicy"], name)
+            annotations = service["metadata"]["annotations"]
+            self.assertEqual("mail-rg", annotations["service.beta.kubernetes.io/azure-load-balancer-resource-group"])
+            expected = "mail-mail" if name in ("mx", "imap", "submission") else f"mail-{name}"
+            self.assertEqual(expected, annotations["service.beta.kubernetes.io/azure-pip-name"], name)
+        ports = {name: sorted((p["port"], p["targetPort"]) for p in service["spec"]["ports"])
+                 for name, service in public.items()}
+        self.assertEqual([(443, 9443)], ports["portal"])
+        self.assertEqual([(25, 2525)], ports["mx"])
+        self.assertEqual([(993, 9930)], ports["imap"])
+        self.assertEqual([(465, 4650), (587, 5870)], ports["submission"])
+        self.assertEqual("30", public["imap"]["metadata"]["annotations"]
+                         ["service.beta.kubernetes.io/azure-load-balancer-tcp-idle-timeout"])
+
+    def test_the_portal_is_public_unless_ranges_are_given(self):
+        portal = self.of(self.objects, "Service")["portal"]
+        self.assertNotIn("loadBalancerSourceRanges", portal["spec"])
+        document = values(portal={"allowedRanges": ["203.0.113.7/32"]})
+        objects = self.render(document)
+        self.assertEqual(["203.0.113.7/32"], self.of(objects, "Service")["portal"]["spec"]["loadBalancerSourceRanges"])
+        conf = self.of(objects, "ConfigMap")["portal-edge"]["data"]["nginx.conf"]
+        self.assertIn("allow 203.0.113.7/32;", conf)
+        self.assertIn("deny all;", conf)
+
+
+class Edge(ChartTest):
+    def setUp(self):
+        self.maps = self.of(self.render(values(mail=True)), "ConfigMap")
+
+    def test_the_reviewed_nginx_files_terminate_tls_and_reload_renewed_certificates(self):
+        for name, host in (("portal", "portal.example.com"), ("api", "api.example.com"), ("user", "user.example.com")):
+            conf = self.maps[f"{name}-edge"]["data"]["nginx.conf"]
+            self.assertIn(f"server_name {host};", conf)
+            self.assertIn(f"proxy_set_header Host {host};", conf)
+            self.assertIn("listen 9443 ssl default_server;", conf)
+            # A variable path with a cache is read again, so a renewed certificate needs no restart.
+            self.assertIn("ssl_certificate $tls_directory/tls.crt;", conf)
+            self.assertIn("ssl_certificate_key $tls_directory/tls.key;", conf)
+            self.assertIn("ssl_certificate_cache max=4 inactive=1h valid=60s;", conf)
+            self.assertIn("proxy_pass https://127.0.0.1:8443;", conf)
+            self.assertIn("proxy_ssl_trusted_certificate /run/secrets/backend-ca;", conf)
+            self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", conf)
+            self.assertNotIn("set_real_ip_from", conf)
+            self.assertNotIn("example.test", conf)
+            self.assertNotIn("application:8443", conf)
+            self.assertNotIn("deny all;", conf)
+
+
+class Scaling(ChartTest):
+    def scaled(self, objects):
+        return {item["spec"]["scaleTargetRef"]["name"]: item for item in objects if item["kind"] == "ScaledObject"}
+
+    def test_cpu_services_use_the_horizontal_autoscaler_within_their_limits(self):
+        objects = self.render(values(mail=True))
+        autoscalers = self.of(objects, "HorizontalPodAutoscaler")
+        self.assertEqual({"portal", "api", "user"}, set(autoscalers))
+        self.assertEqual((1, 3), (autoscalers["api"]["spec"]["minReplicas"], autoscalers["api"]["spec"]["maxReplicas"]))
+        self.assertEqual(70, autoscalers["api"]["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"])
+        self.assertNotIn("replicas", self.of(objects, "Deployment")["api"]["spec"])
+        self.assertEqual(1, self.of(objects, "Deployment")["dns"]["spec"]["replicas"])
+
+    def test_connections_are_added_up_over_the_replicas_and_backlogs_are_not(self):
+        objects = self.scaled(self.render(values(direct=True)))
+        self.assertEqual({"mx", "imap", "submission", "delivery", "dispatch"}, set(objects))
+        for role in ("mx", "imap", "submission"):
+            trigger = objects[role]["spec"]["triggers"][0]
+            self.assertEqual("metrics-api", trigger["type"])
+            metadata = trigger["metadata"]
+            self.assertEqual(f"http://{role}-metrics.rystem.svc.cluster.local:8081/metrics/scaling", metadata["url"])
+            self.assertEqual("rystem_connections_open", metadata["valueLocation"])
+            self.assertEqual("prometheus", metadata["format"])
+            self.assertEqual("true", metadata["aggregateFromKubeServiceEndpoints"])
+            self.assertEqual("sum", metadata["aggregationType"])
+        for role, port in (("delivery", 8081), ("dispatch", 8080)):
+            metadata = objects[role]["spec"]["triggers"][0]["metadata"]
+            self.assertEqual("rystem_delivery_backlog", metadata["valueLocation"])
+            self.assertEqual(f"http://{role}-metrics.rystem.svc.cluster.local:{port}/metrics/scaling", metadata["url"])
+            self.assertNotIn("aggregateFromKubeServiceEndpoints", metadata)
+
+    def test_autoscaling_off_keeps_the_minimum(self):
+        document = values(mail=True, services={"api": {"autoscaling": False, "minReplicas": 2},
+                                               "imap": {"autoscaling": False, "minReplicas": 1}})
+        objects = self.render(document)
+        self.assertEqual(2, self.of(objects, "Deployment")["api"]["spec"]["replicas"])
+        self.assertNotIn("api", self.of(objects, "HorizontalPodAutoscaler"))
+        self.assertNotIn("imap", self.scaled(objects))
+
+    def test_a_database_change_stops_everything_that_uses_it(self):
+        objects = self.render(values(direct=True, maintenance=True))
+        for name, deployment in self.of(objects, "Deployment").items():
+            self.assertEqual(0, deployment["spec"]["replicas"], name)
+        self.assertEqual({}, self.of(objects, "HorizontalPodAutoscaler"))
+        self.assertEqual({}, self.scaled(objects))
+        self.assertEqual(1, self.of(objects, "StatefulSet")["clamav"]["spec"]["replicas"])
+
+    def test_every_service_reports_that_it_lives_and_that_it_is_ready(self):
+        objects = self.render(values(direct=True))
+        templates = {name: template for name, template in self.workloads(objects).items()
+                     if name in {*self.of(objects, "Deployment"), *self.of(objects, "StatefulSet")}}
+        for name, template in templates.items():
+            with self.subTest(workload=name):
+                containers = template["spec"]["containers"]
+                ready = [c["readinessProbe"] for c in containers if "readinessProbe" in c]
+                self.assertTrue(ready)
+                self.assertTrue(all("livenessProbe" in c for c in containers if "readinessProbe" in c))
+                paths = {probe["httpGet"]["path"] for probe in ready if "httpGet" in probe}
+                if name in ("mx", "imap", "submission", "delivery"):
+                    self.assertEqual({"/health/ready"}, paths)
+                elif name != "clamav":
+                    self.assertEqual({"/api/ready"}, paths)
+
+    def test_removal_waits_for_the_drain_of_each_role(self):
+        pods = self.workloads(self.render(values(direct=True)))
+        # preStop sleep, drain time and thirty seconds (docs/scaling.md).
+        for name, drain in (("mx", 120), ("imap", 30), ("submission", 30), ("delivery", 120), ("dispatch", 120)):
+            self.assertEqual(5 + drain + 30, pods[name]["spec"]["terminationGracePeriodSeconds"], name)
+        for name in ("mx", "imap", "submission", "portal"):
+            first = next(iter(c for c in pods[name]["spec"]["containers"] if c["name"] == "application"))
+            self.assertEqual(5, first["lifecycle"]["preStop"]["sleep"]["seconds"], name)
+
+    def test_replicas_are_spread_and_protected_when_highly_available(self):
+        objects = self.render(values(mail=True, highAvailability=True, services={"api": {"minReplicas": 2}}))
+        constraints = self.of(objects, "Deployment")["api"]["spec"]["template"]["spec"]["topologySpreadConstraints"]
+        self.assertEqual({"topology.kubernetes.io/zone", "kubernetes.io/hostname"},
+                         {item["topologyKey"] for item in constraints})
+        budgets = self.of(objects, "PodDisruptionBudget")
+        self.assertEqual(1, budgets["api"]["spec"]["maxUnavailable"])
+        single = self.render(values(mail=True))
+        self.assertNotIn("topologySpreadConstraints",
+                         self.of(single, "Deployment")["api"]["spec"]["template"]["spec"])
+
+
+class ConnectionBudget(ChartTest):
+    def test_the_replica_limits_must_fit_the_database(self):
+        # A burstable B1ms offers 50 connections.
+        self.refused(values(database={"maxConnections": 50}), "connections.*max_connections")
+        self.refused(values(mail=True, services={"api": {"maxReplicas": 40}}), "api")
+        self.render(values(direct=True))
+
+    def test_the_budget_counts_maximum_replicas_one_surge_and_every_pool(self):
+        document = values(database={"maxConnections": 10000}, services={
+            "api": {"maxReplicas": 9}})
+        notes = self.render(document)
+        budget = self.of(notes, "ConfigMap")["connection-budget"]["data"]
+        # 9 replicas and one more during an update, 7 capabilities of 3 connections.
+        self.assertEqual("210", budget["api"])
+        imap = self.of(self.render(values(mail=True, database={"maxConnections": 10000})), "ConfigMap")
+        # 2 replicas and one more; two pools and the notification connection.
+        self.assertEqual("21", imap["connection-budget"]["data"]["imap"])
+
+
+class Jobs(ChartTest):
+    def test_keys_database_and_grants_run_in_order_before_the_new_version(self):
+        objects = self.render(values(mail=True))
+        jobs = self.of(objects, "Job")
+        self.assertEqual({"seed", "db-prepare", "db-migrate", "db-grant"}, set(jobs))
+        weights = {name: int(job["metadata"]["annotations"]["helm.sh/hook-weight"]) for name, job in jobs.items()}
+        self.assertEqual(["seed", "db-prepare", "db-migrate", "db-grant"], sorted(weights, key=weights.get))
+        for job in jobs.values():
+            self.assertEqual("pre-install,pre-upgrade", job["metadata"]["annotations"]["helm.sh/hook"])
+        for name, account in self.of(objects, "ServiceAccount").items():
+            if name in jobs:
+                self.assertLess(int(account["metadata"]["annotations"]["helm.sh/hook-weight"]), min(weights.values()))
+        owner = self.env(self.containers(jobs["db-migrate"]["spec"]["template"])["application"])
+        self.assertEqual("true", owner["Administration__InitializeOnly"])
+        self.assertIn("Username=rystem_owner", owner["ConnectionStrings__Postgres"])
+
+    def test_the_seed_job_can_be_run_on_its_own(self):
+        objects = self.render(values(mail=True), "--show-only", "templates/jobs.yaml", "--set", "jobs.only=seed")
+        self.assertEqual({"seed"}, set(self.of(objects, "Job")))
+        self.assertEqual({"seed"}, set(self.of(objects, "ServiceAccount")))
+        env = self.env(self.containers(self.of(objects, "Job")["seed"]["spec"]["template"])["seed"])
+        self.assertEqual("create", env["CONTENT_ENCRYPTION_KEY"])
+        self.assertEqual("application.internal", env["BACKEND_TLS_HOST"])
+
+    def grants(self, document):
+        return self.of(self.render(document), "ConfigMap")["database-grants"]["data"]["grants.sql"]
+
+    def test_grants_are_the_reviewed_role_files(self):
+        sql = self.grants(values())
+        for role in ROLE_FILES:
+            self.assertIn(f"REVOKE ALL ON ALL TABLES IN SCHEMA rystem FROM {role};", sql)
+            body = (ROOT / "deploy" / "database" / "roles" / f"{role}.sql").read_text().strip()
+            self.assertIn(body, sql)
+        self.assertEqual(set(CAPABILITIES.values()), set(ROLE_FILES))
+        templates = (ROOT / "deploy/database/optional/email_templates.sql").read_text().strip()
+        mailboxes = (ROOT / "deploy/database/optional/mx_mailboxes.sql").read_text().strip()
+        self.assertNotIn(templates, sql)
+        self.assertNotIn(mailboxes, sql)
+        sql = self.grants(values(mail=True, features={"emailTemplates": True}))
+        self.assertIn(templates, sql)
+        self.assertIn(mailboxes, sql)
+
+
+class Certificates(ChartTest):
+    def test_certificates_are_issued_by_dns_challenge_for_every_public_name(self):
+        objects = self.render(values(mail=True))
+        issuer = self.of(objects, "Issuer")["rystem"]["spec"]["acme"]
+        self.assertEqual("operations@example.com", issuer["email"])
+        solver = issuer["solvers"][0]["dns01"]
+        self.assertEqual("Follow", solver["cnameStrategy"])
+        self.assertEqual("example.com", solver["azureDNS"]["hostedZoneName"])
+        self.assertEqual(guid(8), solver["azureDNS"]["managedIdentity"]["clientID"])
+        certificates = {name: item["spec"]["dnsNames"] for name, item in self.of(objects, "Certificate").items()}
+        self.assertEqual({"portal": ["portal.example.com"], "api": ["api.example.com"], "user": ["user.example.com"],
+                          "mail": ["mx.example.com", "imap.example.com", "smtp.example.com"]}, certificates)
+        mx = self.containers(self.workloads(objects)["mx"])["application"]
+        env = self.env(mx)
+        self.assertEqual("/certificates/tls.crt", env["Certificates__Hosts__0__CertificatePath"])
+        mounts = {mount["mountPath"]: mount for mount in mx["volumeMounts"]}
+        # A sub path would freeze the file: renewed certificates arrive through the mounted folder.
+        self.assertNotIn("subPath", mounts["/certificates"])
+
+    def test_every_certificate_asks_to_be_a_server_certificate(self):
+        # The listeners refuse one without it, and only some issuers add it on their own.
+        for name, certificate in self.of(self.render(values(mail=True)), "Certificate").items():
+            self.assertEqual({"digital signature", "key encipherment", "server auth"},
+                             set(certificate["spec"].get("usages", [])), name)
+
+    def test_another_issuer_may_be_used(self):
+        objects = self.render(values(certificates={"issuer": {"create": False},
+                                                   "issuerRef": {"name": "local", "kind": "ClusterIssuer"}}))
+        self.assertEqual({}, self.of(objects, "Issuer"))
+        self.assertEqual("ClusterIssuer", self.of(objects, "Certificate")["api"]["spec"]["issuerRef"]["kind"])
+
+
+class TerraformContract(ChartTest):
+    """infra/azure/aks/federations.json: what Terraform lets each workload be and read."""
+
+    def test_every_workload_uses_exactly_the_identities_and_secrets_terraform_grants(self):
+        model = json.loads((ROOT / "infra/azure/aks/federations.json").read_text(encoding="utf-8"))
+        document = values(direct=True, features={"dnsProviders": ["azure_dns"]})
+        ids = document["azure"]["identities"]
+        names = {client: f"capability:{name}" for name, client in ids["capabilities"].items()}
+        names.update({client: f"secrets:{name}" for name, client in ids["secrets"].items()})
+        names.update({ids[name]: name for name in ("owner", "admin", "seed", "content", "keyring", "dns")})
+        flags = {"", "mail", "direct", "dns", "zones"}
+
+        def granted(groups):
+            return {item for flag, items in groups.items() if flag in flags for item in items}
+
+        pods = self.workloads(self.render(document))
+        self.assertEqual(set(pods) - {"clamav"}, set(model["federations"]))
+        for name, template in pods.items():
+            if name == "clamav":
+                continue
+            used, read = set(), {}
+            for container in self.containers(template).values():
+                env = self.env(container)
+                used |= {names[value] for value in env.values() if value in names}
+                if "SECRETS" in env:
+                    wanted = json.loads(env["SECRETS"])
+                    read[names[env["AZURE_CLIENT_ID"]]] = set(wanted["env"].values()) | set(wanted["files"].values())
+            self.assertEqual(granted(model["federations"][name]), used, name)
+            for reader, secrets in read.items():
+                self.assertEqual(granted(model["secrets"][reader]), secrets, f"{name}/{reader}")
+
+
+if __name__ == "__main__":
+    unittest.main()

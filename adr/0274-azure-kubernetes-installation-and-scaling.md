@@ -1,6 +1,6 @@
 # ADR 0274 — Azure installation on Kubernetes, scaled with traffic
 
-Status: the direction and the composability requirement are product-owner decisions of 2026-12-26; the application design below is implemented (schema 70) and tested with two instances on one database; the Helm chart, the AKS Terraform and the installer are not written yet. Supersedes the direction of [ADR 0264](0264-azure-relay-installation-economy-access.md) (Container Apps plus one mail VM). `infra/azure/install` stays as it is until the Kubernetes installation replaces it.
+Status: the direction and the composability requirement are product-owner decisions of 2026-12-26; the application design below is implemented (schema 70) and tested with two instances on one database. The chart, the AKS Terraform and the installer are described in [ADR 0275](0275-aks-chart-terraform-and-installer.md). Supersedes the direction of [ADR 0264](0264-azure-relay-installation-economy-access.md) (Container Apps plus one mail VM). Nothing has run on a real Azure subscription.
 
 ## Owner requirements
 
@@ -35,8 +35,8 @@ So the application assumes neither a number of replicas nor a set of roles: one 
 
 ## Consequences
 
-- Open connections are a figure per pod. An autoscaler must add them up: KEDA 2.19 or later (`aggregateFromKubeServiceEndpoints` with `aggregationType: sum`), or Prometheus with an adapter.
+- Open connections are a figure per pod. An autoscaler must add them up: KEDA 2.20 or later (`aggregateFromKubeServiceEndpoints` with `aggregationType: sum`; 2.19 also adds the figures of other services, ADR 0275), or Prometheus with an adapter.
 - The web dispatcher sends one message at a time per replica; relay throughput scales better with `delivery` replicas.
 - DSN intake over the local Postfix socket, and content storage in a local folder without a volume shared by all pods, remain single-copy.
 - Database migrations stay a single job run before the replicas start.
-- Nothing has run on a real cluster or Azure subscription.
+- Nothing has run on an AKS cluster or Azure subscription.

@@ -117,9 +117,9 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 
 ## Phase 11 — Kubernetes (the Azure installation since 2026-12-26)
 
-- [ ] T070 [US6] Add failing tests in `tools/kubernetes/test_chart.py`: input schema, hardening, roles off by default, no bundled data services, Services and PROXY values, probes, grace periods, disruption budgets, default-deny policies.
-- [ ] T071 [US6] Add `deploy/helm/rystem-mail/` chart, schema and web, database job and worker templates.
-- [ ] T072 [US6] Add `delivery`, `mx`, `submission`, `imap` and ClamAV templates as their features land.
+- [x] T070 [US6] Add failing tests in `tools/azure/test_chart.py`: input schema, hardening, roles off by default, no bundled data services, Services, probes, grace periods, disruption budgets, default-deny policies. No PROXY protocol: `externalTrafficPolicy: Local` keeps the client address.
+- [x] T071 [US6] Add `deploy/helm/rystem-mail/` chart, schema and web, database job and worker templates.
+- [x] T072 [US6] Add `delivery`, `mx`, `submission`, `imap` and ClamAV templates as their features land.
 - [ ] T073 [US6] Write `tools/kubernetes/run-cluster-acceptance.sh` failing first: mail flows, client IP, drain during `DATA` and `IDLE`, node drain, denied paths; make it pass and add to CI. 007-AC-17, 007-AC-18.
 - [ ] T074 [US6] Write `docs/kubernetes-deployment.md`.
 - [ ] T075 [US6] External: accept on a real multi-node cluster with a real load balancer (G1).
@@ -136,7 +136,7 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 
 ## Phase 13 — Optional mail server (owner decision 2026-12-25)
 
-Covers for this installation T042–T046 and T048 (with certificates obtained on the server). Evidence in `specs/evidenze.md`.
+Covers for this installation T042–T046 and T048 (with certificates obtained on the server). Evidence in `specs/evidenze.md`. The installation of this phase was replaced by the AKS one and removed ([ADR 0275](../../adr/0275-aks-chart-terraform-and-installer.md)).
 
 - [x] T083 [US3] Failing tests, then managed database identities for the mail hosts and the portal's mail maintenance.
 - [x] T084 [US3] Failing tests, then the database job for mail roles and `pg_trgm`, the content key and the scanner image.
@@ -155,4 +155,4 @@ Covers for this installation T042–T046 and T048 (with certificates obtained on
 - [x] T092 [US6] Failing tests, then drain of the web dispatcher, delivery and listeners, probes while draining, and the shared key ring requirement on Kubernetes. 007-FR-030, FR-032.
 - [x] T093 [US6] Failing tests, then explicit workload identity and bounded database pools. 007-FR-033.
 - [x] T094 [US6] Failing tests, then schema 70: scaling signals, direct-delivery turns, translated egress and cleanup of hosts that are gone.
-- [ ] T095 [US6] Failing tests, then the Helm chart, AKS Terraform and installer with the economy and high-availability presets (with T070–T074). 007-FR-031.
+- [ ] T095 [US6] Failing tests, then the Helm chart, AKS Terraform and installer with the economy and high-availability presets (with T070–T074). 007-FR-031. Built and rehearsed (`specs/evidenze.md`); T073 and T074 are open.

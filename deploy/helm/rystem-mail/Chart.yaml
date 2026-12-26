@@ -1,0 +1,7 @@
+apiVersion: v2
+name: rystem-mail
+description: Rystem Communication Services on Kubernetes (specification 007, docs/azure-install.md).
+type: application
+version: 1.0.0
+appVersion: "70"
+kubeVersion: ">=1.33.0-0"

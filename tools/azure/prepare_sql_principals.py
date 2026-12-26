@@ -25,7 +25,7 @@ ROLES = {
     "PostgresDnsProvisioning": "rystem_dns_provisioning",
 }
 
-# The roles of mail hosts and mailboxes, mapped by the Azure installation only (infra/azure/install).
+# The roles of mail hosts and mailboxes, mapped by the Azure installation only (infra/azure/aks).
 MAIL_ROLES = {
     "PostgresMx": "rystem_mx",
     "PostgresDelivery": "rystem_delivery",

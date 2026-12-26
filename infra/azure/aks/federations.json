@@ -1,0 +1,45 @@
+{
+  "federations": {
+    "portal": {
+      "": ["capability:Postgres", "capability:PostgresTenant", "secrets:portal", "keyring"],
+      "dns": ["capability:PostgresDnsProvisioning"],
+      "zones": ["dns"],
+      "mail": ["capability:PostgresMailMaintenance", "content"]
+    },
+    "api": {
+      "": [
+        "capability:Postgres", "capability:PostgresTenant", "capability:PostgresApiKeyIngress",
+        "capability:PostgresApiKeyAuthentication", "capability:PostgresApiKeySendAuthorization",
+        "capability:PostgresEmailOutbox", "capability:PostgresOutboxStatus", "secrets:api"
+      ]
+    },
+    "user": { "mail": ["capability:PostgresMailUser", "secrets:user", "content"] },
+    "dispatch": {
+      "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxWorker", "capability:PostgresDkimSigning", "secrets:dispatch"],
+      "mail": ["content"]
+    },
+    "dns": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresDnsWorker"] },
+    "retention": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxRetention"] },
+    "mx": { "mail": ["capability:PostgresMx", "secrets:mail", "content"] },
+    "imap": { "mail": ["capability:PostgresMailAuth", "capability:PostgresMailAccess", "secrets:mail", "content"] },
+    "submission": { "mail": ["capability:PostgresMailAuth", "capability:PostgresMailSubmit", "secrets:mail", "content"] },
+    "delivery": { "direct": ["capability:PostgresDelivery", "capability:PostgresDkimSigning", "secrets:delivery", "content"] },
+    "seed": { "": ["seed"] },
+    "db-prepare": { "": ["admin", "owner"] },
+    "db-migrate": { "": ["owner"] },
+    "db-grant": { "": ["owner"] }
+  },
+  "secrets": {
+    "secrets:portal": {
+      "": ["backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "relay-credential-key"],
+      "dns": ["dns-credential-key"],
+      "mail": ["content-encryption-key"]
+    },
+    "secrets:api": { "": ["backend-ca", "backend-pfx", "backend-pfx-password"] },
+    "secrets:user": { "mail": ["backend-ca", "backend-pfx", "backend-pfx-password", "content-encryption-key"] },
+    "secrets:dispatch": { "": ["dkim-wrapping-key", "relay-credential-key"], "mail": ["content-encryption-key"] },
+    "secrets:mail": { "mail": ["content-encryption-key"] },
+    "secrets:delivery": { "direct": ["content-encryption-key", "dkim-wrapping-key"] },
+    "owner": { "": ["initial-admin-password"] }
+  }
+}

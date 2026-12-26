@@ -1,0 +1,20 @@
+{
+  "cluster": {"kubernetes_version": "1.36", "sku_tier": "Standard", "zones": ["1", "2", "3"],
+              "system_pool": {"vm_size": "Standard_D4as_v5", "min_count": 2, "max_count": 5}, "user_pool": null},
+  "database": {"sku": "GP_Standard_D2ds_v5", "storage_mb": 32768, "high_availability": true, "pool_size": 3},
+  "high_availability": true,
+  "log_daily_quota_gb": 0.5,
+  "services": {
+    "portal": {"autoscaling": true, "min_replicas": 2, "max_replicas": 3},
+    "api": {"autoscaling": true, "min_replicas": 2, "max_replicas": 6},
+    "user": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "dispatch": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "dns": {"autoscaling": false, "min_replicas": 2, "max_replicas": 2},
+    "retention": {"autoscaling": false, "min_replicas": 2, "max_replicas": 2},
+    "mx": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "imap": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "submission": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "delivery": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
+    "clamav": {"autoscaling": true, "min_replicas": 2, "max_replicas": 3}
+  }
+}

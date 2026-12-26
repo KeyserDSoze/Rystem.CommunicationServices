@@ -29,3 +29,13 @@ class TagOnlyWorkflowTests(unittest.TestCase):
             self.assertIn(command,source)
         self.assertLess(source.index("python3 -m unittest discover"),source.index("terraform init"))
         self.assertNotIn("continue-on-error:",source)
+        self.assertIn("root: [aks, network]",source)
+
+    def test_the_chart_and_installer_tests_cannot_be_skipped(self):
+        # Without helm and PyYAML the chart tests skip themselves: both workflows require them.
+        for name in ("ci.yml","terraform.yml"):
+            with self.subTest(workflow=name):
+                source=(ROOT/".github"/"workflows"/name).read_text(encoding="utf-8")
+                for part in ("azure/setup-helm@v4","REQUIRE_HELM: '1'","pyyaml==","cryptography=="):
+                    self.assertIn(part,source)
+                self.assertRegex(source,r"unittest discover -s [./]*tools/azure")

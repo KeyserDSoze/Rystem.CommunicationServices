@@ -4,7 +4,14 @@ locals {
   tags    = merge(var.tags, { workload = "rystem-communication-services", managed_by = "terraform" })
   unique  = substr(sha256("${var.subscription_id}/${var.name}"), 0, 6)
   compact = replace(var.name, "-", "")
-  vnet    = "10.60.0.0/20"
+
+  vnet     = "10.60.0.0/20"
+  nodes    = cidrsubnet(local.vnet, 2, 0)
+  postgres = cidrsubnet(local.vnet, 4, 4)
+  # Vault and storage.
+  endpoints   = cidrsubnet(local.vnet, 4, 5)
+  pod_cidr    = "10.244.0.0/16"
+  service_ips = "10.61.0.0/16"
 
   private_zones = {
     postgres = "${var.name}.private.postgres.database.azure.com"
@@ -19,6 +26,13 @@ resource "azurerm_resource_group" "this" {
   tags     = local.tags
 }
 
+# The public addresses of the services; the cluster may manage this group only.
+resource "azurerm_resource_group" "addresses" {
+  name     = "${var.name}-addresses-rg"
+  location = var.location
+  tags     = local.tags
+}
+
 resource "azurerm_virtual_network" "this" {
   name                = "${var.name}-vnet"
   resource_group_name = azurerm_resource_group.this.name
@@ -27,27 +41,18 @@ resource "azurerm_virtual_network" "this" {
   tags                = local.tags
 }
 
-resource "azurerm_subnet" "apps" {
-  name                 = "container-apps"
+resource "azurerm_subnet" "nodes" {
+  name                 = "aks-nodes"
   resource_group_name  = azurerm_resource_group.this.name
   virtual_network_name = azurerm_virtual_network.this.name
-  address_prefixes     = [cidrsubnet(local.vnet, 4, 0)]
-
-  delegation {
-    name = "container-apps"
-
-    service_delegation {
-      name    = "Microsoft.App/environments"
-      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
-    }
-  }
+  address_prefixes     = [local.nodes]
 }
 
 resource "azurerm_subnet" "postgres" {
   name                 = "postgres-flexible"
   resource_group_name  = azurerm_resource_group.this.name
   virtual_network_name = azurerm_virtual_network.this.name
-  address_prefixes     = [cidrsubnet(local.vnet, 4, 1)]
+  address_prefixes     = [local.postgres]
   service_endpoints    = ["Microsoft.Storage"]
 
   delegation {
@@ -64,7 +69,7 @@ resource "azurerm_subnet" "endpoints" {
   name                 = "private-endpoints"
   resource_group_name  = azurerm_resource_group.this.name
   virtual_network_name = azurerm_virtual_network.this.name
-  address_prefixes     = [cidrsubnet(local.vnet, 4, 2)]
+  address_prefixes     = [local.endpoints]
 }
 
 resource "azurerm_private_dns_zone" "this" {

@@ -35,6 +35,19 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/psl -v
       - run: python3 tools/psl/psl_snapshot.py check
+  kubernetes-deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: python3 -m pip install --user --break-system-packages cryptography==46.0.5 pyyaml==6.0.3
+      # Chart contract, installer and seed job, all against stand-ins: no Azure, no cluster.
+      - run: python3 -m unittest discover -s tools/azure -v
+        env:
+          REQUIRE_HELM: '1'
   container-packaging:
     runs-on: ubuntu-latest
     timeout-minutes: 15

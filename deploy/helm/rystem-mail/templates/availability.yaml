@@ -1,0 +1,28 @@
+{{- $root := . -}}
+{{- $model := include "rystem.model" . | fromYaml -}}
+{{- $names := keys $model | sortAlpha }}
+{{- if .Values.mail.enabled }}{{ $names = append $names "clamav" }}{{ end }}
+{{- range $name := $names }}
+---
+# One replica at a time may be taken away, also with a single replica, so a node can be drained.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+{{- end }}
+---
+# Kept so that the reason for a refused replica limit can be read.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: connection-budget
+data:
+  {{- range $name, $connections := include "rystem.budget" . | fromYaml }}
+  {{ $name }}: {{ $connections | int | quote }}
+  {{- end }}

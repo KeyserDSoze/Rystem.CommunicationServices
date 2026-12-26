@@ -57,7 +57,7 @@ docker compose --env-file <paths file> -f deploy/compose.delivery.yml up -d deli
 | `EmailDelivery__DrainSeconds` | Time attempts in flight get on shutdown, 1–600, default 120. |
 | `EmailDelivery__MaxConcurrency` | Attempts in flight on this host, 1–32, default 4. |
 
-Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. The [Azure installation](azure-install.md#mail-server-optional) does this when `direct_delivery` is on.
+Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. On Kubernetes add `AzureIdentity__Mode=WorkloadIdentity` ([running several replicas](scaling.md#azure-identities-on-aks)); the [Azure installation](azure-install.md#outbound-port-25-and-direct-delivery) does this when `direct_delivery` is on.
 
 Stopping the host lets attempts in flight finish within the drain time, two minutes by default; keep `stop_grace_period` above that. A message whose transfer was cut off is recorded as *uncertain* and is never sent again. Several hosts share the queue; `/health/live` and `/health/ready` answer on the health address.
 

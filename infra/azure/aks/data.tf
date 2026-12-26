@@ -12,6 +12,13 @@ resource "azurerm_postgresql_flexible_server" "this" {
   backup_retention_days         = 35
   geo_redundant_backup_enabled  = false
 
+  dynamic "high_availability" {
+    for_each = var.postgres_high_availability ? [1] : []
+    content {
+      mode = "ZoneRedundant"
+    }
+  }
+
   authentication {
     active_directory_auth_enabled = true
     password_auth_enabled         = false
@@ -23,16 +30,17 @@ resource "azurerm_postgresql_flexible_server" "this" {
 
   lifecycle {
     prevent_destroy = true
-    # Azure picks the availability zone; do not move it on later applies.
-    ignore_changes = [zone]
+    # Azure picks the availability zones; do not move them on later applies.
+    ignore_changes = [zone, high_availability[0].standby_availability_zone]
   }
 }
 
-# Every role keeps its own small pool; a burstable server defaults to 50 connections.
+# The chart refuses replica limits that could need more connections than the server offers.
 resource "azurerm_postgresql_flexible_server_configuration" "connections" {
+  count     = var.postgres_max_connections == null ? 0 : 1
   name      = "max_connections"
   server_id = azurerm_postgresql_flexible_server.this.id
-  value     = "120"
+  value     = tostring(var.postgres_max_connections)
 }
 
 # Mail search (008): the prepare job creates the extension, which the server has to allow first.
@@ -50,14 +58,6 @@ resource "azurerm_postgresql_flexible_server_active_directory_administrator" "pr
   object_id           = azurerm_user_assigned_identity.job["admin"].principal_id
   principal_name      = azurerm_user_assigned_identity.job["admin"].name
   principal_type      = "ServicePrincipal"
-}
-
-# The prepare job creates the database. An earlier state that declares it must forget it, never delete it.
-removed {
-  from = azurerm_postgresql_flexible_server_database.application
-  lifecycle {
-    destroy = false
-  }
 }
 
 resource "azurerm_key_vault" "this" {
@@ -208,20 +208,80 @@ resource "azurerm_log_analytics_workspace" "this" {
   tags                = local.tags
 }
 
-resource "azurerm_container_app_environment" "this" {
-  name                               = "${var.name}-env"
-  location                           = azurerm_resource_group.this.location
-  resource_group_name                = azurerm_resource_group.this.name
-  infrastructure_subnet_id           = azurerm_subnet.apps.id
-  infrastructure_resource_group_name = "${var.name}-aca-rg"
-  internal_load_balancer_enabled     = false
-  logs_destination                   = var.log_daily_quota_gb == null ? null : "log-analytics"
-  log_analytics_workspace_id         = var.log_daily_quota_gb == null ? null : azurerm_log_analytics_workspace.this[0].id
+# Content of stored mail, encrypted by the applications before it is written. It stays when mail is switched off.
+resource "azurerm_storage_container" "content" {
+  name                  = "mail-content"
+  storage_account_id    = azurerm_storage_account.this.id
+  container_access_type = "private"
 
-  workload_profile {
-    name                  = "Consumption"
-    workload_profile_type = "Consumption"
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Removed messages stay recoverable for the 30 days of soft delete, not forever as old blob versions.
+resource "azurerm_storage_management_policy" "content" {
+  storage_account_id = azurerm_storage_account.this.id
+
+  rule {
+    name    = "mail-content-old-versions"
+    enabled = true
+
+    filters {
+      prefix_match = ["${azurerm_storage_container.content.name}/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      version {
+        delete_after_days_since_creation = 30
+      }
+    }
+  }
+}
+
+# The logs of the applications only, through Container insights.
+resource "azurerm_monitor_data_collection_rule" "logs" {
+  count               = var.log_daily_quota_gb == null ? 0 : 1
+  name                = "MSCI-${var.location}-${var.name}-aks"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  kind                = "Linux"
+
+  destinations {
+    log_analytics {
+      workspace_resource_id = azurerm_log_analytics_workspace.this[0].id
+      name                  = "workspace"
+    }
+  }
+
+  data_flow {
+    streams      = ["Microsoft-ContainerLogV2", "Microsoft-KubeEvents"]
+    destinations = ["workspace"]
+  }
+
+  data_sources {
+    extension {
+      name           = "ContainerInsightsExtension"
+      extension_name = "ContainerInsights"
+      streams        = ["Microsoft-ContainerLogV2", "Microsoft-KubeEvents"]
+      extension_json = jsonencode({
+        dataCollectionSettings = {
+          interval               = "5m"
+          namespaceFilteringMode = "Include"
+          namespaces             = ["rystem"]
+          enableContainerLogV2   = true
+        }
+      })
+    }
   }
 
   tags = local.tags
+}
+
+resource "azurerm_monitor_data_collection_rule_association" "logs" {
+  count                   = var.log_daily_quota_gb == null ? 0 : 1
+  name                    = "ContainerInsightsExtension"
+  target_resource_id      = azurerm_kubernetes_cluster.this.id
+  data_collection_rule_id = azurerm_monitor_data_collection_rule.logs[0].id
 }

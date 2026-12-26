@@ -4,8 +4,11 @@ import contextlib
 import datetime
 import io
 import json
+from pathlib import Path
+import tempfile
 import threading
 import unittest
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography import x509
@@ -140,11 +143,13 @@ class VaultHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.requests.append(("GET", self.path, dict(self.headers)))
-        if self.path.startswith("/token"):
-            self._reply(200, {"access_token": "token-value"})
-        else:
-            status = self.statuses.pop(0)
-            self._reply(status, {"value": "stored"} if status == 200 else {"error": {}})
+        status = self.statuses.pop(0)
+        self._reply(status, {"value": "stored"} if status == 200 else {"error": {}})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.requests.append(("POST", self.path, urllib.parse.parse_qs(body)))
+        self._reply(200, {"access_token": "token-value"})
 
     def do_PUT(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -160,19 +165,29 @@ class VaultClientTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         VaultHandler.statuses, VaultHandler.requests = [], []
         base = f"http://127.0.0.1:{self.server.server_port}"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        token = Path(folder.name) / "token"
+        token.write_text("service-account-token")
         self.pauses = []
-        self.vault = seed_secrets.Vault(base + "/", base + "/token", "header-value", "client",
-                                        sleep=self.pauses.append)
+        self.vault = seed_secrets.Vault(base + "/", "client", {
+            "AZURE_TENANT_ID": "tenant", "AZURE_FEDERATED_TOKEN_FILE": str(token), "AZURE_AUTHORITY_HOST": base + "/"},
+            sleep=self.pauses.append)
 
-    def test_uses_the_managed_identity_and_reports_absence(self):
+    def test_uses_the_workload_identity_and_reports_absence(self):
         VaultHandler.statuses = [404, 200, 200]
         self.assertIsNone(self.vault.get("a"))
         self.assertEqual({"value": "stored"}, self.vault.get("a"))
         self.vault.put("a", {"value": "new"})
         token = VaultHandler.requests[0]
-        self.assertIn("resource=https%3A%2F%2Fvault.azure.net", token[1])
-        self.assertIn("client_id=client", token[1])
-        self.assertEqual("header-value", {k.lower(): v for k, v in token[2].items()}["x-identity-header"])
+        self.assertEqual("/tenant/oauth2/v2.0/token", token[1])
+        self.assertEqual(["client"], token[2]["client_id"])
+        self.assertEqual(["service-account-token"], token[2]["client_assertion"])
+        self.assertEqual(["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"], token[2]["client_assertion_type"])
+        self.assertEqual(["client_credentials"], token[2]["grant_type"])
+        self.assertEqual(["https://vault.azure.net/.default"], token[2]["scope"])
+        self.assertEqual("Bearer token-value", {k.lower(): v for k, v in VaultHandler.requests[1][2].items()}
+                         ["authorization"])
         self.assertIn("/secrets/a?api-version=", VaultHandler.requests[1][1])
 
     def test_waits_for_the_role_assignment_then_gives_up(self):

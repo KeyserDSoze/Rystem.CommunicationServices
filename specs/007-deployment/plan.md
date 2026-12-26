@@ -4,6 +4,8 @@
 
 ## Summary
 
+> Since 2026-12-26 the Azure installation is AKS ([ADR 0275](../../adr/0275-aks-chart-terraform-and-installer.md), [docs](../../docs/azure-install.md)). The Container Apps and mail VM design described below was removed; it stays here as history.
+
 GM-A, the relay MVP, is one command from an operator workstation: Terraform builds a small private data tier and a public Container Apps environment, images are built by the registry, and jobs inside the virtual network create secrets, map identities, migrate and grant. Access follows the owner's economy decision of 2026-12-24 (managed certificates, operator IP allow list, no Application Gateway, no VPN). Direct-MX (GM-B) adds a mail VM when features 002 and bounce reception exist. Docker Compose stays as the development and test environment. Kubernetes, AWS and Google Cloud follow.
 
 ## Technical Context
@@ -131,7 +133,7 @@ Ubuntu LTS defined in Terraform, no inbound public access until bounce reception
 
 **Kubernetes** (007-PD-13): one Helm chart, chosen over Kustomize and static manifests for input validation and per-role parameters without duplication. Services of type `LoadBalancer` with TCP passthrough and no Ingress controller (Ingress NGINX was retired in March 2026); `externalTrafficPolicy: Local` or PROXY v2; health port probes; drain with `preStop` and grace period; default-deny network policies with port 25 egress only for `delivery`; secrets copied by an init container because secret volumes use symbolic links and the host checks require regular files with exact modes; external database and object store; dedicated egress node pool.
 
-The owner decision of 2026-12-26 makes this the Azure installation ([ADR 0274](../../adr/0274-azure-kubernetes-installation-and-scaling.md)), on AKS with workload identity, and composable: presets for node pools, replicas, autoscaling, database, SLA tier, zones, mail roles and direct delivery, each field overridable and validated together. The application side is done (schema 70); the chart, the AKS Terraform and the installer are not. What they have to provide:
+The owner decision of 2026-12-26 makes this the Azure installation ([ADR 0274](../../adr/0274-azure-kubernetes-installation-and-scaling.md)), on AKS with workload identity, and composable: presets for node pools, replicas, autoscaling, database, SLA tier, zones, mail roles and direct delivery, each field overridable and validated together. The application side (schema 70), the chart, the AKS Terraform and the installer are done. What they provide:
 
 - Probes: web `/api/health` (liveness) and `/api/ready`; mx, imap, submission and delivery `/health/live` and `/health/ready` on 8081 (`ASPNETCORE_URLS=http://0.0.0.0:8081` for delivery).
 - `terminationGracePeriodSeconds` of at least the `preStop` sleep plus the drain time plus 30 s.

@@ -12,16 +12,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        root: [install, network]
+        root: [aks, network]
     defaults:
       run:
         working-directory: infra/azure/${{ matrix.root }}
     steps:
       - uses: actions/checkout@v4
-      - name: Certificate library of the seed job
-        run: python3 -m pip install --user --break-system-packages cryptography==46.0.5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Libraries of the seed job and the chart tests
+        run: python3 -m pip install --user --break-system-packages cryptography==46.0.5 pyyaml==6.0.3
       - name: Azure offline tool tests
         run: python3 -m unittest discover -s ../../../tools/azure -v
+        env:
+          REQUIRE_HELM: '1'
       - uses: hashicorp/setup-terraform@v3
         id: setup
         if: ${{ !cancelled() }}

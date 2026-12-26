@@ -1,0 +1,148 @@
+{{- /* Keys, database, schema and grants: run by Helm before the new version of the applications. */}}
+{{- if .Values.jobs.enabled }}
+{{- $root := . -}}
+{{- $v := .Values -}}
+{{- $only := $v.jobs.only -}}
+{{- $ids := $v.azure.identities -}}
+{{- $steps := dict "seed" -30 "db-prepare" -20 "db-migrate" -10 "db-grant" 0 -}}
+{{- if $only }}{{ $steps = pick $steps $only }}{{ end -}}
+{{- range $step := list "seed" "db-prepare" "db-migrate" "db-grant" }}
+{{- if hasKey $steps $step }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $step }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-40"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $step }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: {{ index $steps $step | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  # New identities and role assignments take minutes to apply.
+  backoffLimit: 6
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $step }}
+        app.kubernetes.io/instance: {{ $root.Release.Name }}
+        azure.workload.identity/use: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $step }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "rystem.podSecurity" (dict "group" 1654) | nindent 8 }}
+      {{- if eq $step "db-migrate" }}
+      initContainers:
+        {{- include "rystem.secretReader" (dict "root" $root "client" $ids.owner "env" (dict "Administration__InitialPassword" "initial-admin-password") "files" (dict)) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ ternary "application" $step (eq $step "db-migrate") }}
+          {{- if eq $step "seed" }}
+          image: {{ include "rystem.image" (dict "root" $root "name" "tools") }}
+          env:
+            - {name: VAULT_URI, value: {{ required "azure.keyVaultUri is required" $v.azure.keyVaultUri | quote }}}
+            - {name: AZURE_CLIENT_ID, value: {{ required "azure.identities.seed is required" $ids.seed | quote }}}
+            - {name: BACKEND_TLS_HOST, value: application.internal}
+            {{- if $v.mail.enabled }}
+            - {name: CONTENT_ENCRYPTION_KEY, value: create}
+            {{- end }}
+          {{- else if eq $step "db-migrate" }}
+          image: {{ include "rystem.image" (dict "root" $root "name" "application") }}
+          command: ["/bin/sh", "-c", "set -a && . /run/secrets/env && exec dotnet Applications.dll"]
+          env:
+            {{- range $key, $value := include "rystem.production" $root | fromYaml }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            - {name: Administration__InitializeOnly, value: "true"}
+            - name: DatabaseAuthentication__ManagedIdentityClientIds__Postgres
+              value: {{ required "azure.identities.owner is required" $ids.owner | quote }}
+            - name: ConnectionStrings__Postgres
+              value: {{ include "rystem.connection" (dict "root" $root "role" "rystem_owner") | quote }}
+          {{- else }}
+          image: {{ include "rystem.image" (dict "root" $root "name" "database") }}
+          env:
+            - {name: DATABASE_STEP, value: {{ ternary "prepare" "grant" (eq $step "db-prepare") }}}
+            - {name: PGHOST, value: {{ required "database.host is required" $v.database.host | quote }}}
+            - {name: PGDATABASE, value: {{ $v.database.name | quote }}}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: system}
+            - {name: OWNER_CLIENT_ID, value: {{ required "azure.identities.owner is required" $ids.owner | quote }}}
+            {{- if eq $step "db-prepare" }}
+            - {name: ADMIN_NAME, value: {{ required "azure.adminName is required" $v.azure.adminName | quote }}}
+            - {name: ADMIN_CLIENT_ID, value: {{ required "azure.identities.admin is required" $ids.admin | quote }}}
+            {{- $principals := list }}
+            {{- range $role, $id := $ids.principals }}{{ $principals = append $principals (printf "%s=%s" $role $id) }}{{ end }}
+            - {name: PRINCIPALS, value: {{ join " " $principals | quote }}}
+            {{- else }}
+            - name: GRANT_SQL
+              valueFrom: {configMapKeyRef: {name: database-grants, key: grants.sql}}
+            {{- end }}
+          {{- end }}
+            {{- with $v.global.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if eq $step "db-migrate" }}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            {{- end }}
+            {{- with $v.global.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            {{- include "rystem.containerSecurity" (get (dict "seed" 65534 "db-migrate" 1654 "db-prepare" 70 "db-grant" 70) $step) | nindent 12 }}
+          resources:
+            {{- toYaml $v.resources.job | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if eq $step "db-migrate" }}
+        - name: secrets
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- end }}
+        {{- with $v.global.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- if and (hasKey $steps "db-grant") }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: database-grants
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-40"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  # The same statements as `deploy/database/provision.sh grant`, run by the schema owner.
+  grants.sql: |
+    {{- range $role := values (include "rystem.capabilities" $root | fromYaml) | sortAlpha }}
+    {{- range $kind := list "TABLES" "SEQUENCES" "FUNCTIONS" }}
+    REVOKE ALL ON ALL {{ $kind }} IN SCHEMA rystem FROM {{ $role }};
+    {{- end }}
+    REVOKE ALL ON SCHEMA rystem FROM {{ $role }};
+    {{- $root.Files.Get (printf "files/database/roles/%s.sql" $role) | required (printf "files/database/roles/%s.sql is missing" $role) | trim | nindent 4 }}
+    {{- end }}
+    {{- if $v.features.emailTemplates }}
+    {{- $root.Files.Get "files/database/optional/email_templates.sql" | trim | nindent 4 }}
+    {{- end }}
+    {{- if $v.mail.enabled }}
+    {{- $root.Files.Get "files/database/optional/mx_mailboxes.sql" | trim | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

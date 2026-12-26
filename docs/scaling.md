@@ -1,6 +1,6 @@
 # Running several replicas
 
-Every role can run as several copies behind a load balancer, and copies can be added or removed at any time. One copy of each remains a complete installation. Design and limits: [ADR 0274](../adr/0274-azure-kubernetes-installation-and-scaling.md). The Kubernetes package that applies this is not written yet; nothing here has run on a real cluster.
+Every role can run as several copies behind a load balancer, and copies can be added or removed at any time. One copy of each remains a complete installation. Design and limits: [ADR 0274](../adr/0274-azure-kubernetes-installation-and-scaling.md). On Azure the chart and installer apply everything below (see [install on Azure](azure-install.md#scaling-and-spending-cap)); this page is for other environments and for understanding the figures. Nothing has run on AKS yet.
 
 Settings are shown as configuration keys; as environment variables `:` is written `__`.
 
@@ -36,7 +36,7 @@ On SIGTERM a replica reports not ready, accepts and claims nothing more and fini
 
 The figures carry no organization or address, so no credential is asked for. Let only the autoscaler reach the port (network policy). Portal, API and user page scale on CPU.
 
-With KEDA, the backlog fits the `metrics-api` scaler (`format: prometheus`). Connections need the sum over the pods of the service: KEDA 2.19 or later (`aggregateFromKubeServiceEndpoints`, `aggregationType: sum`), or Prometheus with an adapter.
+With KEDA, the backlog fits the `metrics-api` scaler (`format: prometheus`). Connections need the sum over the pods of the service: KEDA 2.20 or later (`aggregateFromKubeServiceEndpoints`, `aggregationType: sum`; up to 2.19 the sum also takes in other services of the namespace, [kedacore/keda#7641](https://github.com/kedacore/keda/issues/7641)), or Prometheus with an adapter.
 
 The web dispatcher sends one message at a time. For relay volume, run `delivery` replicas with `EmailDelivery:Kinds=platform_relay,tenant_relay` and `EmailDelivery:MaxConcurrency` (1–32).
 
@@ -57,7 +57,7 @@ Each capability has its own pool in each process:
 
 A pool holds at most 10 connections unless configured. In order of precedence: `DatabasePools:Capabilities:<name>` (for example `DatabasePools:Capabilities:PostgresOutboxWorker`), `Maximum Pool Size` in the connection string, `DatabasePools:DefaultMaximumSize`, 10. Sizes are 1 to 200.
 
-The worst case is the sum over the processes of `maximum replicas × pools × size`, plus one per IMAP replica, plus the replicas added during a rolling update, plus migration jobs and operators. It must stay below `max_connections`. The default alone does not guarantee that: for a small server use sizes of 3 to 5 and limit the replicas. `ALTER ROLE <login> CONNECTION LIMIT <n>` is an optional last barrier for one capability; a replica over it gets errors rather than a connection.
+The worst case is the sum over the processes of `maximum replicas × pools × size`, plus one per IMAP replica, plus the replicas added during a rolling update, plus migration jobs and operators. It must stay below `max_connections`. The default alone does not guarantee that: for a small server use sizes of 3 to 5 and limit the replicas. The chart computes this and refuses replica limits that do not fit. `ALTER ROLE <login> CONNECTION LIMIT <n>` is an optional last barrier for one capability; a replica over it gets errors rather than a connection.
 
 `LISTEN` does not work through a pooler in transaction mode.
 

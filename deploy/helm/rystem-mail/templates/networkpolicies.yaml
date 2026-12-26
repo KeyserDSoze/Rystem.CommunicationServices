@@ -1,0 +1,100 @@
+{{- $root := . -}}
+{{- $v := .Values -}}
+{{- $mail := $v.mail.enabled -}}
+{{- $direct := and $mail $v.mail.directDelivery -}}
+{{- $internet := dict "cidr" "0.0.0.0/0" "except" $v.network.privateCidrs -}}
+{{- $database := dict "to" (list (dict "ipBlock" (dict "cidr" $v.network.databaseCidr))) "ports" (list (dict "protocol" "TCP" "port" 5432)) -}}
+{{- $vault := dict "to" (list (dict "ipBlock" (dict "cidr" $v.network.endpointsCidr))) "ports" (list (dict "protocol" "TCP" "port" 443)) -}}
+{{- /* Entra ID, and for some roles identity providers and DNS providers. */}}
+{{- $https := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "TCP" "port" 443)) -}}
+{{- $recursion := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "UDP" "port" 53) (dict "protocol" "TCP" "port" 53)) -}}
+{{- $relayPorts := list -}}
+{{- range $v.network.relayPorts }}{{ $relayPorts = append $relayPorts (dict "protocol" "TCP" "port" (int .)) }}{{ end -}}
+{{- $relay := dict "to" (list (dict "ipBlock" $internet)) "ports" $relayPorts -}}
+{{- $scanner := dict "to" (list (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "clamav")))) "ports" (list (dict "protocol" "TCP" "port" 3310)) -}}
+{{- $base := list $database $vault $https -}}
+{{- $keda := list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $v.autoscaling.kedaNamespace)) "podSelector" (dict "matchLabels" (dict "app" "keda-operator"))) -}}
+{{- $egress := dict "portal" (concat $base (list $recursion $relay)) "api" $base "dispatch" (concat $base (list $relay)) "dns" (append $base $recursion) "retention" $base -}}
+{{- $ingress := dict "portal" (list 9443) "api" (list 9443) -}}
+{{- if $mail }}
+{{- $_ := set $egress "user" $base }}
+{{- $_ := set $egress "mx" (concat $base (list $recursion $scanner)) }}
+{{- $_ := set $egress "imap" (append $base $scanner) }}
+{{- $_ := set $egress "submission" (append $base $scanner) }}
+{{- $_ := set $egress "clamav" (list $https) }}
+{{- $_ := set $ingress "user" (list 9443) }}
+{{- $_ := set $ingress "mx" (list 2525) }}
+{{- $_ := set $ingress "imap" (list 9930) }}
+{{- $_ := set $ingress "submission" (list 4650 5870) }}
+{{- end }}
+{{- if $direct }}
+{{- $port25 := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "TCP" "port" 25)) }}
+{{- $_ := set $egress "delivery" (concat $base (list $recursion $port25)) }}
+{{- end }}
+{{- range $job := list "seed" "db-prepare" "db-migrate" "db-grant" }}
+{{- $_ := set $egress $job $base }}
+{{- end }}
+{{- $metrics := dict "dispatch" 8080 }}
+{{- if $mail }}{{ $metrics = dict "dispatch" 8080 "mx" 8081 "imap" 8081 "submission" 8081 }}{{ end }}
+{{- if $direct }}{{ $_ := set $metrics "delivery" 8081 }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- range $name, $rules := $egress }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- with index $ingress $name }}
+    # Public connections keep the address of the client.
+    - from:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    {{- if eq $name "clamav" }}
+    - from:
+        {{- range $role := list "mx" "imap" "submission" }}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: {{ $role }}}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 3310}
+    {{- end }}
+    {{- with index $metrics $name }}
+    - from:
+        {{- toYaml $keda | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ . }}}
+    {{- end }}
+  egress:
+    {{- toYaml $rules | nindent 4 }}
+{{- end }}

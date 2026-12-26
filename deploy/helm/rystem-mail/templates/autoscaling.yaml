@@ -1,0 +1,80 @@
+{{- $root := . -}}
+{{- $v := .Values -}}
+{{- if not $v.maintenance }}
+{{- range $name, $workload := include "rystem.model" . | fromYaml }}
+{{- $service := index $v.services $name }}
+{{- if $service.autoscaling }}
+{{- if $workload.metricsPort }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  minReplicaCount: {{ $service.minReplicas }}
+  maxReplicaCount: {{ $service.maxReplicas }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    {{- $connections := has $name (list "mx" "imap" "submission") }}
+    - type: metrics-api
+      metadata:
+        url: http://{{ $name }}-metrics.{{ $root.Release.Namespace }}.svc.cluster.local:{{ $workload.metricsPort }}/metrics/scaling
+        format: prometheus
+        {{- if $connections }}
+        valueLocation: rystem_connections_open
+        targetValue: {{ $service.connectionsTarget | quote }}
+        # Each replica reports its own connections.
+        aggregateFromKubeServiceEndpoints: "true"
+        aggregationType: sum
+        {{- else }}
+        valueLocation: rystem_delivery_backlog
+        # Every replica reports the same backlog, so one answer is read.
+        targetValue: {{ $service.backlogTarget | quote }}
+        {{- end }}
+{{- else }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $service.minReplicas }}
+  maxReplicas: {{ $service.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $service.cpuTarget }}}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and $v.mail.enabled $v.services.clamav.autoscaling }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: clamav
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: clamav
+  minReplicas: {{ $v.services.clamav.minReplicas }}
+  maxReplicas: {{ $v.services.clamav.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $v.services.clamav.cpuTarget }}}
+{{- end }}
+{{- end }}

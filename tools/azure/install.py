@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Install or update the whole Azure installation (specification 007, profile GM-A).
+"""Install or update the whole Azure installation on Kubernetes (specification 007, ADR 0275).
 
-    python3 tools/azure/install.py my-installation.tfvars.json
+    python3 tools/azure/install.py my-installation.json
 
-Needs Terraform, the Azure CLI (signed in) and git. The workstation only talks to the Azure management
-API: images are built by the registry, and secrets and the database are handled by jobs inside the
-virtual network. Safe to run again after a failure and to apply a newer commit. See docs/azure-install.md.
+Needs Terraform, the Azure CLI (signed in), kubectl, kubelogin, Helm and git. Images are built by the registry;
+keys, database, schema and grants are handled by jobs in the cluster. Safe to run again after a failure and to
+apply a newer commit. See docs/azure-install.md.
 """
 import argparse
-import base64
+import copy
 import dataclasses
 import fnmatch
 import getpass
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -26,21 +27,90 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
-TERRAFORM = ROOT / "infra" / "azure" / "install"
-PROVIDERS = ("Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.ContainerService", "Microsoft.DBforPostgreSQL",
-             "Microsoft.KeyVault", "Microsoft.ManagedIdentity", "Microsoft.Network", "Microsoft.OperationalInsights",
-             "Microsoft.Storage")
+TERRAFORM = ROOT / "infra" / "azure" / "aks"
+CHART = ROOT / "deploy" / "helm" / "rystem-mail"
+PRESETS = Path(__file__).resolve().parent / "presets"
+NAMESPACE = "rystem"
+RELEASE = "rystem"
+PROVIDERS = ("Microsoft.ContainerRegistry", "Microsoft.ContainerService", "Microsoft.DBforPostgreSQL",
+             "Microsoft.Insights", "Microsoft.KeyVault", "Microsoft.ManagedIdentity", "Microsoft.Network",
+             "Microsoft.OperationalInsights", "Microsoft.Storage")
 # What Contributor lacks is roleAssignments/write; a subscription without it fails halfway through.
 REQUIRED_ACTIONS = ("Microsoft.Resources/subscriptions/resourceGroups/write",
                     "Microsoft.Authorization/roleAssignments/write")
 TIERS = {"B": "Burstable", "GP": "GeneralPurpose", "MO": "MemoryOptimized"}
-JOBS = ("seed", "db-prepare", "db-migrate", "db-grant")
+# Default max_connections of Flexible Server by size; other sizes need database.max_connections.
+MAX_CONNECTIONS = {"B_Standard_B1ms": 50, "B_Standard_B2s": 429, "B_Standard_B2ms": 859,
+                   "GP_Standard_D2ds_v5": 859, "GP_Standard_D4ds_v5": 1718, "GP_Standard_D8ds_v5": 3437,
+                   "GP_Standard_D2s_v3": 859, "GP_Standard_D4s_v3": 1718}
+# Same names as infra/azure/aks, the chart and deploy/database/roles (contract test).
+CAPABILITIES = {
+    "Postgres": "rystem_auth", "PostgresTenant": "rystem_tenant", "PostgresApiKeyIngress": "rystem_api_key_ingress",
+    "PostgresApiKeyAuthentication": "rystem_api_key_auth", "PostgresApiKeySendAuthorization": "rystem_api_key_send",
+    "PostgresEmailOutbox": "rystem_outbox_enqueue", "PostgresOutboxStatus": "rystem_outbox_status",
+    "PostgresDnsWorker": "rystem_dns_worker", "PostgresOutboxRetention": "rystem_outbox_retention",
+    "PostgresOutboxWorker": "rystem_outbox_worker", "PostgresDkimSigning": "rystem_signing",
+    "PostgresFeedbackCorrelation": "rystem_feedback_correlation", "PostgresRecipientBounce": "rystem_bounce_feedback",
+    "PostgresDnsProvisioning": "rystem_dns_provisioning", "PostgresMx": "rystem_mx",
+    "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
+    "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
+    "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
+}
+# Encrypts stored mail; exists only with mail.
+CONTENT_SECRET = "content-encryption-key"
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
            "relay-credential-key")
-# Encrypts stored mail; exists only with a mail server.
-CONTENT_SECRET = "content-encryption-key"
 PASSWORD_SECRET = "initial-admin-password"
 SECRET_API = "?api-version=2023-07-01"
+CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
+CERT_MANAGER_VERSION = "v1.22.0"
+# Image index digests of that release.
+CERT_MANAGER_DIGESTS = {
+    "controller": "sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802",
+    "webhook": "sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b",
+    "cainjector": "sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca",
+    "acmesolver": "sha256:e2ee200a9dbff9adc03965c64177513412deae42f7a5b838f75567b58c5b9cbb",
+    "startupapicheck": "sha256:311055fc234654f6a1fa2d2ab3056e4e50c78bd5bad8874122da53ff19cb151b",
+}
+# Installed here, not as the AKS add-on: KEDA before 2.20 adds up the figures of every service of the namespace
+# (kedacore/keda#7641), and the add-on of Kubernetes 1.36 is 2.19.
+KEDA_CHART = "keda"
+KEDA_REPOSITORY = "https://kedacore.github.io/charts"
+KEDA_VERSION = "2.21.2"
+# Image index digests of that release.
+KEDA_DIGESTS = {
+    "keda": "sha256:23a924c8e5af169e337d6dd2615428b568e7512aeafb09cf292805ddd623a9f0",
+    "metricsApiServer": "sha256:312450410c89ef0e0aa0d3f93457f6ffa474d34931da2050d45e4ff63fe7c3ca",
+    "webhooks": "sha256:6cdf87de6a64d0822bc575d6a630d77256ebc5ec64a8e4de3b3d021192ab8804",
+}
+LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory"
+SERVICES = ("portal", "api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery", "clamav")
+SERVICE_KEYS = {"autoscaling": "autoscaling", "min_replicas": "minReplicas", "max_replicas": "maxReplicas",
+                "cpu_target": "cpuTarget", "connections_target": "connectionsTarget",
+                "backlog_target": "backlogTarget", "storage": "storage", "storage_class": "storageClass"}
+HOSTS = {"portal": "portal", "api": "api", "user": "user", "mx": "mx", "imap": "imap", "submission": "smtp",
+         "egress": "out"}
+HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def _shape(*keys):
+    return {key: None for key in keys}
+
+
+# Every setting an operator may give; anything else is refused.
+SHAPE = {
+    **_shape("subscription_id", "location", "name", "preset", "operator_ip_ranges", "portal_ip_ranges", "domain",
+             "dns_zone_id", "acme_email", "acme_server", "high_availability", "email_templates", "spf_include",
+             "dns_providers", "dns_provisioning_zone_ids", "log_daily_quota_gb", "tags"),
+    "hostnames": _shape(*HOSTS),
+    "mail": _shape("enabled", "direct_delivery", "egress_check_url"),
+    "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
+                "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
+                "user_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb")},
+    "database": _shape("sku", "storage_mb", "high_availability", "max_connections", "pool_size"),
+    "services": {name: _shape(*SERVICE_KEYS) for name in SERVICES},
+    "resources": {name: _shape("requests", "limits") for name in (*SERVICES, "edge", "unbound", "job")},
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,12 +137,17 @@ IMAGES = {
                         "resolver.sh": "infra/azure/images/resolver.sh"}),
     "database": _image("database", "infra/azure/images/database.Dockerfile",
                        {"database.sh": "infra/azure/images/database.sh"}),
-    "seed": _image("seed", "infra/azure/images/seed.Dockerfile", {"seed_secrets.py": "tools/azure/seed_secrets.py"}),
+    "seed": _image("seed", "infra/azure/images/seed.Dockerfile",
+                   {name: f"tools/azure/{name}" for name in ("seed_secrets.py", "pod_secrets.py",
+                                                             "workload_identity.py")}),
     "mailhost": _image("mailhost", "deploy/Dockerfile", {".": "."}, "mailhost"),
     "clamav": _image("clamav", "infra/azure/images/clamav.Dockerfile", {}),
 }
-# Built only for an installation with a mail server.
+# Built only for an installation with mail.
 MAIL_IMAGES = ("mailhost", "clamav")
+CHART_IMAGES = {"application": "application", "mailhost": "mailhost", "portal_edge": "portalEdge",
+                "api_edge": "apiEdge", "resolver": "resolver", "database": "database", "seed": "tools",
+                "clamav": "clamav"}
 
 
 class InstallError(Exception):
@@ -149,31 +224,6 @@ def resolve_ipv4(name):
         return set()
 
 
-def server_script(files):
-    """Writes the deployment onto the mail server and runs it; none of the files holds a secret."""
-    lines = ["#!/bin/sh", "set -eu", "install -d -m 0755 /etc/rystem /opt/rystem"]
-    for name, text in sorted(files.items()):
-        folder = "/opt/rystem" if name == "mail.sh" else "/etc/rystem"
-        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-        # Replaced whole: a certificate renewal may run the script meanwhile.
-        lines.append(f"printf '%s' '{encoded}' | base64 -d > {folder}/{name}.new")
-        if name == "mail.sh":
-            lines.append(f"chmod 0755 {folder}/{name}.new")
-        lines.append(f"mv -f {folder}/{name}.new {folder}/{name}")
-    lines.append("/opt/rystem/mail.sh deploy")
-    return "\n".join(lines) + "\n"
-
-
-STOP_SCRIPT = """#!/bin/sh
-set -eu
-if [ -x /opt/rystem/mail.sh ]; then /opt/rystem/mail.sh stop; else echo RYSTEM_STOP_OK; fi
-"""
-
-
-def address_records(mail):
-    return "\n".join(f"  {name}  A  {mail['public_ip']}" for name in mail["hostnames"])
-
-
 def ask_password():
     value = os.environ.get("RYSTEM_INITIAL_PASSWORD")
     if value:
@@ -189,10 +239,188 @@ def ask_confirmation(text):
     return input(f"{text} Type yes to continue: ").strip().lower() == "yes"
 
 
+# Settings --------------------------------------------------------------------------------------------------
+
+def merge(base, extra):
+    result = copy.deepcopy(base)
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def _unknown(value, shape, path=""):
+    if not isinstance(value, dict):
+        raise InstallError(f"{path.rstrip('.') or 'The settings'} is an object; see docs/azure-install.md.")
+    for key, item in value.items():
+        if key not in shape:
+            raise InstallError(f"Unknown setting {path}{key}. See docs/azure-install.md.")
+        if shape[key] is not None and item is not None:
+            _unknown(item, shape[key], f"{path}{key}.")
+
+
+# The same rule as infra/azure/aks: private and loopback ranges never reach the public side.
+PRIVATE = tuple(ipaddress.ip_network(item) for item in ("0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12",
+                                                        "192.168.0.0/16"))
+
+
+def _public_ranges(value):
+    try:
+        networks = [ipaddress.ip_network(item, strict=True) for item in value]
+    except (ValueError, TypeError):
+        return False
+    return all(n.version == 4 and n.prefixlen >= 16 and not any(n.subnet_of(p) for p in PRIVATE) for n in networks)
+
+
+def hostnames(settings):
+    mail = settings["mail"]
+    names = ["portal", "api", *(["user", "mx", "imap", "submission"] if mail["enabled"] else []),
+             *(["egress"] if mail["direct_delivery"] else [])]
+    given = settings.get("hostnames") or {}
+    domain = settings.get("domain")
+    result = {}
+    for name in names:
+        host = given.get(name) or (f"{HOSTS[name]}.{domain}" if domain else None)
+        if not host or not HOST.fullmatch(host):
+            raise InstallError(f"Set domain (for names such as portal.<domain>) or hostnames.{name}.")
+        result[name] = host
+    return result
+
+
+def load_settings(path):
+    try:
+        given = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise InstallError(f"Cannot read {path}: {error}") from None
+    _unknown(given, SHAPE)
+    preset = given.get("preset") or "economy"
+    if preset not in ("economy", "high-availability"):
+        raise InstallError("preset is economy or high-availability.")
+    settings = merge(json.loads((PRESETS / f"{preset}.json").read_text(encoding="utf-8")), given)
+    settings["preset"] = preset
+    settings["mail"] = merge({"enabled": False, "direct_delivery": False, "egress_check_url": None},
+                             given.get("mail") or {})
+
+    for key in ("subscription_id", "location", "name", "operator_ip_ranges", "acme_email", "dns_zone_id"):
+        if not settings.get(key):
+            raise InstallError(f"The settings need {key}; see docs/azure-install.md.")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,18}[a-z0-9]", str(settings["name"])) or "--" in settings["name"]:
+        raise InstallError("name is 3 to 20 lowercase letters, digits and single hyphens.")
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", str(settings["acme_email"])):
+        raise InstallError("acme_email is the address the certificate authority may write to.")
+    if not re.fullmatch(r"/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/dnsZones/"
+                        r"[a-z0-9._-]+", str(settings["dns_zone_id"])):
+        raise InstallError("dns_zone_id is the resource ID of a public Azure DNS zone.")
+    for key in ("operator_ip_ranges", "portal_ip_ranges"):
+        ranges = settings.get(key)
+        if ranges and (not isinstance(ranges, list) or len(ranges) > 20 or not _public_ranges(ranges)):
+            raise InstallError(f"{key} lists up to 20 public IPv4 ranges such as 203.0.113.10/32, at most /16.")
+    for key, value in (("high_availability", settings["high_availability"]),
+                       ("email_templates", settings.get("email_templates", False)),
+                       ("mail.enabled", settings["mail"]["enabled"]),
+                       ("mail.direct_delivery", settings["mail"]["direct_delivery"])):
+        if not isinstance(value, bool):
+            raise InstallError(f"{key} is true or false, without quotes.")
+    mail = settings["mail"]
+    if mail["direct_delivery"]:
+        if not mail["enabled"]:
+            raise InstallError("mail.direct_delivery needs mail.enabled.")
+        if not re.fullmatch(r"https://[A-Za-z0-9._~:/?&=%-]+", str(mail["egress_check_url"])):
+            raise InstallError("Direct delivery needs mail.egress_check_url, an HTTPS service that answers with the "
+                               "address it sees.")
+    for name, service in settings["services"].items():
+        low, high = service.get("min_replicas"), service.get("max_replicas")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (low, high)) or not 1 <= low <= high <= 100:
+            raise InstallError(f"services.{name} needs 1 <= min_replicas <= max_replicas <= 100.")
+    database = settings["database"]
+    if not database.get("max_connections") and database["sku"] not in MAX_CONNECTIONS:
+        raise InstallError(f"Set database.max_connections for {database['sku']}: its default is not known here.")
+    hostnames(settings)
+    return settings
+
+
+def terraform_variables(settings, existing_secrets, reverse_dns):
+    cluster, database = settings["cluster"], settings["database"]
+    variables = {
+        "subscription_id": settings["subscription_id"], "location": settings["location"], "name": settings["name"],
+        "operator_ip_ranges": settings["operator_ip_ranges"], "dns_zone_id": settings["dns_zone_id"],
+        "kubernetes_version": cluster["kubernetes_version"], "sku_tier": cluster["sku_tier"],
+        "zones": cluster["zones"], "system_pool": cluster["system_pool"], "user_pool": cluster.get("user_pool"),
+        "postgres_sku": database["sku"], "postgres_storage_mb": database["storage_mb"],
+        "postgres_high_availability": database["high_availability"],
+        "postgres_max_connections": database.get("max_connections"),
+        "mail": settings["mail"]["enabled"], "direct_delivery": settings["mail"]["direct_delivery"],
+        "hostnames": hostnames(settings), "dns_providers": settings.get("dns_providers") or [],
+        "dns_provisioning_zone_ids": settings.get("dns_provisioning_zone_ids") or [],
+        "log_daily_quota_gb": settings.get("log_daily_quota_gb"), "tags": settings.get("tags") or {},
+        "existing_secrets": sorted(existing_secrets), "reverse_dns": reverse_dns,
+    }
+    return variables
+
+
+def chart_values(settings, outputs, registry, digests):
+    mail, database = settings["mail"], settings["database"]
+    providers = set(settings.get("dns_providers") or [])
+    if settings.get("dns_provisioning_zone_ids"):
+        providers.add("azure_dns")
+    services = {name: {SERVICE_KEYS[key]: value for key, value in service.items()}
+                for name, service in settings["services"].items()}
+    values = {
+        "images": {"registry": registry,
+                   **{CHART_IMAGES[key]: {"digest": digest} for key, digest in digests.items()}},
+        "hostnames": {name: host for name, host in hostnames(settings).items() if name != "egress"},
+        "portal": {"allowedRanges": settings.get("portal_ip_ranges") or []},
+        "database": {"poolSize": database["pool_size"],
+                     "maxConnections": database.get("max_connections") or MAX_CONNECTIONS[database["sku"]]},
+        "mail": {"enabled": mail["enabled"], "directDelivery": mail["direct_delivery"],
+                 "egressCheckUrl": mail["egress_check_url"] or ""},
+        "features": {"emailTemplates": settings.get("email_templates", False),
+                     "spfInclude": settings.get("spf_include") or "", "dnsProviders": sorted(providers)},
+        "certificates": {"issuer": {"email": settings["acme_email"],
+                                    "server": settings.get("acme_server") or LETS_ENCRYPT}},
+        "highAvailability": settings["high_availability"],
+        "services": services,
+    }
+    if settings.get("resources"):
+        values["resources"] = settings["resources"]
+    return merge(outputs, values)
+
+
+def placeholder_outputs(settings):
+    """Stands in for the Azure values, so the chart can check the settings before anything is created."""
+    zero = "00000000-0000-4000-8000-000000000000"
+    names = ["portal", "api", "user", "mail"]
+    return {
+        "azure": {
+            "tenantId": zero, "keyVaultName": "pending-vault", "keyVaultUri": "https://pending.vault.azure.net/",
+            "storageAccount": "pending", "dataProtectionKeyVersion": "0" * 32, "adminName": "pending",
+            "loadBalancer": {"resourceGroup": "pending", "publicIpNames": {name: "pending" for name in names}},
+            "identities": {"capabilities": {name: zero for name in CAPABILITIES}, "principals": {},
+                           "owner": zero, "admin": zero, "seed": zero, "content": zero, "keyring": zero, "dns": zero,
+                           "secrets": {name: zero for name in (*names, "dispatch", "delivery")}},
+        },
+        "database": {"host": "pending.postgres.database.azure.com"},
+        "certificates": {"issuer": {"acmeClientId": zero, "dnsZone": {
+            "subscriptionId": zero, "resourceGroup": "pending", "name": "pending.example"}}},
+    }
+
+
+def database_changes(old, new):
+    """Whether the database jobs of this release may change what the running applications rely on."""
+    def relevant(values):
+        images = values.get("images") or {}
+        return ([(images.get(name) or {}).get("digest") for name in ("application", "mailhost", "database")],
+                (values.get("features") or {}).get("emailTemplates"), (values.get("mail") or {}).get("enabled"),
+                (values.get("mail") or {}).get("directDelivery"))
+    return relevant(old) != relevant(new)
+
+
 class Installer:
     def __init__(self, settings, run=execute, password=ask_password, confirm=ask_confirmation, sleep=time.sleep,
                  probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which,
-                 resolve=resolve_ipv4, remove_mail_server=False):
+                 resolve=resolve_ipv4, remove_mail=False):
         self.settings_file = Path(settings).resolve()
         self.run = run
         self.password = password
@@ -204,9 +432,9 @@ class Installer:
         self.assume_yes = assume_yes
         self.which = which
         self.resolve = resolve
-        self.remove_mail_server = remove_mail_server
+        self.remove_mail = remove_mail
 
-    # Terraform ---------------------------------------------------------------------------------------------
+    # Commands ------------------------------------------------------------------------------------------------
 
     def terraform(self, *args, capture=False):
         return self.run(["terraform", f"-chdir={TERRAFORM}", *args], capture=capture)
@@ -217,14 +445,15 @@ class Installer:
         raw = self.terraform("output", "-json", f"-state={self.state}", capture=True)
         return {name: item["value"] for name, item in json.loads(raw or "{}").items()}
 
-    def apply(self, images, release):
+    def apply(self, existing_secrets, reverse_dns):
         with tempfile.TemporaryDirectory() as directory:
-            phase = Path(directory) / "phase.tfvars.json"
-            phase.write_text(json.dumps({"images": images, "app_release": release}), encoding="utf-8")
+            variables = Path(directory) / "installation.tfvars.json"
+            variables.write_text(json.dumps(terraform_variables(self.settings, existing_secrets, reverse_dns)),
+                                 encoding="utf-8")
             for attempt in (1, 2):
                 try:
                     self.terraform("apply", "-input=false", "-auto-approve", f"-state={self.state}",
-                                   f"-var-file={self.settings_file}", f"-var-file={phase}")
+                                   f"-var-file={variables}")
                     break
                 except CommandError:
                     if attempt == 2:
@@ -236,38 +465,22 @@ class Installer:
                     self.sleep(90)
         return self.outputs()
 
-    # Steps ---------------------------------------------------------------------------------------------------
+    def kubectl(self, *args, capture=True):
+        return self.run(["kubectl", "--kubeconfig", str(self.kubeconfig), *args], capture=capture)
 
-    def load_settings(self):
-        try:
-            settings = json.loads(self.settings_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise InstallError(f"Cannot read {self.settings_file}: {error}") from None
-        required = ("subscription_id", "location", "name", "operator_ip_ranges")
-        if not isinstance(settings, dict) or any(not settings.get(key) for key in required):
-            raise InstallError(f"The settings need {', '.join(required)}.")
-        if {"images", "app_release"} & settings.keys():
-            raise InstallError("images and app_release are managed by the installer; remove them from the settings.")
-        unknown = sorted(settings.keys() - declared_variables())
-        if unknown:
-            raise InstallError(f"Unknown settings: {', '.join(unknown)}. See docs/azure-install.md.")
-        if not isinstance(settings.get("email_templates", False), bool):
-            raise InstallError("email_templates is true or false, without quotes.")
-        if settings.get("mail_server") is not None and not isinstance(settings["mail_server"], dict):
-            raise InstallError("mail_server is an object; see docs/azure-install.md.")
-        if self.remove_mail_server and settings.get("mail_server") is not None:
-            raise InstallError("--remove-mail-server deletes the mail server; remove mail_server from the settings too.")
-        self.settings = settings
-        self.state = self.settings_file.parent / f"{settings['name']}.tfstate"
+    def helm(self, *args, capture=True):
+        return self.run(["helm", *args, "--kubeconfig", str(self.kubeconfig)], capture=capture)
 
-    def require_committed_sources(self):
-        # Terraform reads the edge and grant files from disk; the images are built from the commit.
-        changes = self.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"])
-        if changes:
-            raise InstallError(f"Commit or stash the changes of the checkout first:\n{changes}")
+    def with_values(self, values, action):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "values.json"
+            path.write_text(json.dumps(values), encoding="utf-8")
+            return action(path)
+
+    # Checks --------------------------------------------------------------------------------------------------
 
     def require_tools(self):
-        needed = ["git", "az", "terraform", *(["docker"] if self.local_build else [])]
+        needed = ["git", "az", "terraform", "kubectl", "kubelogin", "helm", *(["docker"] if self.local_build else [])]
         missing = [name for name in needed if self.which(name) is None]
         if missing:
             raise InstallError(f"Install {', '.join(missing)} first; see docs/azure-install.md.")
@@ -280,6 +493,12 @@ class Installer:
             raise InstallError(f"Cannot read the Terraform version: {error}") from None
         if major != 1 or minor < 9:
             raise InstallError(f"Terraform 1.9 or a later 1.x is needed; this is {version}.")
+
+    def require_committed_sources(self):
+        # Terraform and the chart read deploy/ from disk; the images are built from the commit.
+        changes = self.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"])
+        if changes:
+            raise InstallError(f"Commit or stash the changes of the checkout first:\n{changes}")
 
     def sign_in(self):
         subscription = self.settings["subscription_id"]
@@ -308,7 +527,8 @@ class Installer:
     def check_resource_groups(self):
         if self.state.is_file():
             return
-        for group in (f"{self.settings['name']}-rg", f"{self.settings['name']}-aca-rg"):
+        name = self.settings["name"]
+        for group in (f"{name}-rg", f"{name}-addresses-rg", f"{name}-aks-nodes-rg"):
             if self.run(["az", "group", "exists", "--name", group]) == "true":
                 raise InstallError(
                     f"The resource group {group} exists but {self.state} does not. Restore that state file (an "
@@ -317,8 +537,7 @@ class Installer:
 
     def check_database_offer(self):
         """New subscriptions are often refused PostgreSQL in some regions."""
-        location = self.settings["location"]
-        sku = self.settings.get("postgres_sku") or "B_Standard_B1ms"
+        location, sku = self.settings["location"], self.settings["database"]["sku"]
         try:
             offer = json.loads(self.run(["az", "postgres", "flexible-server", "list-skus", "--location", location,
                                          "--output", "json"]))[0]
@@ -336,27 +555,39 @@ class Installer:
         tier, _, size = sku.partition("_")
         sizes = editions.get(TIERS.get(tier, "").lower(), [])
         if size.lower() not in (name.lower() for name in sizes):
-            raise InstallError(f"PostgreSQL {sku} is not offered in {location}; set postgres_sku or location.")
+            raise InstallError(f"PostgreSQL {sku} is not offered in {location}; set database.sku or location.")
         if "17" not in versions:
             raise InstallError(f"PostgreSQL 17 is not offered in {location}; choose another location.")
 
-    def register_providers(self):
-        print("Registering resource providers...")
-        for namespace in (*PROVIDERS, *(["Microsoft.Compute"] if self.settings.get("mail_server") else [])):
-            self.run(["az", "provider", "register", "--namespace", namespace, "--wait"])
+    def check_chart(self):
+        """The chart refuses settings that cannot work, such as more connections than the database offers."""
+        values = chart_values(self.settings, placeholder_outputs(self.settings), "pending.azurecr.io",
+                              {key: "sha256:" + "0" * 64 for key in IMAGES})
+        try:
+            self.with_values(values, lambda path: self.run(
+                ["helm", "template", RELEASE, str(CHART), "--namespace", NAMESPACE, "--values", str(path)]))
+        except CommandError as error:
+            raise InstallError(f"These settings cannot be installed. {error.detail}") from None
 
-    def secret(self, vault_id, name):
-        """Metadata of a secret through the management API, which never returns its value."""
+    # Secrets and images --------------------------------------------------------------------------------------
+
+    def secret_exists(self, vault_id, name):
+        """Read through the management API, which never returns the value."""
         url = f"https://management.azure.com{vault_id}/secrets/{name}{SECRET_API}"
         try:
-            return json.loads(self.run(["az", "rest", "--method", "get", "--url", url]))
+            self.run(["az", "rest", "--method", "get", "--url", url])
+            return True
         except CommandError as error:
             if "NotFound" in error.detail or "Not Found" in error.detail:
-                return None
+                return False
             raise
 
+    def existing_secrets(self, vault_id):
+        names = (*SECRETS, CONTENT_SECRET, PASSWORD_SECRET)
+        return [name for name in names if self.secret_exists(vault_id, name)]
+
     def ensure_initial_password(self, vault_id):
-        if self.secret(vault_id, PASSWORD_SECRET) is not None:
+        if self.secret_exists(vault_id, PASSWORD_SECRET):
             return
         value = self.password()
         if not 20 <= len(value) <= 128 or not value.strip():
@@ -379,13 +610,12 @@ class Installer:
             raise
 
     def build_images(self, registry):
-        with_mail = self.settings.get("mail_server") is not None
         commit = self.run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"])
         digests = {}
         with tempfile.TemporaryDirectory() as directory:
             contexts = None
             for key, image in IMAGES.items():
-                if key in MAIL_IMAGES and not with_mail:
+                if key in MAIL_IMAGES and not self.settings["mail"]["enabled"]:
                     continue
                 reference = f"{image.repository}:{commit}"
                 digests[key] = self.digest(registry["name"], reference)
@@ -418,233 +648,267 @@ class Installer:
                     "TasksOperationsNotAllowed (common with free credits) or 'toomanyrequests' (Docker Hub limit), "
                     "run again with --local-build, which needs Docker.") from None
 
-    def run_job(self, resource_group, job):
-        name = f"{self.settings['name']}-{job}"
-        scope = ["--name", name, "--resource-group", resource_group]
-        for attempt in range(1, 4):
-            print(f"Running job {name}...")
+    # Cluster -------------------------------------------------------------------------------------------------
+
+    def connect(self, cluster):
+        """A kubeconfig of this installation only; it holds no credential, kubelogin uses the Azure CLI sign-in."""
+        self.run(["az", "aks", "get-credentials", "--resource-group", cluster["resource_group"], "--name",
+                  cluster["name"], "--file", str(self.kubeconfig), "--overwrite-existing", "--output", "none"])
+        self.run(["kubelogin", "convert-kubeconfig", "--login", "azurecli", "--kubeconfig", str(self.kubeconfig)])
+        for attempt in range(40):
             try:
-                execution = self.run(["az", "containerapp", "job", "start", *scope, "--query", "name",
-                                      "--output", "tsv"])
-            except CommandError as error:
-                status = f"not started ({error.detail[-500:]})"
-            else:
-                status = self.wait_for_job(name, scope, execution)
-            if status == "Succeeded":
+                self.kubectl("get", "namespace", "default")
                 return
-            if attempt < 3:
-                print(f"Job {name} ended as {status}; new permissions can take minutes. Retrying...")
-                self.sleep(90)
-        raise InstallError(
-            f"Job {name} did not succeed; the applications were not changed. Read its log with "
-            f"(after: az extension add --name containerapp) "
-            f"az containerapp job logs show --name {name} --resource-group {resource_group} --container {job}. "
-            "Then run the installer again.")
-
-    def wait_for_job(self, name, scope, execution):
-        """A started execution is followed to its end: a second one must never run beside it."""
-        check = (f"Check it with: az containerapp job execution list --name {name} "
-                 f"--resource-group {scope[-1]}. Then run the installer again.")
-        errors = 0
-        for _ in range(180):
-            try:
-                status = self.run(["az", "containerapp", "job", "execution", "show", *scope, "--job-execution-name",
-                                   execution, "--query", "properties.status", "--output", "tsv"])
-                errors = 0
             except CommandError as error:
-                errors += 1
-                if errors >= 6:
-                    raise InstallError(f"Cannot read the status of job {name}. {error.detail} {check}") from None
-                status = None
-            if status in ("Succeeded", "Failed", "Degraded", "Stopped"):
-                return status
-            self.sleep(10)
-        raise InstallError(f"Job {name} did not finish in 30 minutes. {check}")
+                if attempt == 39:
+                    raise InstallError(f"The cluster does not accept this account yet. {error.detail} Run the "
+                                       "installer again from an address in operator_ip_ranges.") from None
+                self.sleep(15)
 
-    def bind_domain(self, resource_group, domain):
-        scope = ["--resource-group", resource_group, "--name", domain["app_name"]]
-        bound = json.loads(self.run(["az", "containerapp", "hostname", "list", *scope, "--output", "json"]) or "[]")
-        if any(item["name"] == domain["hostname"] and item.get("bindingType") == "SniEnabled" for item in bound):
-            return
-        if not self.settings.get("dns_zone_id"):
-            print(f"Create these DNS records for {domain['hostname']}:\n"
-                  f"  {domain['hostname']}  CNAME  {domain['cname_target']}\n"
-                  f"  {domain['txt_name']}  TXT  {domain['txt_value']}\n"
-                  "If the zone has CAA records, they must allow digicert.com.")
-            if not self.confirm("Are both records published?"):
-                print("The custom name is not bound yet. Run the installer again after publishing the records.")
-                return
-        hostname = ["--hostname", domain["hostname"]]
-        if not any(item["name"] == domain["hostname"] for item in bound):
-            self.run(["az", "containerapp", "hostname", "add", *scope, *hostname])
-        print("Requesting the free managed certificate; this can take several minutes...")
-        self.run(["az", "containerapp", "hostname", "bind", *scope, *hostname, "--environment",
-                  domain["environment"], "--validation-method", "CNAME"])
+    def release_mail_addresses(self, cluster):
+        """The load balancer holds the addresses of the mail services; Terraform cannot delete them until then."""
+        print("Closing the public ports of mail...")
+        self.connect(cluster)
+        self.kubectl("-n", NAMESPACE, "delete", "service", "user", "mx", "imap", "submission", "--ignore-not-found",
+                     "--wait=true", "--timeout=10m")
 
-    # Mail server ---------------------------------------------------------------------------------------------
+    def prepare_namespace(self):
+        document = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NAMESPACE, "labels": {
+            # The cluster itself refuses pods that would run as root or with privileges.
+            "pod-security.kubernetes.io/enforce": "restricted"}}}
+        self.with_values(document, lambda path: self.kubectl("apply", "-f", str(path)))
 
-    def run_on_server(self, resource_group, vm, script):
-        """Through the management API: the server needs no open management port. Azure reports success even when
-        the script failed, so callers look for the line the script prints last."""
+    def install_cert_manager(self):
+        values = {"crds": {"enabled": True}, "podLabels": {"azure.workload.identity/use": "true"},
+                  "image": {"digest": CERT_MANAGER_DIGESTS["controller"]},
+                  **{name: {"image": {"digest": CERT_MANAGER_DIGESTS[name]}}
+                     for name in ("webhook", "cainjector", "acmesolver", "startupapicheck")}}
+        print("Installing cert-manager...")
+        self.with_values(values, lambda path: self.helm(
+            "upgrade", "--install", "cert-manager", CERT_MANAGER_CHART, "--version", CERT_MANAGER_VERSION,
+            "--namespace", "cert-manager", "--create-namespace", "--values", str(path), "--wait", "--timeout", "10m"))
+
+    def install_keda(self):
+        values = {"image": {name: {"tag": f"{KEDA_VERSION}@{digest}"} for name, digest in KEDA_DIGESTS.items()}}
+        print("Installing KEDA...")
+        self.with_values(values, lambda path: self.helm(
+            "upgrade", "--install", "keda", KEDA_CHART, "--repo", KEDA_REPOSITORY, "--version", KEDA_VERSION,
+            "--namespace", "keda", "--create-namespace", "--values", str(path), "--wait", "--timeout", "10m"))
+
+    def run_seed_job(self, values):
+        """Creates the missing keys before the releases that need their grants."""
+        manifest = self.with_values(values, lambda path: self.run(
+            ["helm", "template", RELEASE, str(CHART), "--namespace", NAMESPACE, "--values", str(path),
+             "--show-only", "templates/jobs.yaml", "--set", "jobs.only=seed"]))
+        print("Creating the runtime secrets...")
+        self.kubectl("-n", NAMESPACE, "delete", "job", "seed", "--ignore-not-found", "--wait=true")
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "server.sh"
-            path.write_text(script, encoding="utf-8", newline="\n")
-            try:
-                self.run(["az", "vm", "start", "--resource-group", resource_group, "--name", vm, "--output", "none"])
-                answer = self.run(["az", "vm", "run-command", "invoke", "--resource-group", resource_group, "--name",
-                                   vm, "--command-id", "RunShellScript", "--scripts", f"@{path}", "--output", "json"])
-                return "\n".join(item.get("message", "") for item in json.loads(answer)["value"])
-            except CommandError as error:
-                raise InstallError(f"Cannot run a command on the mail server {vm}. {error.detail} "
-                                   "Then run the installer again.") from None
-            except (ValueError, LookupError, TypeError, AttributeError):
-                raise InstallError(f"Unexpected answer of the run command on the mail server {vm}.") from None
-
-    def stop_mail_hosts(self, resource_group, mail):
-        print("Stopping the mail hosts while the database is updated...")
-        message = self.run_on_server(resource_group, mail["vm_name"], STOP_SCRIPT)
-        if "RYSTEM_STOP_OK" not in message:
-            raise InstallError(f"Could not stop the mail hosts; the database was not changed.\n{message}")
-
-    def records_lead_to(self, mail):
-        return all(mail["public_ip"] in self.resolve(name) for name in mail["hostnames"])
-
-    def deploy_mail(self, resource_group, mail, files):
-        automatic = " (created in your Azure DNS zone)" if self.settings.get("dns_zone_id") else ""
-        print(f"\nAddress records of the mail server{automatic}:\n{address_records(mail)}\n"
-              "If the zone has CAA records, they must allow letsencrypt.org.")
-        if not self.settings.get("dns_zone_id") and not self.records_lead_to(mail):
-            if not self.confirm("Are the address records published?"):
-                print("The mail server is not deployed yet. Publish the records and run the installer again.")
-                return False
-        print("Deploying the mail server; the first time takes several minutes...")
-        message = self.run_on_server(resource_group, mail["vm_name"], server_script(files))
-        if "RYSTEM_CERTIFICATE_PENDING" in message:
-            raise InstallError(
-                "The mail server could not get its certificates, so its hosts are not running. Each name needs:\n"
-                f"{address_records(mail)}\nWait for DNS and run the installer again. Let's Encrypt allows only a few "
-                f"failed attempts per hour.\n{message}")
-        if "RYSTEM_DEPLOY_OK" not in message:
-            raise InstallError("The mail server was not deployed; the portal and the API are installed. Fix the cause "
-                               f"and run the installer again.\n{message}")
-        return True
-
-    def set_reverse_dns(self, mail, images, release):
-        """Azure accepts a reverse name only once it resolves to the address."""
-        name = mail["hostnames"][0]
-        if release["reverse_fqdn"] == name or mail["public_ip"] not in self.resolve(name):
-            return
-        print(f"Setting the reverse DNS of {mail['public_ip']} to {name}...")
+            path = Path(directory) / "seed.yaml"
+            path.write_text(manifest, encoding="utf-8")
+            self.kubectl("-n", NAMESPACE, "apply", "-f", str(path))
         try:
-            self.apply(images, {**release, "reverse_fqdn": name})
-        except InstallError:
-            self.apply(images, release)
-            print("Reverse DNS is not set yet; Azure may not see the record. Run the installer again later.")
+            self.kubectl("-n", NAMESPACE, "wait", "--for=condition=complete", "job/seed", "--timeout=20m")
+        except CommandError:
+            raise InstallError(
+                "The seed job did not finish; the applications were not changed. Read its log with "
+                f"kubectl --kubeconfig {self.kubeconfig} -n {NAMESPACE} logs job/seed, then run the installer "
+                "again.") from None
 
-    def mail_summary(self, mail, user_url):
-        name = mail["hostnames"][0]
-        print(f"\nMail server: {name} ({mail['public_ip']}). Add your receiving domains in the portal; it shows the "
-              "MX and other records of each.")
-        if mail["direct_delivery"]:
+    def history(self):
+        try:
+            return json.loads(self.helm("history", RELEASE, "--namespace", NAMESPACE, "--output", "json"))
+        except CommandError as error:
+            if "not found" in error.detail.lower():
+                return []
+            raise
+
+    def release_values(self):
+        """The values of the last release, or None before the first successful one."""
+        history = self.history()
+        if history and history[-1].get("status", "").startswith("pending-"):
+            self.clear_unfinished(history)
+            history = self.history()
+        # Helm may mark an earlier failed attempt superseded: only a deployed revision is a working release.
+        if not any(item.get("status") == "deployed" for item in history):
+            return None
+        return json.loads(self.helm("get", "values", RELEASE, "--namespace", NAMESPACE, "--output", "json"))
+
+    def clear_unfinished(self, history):
+        """Helm keeps a release locked when the process that was changing it was stopped."""
+        finished = [item["revision"] for item in history if item.get("status") == "deployed"]
+        print("An earlier run was interrupted while releasing; clearing its unfinished release...")
+        if finished:
+            self.helm("rollback", RELEASE, str(finished[-1]), "--namespace", NAMESPACE)
+        else:
+            self.helm("uninstall", RELEASE, "--namespace", NAMESPACE, "--wait")
+
+    def upgrade(self, values):
+        try:
+            self.with_values(values, lambda path: self.helm(
+                "upgrade", "--install", RELEASE, str(CHART), "--namespace", NAMESPACE, "--values", str(path),
+                "--wait", "--timeout", "30m"))
+        except CommandError as error:
+            raise InstallError(
+                f"The release did not become ready. {error.detail} Look at the pods and job logs with "
+                f"kubectl --kubeconfig {self.kubeconfig} -n {NAMESPACE} get pods, then run the installer again.") \
+                from None
+
+    def deploy(self, values):
+        current = self.release_values()
+        if current is None:
+            portal = values["services"]["portal"]
+            if portal["autoscaling"] or portal["minReplicas"] > 1:
+                print("Starting the applications with one portal replica, which creates the shared key ring...")
+                self.upgrade(merge(values, {"services": {"portal": {
+                    "autoscaling": False, "minReplicas": 1, "maxReplicas": 1}}}))
+        elif database_changes(current, values):
+            print("Stopping the applications while the database is updated; senders retry their mail...")
+            self.upgrade(merge(values, {"maintenance": True, "jobs": {"enabled": False}}))
+            self.kubectl("-n", NAMESPACE, "wait", "--for=delete", "pod", "--selector", "rystem/database=true",
+                         "--timeout=10m")
+        print("Releasing...")
+        self.upgrade(values)
+
+    # Names ---------------------------------------------------------------------------------------------------
+
+    def publish_records(self, outputs):
+        """Records Terraform could not create: names outside the DNS zone, and their certificate challenges."""
+        zone = self.settings["dns_zone_id"].rsplit("/", 1)[1]
+        addresses = outputs["addresses"]
+        address = {"portal": "portal", "api": "api", "user": "user", "mx": "mail", "imap": "mail",
+                   "submission": "mail", "egress": "egress"}
+        lines = []
+        for name, host in hostnames(self.settings).items():
+            if host.endswith(f".{zone}"):
+                continue
+            record = f"  {host}  A  {addresses[address[name]]}"
+            if record not in lines:
+                lines.append(record)
+            if name != "egress":
+                challenge = f"  _acme-challenge.{host}  CNAME  {host.replace('.', '-')}.{zone}"
+                if challenge not in lines:
+                    lines.append(challenge)
+        if not lines:
+            return True
+        print("\nCreate these DNS records where the names are hosted:\n" + "\n".join(lines) + "\n"
+              "CAA records, if any, must allow letsencrypt.org.")
+        if self.assume_yes or self.confirm("Are these records published?"):
+            return True
+        print("The applications are not released yet. Publish the records and run the installer again.")
+        return False
+
+    def summary(self, outputs, hosts):
+        addresses = outputs["addresses"]
+        ranges = self.settings.get("portal_ip_ranges")
+        print(f"\nPortal ({'only from ' + ', '.join(ranges) if ranges else 'public'}): https://{hosts['portal']}\n"
+              f"Public API: https://{hosts['api']}\n"
+              "Sign in as 'admin' with the initial password, change it and enroll the second factor.\n"
+              f"Outbound connections of the cluster come from {addresses['egress']}.\n"
+              f"Keep {self.state.name} private and backed up: it describes the installation.")
+        if not self.settings["mail"]["enabled"]:
+            return
+        print(f"\nMail server {hosts['mx']} ({addresses['mail']}), IMAP {hosts['imap']}:993, "
+              f"SMTP {hosts['submission']}:465 or 587. Page of mail users: https://{hosts['user']}\n"
+              "Add your receiving domains in the portal; it shows the MX and other records of each.\n"
+              "Back up the content encryption key of the key vault: without it stored mail cannot be read.")
+        if self.settings["mail"]["direct_delivery"]:
             print(f"Direct delivery: in 'Platform delivery' add a sending address with public address "
-                  f"{mail['public_ip']}, local address {mail['private_ip']} and EHLO name {name}, and publish\n"
-                  f"  v=spf1 ip4:{mail['public_ip']} -all\nunder the SPF record name you enter there.")
-        if user_url:
-            print(f"Page of mail users (public): {user_url}")
-        print("Back up the content encryption key of the key vault: without it stored mail cannot be read.")
+                  f"{addresses['egress']}, local address 0.0.0.0 and EHLO name {hosts['egress']}, and publish\n"
+                  f"  v=spf1 ip4:{addresses['egress']} -all\nunder the SPF record name you enter there.\n"
+                  "Azure allows outbound port 25 only for some subscription types, and behind a NAT gateway this "
+                  "is not confirmed by Microsoft; see docs/azure-install.md.")
+
+    # Installation --------------------------------------------------------------------------------------------
 
     def install(self):
-        self.load_settings()
+        self.settings = load_settings(self.settings_file)
+        name, location = self.settings["name"], self.settings["location"]
+        self.state = self.settings_file.parent / f"{name}.tfstate"
+        self.kubeconfig = self.settings_file.parent / f"{name}.kubeconfig"
         self.require_tools()
         self.require_committed_sources()
         # Everything that only reads comes before the question and before any change.
         self.sign_in()
         self.check_permissions()
         self.check_resource_groups()
-        name, location = self.settings["name"], self.settings["location"]
-        if not self.assume_yes and not self.confirm(f"This creates or updates billable resources for '{name}' in {location} "
-                            f"(subscription {self.settings['subscription_id']}); see docs/azure-install.md."):
+        self.check_chart()
+        if not self.assume_yes and not self.confirm(
+                f"This creates or updates billable resources for '{name}' in {location} "
+                f"(subscription {self.settings['subscription_id']}); see docs/azure-install.md."):
             raise InstallError("Nothing was changed.")
-        self.register_providers()
+        print("Registering resource providers...")
+        for namespace in PROVIDERS:
+            self.run(["az", "provider", "register", "--namespace", namespace, "--wait"])
         self.check_database_offer()
         self.terraform("init", "-input=false")
-        previous = self.outputs().get("deployment") or {}
-        images, release = previous.get("images"), previous.get("app_release")
-        wanted = self.settings.get("mail_server") is not None
-        running = bool(release and release.get("mail"))
-        if running and not wanted and not self.remove_mail_server:
+        previous = self.outputs()
+        deployment = previous.get("deployment") or {}
+        mail = self.settings["mail"]
+        if deployment.get("mail") and not mail["enabled"] and not self.remove_mail:
             raise InstallError(
-                "This installation runs a mail server and the settings have no mail_server. Put it back, or pass "
-                "--remove-mail-server to delete the server and its public address. Remove the MX records first; "
-                "stored mail and its key stay.")
+                "This installation runs mail and the settings switch it off. Put mail back, or pass --remove-mail to "
+                "remove the mail hosts and their public address. Remove the MX records first; stored mail and its "
+                "key stay.")
+        reverse_dns = bool(deployment.get("reverse_dns")) and mail["direct_delivery"]
+        existing = self.existing_secrets(previous["vault_id"]) if previous.get("vault_id") else []
+        if deployment.get("mail") and not mail["enabled"]:
+            self.release_mail_addresses(previous["cluster"])
 
-        print("Creating the network, database, vault, storage and registry...")
-        outputs = self.apply(images, release)
-        resource_group = outputs["resource_group_name"]
+        print("Creating the network, cluster, database, vault, storage and registry...")
+        outputs = self.apply(existing, reverse_dns)
         self.ensure_initial_password(outputs["vault_id"])
+        digests = self.build_images(outputs["registry"])
+        self.connect(outputs["cluster"])
+        self.prepare_namespace()
+        self.install_cert_manager()
+        self.install_keda()
+        values = chart_values(self.settings, outputs["helm_values"], outputs["registry"]["login_server"], digests)
+        self.run_seed_job(values)
+        existing = self.existing_secrets(outputs["vault_id"])
+        missing = sorted(set(SECRETS) - set(existing))
+        if missing:
+            raise InstallError(f"The seed job did not create the secrets {', '.join(missing)}.")
+        outputs = self.apply(existing, reverse_dns)
 
-        images = self.build_images(outputs["registry"])
-        # The applications keep their images and secret versions until the database is ready.
-        self.apply(images, release)
-        mail = outputs.get("mail_server")
-        # Mail hosts of the previous version must not run while the database changes.
-        if mail and running:
-            self.stop_mail_hosts(resource_group, mail)
-        for job in JOBS:
-            self.run_job(resource_group, job)
+        if not self.publish_records(outputs):
+            return
+        self.deploy(values)
 
-        versions = {}
-        for secret in (*SECRETS, *([CONTENT_SECRET] if wanted else [])):
-            metadata = self.secret(outputs["vault_id"], secret)
-            if metadata is None:
-                raise InstallError(f"The seed job did not create the secret {secret}.")
-            versions[secret] = metadata["properties"]["secretUriWithVersion"].rstrip("/").split("/")[-1]
+        hosts = hostnames(self.settings)
+        if mail["direct_delivery"] and not reverse_dns:
+            # Azure accepts a reverse name only once it resolves to the address.
+            if outputs["addresses"]["egress"] in self.resolve(hosts["egress"]):
+                print(f"Setting the reverse DNS of {outputs['addresses']['egress']} to {hosts['egress']}...")
+                try:
+                    self.apply(existing, True)
+                except InstallError:
+                    print("Reverse DNS is not set yet; Azure may not see the record. Run the installer again later.")
+            else:
+                print(f"Reverse DNS is set on a later run, once {hosts['egress']} resolves to the address.")
 
-        print("Deploying the portal, the API and the workers...")
-        # The grant job has just run, so the new release may use what the settings switch on.
-        release = {"images": images, "secret_versions": versions,
-                   "email_templates": self.settings.get("email_templates", False), "mail": wanted,
-                   # A reverse name already accepted stays until the server is removed.
-                   "reverse_fqdn": (release or {}).get("reverse_fqdn") if wanted else None}
-        outputs = self.apply(images, release)
-        mail, deployed = outputs.get("mail_server"), False
-        if mail:
-            deployed = self.deploy_mail(resource_group, mail, outputs["mail_deployment"])
-            if deployed:
-                self.set_reverse_dns(mail, images, release)
-        if outputs.get("api_custom_domain"):
-            self.bind_domain(resource_group, outputs["api_custom_domain"])
-
-        document = f"{outputs['api_url']}/api/email/openapi.json"
+        document = f"https://{hosts['api']}/api/email/openapi.json"
         for _ in range(30):
             if self.probe(document):
                 print("The public API answers.")
                 break
             self.sleep(20)
         else:
-            print(f"The public API does not answer yet at {document}; check the revisions of the applications.")
-        print(f"\nPortal (only from the operator addresses): {outputs['portal_url']}\n"
-              f"Public API: {outputs['api_url']}\n"
-              "Sign in as 'admin' with the initial password, change it and enroll the second factor.\n"
-              f"Keep {self.state.name} private and backed up: it describes the installation.")
-        if deployed:
-            self.mail_summary(mail, outputs.get("user_url"))
-        if running and not wanted:
-            print("The mail server was removed. Make sure no MX record still points to it.")
+            print(f"The public API does not answer yet at {document}; DNS records and certificates can take a while.")
+        self.summary(outputs, hosts)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("settings", type=Path, help="JSON file with the Terraform variables of the installation")
+    parser.add_argument("settings", type=Path, help="JSON file with the settings of the installation")
     parser.add_argument("--yes", action="store_true", help="do not ask before creating or updating resources")
     parser.add_argument("--local-build", action="store_true",
                         help="build with the local Docker instead of the registry build service")
-    parser.add_argument("--remove-mail-server", action="store_true",
-                        help="delete the mail server of this installation (with mail_server removed from the settings)")
+    parser.add_argument("--remove-mail", action="store_true",
+                        help="remove the mail hosts of this installation (with mail switched off in the settings)")
     args = parser.parse_args(argv)
     try:
         Installer(args.settings, local_build=args.local_build, assume_yes=args.yes,
-                  remove_mail_server=args.remove_mail_server).install()
+                  remove_mail=args.remove_mail).install()
     except InstallError as error:
         print(error, file=sys.stderr)
         return 1

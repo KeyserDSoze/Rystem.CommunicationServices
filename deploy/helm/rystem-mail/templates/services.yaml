@@ -1,0 +1,56 @@
+{{- $root := . -}}
+{{- $v := .Values -}}
+{{- $model := include "rystem.model" . | fromYaml -}}
+{{- $lb := $v.azure.loadBalancer -}}
+{{- /* Public addresses are fixed; externalTrafficPolicy Local keeps the address of the client. */}}
+{{- $public := dict "portal" (dict "ip" "portal" "ports" (list (dict "name" "https" "port" 443 "target" 9443))) "api" (dict "ip" "api" "ports" (list (dict "name" "https" "port" 443 "target" 9443))) "user" (dict "ip" "user" "ports" (list (dict "name" "https" "port" 443 "target" 9443))) }}
+{{- range $name := list "mx" "imap" "submission" }}
+{{- if hasKey $model $name }}{{ $_ := set $public $name (dict "ip" "mail" "ports" (index $model $name).ports) }}{{ end }}
+{{- end }}
+{{- range $name, $service := $public }}
+{{- if hasKey $model $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-resource-group: {{ required "azure.loadBalancer.resourceGroup is required" $lb.resourceGroup | quote }}
+    service.beta.kubernetes.io/azure-pip-name: {{ required (printf "azure.loadBalancer.publicIpNames.%s is required" $service.ip) (index $lb.publicIpNames $service.ip) | quote }}
+    {{- /* IMAP clients wait in IDLE for up to 29 minutes. */}}
+    {{- if eq $service.ip "mail" }}
+    service.beta.kubernetes.io/azure-load-balancer-tcp-idle-timeout: "30"
+    {{- end }}
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  {{- if and (eq $name "portal") $v.portal.allowedRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml $v.portal.allowedRanges | nindent 4 }}
+  {{- end }}
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+  ports:
+    {{- range $service.ports }}
+    - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .target }}}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- range $name, $workload := $model }}
+{{- if $workload.metricsPort }}
+---
+# Scaling figures; a network policy lets only the autoscaler reach them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-metrics
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+  ports:
+    - {name: metrics, port: {{ $workload.metricsPort }}, targetPort: {{ $workload.metricsPort }}}
+{{- end }}
+{{- end }}

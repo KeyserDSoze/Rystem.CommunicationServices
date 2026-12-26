@@ -1,12 +1,17 @@
 #!/bin/sh
 # One-shot database steps of the Azure installation, with Entra tokens over verified TLS.
-#   DATABASE_STEP=prepare  create the database, map the managed identities to roles, create the schema
+#   DATABASE_STEP=prepare  create the database, map the workload identities to roles, create the schema
 #   DATABASE_STEP=grant    apply the grants of deploy/database/roles after a migration
 set -eu
 
+# A token of one of the pod's workload identities. The assertion is sent from a private file, never on a command line.
 token() {
-  response="$(wget -q -O - --header "X-IDENTITY-HEADER: ${IDENTITY_HEADER:?}" \
-    "${IDENTITY_ENDPOINT:?}?resource=https%3A%2F%2Fossrdbms-aad.database.windows.net&client_id=$1&api-version=2019-08-01")"
+  request="$(mktemp)"
+  printf 'client_id=%s&scope=https%%3A%%2F%%2Fossrdbms-aad.database.windows.net%%2F.default&grant_type=client_credentials&client_assertion_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Aclient-assertion-type%%3Ajwt-bearer&client_assertion=%s' \
+    "$1" "$(cat "${AZURE_FEDERATED_TOKEN_FILE:?}")" > "$request"
+  authority="${AZURE_AUTHORITY_HOST:-https://login.microsoftonline.com/}"
+  response="$(wget -q -O - --post-file="$request" "${authority%/}/${AZURE_TENANT_ID:?}/oauth2/v2.0/token")" || true
+  rm -f "$request"
   value="$(printf '%s' "$response" | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')"
   if [ -z "$value" ]; then echo "No database token." >&2; exit 1; fi
   printf '%s' "$value"
