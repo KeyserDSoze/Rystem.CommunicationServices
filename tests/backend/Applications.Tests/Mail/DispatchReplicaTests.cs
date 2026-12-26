@@ -102,8 +102,17 @@ public sealed class DispatchReplicaTests : PostgresHostFixture
         using var one = first.CreateClient();
         using var two = second.CreateClient();
 
-        await UntilAsync(async () => await lab.ScalarAsync<long>(
-            "SELECT count(*) FROM email_outbox_deliveries WHERE state='accepted' AND attempts=1") == 4);
+        // Two replicas are two processes; here they share the one signing slot of this process (ADR 0027), so a
+        // message can be put off before anything is sent. It is made due again instead of waiting for its backoff.
+        await UntilAsync(async () =>
+        {
+            await lab.ExecuteAsync("""
+                UPDATE email_outbox_deliveries SET next_attempt_at=clock_timestamp()
+                WHERE state='pending' AND reason='signing_unavailable'
+                """);
+            return await lab.ScalarAsync<long>(
+                "SELECT count(*) FROM email_outbox_deliveries WHERE state='accepted'") == 4;
+        });
 
         Assert.Equal(4, peer.Messages.Count);
     }
