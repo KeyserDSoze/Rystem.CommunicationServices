@@ -791,3 +791,5 @@ CI for `44a0227` on tag `test-20261227-hubfinal`: `CI` 52104386181, `Frontend CI
 | Hub end-to-end tests | 168/168. |
 | Display | A plan without a fee no longer says how a fee is charged (`013-AC-29`): 1 browser test red, then 290 passed, type check, web build. |
 | Not covered | Real Microsoft, Entra ID or Azure; a real midnight or month rollover; a second subscription month; fees charged on the 1st; operator correction; trial ended by a plan change; bundle taken on the cancellation day. The upgrade used a small data set. |
+
+CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend CI` 52111863786 and `Azure Terraform validation` 52111863850 passed.
