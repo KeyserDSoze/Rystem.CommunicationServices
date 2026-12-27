@@ -739,3 +739,5 @@ CI for `1b1c68f` on tag `test-20261226-marketplace`: `CI` 52007477785 failed in 
 CI for `e87841c` (services) on tag `test-20261227-services`: `CI` 52031822544, `Frontend CI` 52031822713 and `Azure Terraform validation` 52031822517 passed.
 
 CI for `6df41e0` on tag `test-20261227-limits`: `CI` 52057492915 failed in one test, `A_new_database_is_migrated_within_the_lock_table_of_the_smallest_server` (1,657 entries, limit 1,600). The same schema holds 1,160 entries on PostgreSQL 17.10 (Alpine, used locally) and 1,628 on 17.11 (Debian, used by CI), mostly extra object locks. The limit of the test is now three quarters of the 3,200 entries of a 50-connection server, and CI raises `max_locks_per_transaction` of its test database, whose parallel test classes came close to the default table. The presets use servers with 429 connections or more.
+
+CI for `d42413a` on tag `test-20261227-limits-2`: `CI` 52059760612, `Frontend CI` 52059760507 and `Azure Terraform validation` 52059760593 passed.
