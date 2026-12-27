@@ -166,13 +166,14 @@ Required: `subscription_id`, `location`, `name` (3–20 lowercase letters, digit
 | `portal_ip_ranges` | Addresses that may open the portal. Default: everyone. |
 | `mail` | `{"enabled": true}` adds the [mail server](#mail-server-optional); `direct_delivery` and `egress_check_url` add [direct delivery](#outbound-port-25-and-direct-delivery). |
 | `email_templates` | `true` offers [email templates](#email-templates). |
+| `content_filter` | Outgoing mail is [checked for spam and abuse](content-filtering.md) by rspamd, on by default: `enabled`, `reject_score`, `refuse_when_unavailable`, `url`, `overrides`. |
 | `marketplace` | `{"enabled": true, "hub_url": ..., "entra_client_id": ...}` [sells the installation on the Azure Marketplace](#sell-on-the-azure-marketplace); `webhook_key_header` only if the hub does not use `X-API-Key`; `email_tag` only if the hub does not call sent e-mail `email_sent`. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. |
 | `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. |
 | `cluster` | `kubernetes_version` (1.34–1.36), `sku_tier` (`Free` or `Standard`), `zones`, `system_pool` (`vm_size`, `min_count`, `max_count`, `os_disk_size_gb`), `user_pool` (the same, for a separate application pool; default none). |
 | `database` | `sku`, `storage_mb`, `high_availability` (needs a `GP_` or `MO_` size and two zones), `pool_size` (connections per capability and replica, default 3), `max_connections` (needed only for a size the installer does not know). |
-| `services` | Per service (`portal`, `api`, `user`, `dispatch`, `dns`, `retention`, `mx`, `imap`, `submission`, `delivery`, `clamav`): `autoscaling`, `min_replicas`, `max_replicas`, `cpu_target`, `connections_target`, `backlog_target`; for `clamav` also `storage`, `storage_class`. |
+| `services` | Per service (`portal`, `api`, `user`, `dispatch`, `dns`, `retention`, `mx`, `imap`, `submission`, `delivery`, `clamav`, `rspamd`): `autoscaling`, `min_replicas`, `max_replicas`, `cpu_target`, `connections_target`, `backlog_target`; for `clamav` also `storage`, `storage_class`. |
 | `resources` | Container `requests` and `limits` per service, and for `edge`, `unbound`, `job`. |
 | `high_availability` | Spread replicas over nodes and zones. |
 | `log_daily_quota_gb` | Daily cap of application logs, kept 30 days; `null` disables them. |
@@ -223,6 +224,7 @@ Each organization then connects its own zone in the portal under *DNS connection
 | `mx`, `imap`, `submission` | open connections | 1–2 | 2–4 |
 | `dns`, `retention` | fixed | 1 | 2 |
 | `clamav` | fixed; CPU when autoscaling | 1 | 2–3 |
+| `rspamd` ([content filter](content-filtering.md)) | CPU | 1–2 | 2–3 |
 
 - Replicas are removed after five minutes of lower load. A removed pod takes no new work and finishes what is in flight; long IMAP sessions are closed after their drain time and mail programs reconnect.
 - The node autoscaler adds nodes when pods do not fit. When `max_count` is reached, further pods wait.

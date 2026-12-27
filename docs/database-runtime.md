@@ -764,3 +764,11 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 Nothing changes until the operator lists [feedback providers](spam-complaints.md). The automatic pause gets a complaint threshold (5 complaints and 0.3 % over 168 hours), which counts only complaints of listed providers.
 
 By hand: apply every file under `deploy/database/roles/` again. The functions that list suppressions and tell of new pauses are recreated, which drops their grants to `rystem_tenant`, `rystem_outbox_worker` and `rystem_delivery`. `rystem_mx` also gets `rystem_feedback_complaint_policy` and `rystem_feedback_complaint`, and `rystem_auth` `rystem_platform_feedback_read` and `rystem_platform_feedback_save`. A process refuses a role with more or less. Rolling back means restoring the backup.
+
+### Schema 75: content filtering of outgoing mail (ADR 0280)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` with the same optional variables as before (no new login) and start the new images of every process together.
+
+Nothing is checked until a [content filter](content-filtering.md) is configured, but the grants are needed also without one.
+
+By hand: apply `deploy/database/roles/rystem_outbox_enqueue.sql`, `rystem_tenant.sql` and `rystem_mail_submit.sql` again. `rystem_outbox_enqueue` gets `rystem_api_key_outbox_replay` and `rystem_api_key_content_refused`, `rystem_tenant` gets `rystem_admin_outbox_test_replay` and `rystem_admin_content_refused`, `rystem_mail_submit` gets `rystem_submit_content_refused`. A process refuses a role with more or less. Rolling back means restoring the backup.

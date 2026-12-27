@@ -1,8 +1,10 @@
 # Sending limits and automatic pause for abuse
 
-**Feature**: 015 · **Date**: 2026-12-27 · **Issue**: #295 (last item), #296 (complaints) · **Decisions**: [ADR 0278](../../adr/0278-sending-limits-and-abuse-pause.md), [ADR 0279](../../adr/0279-spam-complaints.md)
+**Feature**: 015 · **Date**: 2026-12-27 · **Issue**: #295 (last item), #296 (complaints, content filtering) · **Decisions**: [ADR 0278](../../adr/0278-sending-limits-and-abuse-pause.md), [ADR 0279](../../adr/0279-spam-complaints.md), [ADR 0280](../../adr/0280-content-filtering-of-outgoing-mail.md)
 
 One customer must not be able to harm the reputation the other customers send with. Every organization may send only so many recipients in an hour and in a day, a new one fewer. When the answers of the receiving servers show that an organization writes to many addresses that do not exist, or mailbox providers report that its recipients mark its mail as spam, its sending stops until the operator releases it.
+
+Outgoing mail can also be checked for spam and abuse before it is accepted ([content filtering](../../docs/content-filtering.md)).
 
 No price, plan or quantity of the marketplace takes part: these are technical limits.
 
@@ -23,6 +25,7 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 | 015-US-03 | As the operator, a customer that sends to many dead addresses, or is reported as spam too often, is paused without anyone watching. | P0 |
 | 015-US-04 | As the operator, I see every customer's use, failure rate and pause, and I pause and release with a reason. | P1 |
 | 015-US-05 | As a customer administrator, I see my limits, how close I am, and why I am paused and what to do. | P1 |
+| 015-US-06 | As the operator, mail that is judged spam or abuse is refused before it leaves, with a filter I choose to run and set up. | P1 |
 
 ## Acceptance criteria
 
@@ -54,6 +57,17 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 - **015-AC-20** The operator sets the complaint window, minimum and share; out-of-range values are refused.
 - **015-AC-21** The customer sees its complaints, the threshold and, when paused for them, why and what to do; the operator sees each organization's complaints and the threshold. English and Italian.
 
+**Content filtering**
+
+- **015-AC-22** Where a content filter is configured, it judges every message before it is accepted: public API (inline, and templates as rendered), both portal test sends and SMTP submission. Only its verdict "reject" refuses. A refused message is not stored, not counted against the limits and not billed. Without a configured filter nothing is judged. Inbound mail and IMAP are never judged.
+- **015-AC-23** A refusal is answered `422 content_rejected` by the API, `554 5.7.1` by SMTP and with a clear message by the portal. No answer holds content or says which rule matched.
+- **015-AC-24** A repeat of an accepted API request or template test is answered as before, without being judged again.
+- **015-AC-25** When the filter does not answer in time or not as expected, the message is accepted, counted in a metric and warned about. A setting refuses it temporarily instead: `503 content_check_unavailable` with `Retry-After`, or SMTP `451 4.7.1`. A wrong setting stops the process at start.
+- **015-AC-26** SMTP submission asks the filter last: not about a message that is already refused for its sender, by the organization's sending limit or pause, or by the virus scan.
+- **015-AC-27** The filter is told the message and the organization identifier, nothing about the client or the envelope. It keeps no message; neither it nor the platform logs content, subjects or addresses. Checks of the submitting server or domain and external lists are off in the shipped settings.
+- **015-AC-28** The operator sees, for each organization, how many messages were refused by content in the last 24 hours and 30 days, in English and Italian. The count pauses nobody.
+- **015-AC-29** On AKS the filter is an optional component that holds no data, scales by itself, needs no internet and is reached only by the pods that accept mail. The operator can set the score, what happens without an answer, more rules of their own, or name an rspamd elsewhere. The chart leaves it off; the installer runs it unless the settings say otherwise.
+
 **Screens**
 
 - **015-AC-17** The customer's page shows the allowance, what was used in the last hour and 24 hours, the failure figures and, when paused, why, since when and what to do, in English and Italian.
@@ -76,6 +90,8 @@ All are settings of the operator, validated by the database; recorded as 015-PD 
 | 015-PD-09 | Window of the complaint rate | 168 hours | 1–168 |
 | 015-PD-10 | Minimum spam complaints | 5 | 2–1,000,000 |
 | 015-PD-11 | Threshold share of complaints, per 1,000 | 3 (0.3 %) | 1–100 |
+| 015-PD-12 | Content score from which a message is refused | 15 | 1–1,000 |
+| 015-PD-13 | When the content filter cannot answer | accept | accept, refuse for now |
 
 Raising a customer is a decision of the operator: nothing raises it by itself.
 
@@ -83,7 +99,7 @@ Raising a customer is a decision of the operator: nothing raises it by itself.
 
 - Complaints come only from the providers whose [feedback loop](../../docs/spam-complaints.md) the operator registered; Gmail sends none. The share is over all answered recipients, so it is lower than a single provider's figure.
 - Loops that go by DKIM domain need each sending domain enrolled (OQ-035).
-- **No content filtering** of outgoing mail beyond the existing malware scan of submitted messages.
+- The [content filter](../../docs/content-filtering.md) has no learned classifier and no external list: with the shipped settings only its test string and extreme cases are refused. Mail it cannot judge in time passes unless the operator chose otherwise. Inbound mail is not judged.
 - Failures are seen only where the platform gets them: direct delivery, a relay that refuses at once, aligned relays and the attested report channel. A relay that accepts everything and reports nothing leaves the rate at zero; only the allowance protects there.
 - A sender can dilute the rate with mail to mailboxes it controls elsewhere; the allowance bounds how much.
 - An organization that sends through its own relay is never paused automatically; the operator can pause it.

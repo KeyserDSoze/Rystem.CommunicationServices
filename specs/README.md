@@ -24,7 +24,7 @@ The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-serve
 | [012 · Portal security and onboarding](012-portal-security-onboarding/spec.md) | MFA, hardening, first-run guide and real end-to-end tests. | Yes | Specified |
 | [013 · Marketplace SaaS](013-marketplace-saas/spec.md) | Selling one installation on the Azure Marketplace through Licensing Hub. | No | First slice implemented; rehearsed locally, not against Microsoft |
 | [014 · Organization services](014-organization-services/spec.md) | Separate applications inside one organization, each with its own domains, senders, keys and usage. | No | Implemented; verified locally |
-| [015 · Sending limits](015-sending-limits/spec.md) | Recipient allowance per hour and day, warm-up, automatic and manual pause. | No | Implemented; verified locally |
+| [015 · Sending limits](015-sending-limits/spec.md) | Recipient allowance per hour and day, warm-up, automatic and manual pause, content filtering of outgoing mail. | No | Implemented; verified locally |
 
 "Specified" means not implemented. The baseline of existing capabilities is in [functional-analysis.md](../docs/functional-analysis.md).
 

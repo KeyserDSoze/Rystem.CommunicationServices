@@ -18,6 +18,15 @@ Every message is counted in recipients (To, Cc and Bcc) against what the organiz
 
 A `429` without a `code` is the request rate of the key or the organization.
 
+## Content filter
+
+Where the installation runs a [content filter](content-filtering.md), a message is checked for spam and abuse before it is accepted.
+
+| Answer | Body | Meaning |
+| --- | --- | --- |
+| 422 | `{"code":"content_rejected"}` | judged spam or abuse: nothing is stored or counted; do not retry unchanged |
+| 503 with `Retry-After` | `{"code":"content_check_unavailable"}` | it cannot be checked now and this installation does not take it unchecked: retry with the same `Idempotency-Key` |
+
 Capacity is 10,000 unfinished messages per tenant; finished messages do not count. A host that serves this API and its workers (the `Combined` profile) runs retention and DNS refresh by default, so it also needs `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and a resolver, or an explicit `false` for the worker ([ADR 0254](../adr/0254-continuity-of-sending.md); read the data erasure note in [database runtime](database-runtime.md#schema-41-outbox-capacity-and-worker-defaults-adr-0254) before upgrading).
 
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.

@@ -36,6 +36,8 @@ Aliases cannot be used as sender yet. This is checked again just before the mess
 | No delivery method, or domain not ready | `451 4.3.5` |
 | Virus check required and unavailable | `451 4.7.1` |
 | Virus found | `554 5.7.1` |
+| Judged spam or abuse by the [content filter](content-filtering.md) | `554 5.7.1` |
+| Content check required and unavailable | `451 4.7.1` |
 
 A revoked app password or a disabled user also ends sessions that are only idle, within 60 seconds. A large message gets more time to reach a relay, up to about four minutes; below about 64 KiB/s it can end as *uncertain* and is not sent again. A process that sends through a relay and is stopped during such a transfer may record it as uncertain too.
 

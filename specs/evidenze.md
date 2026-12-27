@@ -819,3 +819,19 @@ CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend 
 | Tools | `tools/azure` 131 (Helm on `PATH`), `tools/e2e` 70. No chart, installer or Terraform change. |
 | Test data | Every report and signature was made by the tests. |
 | Not tried | Any real provider report or enrollment, `run-portal-e2e.sh` and the compose smoke scripts, Terraform tests, upgrade of a real database, any deployment, load, independent review, CI. |
+
+## Content filtering of outgoing mail (015, ADR 0280, #296), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Three commits on `3810a15` (schema 74) plus the commit of this record, not pushed. Adds schema 75. |
+| Built | A content filter port with rspamd 4.3.4 as adapter, asked before acceptance by the public API, both portal tests and SMTP submission; refusals counted per organization and shown to the operator in English and Italian; an image with our settings, an optional chart component, installer settings (on by default) and the counter in the reviewed metrics collector ([ADR 0280](../adr/0280-content-filtering-of-outgoing-mail.md), [operator guide](../docs/content-filtering.md)). |
+| Red | Before the code: API and portal 12 of 71 failed; SMTP 8 of 9; schema 6 of 12; adapter tests did not compile; metrics exporter 1 of 14; OpenAPI contract 1 of 4; browser tests 5 of 72; chart 54 of 54 (the schema refused the new image); installer 11 failures and 6 errors of 42; the collector test did not import. No red run for the CI step. |
+| Real rspamd | Image built from the committed files, run read-only without capabilities. The GTUBE string is rejected (score 15); ordinary mail written by the platform scored 1.2, a hand-written message without `Message-ID` and date and with a capital subject 8.35. 85 to 101 MiB of memory, a 14 MB message handled. No body, subject, address or link of the test messages in the log. The chart's rendered `override.d` files pass `rspamadm configtest` and change the score; an operator's list of linked domains rejects a listed link; an operator's DNS list is queried. |
+| Real collector | `otelcol-contrib` 0.160.0 accepts the configuration and keeps the new counter with `outcome` only (synthetic data point). |
+| Green, backend | `dotnet test Rystem.CommunicationServices.slnx -c Release -m:1`, PostgreSQL 17 (Alpine, `max_locks_per_transaction=256`): Applications 2137 passed, 1 failed and 2 skipped, Domains 1382, MailHost 580. The failure was a test whose grant list missed the two new functions; after the fix the build had no warnings and that class with the filter tests passed 23 of 23, including the one against the real rspamd. The whole suite was not run again after that one test line. |
+| Frontend | Type check, build, 300 browser tests, 8 development-server tests. |
+| Tools | `tools/azure` 145 (Helm on `PATH`), `tools/containers` 69 with 10 skipped, OpenAPI validator. |
+| End to end | `tools/e2e/run-portal-e2e.sh` on the committed code: 14 passed. That stack runs no content filter. |
+| Test data | Synthetic messages only; nothing was sent and no external list was queried. |
+| Not tried | Any AKS or other cluster (network policies are only rendered), `az acr build`, an upgrade of a real database, load and memory under load, any external blocklist, false-positive rate on real mail, Terraform tests (no Terraform change), compose smoke scripts, independent review, CI. |

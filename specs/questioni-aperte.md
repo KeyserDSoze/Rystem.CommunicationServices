@@ -60,6 +60,10 @@ Proposed values that development uses until the owner confirms or changes them; 
 | 015-PD-09 | Window of the complaint rate? | 168 hours. | 015 |
 | 015-PD-10 | Smallest number of spam complaints that pauses? | 5. | 015 |
 | 015-PD-11 | Share of complaints that pauses? | 0.3 % of the answered recipients. | 015 |
+| 015-PD-12 | Content score from which a message is refused? | 15, the default of rspamd. | 015 |
+| 015-PD-13 | Refuse mail while the content filter cannot answer? | No, it is accepted. | 015 |
+| OQ-036 | Which external blocklists or feeds, with which paid subscription, should judge outgoing mail? Without them and without training, only the test string and extreme cases are refused. | None. | 015 |
+| OQ-037 | The rspamd project asks to be contacted before rspamd is embedded in a commercial or open-source product ([usage policy](https://docs.rspamd.com/other/usage_policy)). Write to them? | Not contacted; none of their services is used. | 015 |
 | OQ-035 | Some feedback loops go by DKIM domain, and the platform signs with each sender's own domain. Should it also sign with a domain of its own, so that the operator enrolls one domain instead of every sending domain? | No; each sending domain is enrolled. | 002 |
 
 ## Open: needed after the MVP
