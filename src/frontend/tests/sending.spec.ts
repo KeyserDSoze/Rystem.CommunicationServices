@@ -8,12 +8,16 @@ const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true})
 
 const view=(changes:object={})=>({level:"starting",limits:{perHour:100,perDay:500,perMessage:20},used:{lastHour:80,lastDay:120},
   failures:{answered:50,permanent:4,windowHours:24,minimumAnswered:100,minimumFailures:20,percent:10,automaticPause:true},
+  complaints:{answered:400,complaints:1,windowHours:168,minimumComplaints:5,perMille:3},
   paused:null,history:[],...changes});
-const automatic={since:"2026-12-27T08:00:00Z",automatic:true,reason:null,answered:200,failures:30};
+const automatic={since:"2026-12-27T08:00:00Z",automatic:true,reason:null,answered:200,failures:30,complaints:null};
+const complained={...automatic,answered:2000,failures:null,complaints:7};
 const settings={startingPerHour:100,startingPerDay:500,standardPerHour:2000,standardPerDay:10000,perMessage:20,autoPause:true,
-  windowHours:24,minimumSample:100,minimumHard:20,hardPercent:10,version:3};
+  windowHours:24,minimumSample:100,minimumHard:20,hardPercent:10,complaintWindowHours:168,minimumComplaints:5,complaintPerMille:3,
+  version:3};
 const organization=(changes:object)=>({organizationId:calm,organizationName:"Calm Ltd",level:"standard",perHour:2000,perDay:10000,
-  ownPerHour:null,ownPerDay:null,used:{lastHour:10,lastDay:40},failures:{answered:40,permanent:1},paused:null,version:2,...changes});
+  ownPerHour:null,ownPerDay:null,used:{lastHour:10,lastDay:40},failures:{answered:40,permanent:1},
+  complaints:{answered:2000,complaints:5},paused:null,version:2,...changes});
 const overview=()=>({settings,organizations:[
   organization({organizationId:held,organizationName:"Held Ltd",level:"starting",perHour:100,perDay:500,
     used:{lastHour:100,lastDay:300},failures:{answered:200,permanent:30},paused:automatic,version:5}),
@@ -71,8 +75,48 @@ test("a paused organization is told on every page why and what to do",async({pag
   await expect(page.getByText("30 destinatari su 200 con risposta sono stati rifiutati in modo permanente come indirizzi inesistenti o disattivati.",{exact:true})).toBeVisible();
 });
 
+test("the organization sees its spam complaints and when they pause sending",async({page})=>{
+  await portal(page);
+  await section(page,"Sending limits section");
+  await expect(page.getByText("Spam complaints in the last 168 hours: 1 about 400 answered recipients",{exact:true})).toBeVisible();
+  await expect(page.getByText("Sending also pauses when there are at least 5 spam complaints and they are 0.3% or more of the answered recipients.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(page.getByText("Segnalazioni di spam nelle ultime 168 ore: 1 su 400 destinatari con risposta",{exact:true})).toBeVisible();
+  await expect(page.getByText("L’invio si sospende anche quando ci sono almeno 5 segnalazioni di spam e la loro quota sui destinatari con risposta raggiunge 0,3%.",{exact:true})).toBeVisible();
+});
+
+test("an organization paused for spam complaints is told why and what to do",async({page})=>{
+  await portal(page,{sending:view({paused:complained,history:[{at:complained.since,action:"paused_automatically",reason:null,
+    answered:2000,failures:null,complaints:7}]})});
+  await section(page,"Sending limits section");
+  await expect(page.getByText("7 spam complaints about 2,000 answered recipients: recipients marked your messages as spam.",{exact:true})).toBeVisible();
+  await expect(page.getByText("Write only to people who asked for your messages and make it easy to stop receiving them, then ask the operator of this service to release the pause. Only the operator can.",{exact:true})).toBeVisible();
+  await expect(page.getByText("answered recipients were permanently refused",{exact:false})).toHaveCount(0);
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(page.getByText("7 segnalazioni di spam su 2.000 destinatari con risposta: i destinatari hanno indicato i tuoi messaggi come spam.",{exact:true})).toBeVisible();
+  await expect(page.getByText("Scrivi solo a chi ha chiesto i tuoi messaggi e rendi facile smettere di riceverli, poi chiedi all’operatore di questo servizio di revocare la sospensione. Può farlo solo l’operatore.",{exact:true})).toBeVisible();
+});
+
+test("the operator sees complaint figures and the threshold, and changes it",async({page})=>{
+  const server=await portal(page,{platform:true});
+  await section(page,"Platform sending section");
+  await expect(page.getByTestId("sending-org-"+calm)).toContainText("Spam complaints: 5 of 2,000 (0.25%)");
+  await expect(page.getByText("Spam complaints pause sending from 5 complaints and 0.3% of the answered recipients, over 168 hours.",{exact:true})).toBeVisible();
+  const defaults=page.getByTestId("sending-defaults");
+  await defaults.getByLabel("Spam complaints per 1,000 recipients that pause",{exact:true}).fill("2");
+  await defaults.getByLabel("Minimum spam complaints",{exact:true}).fill("10");
+  await defaults.getByLabel("Hours of spam complaints considered",{exact:true}).fill("72");
+  await defaults.getByRole("button",{name:"Save defaults",exact:true}).click();
+  await expect.poll(()=>server.writes.at(-1)).toEqual({path:"platform/sending/settings",
+    body:{...settings,complaintPerMille:2,minimumComplaints:10,complaintWindowHours:72}});
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(page.getByTestId("sending-org-"+calm)).toContainText("Segnalazioni di spam: 5 su 2.000 (0,25%)");
+  await expect(page.getByText("Le segnalazioni di spam sospendono l’invio quando sono almeno 5 e la loro quota sui destinatari con risposta raggiunge 0,3%, contando 168 ore.",{exact:true})).toBeVisible();
+});
+
 test("a pause by the operator shows the reason given",async({page})=>{
-  await portal(page,{sending:view({paused:{...automatic,automatic:false,reason:"Complaints received",answered:null,failures:null}})});
+  await portal(page,{sending:view({paused:{...automatic,automatic:false,reason:"Complaints received",answered:null,failures:null,
+    complaints:null}})});
   await section(page,"Sending limits section");
   await expect(page.getByText("The operator paused sending: Complaints received",{exact:true})).toBeVisible();
 });

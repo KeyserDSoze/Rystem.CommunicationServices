@@ -45,8 +45,8 @@ export function SuppressionPanel({language,dark,busy,perform}:{
      {page?.entries.length===0&&<Paragraph>{t("noSuppressions")}</Paragraph>}
      {page?.entries.map(x=><Card key={x.revision}>
        <Paragraph>{x.address}</Paragraph>
-       <Paragraph>{t(x.source==="manual"?"manualSuppression":"hardBounceSuppression")} · {new Date(x.createdAt).toLocaleDateString(language)}</Paragraph>
-       {x.source==="manual"&&x.canRelease?(release?.revision===x.revision?<><Paragraph>{t("releaseWarning")}</Paragraph>
+       <Paragraph>{t(x.source==="manual"?"manualSuppression":x.source==="complaint"?"complaintSuppression":"hardBounceSuppression")} · {new Date(x.createdAt).toLocaleDateString(language)}</Paragraph>
+       {x.source==="complaint"?<Paragraph>{t("complaintSuppressionHelp")}</Paragraph>:x.source==="manual"&&x.canRelease?(release?.revision===x.revision?<><Paragraph>{t("releaseWarning")}</Paragraph>
          <Action disabled={busy} pressed={reason==="confirmed_error"} onPress={()=>setReason("confirmed_error")}>{t("confirmedError")}{reason==="confirmed_error"?" ✓":""}</Action>
          <Action disabled={busy} pressed={reason==="confirmed_reconsent"} onPress={()=>setReason("confirmed_reconsent")}>{t("confirmedReconsent")}{reason==="confirmed_reconsent"?" ✓":""}</Action>
          <XStack flexWrap="wrap" gap="$2"><Action kind="primary" disabled={busy||!reason} onPress={()=>{if(reason)mutate(()=>api.releaseSuppression(x,reason));}}>{t("confirmRelease")}</Action>

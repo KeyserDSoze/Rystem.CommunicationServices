@@ -36,6 +36,28 @@ test("manual release requires reason and hold reconciliation is explicit",async(
  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("example.test");
 });
 
+test("an address excluded after a spam complaint says so and cannot be released",async({page})=>{
+ const entry={address:"angry@example.org",createdAt:"2026-01-01T00:00:00Z",source:"complaint",actorId:null,revision:rev,canRelease:false};
+ await page.route("**/api/admin/**",async route=>{
+   const req=route.request(),path=new URL(req.url()).pathname;
+   if(path.endsWith("/auth/me"))return route.fulfill({json:{id:"11111111-1111-4111-8111-111111111111",tenantId,username:"tenant",mustChangePassword:false,isPlatformAdministrator:false}});
+   if(path.endsWith("/auth/csrf"))return route.fulfill({json:{token:"synthetic-csrf"}});
+   if(path.endsWith("/suppressions/list"))return route.fulfill({json:{entries:[entry],nextAfter:null}});
+   if(path.endsWith("/unsubscribes/list"))return route.fulfill({json:{entries:[],nextAfter:null}});
+   if(path.endsWith("/hold"))return route.fulfill({json:{held:false,hold:null}});
+   return route.fulfill({status:404});
+ });
+ await page.goto("/");
+ await page.getByRole("button",{name:"Suppressions section",exact:true}).click();
+ await expect(page.getByText("angry@example.org",{exact:true})).toBeVisible();
+ await expect(page.getByText(/^Spam complaint exclusion · /)).toBeVisible();
+ await expect(page.getByText("The recipient marked one of your messages as spam. This address cannot be released.",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Review manual release",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Italiano",exact:true}).click();
+ await expect(page.getByText(/^Esclusione per segnalazione di spam · /)).toBeVisible();
+ await expect(page.getByText("Il destinatario ha indicato un tuo messaggio come spam. Questo indirizzo non si può rilasciare.",{exact:true})).toBeVisible();
+});
+
 test("the organization sees unsubscribed recipients and removes one after a warning",async({page})=>{
  const entry={senderAddress:"news@example.test",address:"gone@example.org",createdAt:"2026-01-01T00:00:00Z"};
  let entries=[entry];const removed:unknown[]=[];

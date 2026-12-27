@@ -330,15 +330,15 @@ export async function rotateKey(previous:KeyMetadata,lifetimeDays:number):Promis
 
 const suppressions="/api/admin/email/suppressions";
 export type ReleaseReason="confirmed_error"|"confirmed_reconsent";
-export interface Suppression {address:string;createdAt:string;source:"manual"|"hard_bounce";actorId:string|null;revision:string;canRelease:boolean}
+export interface Suppression {address:string;createdAt:string;source:"manual"|"hard_bounce"|"complaint";actorId:string|null;revision:string;canRelease:boolean}
 export interface SuppressionPage {entries:Suppression[];nextAfter:string|null}
 const validAddress=(x:unknown):x is string=>typeof x==="string"&&x.length>0&&x.length<=254&&!/[\s\u0000-\u001f\u007f]/.test(x)&&x.includes("@");
 function suppression(value:unknown):Suppression {
  if(!value||typeof value!=="object")throw new ApiFailure(0);
  const x=value as Partial<Suppression>;
- if(!validAddress(x.address)||!validDate(x.createdAt)||(x.source!=="manual"&&x.source!=="hard_bounce")||
+ if(!validAddress(x.address)||!validDate(x.createdAt)||(x.source!=="manual"&&x.source!=="hard_bounce"&&x.source!=="complaint")||
    !(x.actorId===null||nonemptyId(x.actorId))||!nonemptyId(x.revision)||typeof x.canRelease!=="boolean"||
-   (x.source==="hard_bounce"&&x.canRelease))throw new ApiFailure(0);
+   (x.source!=="manual"&&x.canRelease))throw new ApiFailure(0);
  return {address:x.address,createdAt:x.createdAt,source:x.source,actorId:x.actorId,revision:x.revision,canRelease:x.canRelease};
 }
 export async function listSuppressions(after:string|null=null):Promise<SuppressionPage>{
@@ -1658,20 +1658,22 @@ export async function listSubscriptions():Promise<ListedSubscription[]>{
  });
 }
 // What an organization may send, its delivery results and its pause (015).
-export interface SendingPause {since:string;automatic:boolean;reason:string|null;answered:number|null;failures:number|null}
+export interface SendingPause {since:string;automatic:boolean;reason:string|null;answered:number|null;failures:number|null;complaints:number|null}
 export interface SendingUse {lastHour:number;lastDay:number}
 export type SendingLevel="starting"|"standard";
-export interface SendingEvent {at:string;action:string;reason:string|null;answered:number|null;failures:number|null}
+export interface SendingEvent {at:string;action:string;reason:string|null;answered:number|null;failures:number|null;complaints:number|null}
+export interface ComplaintFigures {answered:number;complaints:number}
 export interface SendingView {level:SendingLevel;limits:{perHour:number;perDay:number;perMessage:number};used:SendingUse;
   failures:{answered:number;permanent:number;windowHours:number;minimumAnswered:number;minimumFailures:number;percent:number;automaticPause:boolean};
+  complaints:ComplaintFigures&{windowHours:number;minimumComplaints:number;perMille:number};
   paused:SendingPause|null;history:SendingEvent[]}
 export const sendingSettingNames=["startingPerHour","startingPerDay","standardPerHour","standardPerDay","perMessage","windowHours",
-  "minimumSample","minimumHard","hardPercent"] as const;
+  "minimumSample","minimumHard","hardPercent","complaintWindowHours","minimumComplaints","complaintPerMille"] as const;
 export type SendingSettingName=typeof sendingSettingNames[number];
 export type SendingSettings=Record<SendingSettingName,number>&{autoPause:boolean;version:number};
 export interface SendingOrganization {organizationId:string;organizationName:string;level:SendingLevel;perHour:number;perDay:number;
   ownPerHour:number|null;ownPerDay:number|null;used:SendingUse;failures:{answered:number;permanent:number};
-  paused:SendingPause|null;version:number}
+  complaints:ComplaintFigures;paused:SendingPause|null;version:number}
 export interface SendingChange extends SendingEvent {organizationId:string|null;organizationName:string|null;by:string|null}
 export interface SendingOverview {settings:SendingSettings;organizations:SendingOrganization[];history:SendingChange[]}
 function level(x:unknown):SendingLevel{if(x!=="starting"&&x!=="standard")throw new ApiFailure(0);return x;}
@@ -1681,23 +1683,28 @@ function pause(x:unknown):SendingPause|null{
   if(x===null||x===undefined)return null;
   const p=entry(x);
   if(!validDate(p.since)||typeof p.automatic!=="boolean")throw new ApiFailure(0);
-  return {since:p.since,automatic:p.automatic,reason:shortText(p.reason,500),answered:amount(p.answered),failures:amount(p.failures)};
+  return {since:p.since,automatic:p.automatic,reason:shortText(p.reason,500),answered:amount(p.answered),failures:amount(p.failures),
+    complaints:amount(p.complaints)};
 }
 function sendingEvent(x:Item):SendingEvent{
   if(!validDate(x.at))throw new ApiFailure(0);
   const details=x.details&&typeof x.details==="object"?x.details as Item:x;
-  return {at:x.at,action:required(x.action),reason:shortText(x.reason,500),answered:amount(details.answered),failures:amount(details.failures)};
+  return {at:x.at,action:required(x.action),reason:shortText(x.reason,500),answered:amount(details.answered),failures:amount(details.failures),
+    complaints:amount(details.complaints)};
 }
 export async function readSending():Promise<SendingView>{
   const x=entry(await request("/api/admin/email/sending","GET"));
-  const limits=entry(x.limits),failures=entry(x.failures);
+  const limits=entry(x.limits),failures=entry(x.failures),complaints=entry(x.complaints);
   return {level:level(x.level),
     limits:{perHour:quantity(limits.perHour),perDay:quantity(limits.perDay),perMessage:quantity(limits.perMessage)},used:used(x.used),
     failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent),windowHours:quantity(failures.windowHours),
       minimumAnswered:quantity(failures.minimumAnswered),minimumFailures:quantity(failures.minimumFailures),
       percent:quantity(failures.percent),automaticPause:failures.automaticPause===true},
+    complaints:{...complaintFigures(complaints),windowHours:quantity(complaints.windowHours),
+      minimumComplaints:quantity(complaints.minimumComplaints),perMille:quantity(complaints.perMille)},
     paused:pause(x.paused),history:items(x.history,20).map(sendingEvent)};
 }
+const complaintFigures=(x:Item):ComplaintFigures=>({answered:quantity(x.answered),complaints:quantity(x.complaints)});
 const platformSending="/api/admin/platform/sending";
 export async function readSendingOverview():Promise<SendingOverview>{
   const x=entry(await request(platformSending,"GET")),s=entry(x.settings);
@@ -1709,7 +1716,7 @@ export async function readSendingOverview():Promise<SendingOverview>{
       return {organizationId:required(o.organizationId),organizationName:required(o.organizationName),level:level(o.level),
         perHour:quantity(o.perHour),perDay:quantity(o.perDay),ownPerHour:amount(o.ownPerHour),ownPerDay:amount(o.ownPerDay),
         used:used(o.used),failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent)},
-        paused:pause(o.paused),version:quantity(o.version)};
+        complaints:complaintFigures(entry(o.complaints)),paused:pause(o.paused),version:quantity(o.version)};
     }),
     history:items(x.history,100).map(h=>({...sendingEvent(h),organizationId:shortText(h.organizationId,40),
       organizationName:shortText(h.organizationName),by:shortText(h.by,254)}))};
@@ -1726,4 +1733,18 @@ export async function pauseSending(id:string,reason:string,version:number){
 }
 export async function releaseSending(id:string,reason:string,version:number){
   await request(sendingOrganization(id)+"/release","POST",{reason,version},await token());
+}
+// The feedback providers whose spam complaint reports are believed, for the operator.
+export interface FeedbackProviders {providers:string[];bounceHost:string|null;version:number}
+const feedbackProviders="/api/admin/email/delivery/feedback-providers";
+function feedbackList(value:unknown):FeedbackProviders{
+  const x=entry(value);
+  if(!Array.isArray(x.providers)||x.providers.length>20)throw new ApiFailure(0);
+  return {providers:x.providers.map(required),bounceHost:shortText(x.bounceHost,253),version:quantity(x.version)};
+}
+export async function readFeedbackProviders():Promise<FeedbackProviders>{
+  return feedbackList(await request(feedbackProviders,"GET"));
+}
+export async function saveFeedbackProviders(providers:string[],expectedVersion:number):Promise<FeedbackProviders>{
+  return feedbackList(await request(feedbackProviders,"POST",{providers,expectedVersion},await token()));
 }

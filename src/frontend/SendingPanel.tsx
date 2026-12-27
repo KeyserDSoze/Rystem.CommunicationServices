@@ -37,9 +37,10 @@ export function SendingPanel({language,busy,perform,onPaused}:{language:Language
       {pause&&<Card testID="sending-paused" borderColor={c.bad as never}>
         <Subtitle>{t("sendPausedTitle")}</Subtitle>
         <Muted>{t("sendPausedSince")} {when(pause.since)}</Muted>
-        <Paragraph>{pause.automatic?t("sendPausedAutomatic",{failures:pause.failures??0,answered:pause.answered??0})
-          :t("sendPausedManual",{reason:pause.reason??""})}</Paragraph>
-        <Paragraph fontWeight="600">{t(pause.automatic?"sendPausedDo":"sendPausedManualDo")}</Paragraph>
+        <Paragraph>{!pause.automatic?t("sendPausedManual",{reason:pause.reason??""})
+          :pause.complaints?t("sendPausedComplaints",{complaints:pause.complaints,answered:pause.answered??0})
+          :t("sendPausedAutomatic",{failures:pause.failures??0,answered:pause.answered??0})}</Paragraph>
+        <Paragraph fontWeight="600">{t(!pause.automatic?"sendPausedManualDo":pause.complaints?"sendPausedComplaintsDo":"sendPausedDo")}</Paragraph>
         <Muted>{t("sendQueued")}</Muted>
       </Card>}
       <Card testID="sending-limits">
@@ -53,6 +54,9 @@ export function SendingPanel({language,busy,perform,onPaused}:{language:Language
         <Paragraph>{t("sendFailures",{hours:value.failures.windowHours,permanent:value.failures.permanent,answered:value.failures.answered})}</Paragraph>
         {value.failures.automaticPause&&<Muted>{t("sendRule",{answered:value.failures.minimumAnswered,
           failures:value.failures.minimumFailures,percent:value.failures.percent})}</Muted>}
+        <Paragraph>{t("sendComplaints",{hours:value.complaints.windowHours,complaints:value.complaints.complaints,answered:value.complaints.answered})}</Paragraph>
+        {value.failures.automaticPause&&<Muted>{t("sendComplaintRule",{complaints:value.complaints.minimumComplaints,
+          percent:value.complaints.perMille/10})}</Muted>}
       </Card>
       {value.history.length>0&&<Card testID="sending-history" gap="$2">
         <Subtitle>{t("sendHistory")}</Subtitle>

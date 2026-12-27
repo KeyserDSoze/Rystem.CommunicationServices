@@ -6,6 +6,7 @@ import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {transportTexts} from "./DeliveryPanel";
 import {DirectPlatformPanel} from "./DirectPlatformPanel";
+import {FeedbackProvidersPanel} from "./FeedbackProvidersPanel";
 import {Language,TextKey,translate} from "./i18n";
 import {RelayFields,ReturnPathChoice,testText,useRelayForm} from "./RelayFields";
 
@@ -59,6 +60,7 @@ export function DeliveryPlatformPanel({language,dark,busy,perform}:{
      </YStack>}
    </Card>}
    <DirectPlatformPanel language={language} dark={dark} busy={busy} perform={perform}/>
+   <FeedbackProvidersPanel language={language} dark={dark} busy={busy} perform={perform}/>
    <Subtitle>{t("unsubscribeLinks")}</Subtitle>
    <Action disabled={busy} onPress={()=>void perform(loadAddress,true)}>{t("loadPublicAddress")}</Action>
    {publicAddress!==undefined&&<Card>

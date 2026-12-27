@@ -22,6 +22,7 @@ test("the platform administrator saves and tests the platform relay and limits a
      if(req.method()==="POST")publicBaseUrl=req.postDataJSON().publicBaseUrl;
      return route.fulfill({json:{publicBaseUrl}});
    }
+   if(path.endsWith("/delivery/feedback-providers"))return route.fulfill({json:{providers:[],bounceHost:null,version:0}});
    if(path.includes("/delivery/platform-relay"))return route.fulfill({json:{relay,returnPathMode:"sender",revision,source:relay?"portal":"deployment"}});
    if(path.endsWith("/delivery/organizations/"+tenant))return route.fulfill({json:{organizationId:tenant,allowed,selected:"tenant_relay",revision:policyRevision}});
    if(path.endsWith("/api/admin/organizations"))return route.fulfill({json:[{id:tenant,name:"Acme",createdAt:"2026-01-01T00:00:00Z",active:true}]});

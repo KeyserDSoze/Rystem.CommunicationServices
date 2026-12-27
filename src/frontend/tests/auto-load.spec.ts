@@ -18,8 +18,10 @@ async function portal(page:Page,platform=false){
     if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
     if(path.endsWith("/unsubscribes/list"))return json({entries:[],nextAfter:null});
     if(path.endsWith("/delivery/unsubscribe"))return json({publicBaseUrl:null});
+    if(path.endsWith("/delivery/feedback-providers"))return json({providers:[],bounceHost:null,version:0});
     if(path.endsWith("/email/sending"))return json({level:"standard",limits:{perHour:2000,perDay:10000,perMessage:20},used:{lastHour:1,lastDay:2},
-      failures:{answered:0,permanent:0,windowHours:24,minimumAnswered:100,minimumFailures:20,percent:10,automaticPause:true},paused:null,history:[]});
+      failures:{answered:0,permanent:0,windowHours:24,minimumAnswered:100,minimumFailures:20,percent:10,automaticPause:true},
+      complaints:{answered:0,complaints:0,windowHours:168,minimumComplaints:5,perMille:3},paused:null,history:[]});
     if(path.endsWith("/email/transport"))return json({selected:"platform_relay",status:"selected",allowed:["platform_relay"],relay:null,returnPathMode:"sender",retryWindowHours:24,revision:1});
     if(path.endsWith("/platform-relay"))return json({relay:null,returnPathMode:"sender",revision:0,source:"deployment"});
     if(path.endsWith("/delivery/settings"))return json({enabled:false,bounceHost:null,spfInclude:null,returnPathLabel:"bounce",probeDomains:[],blocklists:["zen.spamhaus.org"],
@@ -82,7 +84,8 @@ test("platform sections load when opened",async({page})=>{
   await expect(page.getByText("No relay is saved here",{exact:false})).toBeVisible();
   await expect(button(page,"Delivery options")).toBeVisible();
   await page.waitForTimeout(300);
-  expect([...calls].sort()).toEqual(["GET email/delivery/platform-relay","GET email/delivery/settings","GET email/delivery/unsubscribe","GET organizations"]);
+  expect([...calls].sort()).toEqual(["GET email/delivery/feedback-providers","GET email/delivery/platform-relay","GET email/delivery/settings",
+    "GET email/delivery/unsubscribe","GET organizations"]);
 });
 
 test("a failed automatic load is not retried by itself",async({page})=>{

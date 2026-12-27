@@ -9,10 +9,13 @@ import {Perform,useAutoLoad} from "./useAutoLoad";
 
 const labels:Record<api.SendingSettingName,TextKey>={startingPerHour:"sendStartingHour",startingPerDay:"sendStartingDay",
   standardPerHour:"sendStandardHour",standardPerDay:"sendStandardDay",perMessage:"sendPerMessageSet",windowHours:"sendWindow",
-  minimumSample:"sendMinSample",minimumHard:"sendMinHard",hardPercent:"sendPercent"};
+  minimumSample:"sendMinSample",minimumHard:"sendMinHard",hardPercent:"sendPercent",complaintWindowHours:"sendComplaintWindow",
+  minimumComplaints:"sendMinComplaints",complaintPerMille:"sendComplaintPerMille"};
 type Draft={values:Record<api.SendingSettingName,string>;autoPause:boolean;version:number};
 type Editing={id:string;kind:"limits"|"pause"|"release";level:api.SendingLevel;hour:string;day:string;reason:string};
 const whole=(x:string)=>/^\d{1,8}$/.test(x);
+// Complaints are a few per thousand: two decimals.
+const complaintRate=(part:number,whole:number)=>whole>0?Math.round(10000*part/whole)/100:0;
 
 /** Every organization's use and delivery results, the platform's defaults, and the pause. For the operator. */
 export function SendingPlatformPanel({language,dark,busy,perform}:{language:Language;dark:boolean;busy:boolean;perform:Perform}){
@@ -71,7 +74,10 @@ export function SendingPlatformPanel({language,dark,busy,perform}:{language:Lang
   return <YStack gap="$3">
     <Action disabled={busy} onPress={()=>void perform(load,true)}>{t("sendOpLoad")}</Action>
     {value&&<>
-      <YStack gap="$2"><Subtitle>{t("sendOrganizations")}</Subtitle></YStack>
+      <YStack gap="$2"><Subtitle>{t("sendOrganizations")}</Subtitle>
+        {value.settings.autoPause&&<Muted>{t("sendOpComplaintRule",{complaints:value.settings.minimumComplaints,
+          percent:value.settings.complaintPerMille/10,hours:value.settings.complaintWindowHours})}</Muted>}
+      </YStack>
       {value.organizations.map(x=>{
         // A paused organization is released from here at once; other changes are opened on demand.
         const now=editing?.id===x.organizationId?editing
@@ -85,6 +91,8 @@ export function SendingPlatformPanel({language,dark,busy,perform}:{language:Lang
           <Paragraph>{t("sendDay",{used:x.used.lastDay,limit:x.perDay,percent:percent(x.used.lastDay,x.perDay)})}</Paragraph>
           <Paragraph>{t("sendOpFailures",{permanent:x.failures.permanent,answered:x.failures.answered,
             percent:percent(x.failures.permanent,x.failures.answered)})}</Paragraph>
+          <Paragraph>{t("sendOpComplaints",{complaints:x.complaints.complaints,answered:x.complaints.answered,
+            percent:complaintRate(x.complaints.complaints,x.complaints.answered)})}</Paragraph>
           {x.paused&&<Paragraph color={c.bad as never} fontWeight="600">
             {t(x.paused.automatic?"sendEvAuto":"sendEvPaused")} · {when(x.paused.since)}{x.paused.reason?": "+x.paused.reason:""}</Paragraph>}
           {now&&editor(x,now)}
