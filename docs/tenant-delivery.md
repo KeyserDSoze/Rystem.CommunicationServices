@@ -46,10 +46,14 @@ With direct delivery each recipient is handled on its own:
 
 A recipient's server can accept a message and return it later. The [bounce listener](bounce-listener.md) then shows the recipient as *returned as undeliverable* or *delivery delayed*; an address that does not exist (`5.1.1`) is added to the suppression list.
 
+## Spam complaints
+
+When a mailbox provider reports that a recipient marked a message as spam, the address is added to the suppression list and cannot be released; the event `email.complained` is recorded. Too many complaints pause sending, as too many dead addresses do. It works for the providers the platform operator [registered with](spam-complaints.md).
+
 ## Unsubscribe
 
 An application asks for the headers per message with the [`unsubscribe` option](public-email-api.md#unsubscribe). For hosted links the platform administrator sets the public address once, under **Platform delivery → Unsubscribe links**: the `https` address of the public API as recipients reach it, without a path. Removing it stops new hosted links; links already sent keep working while the address still reaches the platform. Who unsubscribed is listed under **Suppressions**, separately from suppressed addresses.
 
 ## Not available yet
 
-Webhooks, complaint handling, MTA-STS, DANE and dedicated address pools are not built. What happened to a message is shown in its details in the portal and can be polled ([events](public-email-api.md#events)).
+Webhooks, MTA-STS, DANE and dedicated address pools are not built. What happened to a message is shown in its details in the portal and can be polled ([events](public-email-api.md#events)).

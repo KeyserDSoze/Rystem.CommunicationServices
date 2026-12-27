@@ -80,7 +80,7 @@ TO rystem_tenant;
 
 Ensure neither role has CREATE on the schema or inherited elevated privileges. The tenant role must not execute rystem functions except the explicitly granted rystem_dns_reserve_manual() (schema 13), rystem_readiness (schema 46), the transport functions (schema 47) and the API-key and suppression functions of the sections below. Review PUBLIC privileges, role memberships and CONNECT privileges. The migration revokes PUBLIC execution for its restricted functions.
 
-`rystem_mx` (schema 62, `deploy/database/roles/rystem_mx.sql`) is the login of the [bounce listener](bounce-listener.md), which faces the Internet. It has `USAGE` on the schema and `EXECUTE` on `rystem_feedback_accepts(text)` and `rystem_feedback_record(uuid,text,text,boolean,integer)`, nothing else and no table; the listener refuses to start with more or less. `provision.sh` needs `RYSTEM_MX_PASSWORD`.
+`rystem_mx` (schema 62, `deploy/database/roles/rystem_mx.sql`) is the login of the [bounce listener](bounce-listener.md), which faces the Internet. It has `USAGE` on the schema and `EXECUTE` on `rystem_feedback_accepts(text)`, `rystem_feedback_record(uuid,text,text,boolean,integer)` and, since schema 74, `rystem_feedback_complaint_policy()` and `rystem_feedback_complaint(uuid,text,uuid,text,text[],text,text)` ([spam complaints](spam-complaints.md)), nothing else and no table; the listener refuses to start with more or less. `provision.sh` needs `RYSTEM_MX_PASSWORD`.
 
 ## 3. Start the HTTP host
 
@@ -757,3 +757,10 @@ Organizations that exist at the upgrade and the platform's own are `standard`: 2
 
 By hand: apply `rystem_auth`, `rystem_tenant`, `rystem_outbox_worker`, `rystem_delivery` and `rystem_mail_submit` under `deploy/database/roles/` again. `rystem_auth` gets the five `rystem_platform_sending_*` functions, `rystem_tenant` `rystem_admin_sending_view`, the two delivery roles `rystem_delivery_sending_announce`, and `rystem_mail_submit` `rystem_submit_fits`. A process refuses a role with more or less. Rolling back means restoring the backup.
 
+### Schema 74: spam complaints (ADR 0279)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` with the same optional variables as before (no new login) and start the new images of every process together.
+
+Nothing changes until the operator lists [feedback providers](spam-complaints.md). The automatic pause gets a complaint threshold (5 complaints and 0.3 % over 168 hours), which counts only complaints of listed providers.
+
+By hand: apply every file under `deploy/database/roles/` again. The functions that list suppressions and tell of new pauses are recreated, which drops their grants to `rystem_tenant`, `rystem_outbox_worker` and `rystem_delivery`. `rystem_mx` also gets `rystem_feedback_complaint_policy` and `rystem_feedback_complaint`, and `rystem_auth` `rystem_platform_feedback_read` and `rystem_platform_feedback_save`. A process refuses a role with more or less. Rolling back means restoring the backup.

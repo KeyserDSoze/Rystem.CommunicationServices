@@ -3,7 +3,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Administration;
 internal static class AdministrationMigration074
 {
     internal const string Sql = """
-        -- Spam complaints of mailbox providers (002-FR-048, ADR 0279).
+        -- Spam complaints of mailbox providers (002-FR-052, ADR 0279).
 
         -- The providers the operator believes: "signing.domain" or "signing.domain reports@address". Nobody until
         -- listed.
@@ -261,7 +261,8 @@ internal static class AdministrationMigration074
                             lower(item.recipients[target] COLLATE "C"), message);
                     END IF;
                     PERFORM __SCHEMA__.rystem_mail_event_append(organization, 'email.complained', message,
-                        NULLIF(target, 0) - 1, answer.kind, NULLIF(answer.attempts, 0), NULL::smallint, NULL, 'complaint',
+                        NULLIF(target, 0) - 1, answer.kind, CASE WHEN target > 0 THEN NULLIF(answer.attempts, 0) END,
+                        NULL::smallint, NULL, 'complaint',
                         message::text || COALESCE(':' || NULLIF(target, 0), '') || ':complained');
                     IF answer.counts THEN
                         PERFORM __SCHEMA__.rystem_sending_complaint(organization, answer.updated_at,

@@ -2,7 +2,7 @@ using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Domains.Mail;
 
-/// <summary>The address mailbox providers send complaint reports to (002-FR-048): fbl@ at the bounce host.</summary>
+/// <summary>The address mailbox providers send complaint reports to (002-FR-052): fbl@ at the bounce host.</summary>
 public static class ComplaintAddress
 {
     public const string LocalPart = "fbl";

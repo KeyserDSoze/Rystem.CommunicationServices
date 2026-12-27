@@ -46,7 +46,7 @@ public interface IComplaintObserver
     void Answered(ComplaintAnswer answer, IReadOnlyList<string> signers);
 }
 
-/// <summary>Spam complaints of mailbox providers (002-FR-048). A report changes something only when a provider the
+/// <summary>Spam complaints of mailbox providers (002-FR-052). A report changes something only when a provider the
 /// operator named signed it, and only about mail the platform itself handed over.</summary>
 public sealed class ComplaintService(IComplaintStore store, IAbuseReportReader reader,
     IFeedbackSignatureVerifier signatures, IComplaintObserver observer)

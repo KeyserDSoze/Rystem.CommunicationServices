@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>What is read from a complaint report, before anybody is believed (002-FR-048).</summary>
+/// <summary>What is read from a complaint report, before anybody is believed (002-FR-052).</summary>
 public sealed class AbuseReportReaderTests
 {
     private const string To = "fbl@mx.platform.test", Path = "b+0123456789abcdef0123456789abcdef@bounce.mail.test";

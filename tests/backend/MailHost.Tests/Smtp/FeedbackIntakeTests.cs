@@ -85,6 +85,8 @@ public sealed class FeedbackIntakeTests : MxHostFixture
             $"SELECT kind::text FROM email_recipient_bounces WHERE message_id='{message}'"));
         Assert.Equal("first@example.org", await lab.Lab.ScalarAsync<string>("SELECT address FROM email_recipient_suppressions"));
         Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed, (await lab.Lab.SubmitAsync("again", "first@example.org")).Status);
+        Assert.Equal(1L, await lab.Lab.ScalarAsync<long>(
+            $"SELECT count(*) FROM email_events WHERE type = 'email.bounced' AND message_id = '{message}'"));
     }
 
     [Fact]
@@ -113,6 +115,8 @@ public sealed class FeedbackIntakeTests : MxHostFixture
 
         Assert.Equal("first@example.org", await lab.Lab.ScalarAsync<string>(
             "SELECT address FROM email_recipient_suppressions WHERE complaint"));
+        Assert.Equal("0:complaint", await lab.Lab.ScalarAsync<string>(
+            $"SELECT recipient_index || ':' || reason FROM email_events WHERE type = 'email.complained' AND message_id = '{message}'"));
         Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed, (await lab.Lab.SubmitAsync("again", "first@example.org")).Status);
     }
 }

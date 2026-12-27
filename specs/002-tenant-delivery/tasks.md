@@ -2,7 +2,7 @@
 
 [Specification](spec.md) · [Plan](plan.md)
 
-Each phase is committed only when green. Write the tests of a phase first, observe the expected failure and record it in `specs/evidenze.md`. New listeners and capabilities stay disabled by default. Phases 1–12 and the MVP external acceptance are the MVP; phases 13–16 are later.
+Each phase is committed only when green. Write the tests of a phase first, observe the expected failure and record it in `specs/evidenze.md`. New listeners and capabilities stay disabled by default. Phases 1–12 and the MVP external acceptance are the MVP; phases 13–16 are later. Phase 15 (complaints) is built.
 
 **Cross-feature order**:
 
@@ -131,7 +131,7 @@ Open for 002-AC-27: the event timeline. No `IMailEventReader` exists until speci
 
 Direct delivery cannot be enabled in production with this platform alone until this phase and the 004 listener exist: the bounce host check needs a server that accepts delivery reports.
 
-- [x] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18). Events are asserted here; complaints (ARF) are not processed.
+- [x] T053 [P] Add `IFeedbackReportHandler` tests (recipient recognition, bounded DSN, token expiry, recipient restriction, idempotency, `5.1.1` suppression, events) in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs` (002-AC-16, 002-AC-18). Events are asserted here; complaints (ARF) are phase 15.
 - [x] T054 Implement `Business/Mail/IFeedbackReportHandler.cs`, `FeedbackReportService.cs`, `Infrastructures/Mail/PostgresReturnPathStore.cs` and the restricted functions.
 - [x] T055 Add an end-to-end lab test (send, DSN to the 004 bounce listener, `bounced` state) once the 004 bounce-only slice is available, and the bounce host preflight probe against it. In `FeedbackIntakeTests` and `tools/e2e/`.
 
@@ -164,10 +164,11 @@ Direct delivery cannot be enabled in production with this platform alone until t
 
 ## Phase 15 — Complaints (002-AC-17)
 
-- [ ] T069 [P] Add ARF tests in `tests/backend/Applications.Tests/Mail/FeedbackReportTests.cs`: DKIM-verified allow-listed provider suppresses once; unsigned, invalid, unaligned or unlisted reports suppress nothing and emit no event.
-- [ ] T070 Implement `ArfReportParser.cs`, report DKIM verification, the provider allow-list setting and complaint recording; register feedback loops and record a real complaint (external).
+- [x] T069 [P] Add ARF tests: DKIM-verified allow-listed provider suppresses once; unsigned, invalid, unaligned or unlisted reports suppress nothing and emit no event. In `Applications.Tests/Mail/{AbuseReportReaderTests,FeedbackSignatureTests,ComplaintTests,ComplaintSchemaTests,FeedbackProviderHttpTests}.cs`, `Domains.Tests/Mail/ComplaintRulesTests.cs`, `MailHost.Tests/Smtp/FeedbackIntakeTests.cs` and the portal tests (002-FR-052).
+- [x] T070 Implement ARF reading, report DKIM verification, the provider allow-list setting and complaint recording. Schema 74 ([ADR 0279](../../adr/0279-spam-complaints.md)): `MimeKitAbuseReportReader`, `MimeKitFeedbackSignatures`, `ComplaintService`.
+- [ ] T073 [EXT] Register [feedback loops](../../docs/spam-complaints.md), list their signers and record a real complaint of each provider.
 
 ## Phase 16 — Dedicated pools and automatic pause
 
-- [ ] T071 [P] Add dedicated assignment and threshold pause tests in `tests/backend/Applications.Tests/Mail/IpPoolPersistenceTests.cs`.
-- [ ] T072 Implement assignment and automatic pause, with portal coverage in `delivery-platform.spec.ts`.
+- [ ] T071 [P] Add dedicated assignment and threshold pause tests in `tests/backend/Applications.Tests/Mail/IpPoolPersistenceTests.cs`. Open: the pause and its tests are built by [015](../015-sending-limits/spec.md); dedicated assignment is not.
+- [ ] T072 Implement assignment and automatic pause, with portal coverage in `delivery-platform.spec.ts`. Open: as T071.

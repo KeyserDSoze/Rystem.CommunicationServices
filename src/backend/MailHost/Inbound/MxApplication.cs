@@ -113,7 +113,7 @@ public static class MxApplication
             configuration.GetValue("EmailDns:ResolverPort", 53), configuration.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
             allowSystemResolver);
 
-    /// <summary>Complaint reports (002-FR-048) need the DNS for the providers' keys. Without a resolver the listener
+    /// <summary>Complaint reports (002-FR-052) need the DNS for the providers' keys. Without a resolver the listener
     /// still takes delivery reports, and believes no complaint.</summary>
     private static void AddComplaints(WebApplicationBuilder builder)
     {

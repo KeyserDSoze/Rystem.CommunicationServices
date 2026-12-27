@@ -1,8 +1,8 @@
 # Sending limits and automatic pause for abuse
 
-**Feature**: 015 · **Date**: 2026-12-27 · **Issue**: #295 (last item) · **Decision**: [ADR 0278](../../adr/0278-sending-limits-and-abuse-pause.md)
+**Feature**: 015 · **Date**: 2026-12-27 · **Issue**: #295 (last item), #296 (complaints) · **Decisions**: [ADR 0278](../../adr/0278-sending-limits-and-abuse-pause.md), [ADR 0279](../../adr/0279-spam-complaints.md)
 
-One customer must not be able to harm the reputation the other customers send with. Every organization may send only so many recipients in an hour and in a day, a new one fewer. When the answers of the receiving servers show that an organization writes to many addresses that do not exist, its sending stops until the operator releases it.
+One customer must not be able to harm the reputation the other customers send with. Every organization may send only so many recipients in an hour and in a day, a new one fewer. When the answers of the receiving servers show that an organization writes to many addresses that do not exist, or mailbox providers report that its recipients mark its mail as spam, its sending stops until the operator releases it.
 
 No price, plan or quantity of the marketplace takes part: these are technical limits.
 
@@ -20,7 +20,7 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 |---|---|---|
 | 015-US-01 | As the operator, a customer cannot send more than its allowance, whatever way it sends and however many replicas run. | P0 |
 | 015-US-02 | As the operator, a new customer starts with a small allowance that I raise when I trust it. | P0 |
-| 015-US-03 | As the operator, a customer that sends to many dead addresses is paused without anyone watching. | P0 |
+| 015-US-03 | As the operator, a customer that sends to many dead addresses, or is reported as spam too often, is paused without anyone watching. | P0 |
 | 015-US-04 | As the operator, I see every customer's use, failure rate and pause, and I pause and release with a reason. | P1 |
 | 015-US-05 | As a customer administrator, I see my limits, how close I am, and why I am paused and what to do. | P1 |
 
@@ -48,6 +48,12 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 - **015-AC-15** A pause and a release appear in the customer's and the operator's history; the customer sees a notice on every page of the portal while paused.
 - **015-AC-16** One process writes one warning for each automatic pause, with the organization identifier and the counts, and counts it in `rystem.sending.automatic_pauses`: the delivery dispatcher of the API, which exports metrics. A mail delivery host takes only a pause nobody has told of for five minutes. Refusals are counted in `rystem.email.api.sending_refusals` and `rystem.smtp.sending_refusals` by reason. No signal holds an address or any content.
 
+**Complaints**
+
+- **015-AC-19** Sending is also paused automatically when, within the complaint window, there are at least the minimum number of spam complaints and their share of the recipients answered in that window reaches the threshold. A complaint (002-FR-052) counts once for each message and recipient, in the hour its recipient was answered, and only where an answer would count: not through a relay the organization runs, not to its own domains. One that arrives after the window does not count. The same switch turns both automatic pauses off.
+- **015-AC-20** The operator sets the complaint window, minimum and share; out-of-range values are refused.
+- **015-AC-21** The customer sees its complaints, the threshold and, when paused for them, why and what to do; the operator sees each organization's complaints and the threshold. English and Italian.
+
 **Screens**
 
 - **015-AC-17** The customer's page shows the allowance, what was used in the last hour and 24 hours, the failure figures and, when paused, why, since when and what to do, in English and Italian.
@@ -67,12 +73,16 @@ All are settings of the operator, validated by the database; recorded as 015-PD 
 | 015-PD-06 | Minimum answered recipients | 100 | 20–1,000,000 |
 | 015-PD-07 | Minimum permanent address failures | 20 | 5 to the minimum above |
 | 015-PD-08 | Threshold share of failures | 10 % | 2–100 |
+| 015-PD-09 | Window of the complaint rate | 168 hours | 1–168 |
+| 015-PD-10 | Minimum spam complaints | 5 | 2–1,000,000 |
+| 015-PD-11 | Threshold share of complaints, per 1,000 | 3 (0.3 %) | 1–100 |
 
 Raising a customer is a decision of the operator: nothing raises it by itself.
 
 ## Not covered, as follow-ups
 
-- **Spam complaints are not ingested**: no feedback loop or ARF report is read, so mail that reaches real mailboxes and is reported as spam pauses nobody (`email.complained` is reserved).
+- Complaints come only from the providers whose [feedback loop](../../docs/spam-complaints.md) the operator registered; Gmail sends none. The share is over all answered recipients, so it is lower than a single provider's figure.
+- Loops that go by DKIM domain need each sending domain enrolled (OQ-035).
 - **No content filtering** of outgoing mail beyond the existing malware scan of submitted messages.
 - Failures are seen only where the platform gets them: direct delivery, a relay that refuses at once, aligned relays and the attested report channel. A relay that accepts everything and reports nothing leaves the rate at zero; only the allowance protects there.
 - A sender can dilute the rate with mail to mailboxes it controls elsewhere; the allowance bounds how much.

@@ -3,7 +3,7 @@ using Rystem.CommunicationServices.Business.Mail;
 
 namespace Rystem.CommunicationServices.MailHost.Inbound;
 
-/// <summary>What happens to complaint reports (002-FR-048): a counter by answer, and a log line that names at most the
+/// <summary>What happens to complaint reports (002-FR-052): a counter by answer, and a log line that names at most the
 /// signing domains, so that the operator can list a provider whose reports are ignored.</summary>
 internal sealed class ComplaintTelemetry(ILogger<ComplaintTelemetry> logger) : IComplaintObserver
 {

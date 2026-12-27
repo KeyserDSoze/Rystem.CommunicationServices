@@ -52,7 +52,7 @@ Requires 002 phase 11 (T053–T054: `IFeedbackReportHandler` and its restricted 
 
 - [x] T016 [P] [US4] Failing tests with a fake `IFeedbackReportHandler`: accept and refuse at `RCPT`, per-domain return-path hosts passed as received, one recipient, `postmaster`, reply for each result and for failures, unmodified bytes, size and buffer limits, nothing left behind in `tests/backend/MailHost.Tests/Smtp/FeedbackOnlyTests.cs` (004-AC-12–14, 004-AC-16).
 - [x] T017 [US4] Failing PostgreSQL tests: `PostgresMx` executes only the 002 handler functions; a role with extra grants is rejected in `tests/backend/Applications.Tests/Mail/MxFeedbackRoleTests.cs`.
-- [ ] T018 [US4] Failing end-to-end test from SMTP through 002's implementation to `bounced` state, suppression and event, including the preflight probe, in `tests/backend/MailHost.Tests/Smtp/FeedbackIntakeTests.cs` (004-AC-15; coordinate with 002 T055). Open: events wait for the 003 outbox; the rest is done, also in `tools/e2e`.
+- [x] T018 [US4] Failing end-to-end test from SMTP through 002's implementation to `bounced` state, suppression and event, including the preflight probe, in `tests/backend/MailHost.Tests/Smtp/FeedbackIntakeTests.cs` (004-AC-15; coordinate with 002 T055). Also in `tools/e2e`; the same file covers a signed complaint sent to `fbl@` (004-AC-16).
 
 ### Implementation
 

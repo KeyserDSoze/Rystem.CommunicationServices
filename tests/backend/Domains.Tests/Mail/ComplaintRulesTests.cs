@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>Where complaint reports arrive and whose signature counts (002-FR-048).</summary>
+/// <summary>Where complaint reports arrive and whose signature counts (002-FR-052).</summary>
 public sealed class ComplaintRulesTests
 {
     [Theory]

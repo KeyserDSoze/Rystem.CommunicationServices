@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>The operator's list of the feedback providers that are believed (002-FR-048).</summary>
+/// <summary>The operator's list of the feedback providers that are believed (002-FR-052).</summary>
 public sealed class FeedbackProviderHttpTests : TransportFixture
 {
     private const string Path = "/api/admin/email/delivery/feedback-providers";

@@ -106,7 +106,7 @@ TLS is used when the recipient's server offers it, even with an untrusted certif
 
 ## Watching it
 
-The host logs aggregate outcomes only, never addresses or replies. It exports no metrics yet. The portal shows each address's checks, warm-up day, messages sent today and the last time each host reported. Bounces that come back to the [bounce listener](bounce-listener.md) mark the recipient and suppress unknown addresses. Watch blocklists and your provider's abuse notices: complaints are not processed.
+The host logs aggregate outcomes only, never addresses or replies. It exports no metrics yet. The portal shows each address's checks, warm-up day, messages sent today and the last time each host reported. Bounces that come back to the [bounce listener](bounce-listener.md) mark the recipient and suppress unknown addresses. Register the [feedback loops](spam-complaints.md) of mailbox providers, so that complaints suppress addresses and pause senders. Watch blocklists and your provider's abuse notices.
 
 ## Turning it off or rolling back
 

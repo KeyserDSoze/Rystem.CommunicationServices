@@ -57,6 +57,10 @@ Proposed values that development uses until the owner confirms or changes them; 
 | 015-PD-06 | Smallest number of answered recipients? | 100. | 015 |
 | 015-PD-07 | Smallest number of permanent address failures? | 20. | 015 |
 | 015-PD-08 | Share of failures that pauses? | 10 %. | 015 |
+| 015-PD-09 | Window of the complaint rate? | 168 hours. | 015 |
+| 015-PD-10 | Smallest number of spam complaints that pauses? | 5. | 015 |
+| 015-PD-11 | Share of complaints that pauses? | 0.3 % of the answered recipients. | 015 |
+| OQ-035 | Some feedback loops go by DKIM domain, and the platform signs with each sender's own domain. Should it also sign with a domain of its own, so that the operator enrolls one domain instead of every sending domain? | No; each sending domain is enrolled. | 002 |
 
 ## Open: needed after the MVP
 

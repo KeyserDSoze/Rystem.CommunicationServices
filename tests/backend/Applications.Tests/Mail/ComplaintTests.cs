@@ -227,6 +227,9 @@ public sealed class ComplaintTests : PostgresHostFixture
         Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(report));
         Assert.Equal("1/2", await box.StateAsync());
         Assert.Equal("-:complaint", await box.EventsAsync());
+        // The attempt of one of them would be as much a guess as its index.
+        Assert.True(await box.Lab.ScalarAsync<bool>(
+            "SELECT attempt IS NULL FROM email_events WHERE type = 'email.complained'"));
         Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(report));
         Assert.Equal("1/2", await box.StateAsync());
         Assert.Equal("-:complaint", await box.EventsAsync());

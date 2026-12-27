@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>Only a report signed by a provider the operator named has any effect (002-FR-048).</summary>
+/// <summary>Only a report signed by a provider the operator named has any effect (002-FR-052).</summary>
 public sealed class FeedbackSignatureTests : IDisposable
 {
     private const string To = "fbl@mx.platform.test";

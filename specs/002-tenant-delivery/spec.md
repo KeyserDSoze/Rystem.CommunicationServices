@@ -80,7 +80,7 @@ As a tenant, I want bounces (MVP) and abuse reports (Later) that arrive after tr
 **Acceptance Scenarios**
 
 1. **[002-AC-16] Given** a report addressed to a valid return-path token, **when** it is a permanent DSN, **then** the recipient becomes `bounced` and `5.1.1` suppresses the address.
-2. **[002-AC-17] (Later) Given** a correlated abuse report that is DKIM-verified from an allow-listed feedback provider, **when** it is processed, **then** a complaint event is recorded once and the address is suppressed; any other report suppresses nothing.
+2. **[002-AC-17] (Later) Given** a correlated abuse report that is DKIM-verified from an allow-listed feedback provider, **when** it is processed, **then** a complaint event is recorded once, the address is suppressed and the complaint counts toward the automatic pause; any other report changes nothing (002-FR-052).
 3. **[002-AC-18] Given** an unknown, expired or mismatching token, **when** a report arrives, **then** no message, suppression or event changes.
 
 ### User Story 5 — Be a legitimate sender (Priority: P1, MVP) [002-US-05]
@@ -200,12 +200,13 @@ As a tenant administrator, I want to list messages, see per-recipient status and
 - **002-FR-027**: A sending address MUST be used only while its preflight passes (002-FR-048).
 - **002-FR-028**: System MUST enforce concurrency and rate limits across nodes per destination and address, per address, per node and per tenant, and back off a destination that signals throttling (`421`, `4.7.x`). **Proposed default (review)**: 2 concurrent sessions and 30 messages/minute per destination domain and address; 20 sessions per address; 10 concurrent and 100 attempts/minute per tenant.
 - **002-FR-029**: System MUST apply configurable daily warm-up caps per address. Waiting for a limit or cap MUST NOT consume an attempt. **Proposed default (review)**: 50, 100, 200, 400, 600, 1000, 1500 (days 1–7), 3000, 10000, 25000, 50000 (weeks 2–5), then none.
-- **002-FR-030**: A platform administrator MUST be able to pause and resume direct delivery for a tenant or an address without rerouting messages. (Later) Automatic tenant pause when, over 24 hours with at least 200 recipients, hard bounces exceed 10% or complaints 0.3%. **Proposed default (review)**.
+- **002-FR-030**: A platform administrator MUST be able to pause and resume direct delivery for a tenant or an address without rerouting messages. The automatic pause for failed addresses and complaints is specified in [015](../015-sending-limits/spec.md).
 
 **Feedback and safety**
 
 - **002-FR-032**: Synchronous outcomes MUST be recorded as internal mail events. The service MUST NOT send DSN email messages for API submissions.
-- **002-FR-033**: System MUST provide `IFeedbackReportHandler` for the inbound listener (004): it recognizes return-path and feedback recipients, parses the report as untrusted content, correlates it by return-path token and applies it idempotently and only to the token's recipients. DSN is MVP, ARF is later. Only `failed` `5.1.1` suppresses from a DSN. A complaint suppresses only when the report is DKIM-verified from an allow-listed feedback provider; otherwise it is recorded without suppression, `email.complained` event or pause count. **Proposed default (review)**: the allow list is a platform setting, empty until the operator registers feedback loops.
+- **002-FR-033**: System MUST provide `IFeedbackReportHandler` for the inbound listener (004): it recognizes return-path and feedback recipients, parses the report as untrusted content, correlates it by return-path token and applies it idempotently and only to the token's recipients. DSN is MVP; ARF is 002-FR-052. Only `failed` `5.1.1` suppresses from a DSN. A complaint suppresses only when the report is DKIM-verified from an allow-listed feedback provider; otherwise it is only counted and logged, without suppression, `email.complained` event or pause count. **Proposed default (review)**: the allow list is a platform setting, empty until the operator registers feedback loops.
+- **002-FR-052**: Complaint reports (ARF, RFC 5965) MUST be received at `fbl@<bounce host>` and on a valid return-path address. A report MUST have effect only with a valid DKIM signature whose `d=` is on the operator's list of feedback providers (`domain`, or `domain from@address` to require that `From` too; at most 20; empty by default), only with `Feedback-Type` `abuse` or `fraud`, and only about a message the platform handed over in the last 30 days, found by return-path token or platform `Message-ID`. The recipient is the one `Original-Rcpt-To` names among those handed over, else the only one, else none. Once per message and recipient: suppression with reason `complaint`, which the organization cannot release; `email.complained` event; one complaint toward the automatic pause (015-AC-19). Reports are untrusted, bounded input and nothing of them but signing domain names is stored or logged. **Proposed default (review)**: at most 10 MiB, of which 128 KiB are read. [ADR 0279](../../adr/0279-spam-complaints.md), [operator guide](../../docs/spam-complaints.md).
 - **002-FR-034**: Status, events, logs and telemetry MUST NOT expose payload, credentials, tokens, reply text or unbounded destination labels.
 - **002-FR-035**: The delivery role and every capability of this feature MUST be disabled by default and use restricted database capabilities.
 
@@ -231,6 +232,7 @@ A relay provider's own domain verification or its own extra DKIM signature is ou
 - **Transport configuration**: tenant-owned selected kind, relay settings, protected credential, return-path mode, retry window, revision.
 - **Platform delivery settings**: platform relay, bounce host, SPF include host, return-path label, probe domains, blocklist zones, direct availability, public HTTPS base URL for hosted unsubscribe (without it `hosted` is refused with `unsubscribe_unavailable`).
 - **Sender readiness**: per domain and kind, the required records and their last observation.
+- **Complaint**: tenant, message, recipient (or none) and the trusted signing domain, once each.
 - **Delivery unit**: tenant/message/recipient set, kind, state, attempts, schedule, expiry, lease, last codes, return-path token.
 - **Unsubscribe**: token hash, tenant, sender address, recipient and expiry; recorded unsubscribes with their time.
 - **IP pool / sending address / delivery node / preflight result**.
@@ -280,7 +282,7 @@ A relay provider's own domain verification or its own extra DKIM signature is ou
 - Envelope sender is the From address or the global `EmailSmtp:DsnReturnPath`; no per-domain return path. DKIM signing covers no `List-Unsubscribe` header and the transport refuses extra headers (`DkimMimeSigner.cs`, `MailKitEmailTransport.MatchesEnvelope`).
 - That envelope check accepted only a single `text/plain` body, so HTML messages were not sent. The fix is owned by feature 001 and was delivered in commit `c3c3442` (reported: `Domains.Tests` 116 passed; `Applications.Tests` 429 passed, 2 skipped; TLS lab including `smtp-html` and `smtp-alternative` with independent DKIM verification). No real relay was tested.
 - Publication diagnostics cover only SPF/DMARC presence (`Domains/Email/PublicationDiagnostics.cs`).
-- Trusted DSN processing and suppression exist (`TrustedDsnApplication.cs`, `CorrelatedDsnIntake.cs`, `DsnCollector`, [ADR 0060](../../adr/0060-trusted-dsn-classification.md)–[0062](../../adr/0062-smtp-dsn-envid.md)); no ARF processing.
+- Trusted DSN processing and suppression exist (`TrustedDsnApplication.cs`, `CorrelatedDsnIntake.cs`, `DsnCollector`, [ADR 0060](../../adr/0060-trusted-dsn-classification.md)–[0062](../../adr/0062-smtp-dsn-envid.md)); no ARF processing (added later, 002-FR-052).
 
 ## Open Questions for the Product Owner
 

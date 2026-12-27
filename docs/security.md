@@ -257,15 +257,16 @@ The portal tests serve the built portal with the headers read from `admin-nginx.
 
 The `mx` role of MailHost is the first part of the platform that accepts connections from anyone. It is off by default.
 
-- **No relay.** A recipient is accepted only when it is a return-path address of a hosted name. No mail is forwarded, stored or delivered.
+- **No relay.** A recipient is accepted only when it is a return-path address of a hosted name, or `fbl@<bounce host>` for spam complaints. No mail is forwarded, stored or delivered.
 - **Strict protocol.** Only CR LF ends a line; a bare CR or LF or a NUL closes the connection, so a message cannot be split differently by two servers (SMTP smuggling). Bytes sent before the greeting, before `354` or after `STARTTLS` are never interpreted: the connection is closed. `BDAT` closes the connection so that a chunk is never read as commands.
 - **Bounded.** Connections per node and per source network, line, header, message, error, transaction and recipient limits, a deadline on every wait and a lifetime per session. Buffered overflow is encrypted with a per-process key and unlinked at once.
 - **Durable before success.** `250` follows the commit of what the report changed; any failure is `4xx`.
 - **Untrusted content.** Only the first 128 KiB of a report are parsed, with bounded depth; only the status fields are read, and only the return-path token decides what it may change: the recipients of one direct delivery, within 30 days, and suppression only for `5.1.1` of the address written to. Anyone who saw the envelope of a message can report it as bounced; that is the limit of Internet bounce reports. The private report channel of relays is unchanged and separate.
-- **Least privilege.** Its database login runs two functions and reads nothing.
+- **Complaints only by signature** ([ADR 0279](../adr/0279-spam-complaints.md)). A complaint report changes something only with a valid DKIM signature of a provider the operator listed, about a message the platform sent in the last 30 days. Anything else changes nothing, since whoever received a message could write a report about it. A listed signer that also signs its users' mail has to be limited to its reports address, or its users can write reports about mail they received.
+- **Least privilege.** Its database login runs four functions and reads no table.
 - **No content in logs.** Session IDs, reply classes and fixed reason words only.
 
-Open: no independent human security review (an AI review was done), no external open-relay or smuggling scan, no Postfix peer lab, no DMARC or SPF check of reports, no complaint (ARF) processing.
+Open: no independent human security review (an AI review was done, before complaint processing), no external open-relay or smuggling scan, no Postfix peer lab, no DMARC or SPF check of delivery reports, no complaint report of a real provider seen.
 
 ## Mailboxes and Full inbound mail (specifications 004 and 008, ADR 0270)
 
