@@ -67,7 +67,7 @@ docker compose --env-file <paths file> -f deploy/compose.mx.yml up -d mx
 | `Mx__MaximumConnections` | Connections of the node. | 500 |
 | `Mx__MaximumConnectionsPerSource` / `Mx__ConnectionsPerMinutePerSource` | Per IPv4 address or IPv6 /64. | 10 / 60 |
 | `Mx__DrainSeconds` | Time a session in progress gets on shutdown. | 120 |
-| `EmailDns__ResolverAddress` / `__ResolverPort` | Resolver for the signature keys of complaint reports. | none: reports are ignored / 53 |
+| `EmailDns__ResolverAddress` / `__ResolverPort` | Resolver for the signature keys of complaint reports. | none: signed reports are answered `451` / 53 |
 | `MailHost__ProxyProtocol__Mode` | `Off` or `Required`. Behind a load balancer that sends PROXY protocol v2. | `Off` |
 | `MailHost__ProxyProtocol__TrustedPeers` | Addresses or networks the header is honoured from; anyone else is dropped. | — |
 

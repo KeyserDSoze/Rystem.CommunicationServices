@@ -8,26 +8,39 @@ No step here has been run against a real provider: every report used in the test
 
 | Report | Effect |
 |---|---|
-| Signed by a listed provider, about a message the platform sent | The address is suppressed for that organization (reason *spam complaint*, which the organization cannot release), an `email.complained` event is recorded and the complaint counts toward the [automatic pause](#the-pause). |
+| Signed by a listed provider, written to the platform, about a message it sent | The address is suppressed for that organization (reason *spam complaint*, which the organization cannot release), an `email.complained` event is recorded and the complaint counts toward the [automatic pause](#the-pause). |
 | The same, but it does not say which of several recipients complained | Event and count; no address is suppressed. |
 | The same complaint again | Nothing. |
-| Not signed by a listed provider, or no resolver to check it | Nothing. |
+| Not signed by a listed provider | Nothing. |
+| [Written to](#who-a-report-is-written-to) an address other than `fbl@<bounce host>` or a listed one | Nothing. |
+| The reported message shows an author that cannot be told (two addresses, two `From` headers, a group) | Nothing. A hidden author is accepted. |
+| It names a recipient of the message who has not received it | Nothing. No other recipient is taken for that one. |
 | About mail the platform did not send, or sent more than 30 days ago | Nothing. |
 | Another kind of report (for example `not-spam`) | Nothing. |
 
-The sender is answered `250`, so that it does not send the report again, or `451` when the report cannot be handled yet: the provider's key cannot be read from the DNS, the database is unavailable or the reported message is still being handed over.
+The sender is answered `250`, so that it does not send the report again, or `451` when the report cannot be handled yet: the listener has no DNS resolver or cannot read the listed provider's key, the database is unavailable or the reported message is still being handed over.
+
+What a report does follows from what its signature covers, not from the address it is delivered to. The same report sent twice, to any address, counts once.
+
+## Who a report is written to
+
+A provider signs the `To` of its report. The platform requires that signed `To` to be exactly one address: `fbl@<bounce host>`, or one the operator lists in **Platform delivery** under *Other addresses reports may be written to*. A signature alone is not enough: anybody with a feedback loop at a listed provider can get a signed report about a message they wrote themselves, with somebody else's `Message-ID`, and send it on. Such a report is addressed to them, not to the platform.
+
+This relies on providers sending reports only to an address that was confirmed. Where a provider lets the owner of a loop name any destination without confirming it there, somebody could aim their own loop at `fbl@`. [Yahoo](#yahoo-also-aol-and-the-domains-yahoo-hosts) says it confirms the address with a code; not checked for the others.
 
 ## Set it up
 
 1. Run the [bounce listener](bounce-listener.md) and set the **bounce host** under **Platform delivery**. This is needed also when mail leaves through a relay. On the [Azure installation](azure-install.md#mail-server-optional) the listener comes with `mail.enabled`: the bounce host is the `mx` name, whose `A` record the installer creates or prints, and nothing in the installer or the chart has to change.
 2. Publish `MX 10 <bounce host>.` on the bounce host. Without an `MX` record the `A` record is used, so this only makes it explicit.
-3. Give the listener a DNS resolver you trust, `EmailDns__ResolverAddress` (and `__ResolverPort`), to check signatures. The Kubernetes chart already does; with `deploy/compose.mx.yml` add it to the private environment file. Without it every report is ignored, and the listener warns at start.
+3. Give the listener a DNS resolver you trust, `EmailDns__ResolverAddress` (and `__ResolverPort`), to check signatures. The Kubernetes chart already does; with `deploy/compose.mx.yml` add it to the private environment file. Without it every signed report of a listed provider is answered `451` and has no effect, and the listener warns at start when providers are already listed.
 4. Register with the providers below, giving `fbl@<bounce host>` as the address for reports. **Platform delivery → Spam complaint reports from providers** shows it.
-5. In the same place list the providers whose reports count. The list is empty at first.
+5. In the same place list the providers whose reports count, and the mailbox you enrolled with when it redirects to `fbl@`. Both lists are empty at first.
 
 ### Confirmation messages
 
 Providers confirm the report address with a code or a link sent to it. The listener keeps no mail, so a confirmation sent to `fbl@` is lost. Enroll with a mailbox you read, on a domain you control, and then have that mailbox **redirect** the reports to `fbl@<bounce host>`: unchanged, not forwarded as an attachment, with no footer and no rewritten links, or the signature breaks. Use the same mailbox to change the enrollment later.
+
+The reports stay addressed to that mailbox, so **list its address** under *Other addresses reports may be written to*, or they have no effect. Use a mailbox only for this, with an address you do not publish.
 
 ### The list of providers
 
@@ -85,11 +98,11 @@ Gmail sends no report about a single message. It shows aggregate complaint rates
 Besides failed addresses, sending pauses when, over 168 hours, there are at least 5 complaints and they are 0.3 % or more of the answered recipients. The operator changes the three figures under **Platform sending**; switching the automatic pause off covers complaints too. The pause holds queued mail and only the operator releases it, as for [failures](public-email-api.md#sending-limits-and-pause).
 
 - The share is over all recipients, also those at providers that send no reports, so it is lower than a provider's own figure. Gmail [asks senders](https://support.google.com/mail/answer/81126) to stay below 0.1 % and never reach 0.3 %.
-- A complaint about mail answered more than 168 hours earlier suppresses the address but no longer counts.
+- A complaint about mail answered more than 168 hours earlier, or before the upgrade that started counting complaints, suppresses the address but does not count.
 - Nothing counts through a relay the organization runs itself, or for mail to its own domains. The address is suppressed all the same.
 
 Organizations see the figures and the reason on **Sending limits**, and why an address is suppressed on **Suppressions**.
 
 ## Watching it
 
-The listener writes one information line per report, `Complaint report: <result>. Signing domains: <domains>.`, with result `recorded`, `repeated`, `no_match`, `not_signed` or `not_report`, and counts them in `rystem.feedback.reports` (tag `result`; no exporter is built for this meter yet). No address, content or token is logged or kept.
+The listener writes one information line per report, `Complaint report: <result>. Signing domains: <domains>.`, with result `recorded`, `repeated`, `no_match`, `not_signed`, `not_addressed` (signed by a listed provider and written to another address: is the enrollment mailbox listed?), `deferred` (the signature cannot be checked now) or `not_report`, and counts them in `rystem.feedback.reports` (tag `result`; no exporter is built for this meter yet). No address, content or token is logged or kept.

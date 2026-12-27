@@ -53,7 +53,7 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 
 **Complaints**
 
-- **015-AC-19** Sending is also paused automatically when, within the complaint window, there are at least the minimum number of spam complaints and their share of the recipients answered in that window reaches the threshold. A complaint (002-FR-052) counts once for each message and recipient, in the hour its recipient was answered, and only where an answer would count: not through a relay the organization runs, not to its own domains. One that arrives after the window does not count. The same switch turns both automatic pauses off.
+- **015-AC-19** Sending is also paused automatically when, within the complaint window, there are at least the minimum number of spam complaints and their share of the recipients answered in that window reaches the threshold. A complaint (002-FR-052) counts once for each message and recipient, in the hour its recipient was answered, and only where an answer would count: not through a relay the organization runs, not to its own domains, and not an answer given before complaints were counted. One that arrives after the window does not count. The same switch turns both automatic pauses off.
 - **015-AC-20** The operator sets the complaint window, minimum and share; out-of-range values are refused.
 - **015-AC-21** The customer sees its complaints, the threshold and, when paused for them, why and what to do; the operator sees each organization's complaints and the threshold. English and Italian.
 

@@ -761,7 +761,7 @@ By hand: apply `rystem_auth`, `rystem_tenant`, `rystem_outbox_worker`, `rystem_d
 
 Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` with the same optional variables as before (no new login) and start the new images of every process together.
 
-Nothing changes until the operator lists [feedback providers](spam-complaints.md). The automatic pause gets a complaint threshold (5 complaints and 0.3 % over 168 hours), which counts only complaints of listed providers.
+Nothing changes until the operator lists [feedback providers](spam-complaints.md). The automatic pause gets a complaint threshold (5 complaints and 0.3 % over 168 hours), which counts only complaints of listed providers about mail answered from the upgrade on.
 
 By hand: apply every file under `deploy/database/roles/` again. The functions that list suppressions and tell of new pauses are recreated, which drops their grants to `rystem_tenant`, `rystem_outbox_worker` and `rystem_delivery`. `rystem_mx` also gets `rystem_feedback_complaint_policy` and `rystem_feedback_complaint`, and `rystem_auth` `rystem_platform_feedback_read` and `rystem_platform_feedback_save`. A process refuses a role with more or less. Rolling back means restoring the backup.
 

@@ -164,7 +164,7 @@ Direct delivery cannot be enabled in production with this platform alone until t
 
 ## Phase 15 — Complaints (002-AC-17)
 
-- [x] T069 [P] Add ARF tests: DKIM-verified allow-listed provider suppresses once; unsigned, invalid, unaligned or unlisted reports suppress nothing and emit no event. In `Applications.Tests/Mail/{AbuseReportReaderTests,FeedbackSignatureTests,ComplaintTests,ComplaintSchemaTests,FeedbackProviderHttpTests}.cs`, `Domains.Tests/Mail/ComplaintRulesTests.cs`, `MailHost.Tests/Smtp/FeedbackIntakeTests.cs` and the portal tests (002-FR-052).
+- [x] T069 [P] Add ARF tests: DKIM-verified allow-listed provider suppresses once; unsigned, invalid, unaligned or unlisted reports suppress nothing and emit no event. In `Applications.Tests/Mail/{AbuseReportReaderTests,FeedbackSignatureTests,ComplaintTests,ComplaintSchemaTests,FeedbackProviderHttpTests}.cs`, `Domains.Tests/Mail/{ComplaintRulesTests,SubmissionHeadersTests}.cs`, `MailHost.Tests/Smtp/FeedbackIntakeTests.cs` and the portal tests (002-FR-052).
 - [x] T070 Implement ARF reading, report DKIM verification, the provider allow-list setting and complaint recording. Schema 74 ([ADR 0279](../../adr/0279-spam-complaints.md)): `MimeKitAbuseReportReader`, `MimeKitFeedbackSignatures`, `ComplaintService`.
 - [ ] T073 [EXT] Register [feedback loops](../../docs/spam-complaints.md), list their signers and record a real complaint of each provider.
 

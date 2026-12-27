@@ -17,7 +17,7 @@ Aliases cannot be used as sender yet. This is checked again just before the mess
 
 `250` means it is stored encrypted and queued. It gets the DKIM signature, retries, suppression and bounce handling of all other mail, and appears in **Messages** as *Mail program*, without its subject.
 
-`Bcc`, `Return-Path`, `Received`, `Authentication-Results`, `DKIM-Signature`, `ARC-*` and `Resent-*` headers are removed, and so are the headers that known relay providers read as instructions (`X-SMTPAPI`, `X-MC-*`, `X-SES-*`, `X-Mailgun-*`, `X-PM-*` and others): a provider that is not on the list still receives its own; `Date`, `Message-ID` and `MIME-Version` are added when missing. No copy is put in Sent: the mail program does that. A client that sends again after losing the answer sends twice.
+`Bcc`, `Return-Path`, `Received`, `Authentication-Results`, `DKIM-Signature`, `ARC-*` and `Resent-*` headers are removed, and so are the headers that known relay providers read as instructions (`X-SMTPAPI`, `X-MC-*`, `X-SES-*`, `X-Mailgun-*`, `X-PM-*` and others): a provider that is not on the list still receives its own; `Date`, `Message-ID` and `MIME-Version` are added when missing. A `Message-ID` of the form the platform writes (32 hexadecimal digits before the `@`), or written with encoded words, is replaced, because [spam complaints](spam-complaints.md) are matched by it. No copy is put in Sent: the mail program does that. A client that sends again after losing the answer sends twice.
 
 ## Limits and answers
 
