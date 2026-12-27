@@ -778,3 +778,5 @@ CI for `a53528e` on tag `test-20261227-hubtrial`: `CI` 52068119977, `Frontend CI
 | Left as is | The operator page does not mark free trials and the cost of a trial day is shown without a "not billed" mark: no free trial is offered for now. |
 | Screenshots | `/root/.cache/rystem-screens/mkt-e2e2-*`. |
 | Not covered | Real Microsoft, Entra ID or Azure; the emulator accepts any usage event. A real midnight or month rollover, a second subscription month, the 4 hour window, fees charged by day, seat changes, lost webhooks. |
+
+CI for `44a0227` on tag `test-20261227-hubfinal`: `CI` 52104386181, `Frontend CI` 52104386149 and `Azure Terraform validation` 52104386173 passed.
