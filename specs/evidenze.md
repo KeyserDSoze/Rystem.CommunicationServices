@@ -793,3 +793,14 @@ CI for `44a0227` on tag `test-20261227-hubfinal`: `CI` 52104386181, `Frontend CI
 | Not covered | Real Microsoft, Entra ID or Azure; a real midnight or month rollover; a second subscription month; fees charged on the 1st; operator correction; trial ended by a plan change; bundle taken on the cancellation day. The upgrade used a small data set. |
 
 CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend CI` 52111863786 and `Azure Terraform validation` 52111863850 passed.
+
+## Licensing Hub published for the Marketplace integration (013), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Licensing Hub `main` `bae8bb4`, version 0.1.54: `7db5792` and `7788b70` merged; only release notes and `version.json` differ from the tree that was rehearsed. |
+| Publication | Authorised by the owner. `Deploy Code` run 52117838980 passed. Before the push, on the merged tree (reported by the hub session): 1163 .NET tests with PostgreSQL, Playwright 139/139, web build. |
+| Production, read only | API and site report 0.1.54 `bae8bb4`, `/health` is `Healthy`. Reported by the hub session: six migrations applied (14:15:49 to 14:15:55 UTC), no errors after the restart, billing job off. |
+| Recovery | Automatic database backups on, 7 days, one region (reported by the hub session). Point to restore to if needed: just before 2026-12-27 14:15:49 UTC. No restore was tried. |
+| Not done | Billing job off; infrastructure not deployed, so its alerts do not exist yet; no product, offer, bundle, plan or webhook registered. |
+| Not covered | Portal sign-in with real users, calls with a real API key, real Marketplace flows, production data and amounts. |
