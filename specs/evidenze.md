@@ -874,3 +874,5 @@ CI for `8ea30a5` (content check of outgoing mail) on tag `test-20261227-content`
 | End to end | `tools/e2e/run-portal-e2e.sh`: 14 passed. That stack runs no content filter. |
 | Test data | Synthetic messages only; nothing was sent and no external list was queried. |
 | Not tried | Any AKS or other cluster (network policies and Secrets only rendered), an rspamd at a public address, `az acr build`, an upgrade of a real database, sustained load, false-positive rate on real mail, Terraform tests (no Terraform change), the other compose smoke scripts, a second review, CI. |
+
+CI for `04cdba2` (complaint ingestion fixes) on tag `test-20261227-complaint-fixes`: `CI` 52161828063, `Frontend CI` 52161827992 and `Azure Terraform validation` 52161828118 passed.
