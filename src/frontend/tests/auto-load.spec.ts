@@ -18,6 +18,8 @@ async function portal(page:Page,platform=false){
     if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
     if(path.endsWith("/unsubscribes/list"))return json({entries:[],nextAfter:null});
     if(path.endsWith("/delivery/unsubscribe"))return json({publicBaseUrl:null});
+    if(path.endsWith("/email/sending"))return json({level:"standard",limits:{perHour:2000,perDay:10000,perMessage:20},used:{lastHour:1,lastDay:2},
+      failures:{answered:0,permanent:0,windowHours:24,minimumAnswered:100,minimumFailures:20,percent:10,automaticPause:true},paused:null,history:[]});
     if(path.endsWith("/email/transport"))return json({selected:"platform_relay",status:"selected",allowed:["platform_relay"],relay:null,returnPathMode:"sender",retryWindowHours:24,revision:1});
     if(path.endsWith("/platform-relay"))return json({relay:null,returnPathMode:"sender",revision:0,source:"deployment"});
     if(path.endsWith("/delivery/settings"))return json({enabled:false,bounceHost:null,spfInclude:null,returnPathLabel:"bounce",probeDomains:[],blocklists:["zen.spamhaus.org"],
@@ -44,12 +46,14 @@ const sections:[string,string,string,string[]][]=[
   ["Membership","Password changed","Refresh administrators",["GET organizations/current/administrators","GET organizations/current"]],
   ["Services","First service: it can't be archived.","Refresh services",["GET organizations/current/services"]],
   ["Audit","No recent audit events.","Latest 50 events",["GET organizations/current/audit"]],
+  ["Sending limits","Last hour: 1 of 2,000 recipients","Refresh sending limits",["GET email/sending"]],
   ["Account","Unused recovery codes: 7","Refresh second factor status",["GET auth/mfa"]]];
 
 for(const [name,shown,refresh,expected] of sections){
   test(name+" loads when opened and can be refreshed",async({page})=>{
     const calls=await portal(page);
-    // The overview reads its own status when the portal opens, and the portal the organization's services.
+    // The overview reads its own status when the portal opens, and the portal the organization's services and pause.
+    await expect.poll(()=>calls).toContain("GET email/sending");
     await expect.poll(()=>calls).toContain("GET email/readiness");
     await expect.poll(()=>calls).toContain("GET organizations/current/services");
     calls.length=0;
@@ -65,6 +69,7 @@ for(const [name,shown,refresh,expected] of sections){
 
 test("platform sections load when opened",async({page})=>{
   const calls=await portal(page,true);
+  await expect.poll(()=>calls).toContain("GET email/sending");
   await expect.poll(()=>calls).toContain("GET email/readiness");
   await expect.poll(()=>calls).toContain("GET organizations/current/services");
   calls.length=0;

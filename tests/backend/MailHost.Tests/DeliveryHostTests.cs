@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Mail;
@@ -229,6 +230,77 @@ public sealed class DeliveryHostTests : IAsyncLifetime
 
         Assert.Single(world.Peer.Messages);
         Assert.Contains(world.Peer.Commands, x => x.StartsWith("AUTH", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task An_automatic_pause_is_told_once_in_the_log_without_addresses_and_counted()
+    {
+        await using var world = await WorldAsync();
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Text)>();
+        var counted = new System.Collections.Concurrent.ConcurrentQueue<long>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, meters) =>
+            {
+                if (instrument.Name == "rystem.sending.automatic_pauses") meters.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => counted.Enqueue(value));
+        listener.Start();
+        // Older than the few minutes left to the dispatcher of the API, which exports the counter.
+        await world.Lab.ExecuteAsync($"""
+            UPDATE email_sending_controls SET paused_at=clock_timestamp()-interval '10 minutes', pause_automatic=true,
+                pause_sample=200, pause_hard=40, announced=false WHERE tenant_id='{world.Lab.TenantId}'
+            """);
+        await using var host = world.Host().WithWebHostBuilder(builder =>
+            builder.ConfigureLogging(logging => logging.AddProvider(new Lines(lines))));
+        using var client = host.CreateClient();
+
+        await UntilAsync(() => world.Lab.ScalarAsync<bool>($"""
+            SELECT announced FROM email_sending_controls WHERE tenant_id='{world.Lab.TenantId}'
+            """));
+        await UntilAsync(() => Task.FromResult(lines.Any(x => x.Text.Contains(world.Lab.TenantId.ToString(), StringComparison.Ordinal))));
+        await Task.Delay(TimeSpan.FromSeconds(2));
+
+        var line = Assert.Single(lines, x => x.Text.Contains(world.Lab.TenantId.ToString(), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains("200", line.Text, StringComparison.Ordinal);
+        Assert.Contains("40", line.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("@", line.Text, StringComparison.Ordinal);
+        Assert.NotEmpty(counted);
+    }
+
+    [Fact]
+    public async Task A_fresh_pause_is_left_for_the_dispatcher_which_exports_the_counter()
+    {
+        await using var world = await WorldAsync();
+        var older = Guid.NewGuid();
+        await world.Lab.ExecuteAsync($"""
+            INSERT INTO tenants(id,name) VALUES ('{older}','Older');
+            UPDATE email_sending_controls SET paused_at=clock_timestamp()-CASE tenant_id WHEN '{older}'
+                    THEN interval '10 minutes' ELSE interval '0' END,
+                pause_automatic=true, pause_sample=200, pause_hard=40, announced=false
+                WHERE tenant_id IN ('{older}','{world.Lab.TenantId}')
+            """);
+        await using var host = world.Host();
+        using var client = host.CreateClient();
+
+        // One statement takes every pause that is this host's to tell.
+        await UntilAsync(() => world.Lab.ScalarAsync<bool>(
+            $"SELECT announced FROM email_sending_controls WHERE tenant_id='{older}'"));
+
+        Assert.False(await world.Lab.ScalarAsync<bool>(
+            $"SELECT announced FROM email_sending_controls WHERE tenant_id='{world.Lab.TenantId}'"));
+    }
+
+    private sealed class Lines(System.Collections.Concurrent.ConcurrentQueue<(LogLevel, string)> lines) : ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => lines.Enqueue((logLevel, formatter(state, exception)));
+        public void Dispose() { }
     }
 
     [Fact]

@@ -263,4 +263,28 @@ public sealed class MessageAdminHttpTests : TransportFixture
         Assert.Equal("test_limit_reached", (await limited.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.InRange(limited.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
     }
+
+    [Fact]
+    public async Task A_test_send_over_the_allowance_or_of_a_paused_organization_has_its_own_code()
+    {
+        await using var host = Host();
+        using var platform = await PlatformAsync(host);
+        var organization = await OrganizationAsync(host, platform, "Tenant one", "mail.test", transport: true);
+        var browser = organization.Browser;
+        using var _ = browser;
+        object Request() => new { senderId = organization.Sender, recipient = "owner@example.org" };
+        await ExecuteAsync(
+            $"UPDATE email_sending_controls SET per_hour=1, per_day=1 WHERE tenant_id='{organization.Id}'");
+        Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(browser, Test, Request())).Status);
+
+        using var limited = await browser.SendAsync(HttpMethod.Post, Test, Request());
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal("sending_limit_reached", (await limited.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.InRange(limited.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromHours(23), TimeSpan.FromHours(25));
+        await ExecuteAsync($"""
+            UPDATE email_sending_controls SET paused_at=clock_timestamp(), pause_automatic=false, pause_reason='Synthetic'
+            WHERE tenant_id='{organization.Id}'
+            """);
+        Assert.Equal("sending_paused", await CodeAsync(browser, Test, Request(), HttpStatusCode.Conflict));
+    }
 }

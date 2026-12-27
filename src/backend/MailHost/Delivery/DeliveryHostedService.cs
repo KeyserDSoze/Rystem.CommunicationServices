@@ -26,6 +26,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     private readonly CancellationTokenSource stopping = new();
     private readonly CancellationTokenSource draining = new();
     private readonly TaskCompletionSource checkedOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly WorkerTelemetry telemetry = new();
     private readonly List<IAsyncDisposable> owned = [];
     private readonly List<Task> running = [];
     private QueuedSigner? signer;
@@ -129,6 +130,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     public async ValueTask DisposeAsync()
     {
         signer?.Dispose();
+        telemetry.Dispose();
         foreach (var item in owned) await item.DisposeAsync();
         stopping.Dispose();
         draining.Dispose();
@@ -173,6 +175,8 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
                                 PreflightRules.Passed(results) ? "passed" : "not passed");
                     }
                 if (preflight is not null) takesDirect = await store.DirectReadyAsync(node, stopping.Token);
+                // This host exports no metrics: it tells only the pauses that the API's dispatcher left.
+                await telemetry.TellPausesAsync(store, logger, stopping.Token, TimeSpan.FromMinutes(5));
                 healthy = true;
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }

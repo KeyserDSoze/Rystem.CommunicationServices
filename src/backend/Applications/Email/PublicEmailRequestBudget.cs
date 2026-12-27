@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Rystem.CommunicationServices.Business.Email;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -16,6 +17,7 @@ public sealed class PublicEmailRequestBudget : IDisposable
     private readonly Meter meter;
     private readonly bool ownsMeter;
     private readonly Counter<long> requests;
+    private readonly Counter<long> refusals;
     private readonly UpDownCounter<long> active;
     private readonly Histogram<double> elapsed;
 
@@ -30,9 +32,18 @@ public sealed class PublicEmailRequestBudget : IDisposable
         ownsMeter=instrumentation is null;
         meter=instrumentation??new Meter(MeterName);
         requests=meter.CreateCounter<long>("rystem.email.api.requests","{request}");
+        refusals=meter.CreateCounter<long>("rystem.email.api.sending_refusals","{request}");
         active=meter.CreateUpDownCounter<long>("rystem.email.api.active","{request}");
         elapsed=meter.CreateHistogram<double>("rystem.email.api.duration","s");
     }
+
+    /// <summary>A message the organization's sending limits or pause refused, by reason only (015-AC-16).</summary>
+    public void Refused(SendingRefusalReason reason)=>refusals.Add(1,new KeyValuePair<string,object?>("reason",reason switch
+    {
+        SendingRefusalReason.Paused=>"paused",SendingRefusalReason.Limit=>"limit",
+        SendingRefusalReason.TooManyRecipients=>"too_many_recipients",
+        _=>throw new ArgumentOutOfRangeException(nameof(reason))
+    }));
 
     public async Task<IResult> RunAsync(HttpContext http,CancellationToken ct,
         Func<CancellationToken,Task<IResult>> work,PublicEmailOperation operation=PublicEmailOperation.Submission)

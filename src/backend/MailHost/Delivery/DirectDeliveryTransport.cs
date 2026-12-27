@@ -278,7 +278,10 @@ public sealed class DirectDeliveryTransport(IDnsLookup lookup, DirectNetwork net
         catch (SmtpCommandException ex) when (SmtpReplyClassifier.Classify((int)ex.StatusCode)
             is { } state && state != RecipientState.Accepted)
         {
-            return Result(state, (int)ex.StatusCode, SmtpReplyClassifier.EnhancedStatus(ex.Message), "relay_reply");
+            // A refused sender says nothing about a recipient's mailbox.
+            var enhanced = SmtpReplyClassifier.EnhancedStatus(ex.Message);
+            if (ex.ErrorCode == SmtpErrorCode.SenderNotAccepted && SmtpReplyClassifier.AboutMailbox(enhanced)) enhanced = null;
+            return Result(state, (int)ex.StatusCode, enhanced, "relay_reply");
         }
         catch (Exception)
         {

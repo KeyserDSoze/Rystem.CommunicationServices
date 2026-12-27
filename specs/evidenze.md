@@ -715,3 +715,25 @@ CI for `9a5f880` (AKS installation) on tag `test-20261226-aks`: `CI` 51971766055
 | Not tried | Upgrade of a real or large database, any Azure deployment, the real Licensing Hub with services or fee, load, CI. |
 
 CI for `1b1c68f` on tag `test-20261226-marketplace`: `CI` 52007477785 failed in one test (`Two_dispatching_replicas_send_every_message_once`: two copies in one test process share the single signing slot of ADR 0027). Fixed in `92cb311` (before: 2 failures in 8 runs on two processors; after: 0 in 25). CI on tag `test-20261226-marketplace-2`: `CI` 52011203626, `Frontend CI` 52011203597 and `Azure Terraform validation` 52011203490 passed.
+
+## Sending limits, pause for abuse and late usage (015, 013, #295), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `e87841c` (schema 72), not committed. Adds schema 73. Licensing Hub `307996f`: source read only, not run. |
+| Built | Recipients per hour, per 24 hours and per message, enforced by the database at every acceptance, a smaller allowance for new organizations, operator defaults and per-customer figures; automatic pause from delivery results, manual pause, operator-only release; portal in English and Italian; refusal counters and one warning per automatic pause ([spec](015-sending-limits/spec.md), [ADR 0278](../adr/0278-sending-limits-and-abuse-pause.md)). Marketplace usage batched by UTC day and by the instant of a stop, retried inside the hub's windows, usage never billed and `latePau` shown ([spec](013-marketplace-saas/spec.md) AC-24 to AC-28, [ADR 0276](../adr/0276-marketplace-saas-through-licensing-hub.md)). The test of the old rule (cancelled usage retried once a day) was removed; AC-27 replaces it. |
+| Red | Recorded runs before the code, by failing test: limits at acceptance 11, public API refusals 3, pause 24, operator and customer endpoints 6, a refused sender taken for a missing mailbox 4, endpoint codes and their counter 6, signals and concurrency 5, late usage 12 and then 2, admin edge routes (6 failures), metrics collector 1, portal 10, portal late usage 2, OpenAPI 1. |
+| Checked after the code | Three backend tests had no red run; each was seen failing with the code broken on purpose: upgrade from 72 keeps organizations standard, lock entries of a new database, only a `409` is definitive. The end-to-end journey was written after the code. |
+| Review | Independent read-only review by a separate AI agent: one serious, three moderate, four minor. Seven fixed test first (11 failing tests), among them: answers of a customer's own relay count neither way, reports about one message of several recipients count for half at most, a paused organization's taken mail is not handed over, a message that no longer fits is refused before scan and storage. Left open: the operator's list stops at 500 organizations and has no search (in the spec). |
+| Found by the end-to-end run | The operator's sending actions answered an empty `200` and the portal showed "Service unavailable"; now `204` (3 tests failed first). |
+| Green, backend | `dotnet test -c Release -m:1`, PostgreSQL 17 with default settings, database and tests on 4 processors: Applications 2048 passed and 2 skipped, Domains 1354, MailHost 570; build without warnings. |
+| Earlier run | One failure from run setup: the restore verifier, started with `RESTORE_VERIFY_APPHOST` as in CI, did not find the .NET runtime on this machine (exit 131). The final run points the variable at a wrapper that sets `DOTNET_ROOT`. |
+| Locks | A new database is migrated holding about 1,160 lock entries (sampled during `MigrateAsync`), with the default `max_locks_per_transaction`. |
+| Frontend | Type check, build, 285 browser tests, 8 development-server tests. |
+| Tools and smoke | `tools/azure` 131 (Helm required), containers 68 (10 skipped), e2e 70, psl 11, dnssec 11, smtp 6, backup 2; OpenAPI check passes; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and `run-user-edge-smoke` pass. `check-compose.sh` (failed here before this work, `KeyError: 'create_host_path'`) and Terraform tests (no Terraform change) not rerun. |
+| End to end | `./tools/e2e/run-portal-e2e.sh`: 14 of 14. New: an organization is refused over its hourly limit (`429`), paused (`403 sending_paused`), told why, and released. |
+| Screenshots | `/root/.cache/rystem-screens/lim-v1-*`, Italian, desktop and narrow, of the built portal with synthetic answers. |
+| Not covered | Spam complaints and feedback loops are not ingested and there is no content filtering (follow-ups in the spec). |
+| Not tried | The rehearsal of cancel-then-report and suspend-then-reinstate against a real local Licensing Hub was not done. Upgrade of a real or large database, any Azure deployment, load, CI. |
+
+CI for `e87841c` (services) on tag `test-20261227-services`: `CI` 52031822544, `Frontend CI` 52031822713 and `Azure Terraform validation` 52031822517 passed.

@@ -7,6 +7,7 @@ public enum SubmissionStatus
     // As the database answers.
     Accepted = 0, NotAuthorized = 1, Suppressed = 2, OnHold = 3, PrincipalLimit = 4, OrganizationBusy = 5,
     TransportUnavailable = 6, DomainNotReady = 7, SubscriptionInactive = 9, ServiceArchived = 10,
+    SendingPaused = 11, SendingLimit = 12, TooManyRecipients = 13,
     // Decided here.
     Author, Malformed, NotAscii, HeaderTooLarge, TooLarge, Infected, ScanUnavailable, Unavailable
 }
@@ -38,6 +39,9 @@ public interface ISubmissionStore
     /// <summary>Whether this principal may send as this address to these recipients now; none asks about the sender.</summary>
     Task<SubmissionCheck> CheckAsync(Guid tenantId, Guid principalId, string from, IReadOnlyList<string> recipients,
         CancellationToken ct);
+
+    /// <summary>Whether a message of this many recipients fits the organization's allowance now.</summary>
+    Task<SubmissionStatus> FitsAsync(Guid tenantId, int recipients, CancellationToken ct);
 
     /// <summary>The record of a content object, made before the object.</summary>
     Task<Guid?> ReserveContentAsync(Guid tenantId, CancellationToken ct);

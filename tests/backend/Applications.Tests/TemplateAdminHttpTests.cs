@@ -390,6 +390,21 @@ public sealed class TemplateAdminHttpTests : PostgresHostFixture
         }), HttpStatusCode.OK);
         await Code(await Send(tenant, path + "/test-send", Request()), HttpStatusCode.Conflict, "template_sender_not_allowed");
         Assert.Equal(1L, await Scalar(db, "SELECT count(*) FROM email_outbox"));
+        // The sending limits and the pause answer with their own codes (015).
+        var restricted = await Expect(await tenant.GetAsync(path), HttpStatusCode.OK);
+        await Expect(await Send(tenant, path + "/usage", new
+        {
+            expectedRevision = restricted.GetProperty("revision").GetInt64(), allSenders = true,
+            senderIds = Array.Empty<Guid>(), allKeys = true, keyIds = Array.Empty<Guid>()
+        }), HttpStatusCode.OK);
+        await Execute(db, $"UPDATE email_sending_controls SET per_hour=1, per_day=1 WHERE tenant_id='{organization}'");
+        await Code(await Send(tenant, path + "/test-send", Request()), HttpStatusCode.TooManyRequests,
+            "sending_limit_reached");
+        await Execute(db, $"""
+            UPDATE email_sending_controls SET paused_at=clock_timestamp(), pause_automatic=false, pause_reason='Synthetic'
+            WHERE tenant_id='{organization}'
+            """);
+        await Code(await Send(tenant, path + "/test-send", Request()), HttpStatusCode.Conflict, "sending_paused");
     }
 
     [Fact]

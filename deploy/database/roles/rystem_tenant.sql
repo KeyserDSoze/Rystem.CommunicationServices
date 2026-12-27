@@ -66,6 +66,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer, uuid),
     rystem.rystem_admin_message_events(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
+    rystem.rystem_admin_sending_view(uuid, uuid, bigint),
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text),
     rystem.rystem_transport_direct_dns(uuid, uuid, bigint),
     rystem.rystem_transport_readiness(uuid, uuid, bigint),

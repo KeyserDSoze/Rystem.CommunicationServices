@@ -70,6 +70,8 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         try { opened = await command.ExecuteReaderAsync(ct); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(TemplatedSendStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(TemplatedSendStatus.ServiceArchived); }
+        catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
+        { return new(TemplatedSendStatus.SendingRefused, Refusal: refusal); }
         await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return new(TemplatedSendStatus.Denied);
         Guid? message = reader.IsDBNull(1) ? null : reader.GetGuid(1);

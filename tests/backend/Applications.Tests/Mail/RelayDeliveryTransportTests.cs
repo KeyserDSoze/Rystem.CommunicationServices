@@ -140,6 +140,23 @@ public sealed class RelayDeliveryTransportTests
         Assert.Equal(2, run.Result.Recipients.Count);
     }
 
+    // A code about a mailbox in the answer to MAIL is about our sender: it must neither suppress the recipients nor
+    // count against the organization (015-AC-10).
+    [Theory]
+    [InlineData("550 5.1.1 Sender unknown", 550)]
+    [InlineData("553 5.1.3 Bad sender address", 553)]
+    [InlineData("550 5.2.1 Account disabled", 550)]
+    public async Task A_refused_sender_is_not_reported_as_a_missing_recipient_mailbox(string reply, int code)
+    {
+        await using var peer = new FakeSmtpPeer();
+        peer.Replies["MAIL"] = reply;
+
+        var run = await RunAsync(peer, SyntheticMail.Create(First, Second));
+
+        Assert.All(run.Result.Recipients, x => Assert.Equal((RecipientState.Rejected, code, (string?)null),
+            (x.State, x.Code!.Value, x.EnhancedStatus)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -56,12 +56,24 @@ In the owner's words, translated: "We decide in Licensing Hub anyway, so we will
 **Usage**
 
 - **013-AC-12** Each recipient accepted by the public API or SMTP submission is one unit, recorded in the acceptance transaction. Refused requests, repeated requests with the same idempotency key and portal test sends record nothing.
-- **013-AC-13** Usage is sent to the hub in batches with a stable `Idempotency-Key` and body; retries and several replicas neither lose nor double count. A batch refused because the subscription is not active is kept, retried and shown.
+- **013-AC-13** Usage is sent to the hub in batches with a stable `Idempotency-Key` and body; retries and several replicas neither lose nor double count. A batch of an active or suspended subscription that the hub refuses is kept, retried and shown (AC-25 to AC-28 say what happens after a stop).
 - **013-AC-14** A customer administrator sees plan, state, the hub's included, used, remaining and billable quantities with their period, and the platform's reported and waiting quantities. The operator sees every subscription with backlog and errors. No price or amount in a currency appears anywhere.
 - **013-AC-20** No fee, proration, cancellation charge, included quantity or price is set or worked out in the platform: only the state of the subscription decides whether it may send, and the fee it shows is the hub's (AC-23).
 - **013-AC-21** Usage is recorded, batched and reported for each meter. A batch keeps the tag configured when it was formed (`Marketplace:Tags:Email`), so a retry is the same request even after the setting changes. Usage of a meter without a tag waits and is not lost.
 - **013-AC-22** The cost the hub answers to a report (rated PAU, included, billable, remaining) is kept with the report, and the hub's days of the last 31 (reconciliation: quantity, included, billable, rated PAU, what was sent to Microsoft) are read and kept. Customer and operator views show these figures as given, never added, rounded or converted, and say "not yet rated" where the hub gave none. The hub's days and periods are shown as UTC dates.
 - **013-AC-23** Where the hub's status carries the recurring fee (`fee.monthlyPau`, `accruedPau`, `periodStart`, `periodEnd`, `accrual`), the subscription page shows it as given, the monthly fee first: the charged amount stays 0 until the hub closes a day. Where a day of the reconciliation carries `usageEvent.feePau`, the day shows it. What the hub does not say (an older hub) is not shown. A subscription the hub does not bill (`billed: false`, test or trial) says the fee is not charged.
+
+**Usage around a suspension or cancellation** (contract of the hub, section 4.2)
+
+The hub takes usage accepted before the stop: it must say when it happened (`occurredAt`), be at most 24 hours old and, after a cancellation, arrive within 4 hours of it.
+
+- **013-AC-24** A batch holds usage of one UTC day only, and never usage accepted before and after the instant at which the subscription was suspended or cancelled. That instant is the earlier of when the platform learnt it and of `endedAt` in reconciliation. `occurredAt` is the latest acceptance of the batch.
+- **013-AC-25** A suspension, cancellation or reinstatement makes waiting reports due at once, and usage of a stopped subscription is sent before other usage.
+- **013-AC-26** When the hub refuses (`409 subscription_not_active`) a batch of a stopped subscription that holds usage of more than one instant, it is split in two by time and both are offered again, so that the part before the hub's own instant is not lost with the rest. A batch of which no part could pass (latest instant older than 24 hours, or cancelled more than 20 hours ago, the hub's widest window) is not split.
+- **013-AC-27** After a cancellation a transient failure (call limit, unreachable, unexpected answer) is retried within a minute while the usage is less than 24 hours old, hourly afterwards. Only a definitive refusal (`409 subscription_not_active` or `idempotency_conflict`) that is not split sets the batch aside as **not billed**: it is kept, not sent again and shown to the operator. Younger batches that were never sent are set aside with it; one already sent is asked about again, since the hub may have it. While suspended nothing is set aside: refused usage waits and is sent at once after a reinstatement.
+- **013-AC-28** Where a day of the reconciliation carries `usageEvent.latePau`, the day shows it; an older hub returns none.
+
+**Calls and figures**
 
 - **013-AC-19** All replicas together call the hub at most 270 times a minute, confirm and status before usage. An answer that is not the hub's (no `accepted`, no `active`, no state) never counts as success.
 
@@ -87,11 +99,11 @@ Confirm or change; they are recorded as 013-PD in [questioni-aperte](../question
 
 ## Out of scope (next slices)
 
-- Several "services" inside one customer organization.
-- Per-organization sending limits and automatic suspension for abuse.
+- Several "services" inside one customer organization (since added: [014](../014-organization-services/spec.md)).
+- Per-organization sending limits and automatic suspension for abuse (since added: [015](../015-sending-limits/spec.md)).
 - Deleting or exporting the data of a cancelled customer.
 - E-mail invitations for colleagues.
 
-## Known gap in the hub contract
+## What can still be lost
 
-The hub answers consumption for a suspended or cancelled subscription with `409 subscription_not_active`, also for usage accepted before that moment. The platform therefore flushes every few seconds; usage accepted in that window can be reported only after a reinstatement, and never after a cancellation.
+The hub takes late usage for 4 hours after a cancellation and 24 hours after the acceptance. If neither the platform nor the hub can talk for that long, the usage is set aside as not billed. The hub does not say the instant of a suspension, so the split of AC-26 finds it by trying. What a suspended subscription had not reported is never billed if it is cancelled instead of reinstated.

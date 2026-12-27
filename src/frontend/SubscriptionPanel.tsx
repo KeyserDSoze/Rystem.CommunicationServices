@@ -83,7 +83,7 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
       {value.reports.length>0&&<Card>
         <Subtitle>{t("subReports")}</Subtitle>
         {value.reports.map((x,index)=><Paragraph key={index} fontSize={14}>
-          {when(x.createdAt)} · {number(x.quantity)}{value.meters.length>1?" "+meterName(x.meter,x.tagCode):""} · {t(x.reportedAt?"subReportSent":x.error?"subReportFailed":"subReportWaiting")} · {cost(x.rating?.ratedPau)}
+          {when(x.createdAt)} · {number(x.quantity)}{value.meters.length>1?" "+meterName(x.meter,x.tagCode):""} · {t(x.reportedAt?"subReportSent":x.lost?"subReportLost":x.error?"subReportFailed":"subReportWaiting")} · {cost(x.rating?.ratedPau)}
         </Paragraph>)}
       </Card>}
     </>}

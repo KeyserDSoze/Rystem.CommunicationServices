@@ -76,6 +76,8 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
                         Amount(answer, "billableQuantity"), Amount(answer, "remainingIncludedQuantity")))
                     : new(ReportOutcome.Failed, Unreadable);
         var code = Code(status, body);
+        if (status != HttpStatusCode.Conflict && code is "subscription_not_active" or "idempotency_conflict")
+            code = "http_" + ((int?)status ?? 0).ToString(CultureInfo.InvariantCulture);
         return new(KeyLimited(status, code) ? ReportOutcome.Throttled
             : status == HttpStatusCode.Conflict && code == "subscription_not_active" ? ReportOutcome.Inactive
             : ReportOutcome.Failed, code);
@@ -97,7 +99,7 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
         bool? billed = answer.TryGetProperty("billed", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? b.GetBoolean() : null;
         return new(new(billed, Objects(days).Where(x => Day(x) is not null).Take(100)
-            .Select(x => new HubUsageDay(Day(x)!, Tags(x), Metering(x))).ToList()));
+            .Select(x => new HubUsageDay(Day(x)!, Tags(x), Metering(x))).ToList(), Time(answer, "endedAt")));
     }
 
     private static IEnumerable<JsonElement> Objects(JsonElement list) =>
@@ -116,7 +118,8 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
 
     private static HubMeteringEvent? Metering(JsonElement day) =>
         day.TryGetProperty("usageEvent", out var sent) && sent.ValueKind == JsonValueKind.Object
-            ? new(Amount(sent, "quantity"), Text(sent, "dimension"), Text(sent, "status"), Amount(sent, "feePau")) : null;
+            ? new(Amount(sent, "quantity"), Text(sent, "dimension"), Text(sent, "status"), Amount(sent, "feePau"),
+                Amount(sent, "latePau")) : null;
 
     // "rate_limited" is one subscription's budget at the hub; any other 429 is the limit of the key.
     private static bool KeyLimited(HttpStatusCode? status, string code) =>

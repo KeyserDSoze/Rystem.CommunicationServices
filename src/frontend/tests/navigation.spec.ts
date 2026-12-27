@@ -29,7 +29,7 @@ test("the platform administrator has every section for its own organization",asy
  await expect(page.getByText("No administrators.",{exact:true})).toBeVisible();
  // Every request is for the session's own organization; none names another one.
  expect([...new Set(paths)].sort()).toEqual(["/api/admin/email/api-keys","/api/admin/email/domains","/api/admin/email/readiness","/api/admin/email/sender-groups",
-   "/api/admin/email/senders","/api/admin/email/templates","/api/admin/organizations/current","/api/admin/organizations/current/administrators","/api/admin/organizations/current/services"]);
+   "/api/admin/email/senders","/api/admin/email/sending","/api/admin/email/templates","/api/admin/organizations/current","/api/admin/organizations/current/administrators","/api/admin/organizations/current/services"]);
 });
 test("every section name can be read whole, also in Italian",async({page})=>{
  await page.route("**/api/admin/**",route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith("/auth/me")?{...identity,isPlatformAdministrator:true}:[]}));

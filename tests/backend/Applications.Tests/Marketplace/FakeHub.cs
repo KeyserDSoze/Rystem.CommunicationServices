@@ -66,9 +66,9 @@ public sealed class FakeHub : IAsyncDisposable
         """;
 
     /// <summary>Section 4.4 of the contract: the second tag of the day has not been rated.</summary>
-    public static string Reconciliation(string subscription = "sub-1", bool billed = true) => $$$"""
+    public static string Reconciliation(string subscription = "sub-1", bool billed = true, DateTimeOffset? endedAt = null) => $$$"""
         {"subscriptionId":"{{{subscription}}}","marketplaceStatus":"Subscribed","billed":{{{(billed ? "true" : "false")}}},
-         "meteredThrough":"2026-12-25","allowances":[],
+         "meteredThrough":"2026-12-25","endedAt":{{{(endedAt is { } ended ? $"\"{ended:O}\"" : "null")}}},"allowances":[],
          "days":[
            {"date":"2026-12-24","tags":[{"tagCode":"email_sent","events":1,"quantity":10,"includedQuantity":10,
               "billableQuantity":0,"ratedPau":0}],"usageEvent":null},
@@ -77,7 +77,7 @@ public sealed class FakeHub : IAsyncDisposable
                "ratedPau":30.1235},
               {"tagCode":"later","events":1,"quantity":2}],
             "usageEvent":{"dimension":"agic-pau","planId":"business","quantity":124,"dueQuantity":123.5483871,
-              "feePau":93.5483871,"status":"accepted","microsoftUsageEventId":"m-1"}}],
+              "feePau":93.5483871,"latePau":12.5,"status":"accepted","microsoftUsageEventId":"m-1"}}],
          "otherUsageEvents":[]}
         """;
 

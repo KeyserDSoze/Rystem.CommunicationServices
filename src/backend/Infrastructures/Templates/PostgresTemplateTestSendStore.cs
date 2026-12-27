@@ -43,6 +43,8 @@ public sealed class PostgresTemplateTestSendStore(TenantDatabase database) : ITe
         { return new(TemplateTestStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)
         { return new(TemplateTestStatus.ServiceArchived); }
+        catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
+        { return new(TemplateTestStatus.SendingRefused, Refusal: refusal); }
         await using (var reader = opened)
         {
             if (!await reader.ReadAsync(ct)) return new(TemplateTestStatus.Forbidden);

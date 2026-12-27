@@ -167,6 +167,35 @@ test("a subscription the billing service does not bill says so",async({page})=>{
   await expect(page.getByText("The billing service does not bill this subscription (test or trial).",{exact:true})).toBeVisible();
 });
 
+// Usage of a stopped subscription (013-AC-27, AC-28): what the billing service will never take, and what it billed late.
+test("an organization sees what will not be billed and what was billed late",async({page})=>{
+  await portal(page,shows({days:[{date:"2026-12-25",tags:[],usageEvent:{quantity:124,status:"accepted",latePau:12.5}},
+      {date:"2026-12-24",tags:[],usageEvent:{quantity:9,status:"accepted",latePau:0}}],
+    reports:[{meter:"email",tagCode:"email_sent",quantity:2,createdAt:"2026-12-26T07:59:00+00:00",reportedAt:null,
+      error:"subscription_not_active",rating:null,lost:true}]}));
+  await button(page,"Subscription section").click();
+  const main=page.getByRole("main");
+  await expect(main.getByText(/· 2 · not billed: reported too late/)).toBeVisible();
+  await expect(main.getByText("Includes usage reported late: 12.5 PAU",{exact:true})).toBeVisible();
+  await expect(main.getByText("reported late: 0 PAU",{exact:false})).toHaveCount(0);
+  await button(page,"Italiano").click();
+  await expect(main.getByText(/· 2 · non fatturata: comunicata troppo tardi/)).toBeVisible();
+  await expect(main.getByText("Comprende consumi comunicati in ritardo: 12,5 PAU",{exact:true})).toBeVisible();
+});
+
+test("the platform operator sees what will never be billed",async({page})=>{
+  await portal(page,{me:{...identity,isPlatformAdministrator:true,marketplace:{subscription:false}},
+    get:path=>path==="marketplace/subscriptions"?[
+      {subscriptionId:"sub-1",organizationId:other,organizationName:"Fabrikam",state:"unsubscribed",planId:"business",isTest:false,
+        problem:null,confirmError:null,statusError:null,statusCheckedAt:null,reportError:null,usageReadError:null,billed:true,
+        usageReadAt:null,pending:[],allowances:[],days:[],lost:[{meter:"email",units:3,oldestAt:"2026-12-26T07:00:00+00:00"}]}]:undefined});
+  await button(page,"Marketplace section").click();
+  const main=page.getByRole("main");
+  await expect(main.getByText("Emails that will not be billed (reported too late): 3",{exact:false})).toBeVisible();
+  await button(page,"Italiano").click();
+  await expect(main.getByText("Email che non saranno fatturate (comunicate troppo tardi): 3",{exact:false})).toBeVisible();
+});
+
 // Another billable item needs no new screen.
 test("every meter of the subscription is shown",async({page})=>{
   await portal(page,shows({meters:[meter,{meter:"storage",tagCode:"storage_gb",allowance:null,reportedUnits:4,pendingUnits:1}]}));

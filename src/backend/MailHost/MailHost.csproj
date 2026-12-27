@@ -11,5 +11,6 @@
     <Compile Include="../Applications/Email/DnsResolverConfiguration.cs" Link="Shared/DnsResolverConfiguration.cs" />
     <Compile Include="../Applications/Email/EmailDeliveryConfiguration.cs" Link="Shared/EmailDeliveryConfiguration.cs" />
     <Compile Include="../Applications/Email/SmtpRelayConfiguration.cs" Link="Shared/SmtpRelayConfiguration.cs" />
+    <Compile Include="../Applications/Email/WorkerTelemetry.cs" Link="Shared/WorkerTelemetry.cs" />
   </ItemGroup>
 </Project>

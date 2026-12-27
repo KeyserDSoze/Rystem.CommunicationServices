@@ -29,6 +29,9 @@ public sealed class SubmissionService(ISubmissionStore store, IContentStore cont
             return Refused(SubmissionStatus.NotAuthorized);
         var check = await store.CheckAsync(identity.TenantId, identity.PrincipalId, sender, addresses, ct);
         if (check.Status != SubmissionStatus.Accepted) return Refused(check.Status);
+        // The door only asks whether anything is left: a message that does not fit whole is not scanned or stored.
+        var fits = await store.FitsAsync(identity.TenantId, addresses.Length, ct);
+        if (fits != SubmissionStatus.Accepted) return Refused(fits);
 
         var header = SubmissionHeaders.Prepare(data.Span, sender, clock.GetUtcNow());
         if (header.Message is not { } message)

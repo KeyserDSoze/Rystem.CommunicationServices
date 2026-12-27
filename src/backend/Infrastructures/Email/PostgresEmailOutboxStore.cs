@@ -82,6 +82,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
         try { opened = await command.ExecuteReaderAsync(ct); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(OutboxEnqueueStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(OutboxEnqueueStatus.ServiceArchived); }
+        catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
+        { return new(OutboxEnqueueStatus.SendingRefused, Refusal: refusal); }
         await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return new(OutboxEnqueueStatus.Denied);
         var status = reader.GetInt32(0);

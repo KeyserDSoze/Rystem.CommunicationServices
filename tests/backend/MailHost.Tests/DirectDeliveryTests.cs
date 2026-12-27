@@ -177,6 +177,17 @@ public sealed class DirectDeliveryTests
         Assert.Empty(peer.Messages);
     }
 
+    [Fact]
+    public async Task A_refused_sender_is_not_reported_as_a_missing_recipient_mailbox()
+    {
+        await using var peer = new FakeSmtpPeer();
+        peer.Replies["MAIL"] = "550 5.1.1 Sender unknown";
+
+        var result = await new DirectHarness().DeliverAsync(peer.Port);
+
+        Assert.Equal((RecipientState.Rejected, 550, (string?)null), Reply(result));
+    }
+
     [Theory]
     [InlineData("451 4.3.0 Later", RecipientState.Deferred)]
     [InlineData("552 5.2.2 Mailbox full", RecipientState.Rejected)]

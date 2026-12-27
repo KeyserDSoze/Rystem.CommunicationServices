@@ -5,7 +5,7 @@ import { defaultConfig } from "@tamagui/config/v4";
 import * as api from "./api";
 import { Section, sectionsFor } from "./PortalNavigation";
 import { EntryShell, PortalShell } from "./AppShell";
-import { Action, Actions, DarkContext, Muted, Subtitle, palette } from "./ui";
+import { Action, Actions, Card, DarkContext, Muted, Subtitle, palette } from "./ui";
 import { AuditPanel } from "./AuditPanel";
 import { AccountPanel } from "./AccountPanel";
 import { RecoveryCodes, SecondFactorSetup } from "./MfaPanels";
@@ -38,6 +38,8 @@ import { SubscriptionPanel } from "./SubscriptionPanel";
 import { MarketplacePanel } from "./MarketplacePanel";
 import { ServiceContext, ServiceSelector } from "./services";
 import { ServicePanel } from "./ServicePanel";
+import { SendingPanel } from "./SendingPanel";
+import { SendingPlatformPanel } from "./SendingPlatformPanel";
 
 const config = createTamagui(defaultConfig);
 /** Sections whose items belong to a service. */
@@ -189,9 +191,13 @@ function Portal() {
     const found = await api.listServices();
     if (current.current === asked) setServices(found);
   };
+  // A pause of sending is said on every page; where it cannot be read, the section of the limits still says it.
+  const [sendingPaused, setSendingPaused] = useState(false);
   useEffect(() => {
-    setServices([]); setService("");
-    if (organization) void loadServices().catch(() => {});
+    setServices([]); setService(""); setSendingPaused(false);
+    if (!organization) return;
+    void loadServices().catch(() => {});
+    void api.readSending().then(found => { if (current.current === organization) setSendingPaused(found.paused !== null); }).catch(() => {});
   }, [organization]);
   // A section of a service starts again when the choice changes.
   const scoped = serviceSections.includes(activeSection);
@@ -212,6 +218,10 @@ function Portal() {
             <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator, features }} section={activeSection}
               onSelect={navigate} busy={busy} onRefresh={() => void refresh()} onSignOut={signOut}>
             {noticeText}
+            {sendingPaused&&<Card borderColor={colors.bad as never} gap="$2">
+              <Paragraph fontWeight="700" color={colors.bad as never}>{t("sendPausedBanner")}</Paragraph>
+              {activeSection!=="sending"&&<Action disabled={busy} onPress={()=>navigate("sending")}>{t("sendSeeWhy")}</Action>}
+            </Card>}
             {scoped&&<ServiceSelector language={language} busy={busy}/>}
             {activeSection==="overview"&&<YStack gap="$3">
               <GettingStartedPanel key={"start-"+open.id} language={language} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>
@@ -234,6 +244,8 @@ function Portal() {
             {activeSection==="mailUsers"&&<MailUserPanel key={"mail-users-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="mailSettings"&&<MailSettingsPanel key={"mail-settings-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="sending"&&<SendingPanel key={"sending-"+open.tenantId} language={language} busy={busy} perform={perform} onPaused={setSendingPaused}/>}
+            {open.isPlatformAdministrator && activeSection==="sendingPlatform" && <SendingPlatformPanel key={"sending-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="messages"&&<MessagesPanel key={of("messages-")} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}

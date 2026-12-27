@@ -71,10 +71,12 @@ public sealed record HubTagUsage(string TagCode, decimal? Quantity, decimal? Inc
     decimal? RatedPau);
 
 /// <summary>What the hub sent to Microsoft for a day.</summary>
-public sealed record HubMeteringEvent(decimal? Quantity, string? Dimension, string? Status, decimal? FeePau = null);
+public sealed record HubMeteringEvent(decimal? Quantity, string? Dimension, string? Status, decimal? FeePau = null,
+    decimal? LatePau = null);
 
 public sealed record HubUsageDay(string Date, IReadOnlyList<HubTagUsage> Tags, HubMeteringEvent? UsageEvent);
-public sealed record HubUsage(bool? Billed, IReadOnlyList<HubUsageDay> Days);
+/// <summary>EndedAt: the instant of the suspension or cancellation as the hub recorded it.</summary>
+public sealed record HubUsage(bool? Billed, IReadOnlyList<HubUsageDay> Days, DateTimeOffset? EndedAt = null);
 public sealed record UsageReadAnswer(HubUsage? Usage, string? Error = null, bool Throttled = false);
 
 public interface ILicensingHubClient

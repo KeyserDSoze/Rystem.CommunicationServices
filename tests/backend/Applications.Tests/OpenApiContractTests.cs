@@ -244,7 +244,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
     // Each call gets a fresh quota window so limit probes do not throttle each other.
     private async Task<HttpStatusCode> Probe(JsonObject body)
     {
-        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget;");
+        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget; DELETE FROM email_sending_usage;");
         using var response = await Submit(body, Guid.NewGuid().ToString("N"));
         return response.StatusCode;
     }
@@ -361,7 +361,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         await Boundary("textBody", Bytes, EmailSubmission.MaximumBodyBytes);
         await Boundary("htmlBody", Bytes, EmailSubmission.MaximumBodyBytes);
 
-        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget;");
+        await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget; DELETE FROM email_send_tenant_budget; DELETE FROM email_sending_usage;");
         using (var longest = await Submit(Request(), new string('k', EmailSubmission.MaximumIdempotencyKeyLength)))
             Assert.Equal(HttpStatusCode.Accepted, longest.StatusCode);
         using (var tooLong = await Submit(Request(), new string('k', EmailSubmission.MaximumIdempotencyKeyLength + 1)))
@@ -399,8 +399,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                     Assert.Equal(headers.Contains(header), response.Headers.Contains(header));
                 var text = await response.Content.ReadAsStringAsync();
                 // A refusal of a template request has a body; a malformed request has none.
+                // A rate limit has no body; a used-up sending allowance says which and when to retry.
                 if (described["content"] is not { } content || text.Length == 0 && response.StatusCode is HttpStatusCode.BadRequest
-                    or HttpStatusCode.Forbidden)
+                    or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
                 {
                     Assert.Empty(text);
                     return null;
@@ -470,6 +471,14 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         await Post(await Send(client, HttpMethod.Post, Messages, secret, "media", new StringContent("{}")), HttpStatusCode.UnsupportedMediaType);
         await Execute($"UPDATE email_send_key_budget SET started_at=clock_timestamp(),attempts=60 WHERE key_id='{keyId}'");
         await Post(await Submit(Request(), "quota"), HttpStatusCode.TooManyRequests);
+        await Execute("DELETE FROM email_send_key_budget; UPDATE email_sending_controls SET per_hour=1, per_day=1");
+        await Post(await Submit(Request(), "allowance"), HttpStatusCode.TooManyRequests);
+        var two = Request();
+        two["recipients"] = new JsonArray("first@example.org", "second@example.org");
+        await Post(await Submit(two, "too-many"), HttpStatusCode.UnprocessableEntity);
+        await Execute("UPDATE email_sending_controls SET per_hour=NULL, per_day=NULL, paused_at=clock_timestamp(), pause_automatic=false, pause_reason='x'");
+        await Post(await Submit(Request(), "paused"), HttpStatusCode.Forbidden);
+        await Execute("UPDATE email_sending_controls SET paused_at=NULL, pause_automatic=NULL, pause_reason=NULL");
         await Execute("DELETE FROM email_send_key_budget; INSERT INTO email_bounce_holds(tenant_id) SELECT id FROM tenants WHERE name='Synthetic contract'");
         await Post(await Submit(Request(), "held"), HttpStatusCode.ServiceUnavailable);
         await Execute("DELETE FROM email_bounce_holds; DELETE FROM email_api_key_ingress_budget");

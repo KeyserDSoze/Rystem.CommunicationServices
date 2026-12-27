@@ -21,10 +21,11 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
+  "sending_limit_reached","sending_paused",
   "service_archived",
   "subscription_inactive",
   "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
-  "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
+  "test_limit_reached","throttled","too_many_recipients","transport_not_allowed","transport_not_configured","unauthorized",
   "unexpected","version_conflict"] as const;
 export type ErrorCode = typeof errorCodes[number];
 /** Where a template is wrong, or which variable does not fit. Names only, never values. */
@@ -1576,10 +1577,11 @@ export type SubscriptionState="pending"|"active"|"suspended"|"unsubscribed";
 export interface Allowance {includedQuantity:number;usedQuantity:number;remainingQuantity:number;billableQuantity:number;periodStart:string|null;periodEnd:string|null}
 /** The billing service's own figures. Null is not given: nothing is worked out here. */
 export interface Rating {ratedPau:number|null;includedQuantity:number|null;billableQuantity:number|null}
-export interface UsageReport {meter:string;tagCode:string;quantity:number;createdAt:string;reportedAt:string|null;error:string|null;rating:Rating|null}
+/** Lost: the billing service will never take it. */
+export interface UsageReport {meter:string;tagCode:string;quantity:number;createdAt:string;reportedAt:string|null;error:string|null;rating:Rating|null;lost:boolean}
 export interface MeterUsage {meter:string|null;tagCode:string|null;allowance:Allowance|null;reportedUnits:number;pendingUnits:number}
 export interface TagUsage extends Rating {meter:string|null;tagCode:string;quantity:number|null}
-export interface UsageDay {date:string;tags:TagUsage[];usageEvent:{quantity:number|null;status:string|null;feePau:number|null}|null}
+export interface UsageDay {date:string;tags:TagUsage[];usageEvent:{quantity:number|null;status:string|null;feePau:number|null;latePau:number|null}|null}
 /** What one service was counted in the current period: a quantity, never a cost. */
 export interface ServiceUsage {serviceId:string;name:string;archived:boolean;meter:string;units:number}
 /** The recurring fee as the billing service gave it. An older one gives none. */
@@ -1590,7 +1592,7 @@ export interface Subscription {subscriptionId:string;state:SubscriptionState;pla
 export interface ListedSubscription {subscriptionId:string;organizationName:string|null;state:SubscriptionState;planId:string|null;
   isTest:boolean;problem:string|null;confirmError:string|null;statusError:string|null;statusCheckedAt:string|null;reportError:string|null;
   usageReadError:string|null;usageReadAt:string|null;pending:{meter:string;units:number;oldestAt:string|null}[];
-  allowances:(Allowance&{tagCode:string})[];days:UsageDay[]}
+  lost:{meter:string;units:number;oldestAt:string|null}[];allowances:(Allowance&{tagCode:string})[];days:UsageDay[]}
 const subscriptionStates:readonly string[]=["pending","active","suspended","unsubscribed"];
 const shortText=(x:unknown,max=400)=>typeof x==="string"&&x.length<=max?x:null;
 const moment=(x:unknown)=>validDate(x)?x:null;
@@ -1619,7 +1621,8 @@ const usageDays=(x:unknown):UsageDay[]=>items(x,100).map(day=>{
   const sent=day.usageEvent as Item|null|undefined;
   return {date:required(day.date),
     tags:items(day.tags??[],20).map(t=>({meter:shortText(t.meter,40),tagCode:required(t.tagCode),quantity:amount(t.quantity),...rating(t)})),
-    usageEvent:sent?{quantity:amount(sent.quantity),status:shortText(sent.status,40),feePau:amount(sent.feePau)}:null};
+    usageEvent:sent?{quantity:amount(sent.quantity),status:shortText(sent.status,40),feePau:amount(sent.feePau),
+      latePau:amount(sent.latePau)}:null};
 });
 export async function readSubscription():Promise<Subscription>{
   const x=await request("/api/admin/marketplace/subscription","GET") as Item|null;
@@ -1638,7 +1641,7 @@ export async function readSubscription():Promise<Subscription>{
     reports:items(x.reports,50).map(r=>{
       if(!validDate(r.createdAt))throw new ApiFailure(0);
       return {meter:required(r.meter),tagCode:required(r.tagCode),quantity:quantity(r.quantity),createdAt:r.createdAt,
-        reportedAt:moment(r.reportedAt),error:shortText(r.error,100),rating:r.rating?rating(r.rating as Item):null};
+        reportedAt:moment(r.reportedAt),error:shortText(r.error,100),rating:r.rating?rating(r.rating as Item):null,lost:r.lost===true};
     })};
 }
 export async function listSubscriptions():Promise<ListedSubscription[]>{
@@ -1649,6 +1652,77 @@ export async function listSubscriptions():Promise<ListedSubscription[]>{
      statusCheckedAt:moment(x.statusCheckedAt),reportError:shortText(x.reportError,100),
      usageReadError:shortText(x.usageReadError,100),usageReadAt:moment(x.usageReadAt),
      pending:items(x.pending,20).map(p=>({meter:required(p.meter),units:quantity(p.units),oldestAt:moment(p.oldestAt)})),
+     lost:items(x.lost??[],20).map(p=>({meter:required(p.meter),units:quantity(p.units),oldestAt:moment(p.oldestAt)})),
      allowances:items(x.allowances,20).map(a=>({tagCode:required(a.tagCode),...allowanceOf(a)})),days:usageDays(x.days)};
  });
+}
+// What an organization may send, its delivery results and its pause (015).
+export interface SendingPause {since:string;automatic:boolean;reason:string|null;answered:number|null;failures:number|null}
+export interface SendingUse {lastHour:number;lastDay:number}
+export type SendingLevel="starting"|"standard";
+export interface SendingEvent {at:string;action:string;reason:string|null;answered:number|null;failures:number|null}
+export interface SendingView {level:SendingLevel;limits:{perHour:number;perDay:number;perMessage:number};used:SendingUse;
+  failures:{answered:number;permanent:number;windowHours:number;minimumAnswered:number;minimumFailures:number;percent:number;automaticPause:boolean};
+  paused:SendingPause|null;history:SendingEvent[]}
+export const sendingSettingNames=["startingPerHour","startingPerDay","standardPerHour","standardPerDay","perMessage","windowHours",
+  "minimumSample","minimumHard","hardPercent"] as const;
+export type SendingSettingName=typeof sendingSettingNames[number];
+export type SendingSettings=Record<SendingSettingName,number>&{autoPause:boolean;version:number};
+export interface SendingOrganization {organizationId:string;organizationName:string;level:SendingLevel;perHour:number;perDay:number;
+  ownPerHour:number|null;ownPerDay:number|null;used:SendingUse;failures:{answered:number;permanent:number};
+  paused:SendingPause|null;version:number}
+export interface SendingChange extends SendingEvent {organizationId:string|null;organizationName:string|null;by:string|null}
+export interface SendingOverview {settings:SendingSettings;organizations:SendingOrganization[];history:SendingChange[]}
+function level(x:unknown):SendingLevel{if(x!=="starting"&&x!=="standard")throw new ApiFailure(0);return x;}
+function entry(x:unknown):Item{if(x===null||typeof x!=="object"||Array.isArray(x))throw new ApiFailure(0);return x as Item;}
+const used=(x:unknown):SendingUse=>{const u=entry(x);return {lastHour:quantity(u.lastHour),lastDay:quantity(u.lastDay)};};
+function pause(x:unknown):SendingPause|null{
+  if(x===null||x===undefined)return null;
+  const p=entry(x);
+  if(!validDate(p.since)||typeof p.automatic!=="boolean")throw new ApiFailure(0);
+  return {since:p.since,automatic:p.automatic,reason:shortText(p.reason,500),answered:amount(p.answered),failures:amount(p.failures)};
+}
+function sendingEvent(x:Item):SendingEvent{
+  if(!validDate(x.at))throw new ApiFailure(0);
+  const details=x.details&&typeof x.details==="object"?x.details as Item:x;
+  return {at:x.at,action:required(x.action),reason:shortText(x.reason,500),answered:amount(details.answered),failures:amount(details.failures)};
+}
+export async function readSending():Promise<SendingView>{
+  const x=entry(await request("/api/admin/email/sending","GET"));
+  const limits=entry(x.limits),failures=entry(x.failures);
+  return {level:level(x.level),
+    limits:{perHour:quantity(limits.perHour),perDay:quantity(limits.perDay),perMessage:quantity(limits.perMessage)},used:used(x.used),
+    failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent),windowHours:quantity(failures.windowHours),
+      minimumAnswered:quantity(failures.minimumAnswered),minimumFailures:quantity(failures.minimumFailures),
+      percent:quantity(failures.percent),automaticPause:failures.automaticPause===true},
+    paused:pause(x.paused),history:items(x.history,20).map(sendingEvent)};
+}
+const platformSending="/api/admin/platform/sending";
+export async function readSendingOverview():Promise<SendingOverview>{
+  const x=entry(await request(platformSending,"GET")),s=entry(x.settings);
+  const settings={autoPause:s.autoPause===true,version:quantity(s.version)} as SendingSettings;
+  for(const name of sendingSettingNames)settings[name]=quantity(s[name]);
+  return {settings,
+    organizations:items(x.organizations,500).map(o=>{
+      const failures=entry(o.failures);
+      return {organizationId:required(o.organizationId),organizationName:required(o.organizationName),level:level(o.level),
+        perHour:quantity(o.perHour),perDay:quantity(o.perDay),ownPerHour:amount(o.ownPerHour),ownPerDay:amount(o.ownPerDay),
+        used:used(o.used),failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent)},
+        paused:pause(o.paused),version:quantity(o.version)};
+    }),
+    history:items(x.history,100).map(h=>({...sendingEvent(h),organizationId:shortText(h.organizationId,40),
+      organizationName:shortText(h.organizationName),by:shortText(h.by,254)}))};
+}
+export async function saveSendingSettings(settings:SendingSettings){
+  await request(platformSending+"/settings","POST",settings,await token());
+}
+const sendingOrganization=(id:string)=>platformSending+"/organizations/"+encodeURIComponent(id);
+export async function saveSendingLimits(id:string,limits:{level:SendingLevel;perHour:number|null;perDay:number|null;version:number}){
+  await request(sendingOrganization(id)+"/limits","POST",limits,await token());
+}
+export async function pauseSending(id:string,reason:string,version:number){
+  await request(sendingOrganization(id)+"/pause","POST",{reason,version},await token());
+}
+export async function releaseSending(id:string,reason:string,version:number){
+  await request(sendingOrganization(id)+"/release","POST",{reason,version},await token());
 }

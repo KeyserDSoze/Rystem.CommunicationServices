@@ -30,10 +30,18 @@ public sealed class SubmissionAuthentication(IMailAuthenticator authenticator, S
         var identity = result.Identity!;
         return principals.Enter(identity.PrincipalId) is { } lease
             ? new(SmtpSignInResult.Success,
-                new SubmissionMailHandler(identity, authenticator, submissions, processing), lease,
+                new SubmissionMailHandler(identity, authenticator, submissions, processing, Count), lease,
                 // DATA does not say how large it is: the largest size accepted.
                 () => uploads.Reserve(identity.PrincipalId, SubmissionService.MaximumMessageBytes),
                 token => authenticator.IsCurrentAsync(identity, MailScopes.Smtp, token), identity.Expires)
             : new(SmtpSignInResult.TooManyConnections);
     }
+
+    private static void Count(SubmissionStatus status) => SmtpMetrics.SendingRefusals.Add(1,
+        new KeyValuePair<string, object?>("reason", status switch
+        {
+            SubmissionStatus.SendingPaused => "paused",
+            SubmissionStatus.SendingLimit => "limit",
+            _ => "too_many_recipients"
+        }));
 }

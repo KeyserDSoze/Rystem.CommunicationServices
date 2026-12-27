@@ -66,6 +66,7 @@ public static class MessageAdminEndpoints
             case TestSendStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
             case TestSendStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
             case TestSendStatus.ServiceArchived: return Conflict(AdminError.ServiceArchived);
+            case TestSendStatus.SendingRefused: return AdminError.SendingRefused(http, result.Refusal!);
             case TestSendStatus.LimitReached:
                 http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
                     .ToString(CultureInfo.InvariantCulture);

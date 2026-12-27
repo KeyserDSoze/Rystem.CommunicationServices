@@ -9,7 +9,7 @@ using Xunit;
 namespace Rystem.CommunicationServices.Tests.Marketplace;
 
 /// <summary>Confirming, reconciling and reporting against the hub (013-AC-06, AC-09, AC-13).</summary>
-public sealed class MarketplaceCycleTests : PostgresHostFixture, IAsyncLifetime
+public sealed partial class MarketplaceCycleTests : PostgresHostFixture, IAsyncLifetime
 {
     private readonly Guid buyerTenant = Guid.NewGuid(), buyer = Guid.NewGuid();
     private WebApplicationFactory<Program> host = null!;
@@ -302,22 +302,6 @@ public sealed class MarketplaceCycleTests : PostgresHostFixture, IAsyncLifetime
             SELECT count(*) FILTER (WHERE taken)
             FROM (SELECT rystem_marketplace_hub_take(0) AS taken FROM generate_series(1,200)) calls
             """))!, 30, 32);
-    }
-
-    [Fact]
-    public async Task Usage_of_a_cancelled_subscription_is_tried_again_once_a_day()
-    {
-        await ActivateAsync();
-        await UsageAsync(3);
-        await Execute("UPDATE marketplace_subscriptions SET state='unsubscribed'");
-        hub.Always(409, FakeHub.Error("subscription_not_active"));
-
-        Assert.Equal(ReportOutcome.Inactive, await cycles.ReportAsync(Ct));
-
-        Assert.Equal("t:3", await Scalar("""
-            SELECT (due_at > clock_timestamp()+interval '23 hours')::text::char||':'||quantity
-            FROM marketplace_usage_batches WHERE reported_at IS NULL
-            """));
     }
 
     [Theory]

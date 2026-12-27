@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -13,6 +14,7 @@ public sealed class WorkerTelemetry : IDisposable
     private readonly Meter meter;
     private readonly bool ownsMeter;
     private readonly Counter<long> cycles;
+    private readonly Counter<long> pauses;
     private readonly Histogram<double> elapsed;
 
     public WorkerTelemetry():this(new Meter(MeterName),true) { }
@@ -23,6 +25,20 @@ public sealed class WorkerTelemetry : IDisposable
         this.ownsMeter=ownsMeter;
         cycles=meter.CreateCounter<long>("rystem.email.worker.cycles","{cycle}");
         elapsed=meter.CreateHistogram<double>("rystem.email.worker.duration","s");
+        pauses=meter.CreateCounter<long>("rystem.sending.automatic_pauses","{pause}");
+    }
+
+    /// <summary>Writes the warning and the counter of each automatic pause this process is given (015-AC-16). The log
+    /// names the organization by its identifier only.</summary>
+    public async Task TellPausesAsync(PostgresDeliveryStore store,ILogger logger,CancellationToken ct,
+        TimeSpan olderThan=default)
+    {
+        foreach(var (tenant,answered,failures) in await store.AnnounceSendingPausesAsync(olderThan,ct))
+        {
+            pauses.Add(1);
+            logger.LogWarning("Sending of organization {Organization} was paused automatically: {Failures} permanent address failures among {Answered} answered recipients.",
+                tenant,failures,answered);
+        }
     }
 
     public Cycle Start(EmailWorker worker)=>new(this,worker switch

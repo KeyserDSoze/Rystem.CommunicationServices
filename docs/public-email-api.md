@@ -6,6 +6,18 @@ Opt-in with `EmailPublicApi:Enabled=true`; administration and migrated tenant se
 
 Responses: 202 with messageId, duplicate and relative Location for a new or exact duplicate enqueue; 400 malformed/insecure; 401 invalid bearer; 403 denied sender, `service_archived` when the service of the key is archived, or `subscription_inactive` when the organization's [Marketplace subscription](marketplace.md) is pending, suspended or cancelled; 409 idempotency conflict, recipient suppressed, `transport_not_configured` when the organization has no usable delivery option, or `sender_domain_not_ready` when it sends directly and the sender domain lacks a required record ([tenant delivery](tenant-delivery.md)) (code only); 413 excessive body; 415 non-JSON; 429 rate limited, 503 capacity (Retry-After 60 seconds). No SMTP call in the endpoint.
 
+## Sending limits and pause
+
+Every message is counted in recipients (To, Cc and Bcc) against what the organization may send in an hour and in a day, whichever key, service or program sends it ([specification](../specs/015-sending-limits/spec.md)). A refusal stores nothing and counts nothing; a repeated `Idempotency-Key` of an accepted message is answered `202` and counted once.
+
+| Answer | Body | Meaning |
+| --- | --- | --- |
+| 429 with `Retry-After` | `{"code":"sending_limit_reached","window":"hour"\|"day","retryAfterSeconds":n}` | the limit of that window is used up: try again after `n` seconds |
+| 422 | `{"code":"too_many_recipients","maximum":n}` | more recipients than one message may have; retrying does not help |
+| 403 | `{"code":"sending_paused"}` | the organization's sending is paused; the portal says why, and only the platform operator releases it |
+
+A `429` without a `code` is the request rate of the key or the organization.
+
 Capacity is 10,000 unfinished messages per tenant; finished messages do not count. A host that serves this API and its workers (the `Combined` profile) runs retention and DNS refresh by default, so it also needs `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and a resolver, or an explicit `false` for the worker ([ADR 0254](../adr/0254-continuity-of-sending.md); read the data erasure note in [database runtime](database-runtime.md#schema-41-outbox-capacity-and-worker-defaults-adr-0254) before upgrading).
 
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
@@ -101,4 +113,4 @@ Each application process accepts at most 32 concurrent public email API operatio
 
 ### Aggregate operational telemetry (#165)
 
-The `Rystem.CommunicationServices.PublicEmail` .NET Meter exposes request count (`rystem.email.api.requests`), active work (`rystem.email.api.active`) and duration in seconds (`rystem.email.api.duration`). The only tags are fixed `operation` (`submission`, `status`) and bounded `outcome` categories; active work has operation only. No path, message ID, IP, tenant, key, credential, payload or exception detail. Unexpected operation failures return generic no-store 503 with Retry-After; client cancellation propagates. A transaction might already be committed: retry with identical idempotency key and payload. Configure an independently secured telemetry collector if required; no public metrics endpoint, persistent metrics or exporter is installed. Other framework logging must be separately reviewed before production.
+The `Rystem.CommunicationServices.PublicEmail` .NET Meter exposes request count (`rystem.email.api.requests`), active work (`rystem.email.api.active`) and duration in seconds (`rystem.email.api.duration`). The only tags are fixed `operation` (`submission`, `status`) and bounded `outcome` categories; active work has operation only. `rystem.email.api.sending_refusals` counts messages the [sending limits or pause](#sending-limits-and-pause) refused, tagged only with `reason` (`paused`, `limit`, `too_many_recipients`). No path, message ID, IP, tenant, key, credential, payload or exception detail. Unexpected operation failures return generic no-store 503 with Retry-After; client cancellation propagates. A transaction might already be committed: retry with identical idempotency key and payload. Configure an independently secured telemetry collector if required; no public metrics endpoint, persistent metrics or exporter is installed. Other framework logging must be separately reviewed before production.

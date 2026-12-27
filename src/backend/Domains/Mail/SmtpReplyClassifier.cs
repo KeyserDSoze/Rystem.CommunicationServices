@@ -13,6 +13,9 @@ public static partial class SmtpReplyClassifier
         _ => null
     };
 
+    /// <summary>Whether a code says that the mailbox it answers about is unknown or disabled.</summary>
+    public static bool AboutMailbox(string? enhanced) => enhanced is "5.1.1" or "5.1.3" or "5.1.6" or "5.2.1" or "5.4.1";
+
     /// <summary>The RFC 3463 code at the start of a reply. The reply text itself is never kept.</summary>
     public static string? EnhancedStatus(string? reply) =>
         reply is not null && Enhanced().Match(reply) is { Success: true } match ? match.Value : null;

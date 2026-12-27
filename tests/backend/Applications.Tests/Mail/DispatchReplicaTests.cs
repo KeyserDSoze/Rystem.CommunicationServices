@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
@@ -145,6 +146,39 @@ public sealed class DispatchReplicaTests : PostgresHostFixture
         Assert.Contains("# TYPE rystem_delivery_backlog gauge\n", text, StringComparison.Ordinal);
         Assert.Contains("\nrystem_delivery_backlog 3\n", text, StringComparison.Ordinal);
         Assert.DoesNotContain("example", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_dispatcher_tells_an_automatic_pause_once_in_the_log()
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Text)>();
+        await lab.ExecuteAsync($"""
+            UPDATE email_sending_controls SET paused_at=clock_timestamp(), pause_automatic=true, pause_sample=200,
+                pause_hard=40, announced=false WHERE tenant_id='{lab.TenantId}'
+            """);
+        await using var host = Dispatcher(settings, peer).WithWebHostBuilder(builder =>
+            builder.ConfigureLogging(logging => logging.AddProvider(new Lines(lines))));
+        using var client = host.CreateClient();
+
+        await UntilAsync(() => Task.FromResult(lines.Any(x => x.Text.Contains(lab.TenantId.ToString(), StringComparison.Ordinal))));
+        await Task.Delay(TimeSpan.FromSeconds(2));
+
+        var line = Assert.Single(lines, x => x.Text.Contains(lab.TenantId.ToString(), StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.DoesNotContain("@", line.Text, StringComparison.Ordinal);
+    }
+
+    private sealed class Lines(System.Collections.Concurrent.ConcurrentQueue<(LogLevel, string)> lines) : ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => lines.Enqueue((logLevel, formatter(state, exception)));
+        public void Dispose() { }
     }
 
     [Fact]

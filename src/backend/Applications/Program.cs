@@ -250,6 +250,8 @@ builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
 builder.Services.AddEmailTemplates();
 builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppressionStore>();
+builder.Services.AddSingleton<ISendingAdministrationStore, PostgresSendingAdministrationStore>();
+builder.Services.AddSingleton<SendingAdministrationService>();
 builder.Services.AddSingleton<IUnsubscribeListStore, PostgresUnsubscribeListStore>();
 builder.Services.AddSingleton<IUnsubscribeSettingsStore, PostgresUnsubscribeSettingsStore>();
 builder.Services.AddSingleton<ISendReadinessStore, PostgresSendReadinessStore>();

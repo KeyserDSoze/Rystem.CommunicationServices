@@ -23,10 +23,12 @@ Aliases cannot be used as sender yet. This is checked again just before the mess
 
 | Limit | Answer |
 |---|---|
-| 20 recipients | `452 4.5.3` |
+| 20 recipients, or the operator's lower [limit of one message](../specs/015-sending-limits/spec.md) | `452 4.5.3` |
 | 10 MiB per message | `552 5.3.4` |
 | 30 messages a minute and 1,000 recipients a day per user | `451 4.7.1` |
 | The organization's send budget | `452 4.3.1` |
+| The organization's hourly or daily [sending limit](../specs/015-sending-limits/spec.md) | `451 4.7.1` |
+| Sending of the organization paused | `451 4.7.1` |
 | Sender not allowed (envelope / `From`) | `553 5.7.1` / `550 5.7.1` |
 | Suppressed recipient | `550 5.7.1` |
 | The sender's [service](../specs/014-organization-services/spec.md) is archived | `550 5.7.1` |
@@ -38,6 +40,8 @@ Aliases cannot be used as sender yet. This is checked again just before the mess
 A revoked app password or a disabled user also ends sessions that are only idle, within 60 seconds. A large message gets more time to reach a relay, up to about four minutes; below about 64 KiB/s it can end as *uncertain* and is not sent again. A process that sends through a relay and is stopped during such a transfer may record it as uncertain too.
 
 Internationalized addresses and headers (`SMTPUTF8`), delivery status notifications and `CHUNKING` are not supported.
+
+Refusals by the sending limits or the pause are counted in `rystem.smtp.sending_refusals`, tagged only with `reason`; no exporter is built for the mail host yet. Automatic pauses are told by the delivery dispatcher of the API (`rystem.sending.automatic_pauses` and one warning with the organization identifier); a mail delivery host tells only a pause left for five minutes.
 
 ## When a queued message waits
 

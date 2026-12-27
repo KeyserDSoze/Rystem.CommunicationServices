@@ -1,10 +1,12 @@
 using Npgsql;
 using NpgsqlTypes;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail.Submission;
+using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-/// <summary>PostgresMailSubmit: three functions, no table (008-FR-030).</summary>
+/// <summary>PostgresMailSubmit: four functions, no table (008-FR-030).</summary>
 public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissionStore, IAsyncDisposable
 {
     public PostgresSubmissionStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
@@ -22,6 +24,14 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new(SubmissionStatus.Unavailable);
         return new(Status(reader.GetInt32(0)), reader.GetBoolean(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    public async Task<SubmissionStatus> FitsAsync(Guid tenantId, int recipients, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT rystem_submit_fits($1, $2)");
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = recipients });
+        return await command.ExecuteScalarAsync(ct) is int status ? Status(status) : SubmissionStatus.Unavailable;
     }
 
     public async Task<Guid?> ReserveContentAsync(Guid tenantId, CancellationToken ct)
@@ -47,7 +57,18 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
         command.Parameters.Add(Addresses([.. roles.To, .. roles.Cc, .. roles.Bcc]));
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.To.Count });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.Cc.Count });
-        await using var reader = await command.ExecuteReaderAsync(ct);
+        NpgsqlDataReader opened;
+        try { opened = await command.ExecuteReaderAsync(ct); }
+        catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
+        {
+            return (refusal.Reason switch
+            {
+                SendingRefusalReason.Paused => SubmissionStatus.SendingPaused,
+                SendingRefusalReason.Limit => SubmissionStatus.SendingLimit,
+                _ => SubmissionStatus.TooManyRecipients
+            }, null);
+        }
+        await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return (SubmissionStatus.Unavailable, null);
         return (Status(reader.GetInt32(0)), reader.IsDBNull(1) ? null : reader.GetGuid(1));
     }
@@ -59,6 +80,6 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
 
     private static SubmissionStatus Status(int value) =>
         value is >= (int)SubmissionStatus.Accepted and <= (int)SubmissionStatus.DomainNotReady
-            or (int)SubmissionStatus.SubscriptionInactive or (int)SubmissionStatus.ServiceArchived
+            or >= (int)SubmissionStatus.SubscriptionInactive and <= (int)SubmissionStatus.TooManyRecipients
             ? (SubmissionStatus)value : SubmissionStatus.Unavailable;
 }

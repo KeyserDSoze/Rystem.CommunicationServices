@@ -42,5 +42,10 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_platform_unsubscribe_read(uuid, uuid, bigint),
     rystem.rystem_platform_unsubscribe_save(uuid, uuid, bigint, text),
     rystem.rystem_entra_accounts(uuid, uuid),
-    rystem.rystem_platform_marketplace_overview(uuid, uuid, bigint)
+    rystem.rystem_platform_marketplace_overview(uuid, uuid, bigint),
+    rystem.rystem_platform_sending_overview(uuid, uuid, bigint),
+    rystem.rystem_platform_sending_settings_save(uuid, uuid, bigint, bigint, jsonb),
+    rystem.rystem_platform_sending_limits_save(uuid, uuid, bigint, uuid, bigint, boolean, integer, integer),
+    rystem.rystem_platform_sending_pause(uuid, uuid, bigint, uuid, bigint, text),
+    rystem.rystem_platform_sending_release(uuid, uuid, bigint, uuid, bigint, text)
 TO rystem_auth;

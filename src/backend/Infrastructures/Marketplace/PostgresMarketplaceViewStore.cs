@@ -61,7 +61,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
         var rows = meters.Tags.Select(x => (Meter: (string?)x.Key, Tag: (string?)x.Value)).ToList();
         var waiting = new Dictionary<(string? Meter, string? Tag), long>();
         await using (var command = Command("""
-            SELECT meter, tag_code, sum(quantity) FILTER (WHERE reported_at IS NULL)
+            SELECT meter, tag_code, sum(quantity) FILTER (WHERE reported_at IS NULL AND lost_at IS NULL)
             FROM marketplace_usage_batches WHERE tenant_id = @tenant GROUP BY meter, tag_code
             UNION ALL
             SELECT meter, NULL, sum(quantity) FROM marketplace_usage
@@ -108,7 +108,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
                 LEFT JOIN (marketplace_usage u LEFT JOIN marketplace_usage_batches b
                         ON b.tenant_id = u.tenant_id AND b.id = u.batch_id)
                     ON u.tenant_id = s.tenant_id AND u.service_id = s.id AND u.meter = @meter
-                        AND (b.reported_at IS NULL OR b.occurred_at >= @since)
+                        AND b.lost_at IS NULL AND (b.reported_at IS NULL OR b.occurred_at >= @since)
                 WHERE s.tenant_id = @tenant
                 GROUP BY s.tenant_id, s.id
                 HAVING s.archived_at IS NULL OR sum(u.quantity) > 0
@@ -123,7 +123,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
 
         await using (var command = Command($"""
             SELECT meter, tag_code, quantity, created_at, reported_at, error, rated_pau, included_quantity,
-                billable_quantity, remaining_quantity
+                billable_quantity, remaining_quantity, lost_at IS NOT NULL
             FROM marketplace_usage_batches WHERE tenant_id = @tenant ORDER BY created_at DESC, id LIMIT {Reports}
             """))
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -137,7 +137,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
                     reader.GetFieldValue<DateTimeOffset>(3),
                     reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
                     reader.IsDBNull(5) ? null : reader.GetString(5),
-                    rating == new UsageRating(null, null, null, null) ? null : rating));
+                    rating == new UsageRating(null, null, null, null) ? null : rating, reader.GetBoolean(10)));
             }
             return view with { Meters = usage, Reports = reports, Services = services };
         }

@@ -22,7 +22,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         + "rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision), "
         + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision), rystem_delivery_content(uuid,uuid,uuid,uuid), "
         + "rystem_delivery_return_path(uuid,uuid,uuid,uuid), rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid), "
-        + "rystem_delivery_backlog(integer[])";
+        + "rystem_delivery_backlog(integer[]), rystem_delivery_sending_announce(integer)";
     public const string HostFunctions = WorkerFunctions + ", rystem_delivery_reserve(uuid,uuid,uuid,uuid,text,text[]), "
         + "rystem_delivery_finish(uuid,uuid,uuid,uuid,text,boolean), rystem_delivery_heartbeat(text,text[],integer[]), "
         + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb), "

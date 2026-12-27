@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Email;
 
@@ -8,10 +9,12 @@ namespace Rystem.CommunicationServices.Business.Mail;
 public enum TestSendStatus
 {
     Enqueued, Forbidden, RecipientInvalid, SenderNotReady, TransportNotConfigured, RecipientSuppressed, SendingOnHold,
-    LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive, ServiceArchived
+    LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive, ServiceArchived,
+    SendingRefused
 }
 
-public sealed record TestSendResult(TestSendStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null);
+public sealed record TestSendResult(TestSendStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null,
+    SendingRefusal? Refusal = null);
 
 public sealed record TestSender(TestSendStatus Status, string? Address = null)
 {

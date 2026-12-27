@@ -4,7 +4,7 @@ namespace Rystem.CommunicationServices.Business.Marketplace;
 
 /// <summary>One report of usage to the hub, with what the hub said it costs.</summary>
 public sealed record UsageReport(string Meter, string TagCode, int Quantity, DateTimeOffset CreatedAt,
-    DateTimeOffset? ReportedAt, string? Error, UsageRating? Rating);
+    DateTimeOffset? ReportedAt, string? Error, UsageRating? Rating, bool Lost = false);
 
 /// <summary>One thing the platform counts: the hub's allowance for its tag, and what was reported and still waits.</summary>
 public sealed record MeterUsage(string? Meter, string? TagCode, Allowance? Allowance, long ReportedUnits,

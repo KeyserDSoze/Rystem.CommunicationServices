@@ -17,5 +17,6 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_delivery_preflight_claim(text,text[]),
     rystem.rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb),
     rystem.rystem_delivery_backlog(integer[]),
+    rystem.rystem_delivery_sending_announce(integer),
     rystem.rystem_delivery_direct_ready(text,text[])
 TO rystem_delivery;

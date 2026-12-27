@@ -12,11 +12,13 @@ import tempfile
 
 API_METER="Rystem.CommunicationServices.PublicEmail"
 WORKER_METER="Rystem.CommunicationServices.Workers"
-API_METRICS=("rystem.email.api.requests","rystem.email.api.active","rystem.email.api.duration")
-WORKER_METRICS=("rystem.email.worker.cycles","rystem.email.worker.duration")
+API_METRICS=("rystem.email.api.requests","rystem.email.api.active","rystem.email.api.duration",
+             "rystem.email.api.sending_refusals")
+WORKER_METRICS=("rystem.email.worker.cycles","rystem.email.worker.duration","rystem.sending.automatic_pauses")
 PROFILE_RE="^(combined|email_api|dispatch|dns_refresh|retention)$"
 API_OUTCOMES="^(ok|accepted|bad_request|unauthorized|forbidden|not_found|conflict|too_large|unsupported_media|throttled|unavailable|other|fault|deadline|saturated|client_cancelled)$"
 WORKER_OUTCOMES="^(idle|worked|completed|recovery_required|fault|stopped)$"
+REFUSAL_REASONS="^(paused|limit|too_many_recipients)$"
 
 def name_pattern(names):
     return "^("+"|".join(name.replace(".","[.]") for name in names)+")$"
@@ -24,6 +26,11 @@ def name_pattern(names):
 def config(azure_volume=False, mutual_tls=False):
     api=name_pattern(API_METRICS)
     worker=name_pattern(WORKER_METRICS)
+    # The last metric of each meter has labels of its own.
+    calls=name_pattern(API_METRICS[:3])
+    cycles=name_pattern(WORKER_METRICS[:2])
+    refusals=name_pattern(API_METRICS[3:])
+    pauses=name_pattern(WORKER_METRICS[2:])
     # OTTL conditions: matching conditions drop data. Fail closed on an
     # evaluation error, rather than forwarding data without the review filter.
     conditions=[
@@ -33,11 +40,13 @@ def config(azure_volume=False, mutual_tls=False):
         'not ((scope.name == "'+API_METER+'" and IsMatch(metric.name, "'+api+'")) or (scope.name == "'+WORKER_METER+'" and IsMatch(metric.name, "'+worker+'")))',
         'IsMatch(metric.name, "'+api+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|email_api)$")',
         'IsMatch(metric.name, "'+worker+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch|dns_refresh|retention)$")',
-        'IsMatch(metric.name, "'+api+'") and not IsMatch(datapoint.attributes["operation"], "^(submission|status)$")',
+        'IsMatch(metric.name, "'+calls+'") and not IsMatch(datapoint.attributes["operation"], "^(submission|status)$")',
         'IsMatch(metric.name, "'+name_pattern((API_METRICS[0],API_METRICS[2]))+'") and not IsMatch(datapoint.attributes["outcome"], "'+API_OUTCOMES+'")',
-        'IsMatch(metric.name, "'+worker+'") and not IsMatch(datapoint.attributes["worker"], "^(dispatch|retention|dns_refresh|dsn_intake)$")',
-        'IsMatch(metric.name, "'+worker+'") and not IsMatch(datapoint.attributes["outcome"], "'+WORKER_OUTCOMES+'")',
-        'IsMatch(metric.name, "'+worker+'") and resource.attributes["rystem.runtime.profile"] != "combined" and resource.attributes["rystem.runtime.profile"] != datapoint.attributes["worker"]'
+        'IsMatch(metric.name, "'+refusals+'") and not IsMatch(datapoint.attributes["reason"], "'+REFUSAL_REASONS+'")',
+        'IsMatch(metric.name, "'+pauses+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch)$")',
+        'IsMatch(metric.name, "'+cycles+'") and not IsMatch(datapoint.attributes["worker"], "^(dispatch|retention|dns_refresh|dsn_intake)$")',
+        'IsMatch(metric.name, "'+cycles+'") and not IsMatch(datapoint.attributes["outcome"], "'+WORKER_OUTCOMES+'")',
+        'IsMatch(metric.name, "'+cycles+'") and resource.attributes["rystem.runtime.profile"] != "combined" and resource.attributes["rystem.runtime.profile"] != datapoint.attributes["worker"]'
     ]
     tls={"cert_file":"/tls/server-crt" if azure_volume else "/tls/server.crt",
          "key_file":"/tls/server-key" if azure_volume else "/tls/server.key","min_version":"1.2"}
@@ -55,10 +64,12 @@ def config(azure_volume=False, mutual_tls=False):
             "filter/rystem":{"error_mode":"propagate","metric_conditions":conditions},
             "transform/rystem":{"error_mode":"propagate","metric_statements":[
                 'keep_keys(resource.attributes, ["service.name", "service.instance.id", "rystem.runtime.profile"])',
-                'keep_keys(datapoint.attributes, ["operation", "worker", "outcome"])',
+                'keep_keys(datapoint.attributes, ["operation", "worker", "outcome", "reason"])',
                 'keep_keys(datapoint.attributes, ["operation"]) where metric.name == "rystem.email.api.active"',
-                'keep_keys(datapoint.attributes, ["operation", "outcome"]) where IsMatch(metric.name, "'+api+'") and metric.name != "rystem.email.api.active"',
-                'keep_keys(datapoint.attributes, ["worker", "outcome"]) where IsMatch(metric.name, "'+worker+'")',
+                'keep_keys(datapoint.attributes, ["operation", "outcome"]) where IsMatch(metric.name, "'+calls+'") and metric.name != "rystem.email.api.active"',
+                'keep_keys(datapoint.attributes, ["worker", "outcome"]) where IsMatch(metric.name, "'+cycles+'")',
+                'keep_keys(datapoint.attributes, ["reason"]) where IsMatch(metric.name, "'+refusals+'")',
+                'delete_matching_keys(datapoint.attributes, ".*") where IsMatch(metric.name, "'+pauses+'")',
                 'set(metric.description, "")'
             ]}
         },

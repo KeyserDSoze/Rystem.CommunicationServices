@@ -91,6 +91,9 @@ public sealed class OutboxCapacityTests : PostgresHostFixture
         // Schemas before 47 have no selection; the upgrade selects the platform relay for existing organizations.
         if (await Scalar(source, "SELECT to_regclass('email_transport_configurations') IS NOT NULL") is true)
             await Execute(source, $"INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1)");
+        // These tests fill the queue far beyond what an organization may send (015).
+        if (await Scalar(source, "SELECT to_regclass('email_sending_controls') IS NOT NULL") is true)
+            await Execute(source, $"UPDATE email_sending_controls SET per_hour=1000000, per_day=10000000 WHERE tenant_id='{tenant}'");
         await using var db = await source.OpenConnectionAsync();
         var key = await OlderSchema.IssueKeyAsync(db, tenant, admin, sender);
         return new(tenant, key.Id, sender, domain, domainName);

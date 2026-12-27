@@ -24,6 +24,7 @@ const messages: Record<ErrorCode, TextKey> = {
   mail_mx_not_ready: "mailMxNotReady", mail_notice_unavailable: "mailNoticeUnavailable",
   mail_user_without_mailbox: "mailUserWithoutMailbox", mail_postmaster_required: "mailPostmasterRequired",
   recipient_invalid: "testRecipientInvalid", recipient_suppressed: "testRecipientSuppressed",
+  sending_limit_reached: "sendErrLimit", sending_paused: "sendErrPaused", too_many_recipients: "sendErrRecipients",
   service_archived: "serviceArchived", sender_domain_not_ready: "testSenderDomainNotReady", subscription_inactive: "subscriptionInactive", sender_not_ready: "testSenderNotReady", sending_on_hold: "testSendingOnHold", test_limit_reached: "testLimitShort",
   transport_not_configured: "testTransportNotConfigured",
   missing_template_variable: "tplMissingAny", invalid_template_variable: "tplInvalidAny", template_rendered_too_large: "tplTooLarge",

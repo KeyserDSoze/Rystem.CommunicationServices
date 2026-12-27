@@ -118,7 +118,7 @@ public sealed class PostgresMarketplaceStore(NpgsqlDataSource dataSource) : IMar
     {
         await using var command = Command("SELECT rystem_marketplace_usage_read_apply($1)", Jsonb(new
         {
-            SubscriptionId = subscriptionId, answer.Usage?.Billed, answer.Usage?.Days, answer.Error,
+            SubscriptionId = subscriptionId, answer.Usage?.Billed, answer.Usage?.Days, answer.Usage?.EndedAt, answer.Error,
             RetrySeconds = (int)retry.TotalSeconds
         }));
         await command.ExecuteNonQueryAsync(ct);

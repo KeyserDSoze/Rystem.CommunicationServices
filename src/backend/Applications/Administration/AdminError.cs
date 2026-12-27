@@ -1,3 +1,6 @@
+using System.Globalization;
+using Rystem.CommunicationServices.Business.Email;
+
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Stable refusal codes of the administration API. The body holds nothing else; the portal owns the wording.
@@ -62,7 +65,9 @@ public static class AdminError
     public const string SenderAddressInvalid="sender_address_invalid";
     public const string SenderDomainNotReady="sender_domain_not_ready";
     public const string SenderNotReady="sender_not_ready";
+    public const string SendingLimitReached="sending_limit_reached";
     public const string SendingOnHold="sending_on_hold";
+    public const string SendingPaused="sending_paused";
     public const string ServiceArchived="service_archived";
     public const string SubscriptionInactive="subscription_inactive";
     public const string TemplateRenderedEmpty="template_rendered_empty";
@@ -71,6 +76,7 @@ public static class AdminError
     public const string TemplateUnavailable="template_unavailable";
     public const string TestLimitReached="test_limit_reached";
     public const string Throttled="throttled";
+    public const string TooManyRecipients="too_many_recipients";
     public const string TransportNotAllowed="transport_not_allowed";
     public const string TransportNotConfigured="transport_not_configured";
     public const string Unauthorized="unauthorized";
@@ -78,6 +84,16 @@ public static class AdminError
     public const string VersionConflict="version_conflict";
 
     public static IResult Result(int status,string code) => Results.Json(new Body(code),statusCode:status);
+
+    /// <summary>A portal test refused by the organization's sending limits or pause (015).</summary>
+    public static IResult SendingRefused(HttpContext http,SendingRefusal refusal)
+    {
+        if(refusal.Reason!=SendingRefusalReason.Limit)
+            return Result(StatusCodes.Status409Conflict,
+                refusal.Reason==SendingRefusalReason.Paused?SendingPaused:TooManyRecipients);
+        http.Response.Headers.RetryAfter=refusal.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        return Result(StatusCodes.Status429TooManyRequests,SendingLimitReached);
+    }
 
     public static IResult TooManyRequests(HttpContext http)
     {

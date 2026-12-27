@@ -13,11 +13,13 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
     ILogger<OutboxDispatchHostedService> logger) : BackgroundService
 {
     private DeliveryService? dispatcher;
+    private PostgresDeliveryStore? pauses;
     // The attempt in flight has its own signal: stopping the process must not cut off a message being handed over.
     private readonly CancellationTokenSource draining=new();
     public static readonly TimeSpan ActiveDelay=TimeSpan.FromSeconds(1);
     public static readonly TimeSpan IdleDelay=TimeSpan.FromSeconds(5);
     public static readonly TimeSpan RecoveryDelay=TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PauseDelay=TimeSpan.FromSeconds(10);
 
     /// <summary>How long a stopping dispatcher lets the attempt in flight take.</summary>
     public static TimeSpan DrainTimeout(IConfiguration configuration)
@@ -48,6 +50,7 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
         var tenant=services.GetRequiredService<TenantDatabase>();
         await store.ValidateAsync(runtime,tenant,cancellationToken);
         await signing.ValidateAsync(runtime,tenant,cancellationToken);
+        pauses=store;
         // Both guards require disjoint exclusive function grants, so one role cannot pass both.
         var policy=services.GetRequiredService<DomainAdmissionPolicy>();
         // Without content storage, messages submitted over SMTP wait for a dispatcher that has it.
@@ -65,8 +68,16 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
     {
         if(dispatcher is null) return;
         var telemetry=services.GetRequiredService<WorkerTelemetry>();
+        var told=DateTimeOffset.MinValue;
         while(!stoppingToken.IsCancellationRequested)
         {
+            if(DateTimeOffset.UtcNow-told>=PauseDelay)
+            {
+                told=DateTimeOffset.UtcNow;
+                try { await telemetry.TellPausesAsync(pauses!,logger,stoppingToken); }
+                catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                catch(Exception) { logger.LogWarning("Automatic pauses could not be read; they are tried again."); }
+            }
             var delay=RecoveryDelay;
             var cycle=telemetry.Start(EmailWorker.Dispatch);
             try

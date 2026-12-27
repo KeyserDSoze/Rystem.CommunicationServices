@@ -29,7 +29,6 @@ The 013-PD rows are proposed defaults that development uses until the owner conf
 | 013-PD-04 | What happens while the hub cannot be reached? | The last known state stays. | 013 |
 | 013-PD-05 | How long is reported usage kept? | 400 days; unreported usage until it is reported. | 013 |
 | 013-PD-06 | What is "the related cost" the owner wants shown? (interpretation of the 2026-12-26 clarification) | The hub's PAU, per report and per day and tag; no money and no totals computed by the platform. | 013 |
-| OQ-032 | Should Licensing Hub accept usage that was accepted before a suspension or cancellation and reported after it? | The hub refuses it (`409`): on cancellation the last seconds of usage are not billed. | 013 |
 | OQ-033 | Should a cancellation reported by the hub be confirmed by a second read, or be reversible by the operator? | Final at once, as Microsoft's `Unsubscribed` is. | 013 |
 
 ## Open: services inside an organization (014)
@@ -43,6 +42,21 @@ Proposed defaults that development uses until the owner confirms or changes them
 | 014-PD-03 | Is a suppressed recipient suppressed for one service or the whole organization? | The whole organization. | 014 |
 | 014-PD-04 | Must a domain be movable to another service? | No; use a subdomain for the new service. | 014 |
 | 014-PD-05 | Is quantity per service enough, without cost? | Yes: the hub rates the subscription as a whole. | 014 |
+
+## Open: sending limits (015)
+
+Proposed values that development uses until the owner confirms or changes them; the operator changes them in the portal without a release.
+
+| ID | Question | Default in the meantime | Spec |
+|---|---|---|---|
+| 015-PD-01 | Allowance of a new customer? | 100 recipients an hour, 500 in 24 hours. | 015 |
+| 015-PD-02 | Allowance of a standard customer? | 2,000 an hour, 10,000 in 24 hours. | 015 |
+| 015-PD-03 | Recipients per message? | 20, the platform's maximum. | 015 |
+| 015-PD-04 | Pause automatically? | Yes. | 015 |
+| 015-PD-05 | Window of the failure rate? | 24 hours. | 015 |
+| 015-PD-06 | Smallest number of answered recipients? | 100. | 015 |
+| 015-PD-07 | Smallest number of permanent address failures? | 20. | 015 |
+| 015-PD-08 | Share of failures that pauses? | 10 %. | 015 |
 
 ## Open: needed after the MVP
 
@@ -85,3 +99,4 @@ OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storag
 | Azure first release (2026-12-24) | After the DNS work, the Azure installation with relay delivery; no direct-MX yet. |
 | Administrators and app passwords (OQ-031, 2026-12-25) | A tenant administrator may create an app password for a mail user; the user is told by a message in their mailbox, and the portal says so before creating (009-FR-032). |
 | Monthly fee of the plan (OQ-034, 2026-12-26) | Shown as the hub returns it; the platform computes nothing (013-AC-23). |
+| Late usage (OQ-032, 2026-12-27) | Licensing Hub takes usage accepted before a suspension or cancellation (up to 24 hours old, within 4 hours of a cancellation); the platform reports it as 013-AC-24 to AC-28 say. |

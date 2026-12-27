@@ -20,6 +20,8 @@ Status: implemented, verified with stand-ins and the hub's local stack; never ru
 
 **Cost is quoted, never computed.** Each report keeps what the hub answered (`ratedPau`, included, billable, remaining; a `duplicate` answer repeats the first). The workers also read the hub's reconciliation of the last 31 days: hourly, daily once cancelled, and about five minutes after a report, with a lower claim on the call budget than usage. Views show those figures as received and "not yet rated" where there are none. The portal pods never call the hub.
 
+**Late usage.** The stop instant is kept when a state changes (a database trigger, whoever changed it), with `endedAt` of reconciliation when it comes. The claim orders stopped subscriptions first and cuts batches at UTC midnight and at that instant; the result of a refused report splits or sets aside, under the same per-subscription lock as events. It splits only while some part could still pass, so usage already too old does not become one call per message.
+
 **Events are hints, status is the truth.** Events are checked (static key and HMAC over time, event ID, type and raw body, five minutes), de-duplicated on the idempotency key and on the signed event ID, and applied in one transaction: restrictive events at once, older ones ignored. Every lifecycle event and a five-minute timer then read the hub's status. A state read is discarded if an event changed the subscription meanwhile.
 
 **Sign-in.** Authorization code with PKCE against the multi-tenant endpoint; the ID token is checked against the metadata of its own tenant. The identity is the pair tenant ID and object ID. No e-mail matching and no linking to a password account.
@@ -37,6 +39,6 @@ Status: implemented, verified with stand-ins and the hub's local stack; never ru
 
 ## Consequences
 
-- The hub refuses usage of a suspended or cancelled subscription, also if accepted before; the platform flushes every few seconds and keeps refused batches visible. This is a gap of the contract.
+- Since the hub takes usage accepted before a suspension or cancellation (contract 4.2), batches never mix UTC days or the two sides of a stop, stopped subscriptions are flushed first, a refused mixed batch is split by time, and only what the hub will never take is set aside and shown (013-AC-24 to AC-27). The instant of a suspension is not told by the hub: splitting finds it.
 - If the hub is unreachable the last known state stays; a cancelled customer whose events are also lost keeps sending until the hub answers.
 - Upgrading needs the new role: run `provision.sh prepare` (or the installer) before the grants.

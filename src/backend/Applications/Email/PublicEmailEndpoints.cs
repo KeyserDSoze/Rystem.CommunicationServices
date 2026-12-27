@@ -67,11 +67,11 @@ public static class PublicEmailEndpoints
         ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,TemplatedSendService templates,
         IConfiguration configuration,PublicEmailRequestBudget budget,CancellationToken ct)=>
         budget.RunAsync(http,ct,token=>SubmitCoreAsync(http,ingress,authorization,outbox,
-            EmailTemplatesConfiguration.Enabled(configuration)?templates:null,token));
+            EmailTemplatesConfiguration.Enabled(configuration)?templates:null,budget,token));
 
     private static async Task<IResult> SubmitCoreAsync(HttpContext http,ApiKeyIngress ingress,
         ApiKeySendAuthorizationService authorization,EmailOutboxService outbox,TemplatedSendService? templates,
-        CancellationToken ct)
+        PublicEmailRequestBudget budget,CancellationToken ct)
     {
         var admitted=await ingress.AuthenticateAsync(http,ct);
         if(admitted.Status!=ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
@@ -116,9 +116,13 @@ public static class PublicEmailEndpoints
         var fence=await authorization.AuthorizeAsync(admitted.Identity,envelope.SenderId,envelope.From,ct);
         if(fence is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
         if(templated is not null)
-            return Templated(http,templates is null?new(TemplatedSendStatus.Unavailable)
-                :await templates.SendAsync(fence,templated,ct));
+        {
+            var sent=templates is null?new(TemplatedSendStatus.Unavailable):await templates.SendAsync(fence,templated,ct);
+            if(sent.Refusal is { } held) budget.Refused(held.Reason);
+            return Templated(http,sent);
+        }
         var result=await outbox.EnqueueAsync(fence,submission!,ct);
+        if(result.Refusal is { } refusal) budget.Refused(refusal.Reason);
         switch(result.Status)
         {
             case OutboxEnqueueStatus.Enqueued:
@@ -127,8 +131,27 @@ public static class PublicEmailEndpoints
                     return Results.StatusCode(StatusCodes.Status500InternalServerError);
                 return Results.Accepted(Route+"/"+id.ToString("D"),
                     new {messageId=id,duplicate=result.Status==OutboxEnqueueStatus.Duplicate});
+            case OutboxEnqueueStatus.SendingRefused:
+                return SendingRefused(http,result.Refusal!);
             default:
                 return Outcome(http,result.Status);
+        }
+    }
+
+    /// <summary>The sending limits or the pause refused the whole message: nothing was stored (015).</summary>
+    private static IResult SendingRefused(HttpContext http,SendingRefusal refusal)
+    {
+        switch(refusal.Reason)
+        {
+            case SendingRefusalReason.Paused:
+                return Results.Json(new {code="sending_paused"},statusCode:StatusCodes.Status403Forbidden);
+            case SendingRefusalReason.TooManyRecipients:
+                return Results.Json(new {code="too_many_recipients",maximum=refusal.Limit},
+                    statusCode:StatusCodes.Status422UnprocessableEntity);
+            default:
+                http.Response.Headers.RetryAfter=refusal.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                return Results.Json(new {code="sending_limit_reached",window=refusal.Window,
+                    retryAfterSeconds=refusal.RetryAfterSeconds},statusCode:StatusCodes.Status429TooManyRequests);
         }
     }
 
@@ -190,6 +213,8 @@ public static class PublicEmailEndpoints
                 return Refused(StatusCodes.Status400BadRequest,"template_rendered_empty");
             case TemplatedSendStatus.InvalidSubject:
                 return Refused(StatusCodes.Status400BadRequest,"invalid_rendered_subject");
+            case TemplatedSendStatus.SendingRefused:
+                return SendingRefused(http,result.Refusal!);
             default:
                 return Outcome(http,result.Status switch
                 {

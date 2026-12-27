@@ -11,11 +11,12 @@ public enum TemplateTestStatus
 {
     Enqueued, Forbidden, NotFound, InvalidRequest, InvalidTemplate, Unrenderable, RecipientInvalid, SenderNotReady,
     SenderNotAllowed, TemplateUnavailable, VersionConflict, RequestReused, TransportNotConfigured, RecipientSuppressed,
-    SendingOnHold, LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive, ServiceArchived
+    SendingOnHold, LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive, ServiceArchived,
+    SendingRefused
 }
 
 public sealed record TemplateTestResult(TemplateTestStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null,
-    TemplateRendering? Rendering = null, TemplateCompileError? Error = null);
+    TemplateRendering? Rendering = null, TemplateCompileError? Error = null, SendingRefusal? Refusal = null);
 
 /// <summary>What the store compares again under the tenant lock before a rendered test is accepted.</summary>
 public sealed record TemplateTestOrigin(Guid TemplateId, int Version, long Revision, byte[] RequestFingerprint);

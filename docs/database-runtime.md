@@ -748,3 +748,12 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 Every organization gets a first [service](../specs/014-organization-services/spec.md), named after it, and everything it has goes into it. Keys, senders, templates, mailboxes and queued messages keep working; applications using the send API or SMTP change nothing.
 
 By hand: apply every file under `deploy/database/roles/` again. `rystem_tenant` gets read, add and rename or archive access to `organization_services`, the `service_id` column where it inserts or reads by column, and the new signature of `rystem_admin_message_list` (the old function is dropped). No other role changes. A process refuses a role with more or less. Rolling back means restoring the backup.
+
+### Schema 73: sending limits, the pause for abuse and late usage (ADR 0278, 0276)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` with the same optional variables as before (no new login) and start the new images of every process together.
+
+Organizations that exist at the upgrade and the platform's own are `standard`: 2,000 recipients an hour and 10,000 a day. Organizations created afterwards start with 100 an hour and 500 a day until the operator raises them. **Check the figures of your large senders before the upgrade**: they are [settings](../specs/015-sending-limits/spec.md) the operator changes in the portal right after it.
+
+By hand: apply `rystem_auth`, `rystem_tenant`, `rystem_outbox_worker`, `rystem_delivery` and `rystem_mail_submit` under `deploy/database/roles/` again. `rystem_auth` gets the five `rystem_platform_sending_*` functions, `rystem_tenant` `rystem_admin_sending_view`, the two delivery roles `rystem_delivery_sending_announce`, and `rystem_mail_submit` `rystem_submit_fits`. A process refuses a role with more or less. Rolling back means restoring the backup.
+

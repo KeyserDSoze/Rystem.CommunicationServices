@@ -46,6 +46,7 @@ public static class AdminEndpoints
         app.MapUnsubscribeAdminEndpoints();
         app.MapTransportEndpoints();
         app.MapMessageAdminEndpoints();
+        app.MapSendingAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();
         app.MapSenderReadinessEndpoints();
         if (app.Configuration.GetValue<bool>(Mail.MailConfiguration.Enabled))

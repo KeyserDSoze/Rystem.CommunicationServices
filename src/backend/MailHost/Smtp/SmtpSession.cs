@@ -20,6 +20,7 @@ internal static class SmtpMetrics
     public static readonly Counter<long> Sessions = Meter.CreateCounter<long>("rystem.smtp.sessions");
     public static readonly Counter<long> Messages = Meter.CreateCounter<long>("rystem.smtp.messages");
     public static readonly Counter<long> Authentications = Meter.CreateCounter<long>("rystem.smtp.authentications");
+    public static readonly Counter<long> SendingRefusals = Meter.CreateCounter<long>("rystem.smtp.sending_refusals");
 }
 
 /// <summary>The SMTP server side of one connection (004). Only CR LF ends a line, every read has a deadline, nothing

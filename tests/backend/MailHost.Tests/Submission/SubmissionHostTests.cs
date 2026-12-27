@@ -126,6 +126,43 @@ public sealed class SubmissionHostTests : SubmissionHostFixture
         Assert.ThrowsAny<InvalidOperationException>(() => host.CreateClient());
     }
 
+    [Fact]
+    public async Task A_refusal_for_a_limit_or_a_pause_is_counted_by_reason_only()
+    {
+        var tags = new ConcurrentQueue<string>();
+        using var meter = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Name == "rystem.smtp.sending_refusals") listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        meter.SetMeasurementEventCallback<long>((_, _, values, _) =>
+            tags.Enqueue(string.Join(',', values.ToArray().Select(x => $"{x.Key}={x.Value}"))));
+        meter.Start();
+        await using var world = await WorldAsync();
+        await using var host = world.Start();
+        await world.Lab.Delivery.ExecuteAsync("UPDATE email_sending_settings SET per_message=1");
+
+        await using (var wire = await world.SecuredAsync(host))
+        {
+            await wire.CommandAsync("AUTH PLAIN " + Plain(Address, world.Password));
+            Assert.StartsWith("250 ", await wire.CommandAsync($"MAIL FROM:<{Address}>"));
+            Assert.StartsWith("250 ", await wire.CommandAsync("RCPT TO:<a@example.org>"));
+            Assert.StartsWith("452 4.5.3 ", await wire.CommandAsync("RCPT TO:<b@example.org>"));
+            await wire.CommandAsync("RSET");
+            await world.Lab.Delivery.ExecuteAsync($"""
+                UPDATE email_sending_controls SET paused_at=clock_timestamp(), pause_automatic=false, pause_reason='Synthetic'
+                WHERE tenant_id='{world.Lab.Delivery.TenantId}'
+                """);
+            Assert.StartsWith("451 4.7.1 ", await wire.CommandAsync($"MAIL FROM:<{Address}>"));
+            await wire.CommandAsync("QUIT");
+            await wire.ClosedAsync();
+        }
+
+        Assert.Equal(["reason=too_many_recipients", "reason=paused"], tags);
+    }
+
     private sealed class Provider(CapturedLog log) : ILoggerProvider
     {
         public ILogger CreateLogger(string categoryName) => log;

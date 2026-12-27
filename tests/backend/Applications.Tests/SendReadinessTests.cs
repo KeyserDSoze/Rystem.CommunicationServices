@@ -140,6 +140,8 @@ public sealed class SendReadinessTests : PostgresHostFixture
         Assert.Equal("blocked:no_key", (await ReadAsync(browser))["api_key"]);
         await ExecuteAsync("UPDATE email_api_keys SET revoked_at=NULL, expires_at=clock_timestamp() + interval '1 day'");
 
+        // The queue is filled below far beyond what an organization may send (015).
+        await ExecuteAsync("UPDATE email_sending_controls SET per_hour=1000000, per_day=10000000");
         await OutboxAsync("pending", 1, "clock_timestamp()");
         Assert.Equal("ok", (await ReadAsync(browser))["queue"]);
         await ExecuteAsync("UPDATE email_outbox SET created_at=clock_timestamp() - interval '6 minutes' WHERE state='pending'");

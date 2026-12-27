@@ -65,6 +65,8 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         { return new(TestSendStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)
         { return new(TestSendStatus.ServiceArchived); }
+        catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
+        { return new(TestSendStatus.SendingRefused, Refusal: refusal); }
         await using (var reader = opened)
         {
             if (!await reader.ReadAsync(ct)) return new(TestSendStatus.Forbidden);
