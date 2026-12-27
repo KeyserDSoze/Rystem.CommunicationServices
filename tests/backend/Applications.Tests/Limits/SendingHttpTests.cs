@@ -14,10 +14,11 @@ public sealed class SendingHttpTests : TransportFixture
 
     private static object Settings(long version, int startingPerHour = 100, int startingPerDay = 500,
         int standardPerHour = 2000, int standardPerDay = 10000, int perMessage = 20, bool autoPause = true,
-        int windowHours = 24, int minimumSample = 100, int minimumHard = 20, int hardPercent = 10) => new
+        int windowHours = 24, int minimumSample = 100, int minimumHard = 20, int hardPercent = 10,
+        int complaintWindowHours = 168, int minimumComplaints = 5, int complaintPerMille = 3) => new
     {
         startingPerHour, startingPerDay, standardPerHour, standardPerDay, perMessage, autoPause, windowHours,
-        minimumSample, minimumHard, hardPercent, version
+        minimumSample, minimumHard, hardPercent, complaintWindowHours, minimumComplaints, complaintPerMille, version
     };
 
     private static JsonElement Organization(JsonElement overview, Guid id) => overview.GetProperty("organizations")
@@ -41,8 +42,9 @@ public sealed class SendingHttpTests : TransportFixture
             INSERT INTO email_sending_usage(tenant_id,minute,recipients) VALUES
                 ('{id}',date_trunc('minute',clock_timestamp()-interval '5 hours'),7),
                 ('{id}',date_trunc('minute',clock_timestamp()-interval '5 minutes'),3);
-            INSERT INTO email_sending_outcomes(tenant_id,hour,sample,hard)
-                VALUES ('{id}',date_bin('1 hour',clock_timestamp(),'2000-01-01Z'),12,2)
+            INSERT INTO email_sending_outcomes(tenant_id,hour,sample,hard,complaints)
+                VALUES ('{id}',date_bin('1 hour',clock_timestamp(),'2000-01-01Z'),12,2,1),
+                    ('{id}',date_bin('1 hour',clock_timestamp()-interval '100 hours','2000-01-01Z'),30,0,2)
             """);
 
         var view = await ReadAsync(customer, Mine);
@@ -56,6 +58,13 @@ public sealed class SendingHttpTests : TransportFixture
             failures.GetProperty("permanent").GetInt32(), failures.GetProperty("windowHours").GetInt32(),
             failures.GetProperty("minimumAnswered").GetInt32(), failures.GetProperty("minimumFailures").GetInt32(),
             failures.GetProperty("percent").GetInt32()));
+        // Complaints are looked at over a longer window.
+        var complaints = view.GetProperty("complaints");
+        Assert.Equal((42, 3, 168, 5, 3), (complaints.GetProperty("answered").GetInt32(),
+            complaints.GetProperty("complaints").GetInt32(), complaints.GetProperty("windowHours").GetInt32(),
+            complaints.GetProperty("minimumComplaints").GetInt32(), complaints.GetProperty("perMille").GetInt32()));
+        var row = Organization(await ReadAsync(platform, Platform), id).GetProperty("complaints");
+        Assert.Equal((42, 3), (row.GetProperty("answered").GetInt32(), row.GetProperty("complaints").GetInt32()));
         Assert.Equal(JsonValueKind.Null, view.GetProperty("paused").ValueKind);
         using var anonymous = new TestBrowser(host, "198.51.100.30");
         using var refused = await anonymous.SendAsync(HttpMethod.Get, Mine);
@@ -100,20 +109,27 @@ public sealed class SendingHttpTests : TransportFixture
             settings.GetProperty("standardPerDay").GetInt32(), settings.GetProperty("perMessage").GetInt32(),
             settings.GetProperty("minimumSample").GetInt32(), settings.GetProperty("minimumHard").GetInt32(),
             settings.GetProperty("hardPercent").GetInt32()));
+        Assert.Equal((168, 5, 3), (settings.GetProperty("complaintWindowHours").GetInt32(),
+            settings.GetProperty("minimumComplaints").GetInt32(), settings.GetProperty("complaintPerMille").GetInt32()));
 
         foreach (var invalid in new[]
         {
             Settings(0, startingPerHour: 0), Settings(0, startingPerHour: 600, startingPerDay: 500),
             Settings(0, standardPerDay: 10_000_001), Settings(0, perMessage: 21), Settings(0, windowHours: 169),
             Settings(0, minimumSample: 19), Settings(0, minimumHard: 4), Settings(0, minimumSample: 30, minimumHard: 31),
-            Settings(0, hardPercent: 1), Settings(0, hardPercent: 101)
+            Settings(0, hardPercent: 1), Settings(0, hardPercent: 101), Settings(0, complaintWindowHours: 0),
+            Settings(0, complaintWindowHours: 169), Settings(0, minimumComplaints: 1),
+            Settings(0, minimumComplaints: 1_000_001), Settings(0, complaintPerMille: 0),
+            Settings(0, complaintPerMille: 101)
         })
             Assert.Equal("invalid_request", await CodeAsync(platform, Platform + "/settings", invalid, HttpStatusCode.BadRequest));
-        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(platform, Platform + "/settings", Settings(0, startingPerHour: 40))).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(platform, Platform + "/settings",
+            Settings(0, startingPerHour: 40, complaintPerMille: 2))).Status);
         Assert.Equal("version_conflict", await CodeAsync(platform, Platform + "/settings", Settings(0), HttpStatusCode.Conflict));
 
         settings = (await ReadAsync(platform, Platform)).GetProperty("settings");
-        Assert.Equal((40, 1L), (settings.GetProperty("startingPerHour").GetInt32(), settings.GetProperty("version").GetInt64()));
+        Assert.Equal((40, 2, 1L), (settings.GetProperty("startingPerHour").GetInt32(),
+            settings.GetProperty("complaintPerMille").GetInt32(), settings.GetProperty("version").GetInt64()));
         Assert.Equal(1L, await ScalarAsync(
             "SELECT count(*) FROM email_sending_events WHERE action='settings' AND actor_id IS NOT NULL AND tenant_id IS NULL"));
     }

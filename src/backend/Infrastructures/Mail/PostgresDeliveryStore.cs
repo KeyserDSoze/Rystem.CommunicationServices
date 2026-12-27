@@ -283,15 +283,16 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
 
     /// <summary>Automatic pauses at least this old that nobody has been told of yet. Each is given to one caller,
     /// once.</summary>
-    public async Task<IReadOnlyList<(Guid TenantId, int Answered, int Failures)>> AnnounceSendingPausesAsync(
+    public async Task<IReadOnlyList<(Guid TenantId, int Answered, int Failures, int Complaints)>> AnnounceSendingPausesAsync(
         TimeSpan olderThan, CancellationToken ct)
     {
         EnsureValidated();
         await using var command = source.CreateCommand("SELECT * FROM rystem_delivery_sending_announce($1)");
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = (int)olderThan.TotalSeconds });
         await using var reader = await command.ExecuteReaderAsync(ct);
-        var paused = new List<(Guid, int, int)>();
-        while (await reader.ReadAsync(ct)) paused.Add((reader.GetGuid(0), reader.GetInt32(1), reader.GetInt32(2)));
+        var paused = new List<(Guid, int, int, int)>();
+        while (await reader.ReadAsync(ct))
+            paused.Add((reader.GetGuid(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
         return paused;
     }
 

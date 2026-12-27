@@ -33,11 +33,15 @@ public sealed class WorkerTelemetry : IDisposable
     public async Task TellPausesAsync(PostgresDeliveryStore store,ILogger logger,CancellationToken ct,
         TimeSpan olderThan=default)
     {
-        foreach(var (tenant,answered,failures) in await store.AnnounceSendingPausesAsync(olderThan,ct))
+        foreach(var (tenant,answered,failures,complaints) in await store.AnnounceSendingPausesAsync(olderThan,ct))
         {
             pauses.Add(1);
-            logger.LogWarning("Sending of organization {Organization} was paused automatically: {Failures} permanent address failures among {Answered} answered recipients.",
-                tenant,failures,answered);
+            if(complaints>0)
+                logger.LogWarning("Sending of organization {Organization} was paused automatically: {Complaints} spam complaints about {Answered} answered recipients.",
+                    tenant,complaints,answered);
+            else
+                logger.LogWarning("Sending of organization {Organization} was paused automatically: {Failures} permanent address failures among {Answered} answered recipients.",
+                    tenant,failures,answered);
         }
     }
 

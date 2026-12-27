@@ -65,7 +65,7 @@ public sealed class PostgresRecipientSuppressionStore(TenantDatabase database) :
         command.Parameters.AddWithValue("limit",limit);
         var entries=new List<RecipientSuppression>();
         await using var reader=await command.ExecuteReaderAsync(ct);
-        while(await reader.ReadAsync(ct)) entries.Add(new(reader.GetString(0),reader.GetFieldValue<DateTimeOffset>(1),reader.IsDBNull(2)?null:reader.GetGuid(2),reader.GetGuid(3),reader.GetBoolean(4),reader.GetBoolean(5)));
+        while(await reader.ReadAsync(ct)) entries.Add(new(reader.GetString(0),reader.GetFieldValue<DateTimeOffset>(1),reader.IsDBNull(2)?null:reader.GetGuid(2),reader.GetGuid(3),reader.GetBoolean(4),reader.GetBoolean(5),reader.GetBoolean(6)));
         return new(DomainStatus.Success,entries);
     }
 

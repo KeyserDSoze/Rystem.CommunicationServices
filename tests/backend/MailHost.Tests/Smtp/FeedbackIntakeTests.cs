@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
+using Microsoft.Extensions.DependencyInjection;
+using Rystem.CommunicationServices.Business.Mail.Dns;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.MailHost.Delivery;
 using Rystem.CommunicationServices.Tests;
@@ -82,6 +84,35 @@ public sealed class FeedbackIntakeTests : MxHostFixture
         Assert.Equal("2", await lab.Lab.ScalarAsync<string>(
             $"SELECT kind::text FROM email_recipient_bounces WHERE message_id='{message}'"));
         Assert.Equal("first@example.org", await lab.Lab.ScalarAsync<string>("SELECT address FROM email_recipient_suppressions"));
+        Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed, (await lab.Lab.SubmitAsync("again", "first@example.org")).Status);
+    }
+
+    [Fact]
+    public async Task A_signed_complaint_sent_to_fbl_suppresses_the_address()
+    {
+        await using var lab = await LabAsync();
+        var message = await lab.Lab.EnqueueAsync("one", "first@example.org");
+        await lab.Service(new ScriptedTransport()).RunOnceAsync(CancellationToken.None);
+        using var provider = new FeedbackSigner();
+        var dns = provider.Publish(new FakeDns());
+        await lab.Lab.ExecuteAsync($"UPDATE email_direct_settings SET feedback_providers=ARRAY['{provider.Domain}']");
+
+        await using var host = Host(Settings(await lab.Lab.RoleAsync(Functions)),
+            services: services => services.AddSingleton<IDnsLookup>(dns));
+        using var client = host.CreateClient();
+        await using var wire = await ConnectAsync(host);
+        await wire.ReplyAsync();
+        await wire.CommandAsync("EHLO sender.isp.test");
+        Assert.StartsWith("250 ", await wire.CommandAsync("MAIL FROM:<feedback@arf.mail.yahoo.com>"));
+        Assert.StartsWith("550 5.1.1 ", await wire.CommandAsync("RCPT TO:<fbl@bounce.mail.test>"));
+        Assert.StartsWith("250 ", await wire.CommandAsync("RCPT TO:<fbl@mx.platform.test>"));
+        Assert.StartsWith("354 ", await wire.CommandAsync("DATA"));
+        var report = provider.Sign(SyntheticArf.Named("fbl@mx.platform.test", SyntheticArf.Original(message)));
+        await wire.SendAsync(Encoding.ASCII.GetString(report) + ".\r\n");
+        Assert.StartsWith("250 2.0.0 ", await wire.ReplyAsync());
+
+        Assert.Equal("first@example.org", await lab.Lab.ScalarAsync<string>(
+            "SELECT address FROM email_recipient_suppressions WHERE complaint"));
         Assert.Equal(OutboxEnqueueStatus.RecipientSuppressed, (await lab.Lab.SubmitAsync("again", "first@example.org")).Status);
     }
 }

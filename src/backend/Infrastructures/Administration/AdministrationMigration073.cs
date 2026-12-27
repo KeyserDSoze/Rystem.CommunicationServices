@@ -674,6 +674,8 @@ internal static class AdministrationMigration073
 
         -- seconds. Each automatic pause at least that old is given to one delivery host once, which writes the warning
         -- and the counter. A host without a metrics exporter asks only for those the others left.
+        -- Dropped first: schema 74 widens its result, and this script must be able to run again over it.
+        DROP FUNCTION IF EXISTS __SCHEMA__.rystem_delivery_sending_announce(integer);
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_delivery_sending_announce(integer)
             RETURNS TABLE (tenant_id uuid, sample integer, hard integer)
             LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp

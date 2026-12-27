@@ -24,9 +24,11 @@ public interface IDeliveryReportReader
 }
 
 /// <summary>The lower-trust path of reports that come from the Internet (004-FR-032 keeps the private channel apart).
-/// The return-path token is the only evidence: it proves that the reporter saw the envelope, so a report can change
-/// only the recipients of that token, and only "no such mailbox" suppresses one (002-FR-033).</summary>
-public sealed class FeedbackReportService(IReturnPathStore store, IDeliveryReportReader reader) : IFeedbackReportHandler
+/// For a delivery report the return-path token is the only evidence: it proves that the reporter saw the envelope, so a
+/// report can change only the recipients of that token, and only "no such mailbox" suppresses one (002-FR-033).
+/// Complaint reports are trusted by their signature instead.</summary>
+public sealed class FeedbackReportService(IReturnPathStore store, IDeliveryReportReader reader, ComplaintService complaints)
+    : IFeedbackReportHandler
 {
     private const int Concurrent = 8;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
@@ -34,37 +36,52 @@ public sealed class FeedbackReportService(IReturnPathStore store, IDeliveryRepor
     private readonly SemaphoreSlim reading = new(Concurrent);
 
     public async Task<bool> AcceptsRecipientAsync(string address, CancellationToken ct) =>
-        ReturnPathAddress.TryRead(address, out _, out var host) && await store.AcceptsHostAsync(host, ct);
+        ReturnPathAddress.TryRead(address, out _, out var host) ? await store.AcceptsHostAsync(host, ct)
+            : ComplaintAddress.TryRead(address, out var complaintHost) &&
+              await complaints.AcceptsHostAsync(complaintHost, ct);
 
     public async Task<FeedbackResult> HandleAsync(string recipientAddress, Stream message, CancellationToken ct)
     {
-        if (!ReturnPathAddress.TryRead(recipientAddress, out var token, out var host)) return FeedbackResult.Rejected;
-        if (token == Guid.Empty) return FeedbackResult.Ignored;
+        Guid? token = null;
+        string? host = null;
+        if (ReturnPathAddress.TryRead(recipientAddress, out var found, out var pathHost))
+        {
+            if (found == Guid.Empty) return FeedbackResult.Ignored;
+            (token, host) = (found, pathHost);
+        }
+        else if (!ComplaintAddress.TryRead(recipientAddress, out _)) return FeedbackResult.Rejected;
         if (!await reading.WaitAsync(Patience, ct)) return FeedbackResult.Retry;
         try
         {
-            if (await reader.ReadAsync(message, ct) is not { } recipients) return FeedbackResult.Ignored;
-            var applied = false;
-            foreach (var recipient in recipients)
-            {
-                FeedbackOutcome? outcome = recipient.Action switch
-                {
-                    DsnAction.Failed when recipient.Status == "5.1.1" => FeedbackOutcome.NoSuchMailbox,
-                    DsnAction.Failed => FeedbackOutcome.Bounced,
-                    DsnAction.Delayed when recipient.Status != "5.1.1" => FeedbackOutcome.Delayed,
-                    _ => null
-                };
-                if (outcome is not { } kind || SenderAddress.Normalize(recipient.Address) is not { } address) continue;
-                switch (await store.RecordAsync(token, host, address.ToLowerInvariant(), recipients.Count == 1, kind, ct))
-                {
-                    case FeedbackRecordStatus.NotYet: return FeedbackResult.Retry;
-                    case FeedbackRecordStatus.Recorded or FeedbackRecordStatus.Unchanged: applied = true; break;
-                }
-            }
-            return applied ? FeedbackResult.Applied : FeedbackResult.Ignored;
+            if (token is { } path && await reader.ReadAsync(message, ct) is { } recipients)
+                return await DeliveryAsync(path, host!, recipients, ct);
+            return await complaints.HandleAsync(token, host, message, ct);
         }
         // Each record is durable and repeating it changes nothing, so the whole report can come again.
         catch (Exception) when (!ct.IsCancellationRequested) { return FeedbackResult.Retry; }
         finally { reading.Release(); }
+    }
+
+    private async Task<FeedbackResult> DeliveryAsync(Guid token, string host, IReadOnlyList<DsnRecipient> recipients,
+        CancellationToken ct)
+    {
+        var applied = false;
+        foreach (var recipient in recipients)
+        {
+            FeedbackOutcome? outcome = recipient.Action switch
+            {
+                DsnAction.Failed when recipient.Status == "5.1.1" => FeedbackOutcome.NoSuchMailbox,
+                DsnAction.Failed => FeedbackOutcome.Bounced,
+                DsnAction.Delayed when recipient.Status != "5.1.1" => FeedbackOutcome.Delayed,
+                _ => null
+            };
+            if (outcome is not { } kind || SenderAddress.Normalize(recipient.Address) is not { } address) continue;
+            switch (await store.RecordAsync(token, host, address.ToLowerInvariant(), recipients.Count == 1, kind, ct))
+            {
+                case FeedbackRecordStatus.NotYet: return FeedbackResult.Retry;
+                case FeedbackRecordStatus.Recorded or FeedbackRecordStatus.Unchanged: applied = true; break;
+            }
+        }
+        return applied ? FeedbackResult.Applied : FeedbackResult.Ignored;
     }
 }

@@ -8,7 +8,8 @@ public enum SendingChangeStatus { Forbidden = 0, Done = 1, Conflict = 2, NotFoun
 
 /// <summary>The operator's defaults; the database holds their ranges.</summary>
 public sealed record SendingSettings(int? StartingPerHour, int? StartingPerDay, int? StandardPerHour, int? StandardPerDay,
-    int? PerMessage, bool? AutoPause, int? WindowHours, int? MinimumSample, int? MinimumHard, int? HardPercent);
+    int? PerMessage, bool? AutoPause, int? WindowHours, int? MinimumSample, int? MinimumHard, int? HardPercent,
+    int? ComplaintWindowHours, int? MinimumComplaints, int? ComplaintPerMille);
 
 public interface ISendingAdministrationStore
 {

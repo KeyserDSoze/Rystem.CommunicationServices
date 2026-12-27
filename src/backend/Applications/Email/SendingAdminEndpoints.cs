@@ -33,7 +33,8 @@ public static class SendingAdminEndpoints
         ISendingAdministrationStore store, CancellationToken ct) => request.Version is { } version
         ? Result(await store.SaveSettingsAsync(TransportEndpoints.Actor(http), version, new(request.StartingPerHour,
             request.StartingPerDay, request.StandardPerHour, request.StandardPerDay, request.PerMessage, request.AutoPause,
-            request.WindowHours, request.MinimumSample, request.MinimumHard, request.HardPercent), ct))
+            request.WindowHours, request.MinimumSample, request.MinimumHard, request.HardPercent,
+            request.ComplaintWindowHours, request.MinimumComplaints, request.ComplaintPerMille), ct))
         : Result(SendingChangeStatus.Invalid);
 
     private static async Task<IResult> SaveLimits(Guid id, LimitsRequest request, HttpContext http,
@@ -65,7 +66,7 @@ public static class SendingAdminEndpoints
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record SettingsRequest(int? StartingPerHour, int? StartingPerDay, int? StandardPerHour,
         int? StandardPerDay, int? PerMessage, bool? AutoPause, int? WindowHours, int? MinimumSample, int? MinimumHard,
-        int? HardPercent, long? Version);
+        int? HardPercent, int? ComplaintWindowHours, int? MinimumComplaints, int? ComplaintPerMille, long? Version);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record LimitsRequest(string? Level, int? PerHour, int? PerDay, long? Version);

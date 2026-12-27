@@ -241,9 +241,9 @@ public sealed class SendingPauseTests : PostgresHostFixture
     {
         await using var lab = await DirectLab.CreateAsync(ScopedConnection, schema);
         await using var store = new PostgresReturnPathStore(await lab.Lab.RoleAsync(
-            "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)"));
+            ComplaintTests.MxFunctions));
         await store.ValidateAsync(Ct);
-        var reports = new FeedbackReportService(store, new InternetDeliveryReportReader());
+        var reports = new FeedbackReportService(store, new InternetDeliveryReportReader(), ComplaintTests.Complaints(store));
         async Task Report(string recipient, string status)
         {
             var message = await lab.Lab.EnqueueAsync(recipient[..recipient.IndexOf('@')], recipient);

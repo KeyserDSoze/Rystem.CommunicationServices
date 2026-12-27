@@ -47,9 +47,9 @@ public sealed class FeedbackReportTests : PostgresHostFixture
     {
         var lab = await DirectLab.CreateAsync(ScopedConnection, schema);
         var store = new PostgresReturnPathStore(await lab.Lab.RoleAsync(
-            "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)"));
+            ComplaintTests.MxFunctions));
         await store.ValidateAsync(Ct);
-        return new() { Lab = lab, Store = store, Service = new(store, new InternetDeliveryReportReader()) };
+        return new() { Lab = lab, Store = store, Service = new(store, new InternetDeliveryReportReader(), ComplaintTests.Complaints(store)) };
     }
 
     private static async Task<Guid> SentAsync(Mailbox box, string key = "one", string recipient = Recipient)

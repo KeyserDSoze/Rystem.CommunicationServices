@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -12,7 +13,8 @@ namespace Rystem.CommunicationServices.MailHost.Tests.Smtp;
 /// <summary>A lab organization in its own schema, and the mx role as a process against it.</summary>
 public abstract class MxHostFixture : IAsyncLifetime
 {
-    protected const string Functions = "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)";
+    protected const string Functions = "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer), " +
+        "rystem_feedback_complaint_policy(), rystem_feedback_complaint(uuid,text,uuid,text,text[],text,text)";
     private readonly string schema = "test_" + Guid.NewGuid().ToString("N");
     private readonly string connection = Environment.GetEnvironmentVariable("TEST_POSTGRES")
         ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
@@ -53,12 +55,13 @@ public abstract class MxHostFixture : IAsyncLifetime
     };
 
     internal static WebApplicationFactory<Program> Host(Dictionary<string, string?> settings, string environment = "Testing",
-        ILoggerProvider? log = null) =>
+        ILoggerProvider? log = null, Action<IServiceCollection>? services = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
             foreach (var (key, value) in settings) builder.UseSetting(key, value);
             if (log is not null) builder.ConfigureLogging(x => x.SetMinimumLevel(LogLevel.Trace).AddProvider(log));
+            if (services is not null) builder.ConfigureTestServices(services);
         });
 
     internal static async Task<Wire> ConnectAsync(WebApplicationFactory<Program> host)

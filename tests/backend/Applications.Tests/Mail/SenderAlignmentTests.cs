@@ -95,9 +95,9 @@ public sealed class SenderAlignmentTests : PostgresHostFixture
         Assert.Equal(DispatchCycleResult.AcceptedRecorded, await Relay(lab, peer).RunOnceAsync(Ct));
         var token = await lab.ScalarAsync<Guid>($"SELECT return_path_token FROM email_outbox_deliveries WHERE message_id='{message}'");
         await using var store = new PostgresReturnPathStore(await lab.RoleAsync(
-            "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)"));
+            ComplaintTests.MxFunctions));
         await store.ValidateAsync(Ct);
-        var service = new FeedbackReportService(store, new InternetDeliveryReportReader());
+        var service = new FeedbackReportService(store, new InternetDeliveryReportReader(), ComplaintTests.Complaints(store));
         var address = ReturnPathAddress.Format(token, "bounce", "mail.test");
 
         await service.HandleAsync(address, new MemoryStream(SyntheticDsn.Postfix(address, SyntheticDsn.Group(First))), Ct);
@@ -118,11 +118,11 @@ public sealed class SenderAlignmentTests : PostgresHostFixture
         await Relay(lab, peer).RunOnceAsync(Ct);
         var token = await lab.ScalarAsync<Guid>($"SELECT return_path_token FROM email_outbox_deliveries WHERE message_id='{message}'");
         await using var store = new PostgresReturnPathStore(await lab.RoleAsync(
-            "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)"));
+            ComplaintTests.MxFunctions));
         await store.ValidateAsync(Ct);
         var address = ReturnPathAddress.Format(token, "bounce", "mail.test");
 
-        await new FeedbackReportService(store, new InternetDeliveryReportReader())
+        await new FeedbackReportService(store, new InternetDeliveryReportReader(), ComplaintTests.Complaints(store))
             .HandleAsync(address, new MemoryStream(SyntheticDsn.Postfix(address, SyntheticDsn.Group(First))), Ct);
 
         Assert.Equal(First, await lab.ScalarAsync<string>("SELECT address FROM email_recipient_suppressions"));

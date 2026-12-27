@@ -42,7 +42,7 @@ public static class RecipientSuppressionEndpoints
         var result=await store.ListAsync(Actor(http),request.After,limit,ct);
         if (result.Status!=DomainStatus.Success) return Status(result.Status);
         var items=result.Entries!.Select(entry=>new EntryDto(entry.Address,entry.CreatedAt,
-            entry.IsHardBounce?"hard_bounce":"manual",entry.ActorId,entry.Revision,entry.CanRelease)).ToArray();
+            entry.IsComplaint?"complaint":entry.IsHardBounce?"hard_bounce":"manual",entry.ActorId,entry.Revision,entry.CanRelease)).ToArray();
         // An exactly full page can have an empty successor. No extra unbounded count query.
         return Results.Ok(new PageDto(items,items.Length==limit?items[^1].Address:null));
     }

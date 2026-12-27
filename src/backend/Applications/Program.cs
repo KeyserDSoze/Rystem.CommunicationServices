@@ -275,6 +275,8 @@ builder.Services.AddSingleton<IPlatformDeliveryStore, PostgresPlatformDeliverySt
 builder.Services.AddSingleton<ISenderReadinessStore, PostgresSenderReadinessStore>();
 builder.Services.AddSingleton<IDirectPlatformStore, PostgresDirectPlatformStore>();
 builder.Services.AddSingleton<DirectPlatformService>();
+builder.Services.AddSingleton<IFeedbackProviderStore, PostgresFeedbackProviderStore>();
+builder.Services.AddSingleton<FeedbackProviderService>();
 builder.Services.AddSingleton(sp => new SenderReadinessService(sp.GetRequiredService<IDnsLookup>(),
     sp.GetRequiredService<IConfiguration>().GetValue<bool>("EmailDns:RequireAuthenticatedData")));
 builder.Services.AddSingleton<SafeSocketConnector>();

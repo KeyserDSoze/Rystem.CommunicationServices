@@ -4,16 +4,16 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>The listener faces the Internet: its database role runs the two feedback functions and nothing else
+/// <summary>The listener faces the Internet: its database role runs the four feedback functions and nothing else
 /// (004-FR-033).</summary>
 [Collection("DKIM signing")]
 public sealed class MxFeedbackRoleTests : PostgresHostFixture
 {
-    private const string Functions = "rystem_feedback_accepts(text), rystem_feedback_record(uuid,text,text,boolean,integer)";
+    private const string Functions = ComplaintTests.MxFunctions;
     private static CancellationToken Ct => CancellationToken.None;
 
     [Fact]
-    public async Task Only_the_two_feedback_functions_pass_the_guard()
+    public async Task Only_the_four_feedback_functions_pass_the_guard()
     {
         await using var lab = await DeliveryLab.CreateAsync(ScopedConnection, schema, null);
         await using (var exact = new PostgresReturnPathStore(await lab.RoleAsync(Functions)))
@@ -21,7 +21,8 @@ public sealed class MxFeedbackRoleTests : PostgresHostFixture
         foreach (var extra in new[]
         {
             "rystem_api_key_bounce_record(uuid,uuid,text,integer)", "rystem_api_key_feedback_resolve(uuid)",
-            "rystem_delivery_claim(integer[])", "rystem_suppression_record(uuid,text,uuid)"
+            "rystem_delivery_claim(integer[])", "rystem_suppression_record(uuid,text,uuid)",
+            "rystem_suppression_complaint(uuid,text,uuid)", "rystem_sending_complaint(uuid,timestamptz,integer)"
         })
         {
             await using var more = new PostgresReturnPathStore(await lab.RoleAsync(Functions + ", " + extra));
@@ -43,7 +44,8 @@ public sealed class MxFeedbackRoleTests : PostgresHostFixture
     {
         await using var lab = await DeliveryLab.CreateAsync(ScopedConnection, schema, null);
         await using var source = NpgsqlDataSource.Create(await lab.RoleAsync(Functions));
-        foreach (var sql in new[] { "SELECT * FROM email_outbox", "SELECT * FROM email_domains", "SELECT * FROM tenants" })
+        foreach (var sql in new[] { "SELECT * FROM email_outbox", "SELECT * FROM email_domains", "SELECT * FROM tenants",
+            "SELECT * FROM email_complaints", "SELECT * FROM email_direct_settings" })
         {
             await using var command = source.CreateCommand(sql);
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync())).SqlState);

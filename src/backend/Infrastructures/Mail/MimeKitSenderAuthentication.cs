@@ -92,7 +92,7 @@ public sealed class MimeKitSenderAuthentication(IDnsLookup dns, DomainAdmissionP
         var passed = new List<string>();
         var failed = false;
         var unavailable = false;
-        var verifier = new DkimVerifier(new Keys(dns));
+        var verifier = new DkimVerifier(new DkimDnsKeys(dns));
         // RFC 8301.
         verifier.Disable(DkimSignatureAlgorithm.RsaSha1);
         foreach (var header in message.Headers.Where(x => x.Id == HeaderId.DkimSignature).Take(MaximumSignatures).ToArray())
@@ -109,7 +109,7 @@ public sealed class MimeKitSenderAuthentication(IDnsLookup dns, DomainAdmissionP
                 }
                 else failed = true;
             }
-            catch (KeyUnavailableException) { unavailable = true; }
+            catch (DkimKeyUnavailableException) { unavailable = true; }
             catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException
                 or NotSupportedException or CryptoException)
             {
@@ -150,23 +150,5 @@ public sealed class MimeKitSenderAuthentication(IDnsLookup dns, DomainAdmissionP
         if (entity is MessagePart attached) return attached.Message?.Body is { } inner && Risky(inner);
         var name = (entity as MimePart)?.FileName?.TrimEnd(' ', '.');
         return name is not null && Runnable.Any(x => name.EndsWith(x, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private sealed class KeyUnavailableException : Exception;
-
-    private sealed class Keys(IDnsLookup dns) : DkimPublicKeyLocatorBase
-    {
-        public override AsymmetricKeyParameter LocatePublicKey(string methods, string domain, string selector,
-            CancellationToken cancellationToken = default) =>
-            LocatePublicKeyAsync(methods, domain, selector, cancellationToken).GetAwaiter().GetResult();
-
-        public override async Task<AsymmetricKeyParameter> LocatePublicKeyAsync(string methods, string domain, string selector,
-            CancellationToken cancellationToken = default)
-        {
-            var found = await dns.LookupAsync(selector + "._domainkey." + domain, DnsRecordType.Txt, cancellationToken);
-            if (found.Status == DnsLookupStatus.Unavailable) throw new KeyUnavailableException();
-            return GetPublicKey(found.Answers.Select(x => x.Value).FirstOrDefault(x => x.Contains("p=", StringComparison.Ordinal))
-                ?? throw new FormatException("No key."));
-        }
     }
 }

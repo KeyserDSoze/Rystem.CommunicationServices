@@ -26,6 +26,8 @@ public static class DeliveryPlatformEndpoints
         group.MapPost("/preflight", RequestPreflight).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
         group.MapGet("/unsubscribe", ReadUnsubscribe);
         group.MapPost("/unsubscribe", SaveUnsubscribe).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
+        group.MapGet("/feedback-providers", ReadFeedbackProviders);
+        group.MapPost("/feedback-providers", SaveFeedbackProviders).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
     private static async Task<IResult> ReadPolicy(Guid id, HttpContext http, TransportConfigurationService service,
@@ -120,6 +122,20 @@ public static class DeliveryPlatformEndpoints
         return await store.SaveAsync(TransportEndpoints.Actor(http), address, ct)
             ? await ReadUnsubscribe(http, store, ct) : Results.Forbid();
     }
+
+    private static async Task<IResult> ReadFeedbackProviders(HttpContext http, FeedbackProviderService service,
+        CancellationToken ct) => await service.ReadAsync(TransportEndpoints.Actor(http), ct) is { } list
+        ? Results.Ok(list) : Results.Forbid();
+
+    private static async Task<IResult> SaveFeedbackProviders(FeedbackProvidersRequest request, HttpContext http,
+        FeedbackProviderService service, CancellationToken ct)
+    {
+        var outcome = await service.SaveAsync(TransportEndpoints.Actor(http), request.Providers, request.ExpectedVersion, ct);
+        return outcome == DirectOutcome.Success ? await ReadFeedbackProviders(http, service, ct) : Failure(outcome);
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record FeedbackProvidersRequest(string?[]? Providers, long? ExpectedVersion);
 
     private static IResult Failure(DirectOutcome outcome) => outcome switch
     {

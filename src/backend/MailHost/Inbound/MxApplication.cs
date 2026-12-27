@@ -5,7 +5,9 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Business.Mail.Certificates;
 using Rystem.CommunicationServices.Business.Mail.Inbound;
 using Rystem.CommunicationServices.Domains.Mail.Smtp;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Rystem.CommunicationServices.Infrastructures.Certificates;
+using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Rystem.CommunicationServices.Infrastructures.Scanning;
 using Rystem.CommunicationServices.Infrastructures.Storage;
@@ -58,12 +60,14 @@ public static class MxApplication
         services.AddSingleton(_ => new PostgresReturnPathStore(returnPaths, full));
         services.AddSingleton<IReturnPathStore>(x => x.GetRequiredService<PostgresReturnPathStore>());
         services.AddSingleton<IDeliveryReportReader, InternetDeliveryReportReader>();
+        AddComplaints(builder);
         services.AddSingleton<IFeedbackReportHandler, FeedbackReportService>();
         if (full) AddMailboxes(builder, options, database);
         else services.AddSingleton<IInboundMailHandler, FeedbackMailHandler>();
         // Before the listener: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresReturnPathStore>(),
-            x.GetRequiredService<ICertificateSource>()));
+            x.GetRequiredService<ICertificateSource>(), x.GetService<IDnsLookup>() is not null,
+            x.GetRequiredService<ILoggerFactory>().CreateLogger<ComplaintTelemetry>()));
         services.AddSingleton(x =>
         {
             var logger = x.GetRequiredService<ILoggerFactory>().CreateLogger<SmtpSession>();
@@ -95,15 +99,35 @@ public static class MxApplication
         policy.ValidateSnapshot();
         var inbound = MailDatabase.Create(configuration, "PostgresMx", database);
         var services = builder.Services;
-        services.AddSingleton<IDnsLookup>(_ => DnsResolverConfiguration.Create(configuration["EmailDns:ResolverAddress"],
-            configuration.GetValue("EmailDns:ResolverPort", 53), configuration.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
-            testing));
+        services.TryAddSingleton<IDnsLookup>(_ => Dns(configuration, testing));
         services.AddSingleton(_ => new PostgresInboundStore(inbound));
         services.AddSingleton<IInboundMailHandler>(x => new MailboxMailHandler(x.GetRequiredService<IFeedbackReportHandler>(),
             x.GetRequiredService<PostgresInboundStore>(), content, scanner,
             new MimeKitSenderAuthentication(x.GetRequiredService<IDnsLookup>(), policy),
             new DnsBlockList(x.GetRequiredService<IDnsLookup>(), options.BlockLists),
             new(options.HostName, options.PostmasterAddress ?? "postmaster@" + options.HostName), TimeProvider.System));
+    }
+
+    private static DnsDomainResolver Dns(IConfiguration configuration, bool allowSystemResolver) =>
+        DnsResolverConfiguration.Create(configuration["EmailDns:ResolverAddress"],
+            configuration.GetValue("EmailDns:ResolverPort", 53), configuration.GetValue<bool>("EmailDns:RequireAuthenticatedData"),
+            allowSystemResolver);
+
+    /// <summary>Complaint reports (002-FR-048) need the DNS for the providers' keys. Without a resolver the listener
+    /// still takes delivery reports, and believes no complaint.</summary>
+    private static void AddComplaints(WebApplicationBuilder builder)
+    {
+        var configuration = builder.Configuration;
+        var testing = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
+        var services = builder.Services;
+        if (testing || !string.IsNullOrWhiteSpace(configuration["EmailDns:ResolverAddress"]))
+            services.TryAddSingleton<IDnsLookup>(_ => Dns(configuration, testing));
+        services.AddSingleton<IComplaintStore>(x => x.GetRequiredService<PostgresReturnPathStore>());
+        services.AddSingleton<IAbuseReportReader, MimeKitAbuseReportReader>();
+        services.AddSingleton<IFeedbackSignatureVerifier>(x =>
+            new MimeKitFeedbackSignatures(x.GetService<IDnsLookup>(), TimeProvider.System));
+        services.AddSingleton<IComplaintObserver, ComplaintTelemetry>();
+        services.AddSingleton<ComplaintService>();
     }
 
     private static async Task<bool> ReadyAsync(IServiceProvider services, MxOptions options, CancellationToken ct)
@@ -121,8 +145,8 @@ public static class MxApplication
         catch (Exception) when (!ct.IsCancellationRequested) { return false; }
     }
 
-    private sealed class Startup(MxOptions options, PostgresReturnPathStore store, ICertificateSource certificates)
-        : IHostedService
+    private sealed class Startup(MxOptions options, PostgresReturnPathStore store, ICertificateSource certificates,
+        bool resolves, ILogger log) : IHostedService
     {
         public async Task StartAsync(CancellationToken cancellationToken)
         {
@@ -132,6 +156,9 @@ public static class MxApplication
                     "Outside Development and Testing the MX needs a certificate for usage Mx: see Certificates:Hosts.");
             if (!Directory.Exists(options.BufferDirectory))
                 throw new InvalidOperationException("Mx:BufferDirectory does not exist.");
+            if (!resolves && (await store.ReadPolicyAsync(cancellationToken)).Providers.Count > 0)
+                log.LogWarning("Spam complaint reports are ignored: set EmailDns:ResolverAddress so that the signatures of " +
+                    "the listed feedback providers can be checked.");
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

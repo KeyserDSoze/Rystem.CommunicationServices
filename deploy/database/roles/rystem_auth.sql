@@ -47,5 +47,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_platform_sending_settings_save(uuid, uuid, bigint, bigint, jsonb),
     rystem.rystem_platform_sending_limits_save(uuid, uuid, bigint, uuid, bigint, boolean, integer, integer),
     rystem.rystem_platform_sending_pause(uuid, uuid, bigint, uuid, bigint, text),
-    rystem.rystem_platform_sending_release(uuid, uuid, bigint, uuid, bigint, text)
+    rystem.rystem_platform_sending_release(uuid, uuid, bigint, uuid, bigint, text),
+    rystem.rystem_platform_feedback_read(uuid, uuid, bigint),
+    rystem.rystem_platform_feedback_save(uuid, uuid, bigint, bigint, text[])
 TO rystem_auth;
