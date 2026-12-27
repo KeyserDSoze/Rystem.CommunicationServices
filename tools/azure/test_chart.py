@@ -39,7 +39,7 @@ CAPABILITIES = {
     "PostgresMarketplace": "rystem_marketplace",
 }
 IDS = {name: guid(number) for number, name in enumerate(CAPABILITIES, 100)}
-IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav")
+IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav", "rspamd")
 WEB = {"portal", "api", "dispatch", "dns", "retention"}
 MAIL = {"user", "mx", "imap", "submission"}
 
@@ -513,6 +513,136 @@ class Jobs(ChartTest):
         sql = self.grants(values(mail=True, features={"emailTemplates": True}))
         self.assertIn(templates, sql)
         self.assertIn(mailboxes, sql)
+
+
+class ContentFilter(ChartTest):
+    """Judging outgoing mail for spam and abuse (specification 015): off in the chart unless asked."""
+
+    FILTER = {"enabled": True}
+    ELSEWHERE = "https://filter.example.net"
+
+    def filtering(self, mail=True, **overrides):
+        return values(mail=mail, contentFilter={**self.FILTER, **overrides.pop("contentFilter", {})}, **overrides)
+
+    def settings_of(self, objects):
+        """What each workload is told about the filter."""
+        found = {}
+        for name, template in self.workloads(objects).items():
+            env = {key: value for container in self.containers(template).values()
+                   for key, value in self.env(container).items() if key.startswith("ContentFilter__")}
+            if env:
+                found[name] = env
+        return found
+
+    def test_content_is_not_judged_unless_asked(self):
+        objects = self.render(values(direct=True))
+        self.assertEqual({}, self.settings_of(objects))
+        for kind in ("Deployment", "Service", "ConfigMap", "PodDisruptionBudget", "NetworkPolicy"):
+            self.assertFalse([name for name in self.of(objects, kind) if name.startswith("rspamd")], kind)
+
+    def test_the_filter_is_installed_and_only_the_pods_that_accept_mail_ask_it(self):
+        objects = self.render(self.filtering(direct=True))
+        self.assertIn("rspamd", self.of(objects, "Deployment"))
+        service = self.of(objects, "Service")["rspamd"]["spec"]
+        self.assertEqual("ClusterIP", service["type"])
+        self.assertEqual([(11333, 11333)], [(p["port"], p["targetPort"]) for p in service["ports"]])
+        expected = {"ContentFilter__Rspamd__Url": "http://rspamd:11333", "ContentFilter__Rspamd__TimeoutSeconds": "5",
+                    "ContentFilter__RefuseWhenUnavailable": "false"}
+        self.assertEqual({name: expected for name in ("portal", "api", "submission")}, self.settings_of(objects))
+        without_mail = self.render(self.filtering(mail=False))
+        self.assertEqual({"portal", "api"}, set(self.settings_of(without_mail)))
+        self.assertIn("rspamd", self.of(without_mail, "Deployment"))
+
+    def test_what_happens_when_the_filter_cannot_answer_is_a_setting(self):
+        objects = self.render(self.filtering(contentFilter={"refuseWhenUnavailable": True, "timeoutSeconds": 10}))
+        for name, env in self.settings_of(objects).items():
+            self.assertEqual("true", env["ContentFilter__RefuseWhenUnavailable"], name)
+            self.assertEqual("10", env["ContentFilter__Rspamd__TimeoutSeconds"], name)
+
+    def test_the_filter_runs_without_privileges_and_holds_nothing(self):
+        objects = self.render(self.filtering())
+        template = self.workloads(objects)["rspamd"]
+        spec = template["spec"]
+        self.assertIs(False, spec["automountServiceAccountToken"])
+        self.assertIs(True, spec["securityContext"]["runAsNonRoot"])
+        self.assertNotIn("azure.workload.identity/use", template["metadata"]["labels"])
+        self.assertNotIn("rystem/database", self.of(objects, "Deployment")["rspamd"]["metadata"]["labels"])
+        self.assertNotIn("initContainers", spec)
+        container = self.containers(template)["rspamd"]
+        self.assertRegex(container["image"], r"^mailacr\.azurecr\.io/rystem/rspamd@sha256:[0-9a-f]{64}$")
+        context = container["securityContext"]
+        self.assertEqual((11333, True, False, ["ALL"]), (context["runAsUser"], context["readOnlyRootFilesystem"],
+                                                         context["allowPrivilegeEscalation"],
+                                                         context["capabilities"]["drop"]))
+        for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+            self.assertEqual("/ping", container[probe]["httpGet"]["path"], probe)
+        self.assertIn("memory", container["resources"]["requests"])
+        self.assertIn("cpu", container["resources"]["requests"])
+        self.assertIn("memory", container["resources"]["limits"])
+        mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
+        self.assertLessEqual({"/tmp", "/var/lib/rspamd", "/var/run/rspamd", "/etc/rspamd/override.d"}, set(mounts))
+        self.assertTrue(mounts["/etc/rspamd/override.d"]["readOnly"])
+        for volume in spec["volumes"]:
+            self.assertTrue("emptyDir" in volume or "configMap" in volume, volume["name"])
+
+    def test_only_the_pods_that_accept_mail_reach_the_filter_and_it_reaches_nothing(self):
+        policies = self.of(self.render(self.filtering(direct=True)), "NetworkPolicy")
+        own = policies["rspamd"]["spec"]
+        self.assertEqual(["Ingress", "Egress"], own["policyTypes"])
+        self.assertEqual([], own["egress"])
+        rule, = own["ingress"]
+        self.assertEqual({"portal", "api", "submission"},
+                         {peer["podSelector"]["matchLabels"]["app.kubernetes.io/name"] for peer in rule["from"]})
+        self.assertEqual([11333], [port["port"] for port in rule["ports"]])
+        reaching = {name for name, policy in policies.items() for rule in policy["spec"].get("egress", [])
+                    for port in rule.get("ports", []) if port["port"] == 11333}
+        self.assertEqual({"portal", "api", "submission"}, reaching)
+
+    def test_the_filter_scales_on_cpu_and_may_be_taken_away_one_replica_at_a_time(self):
+        objects = self.render(self.filtering())
+        autoscaler = self.of(objects, "HorizontalPodAutoscaler")["rspamd"]["spec"]
+        self.assertEqual("Deployment", autoscaler["scaleTargetRef"]["kind"])
+        self.assertEqual((1, 2), (autoscaler["minReplicas"], autoscaler["maxReplicas"]))
+        self.assertNotIn("replicas", self.of(objects, "Deployment")["rspamd"]["spec"])
+        self.assertEqual(1, self.of(objects, "PodDisruptionBudget")["rspamd"]["spec"]["maxUnavailable"])
+        fixed = self.render(self.filtering(services={"rspamd": {"autoscaling": False, "minReplicas": 2}}))
+        self.assertEqual(2, self.of(fixed, "Deployment")["rspamd"]["spec"]["replicas"])
+        self.assertNotIn("rspamd", self.of(fixed, "HorizontalPodAutoscaler"))
+
+    def test_a_database_change_leaves_the_filter_running(self):
+        objects = self.render(self.filtering(maintenance=True))
+        self.assertEqual(1, self.of(objects, "Deployment")["rspamd"]["spec"]["replicas"])
+        self.assertEqual(0, self.of(objects, "Deployment")["api"]["spec"]["replicas"])
+
+    def test_the_score_and_the_operator_s_own_files_reach_the_filter(self):
+        def files(**settings):
+            objects = self.render(self.filtering(contentFilter=settings))
+            annotation = self.workloads(objects)["rspamd"]["metadata"]["annotations"]["rystem/config"]
+            return self.of(objects, "ConfigMap")["rspamd-overrides"]["data"], annotation
+
+        data, first = files()
+        self.assertEqual({"actions.conf": "reject = 15;\n"}, data)
+        data, second = files(rejectScore=9.5, overrides={"spf.conf": "enabled = true;\n"})
+        self.assertEqual({"actions.conf": "reject = 9.5;\n", "spf.conf": "enabled = true;\n"}, data)
+        # Changed files replace the pods.
+        self.assertNotEqual(first, second)
+        data, _ = files(overrides={"actions.conf": "reject = 20;\n"})
+        self.assertEqual({"actions.conf": "reject = 20;\n"}, data)
+
+    def test_an_rspamd_elsewhere_installs_nothing(self):
+        objects = self.render(self.filtering(contentFilter={"url": self.ELSEWHERE}))
+        self.assertNotIn("rspamd", self.of(objects, "Deployment"))
+        self.assertNotIn("rspamd", self.of(objects, "NetworkPolicy"))
+        self.assertEqual({self.ELSEWHERE},
+                         {env["ContentFilter__Rspamd__Url"] for env in self.settings_of(objects).values()})
+
+    def test_impossible_settings_of_the_filter_are_refused(self):
+        self.refused(values(contentFilter={"url": self.ELSEWHERE}), "contentFilter.enabled")
+        for settings in ({"url": "http://filter.example.net"}, {"url": "https://filter.example.net:8443"},
+                         {"rejectScore": 0}, {"timeoutSeconds": 31}, {"enabled": "yes"}, {"reject": 5},
+                         {"overrides": {"actions.conf": 1}}, {"overrides": {"../x": "y"}}):
+            with self.subTest(settings=settings):
+                self.refused(self.filtering(contentFilter=settings), "schema")
 
 
 class Marketplace(ChartTest):

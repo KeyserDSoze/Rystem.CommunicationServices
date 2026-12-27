@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
-from prepare_metrics_collector import API_METRICS, WORKER_METRICS, config, prepare
+from prepare_metrics_collector import API_METRICS, FILTER_METRICS, WORKER_METRICS, config, prepare
 
 IMAGE="otel/opentelemetry-collector-contrib@sha256:"+"a"*64
 ROOT=Path(__file__).resolve().parents[2]
@@ -23,10 +23,21 @@ class CollectorContextTests(unittest.TestCase):
         self.assertEqual("propagate",value["processors"]["transform/rystem"]["error_mode"])
 
     def test_metric_names_match_authored_backend_meters(self):
-        for file,names in (("PublicEmailRequestBudget.cs",API_METRICS),("WorkerTelemetry.cs",WORKER_METRICS)):
-            source=(ROOT/"src/backend/Applications/Email"/file).read_text()
+        for file,names in (("Applications/Email/PublicEmailRequestBudget.cs",API_METRICS),
+                           ("Applications/Email/WorkerTelemetry.cs",WORKER_METRICS),
+                           ("Infrastructures/Filtering/RspamdContentFilter.cs",FILTER_METRICS)):
+            source=(ROOT/"src/backend"/file).read_text()
             actual=set(re.findall(r'Create(?:Counter|UpDownCounter|Histogram)<[^>]+>\("(rystem[.][^"]+)"',source))
             self.assertEqual(set(names),actual)
+
+    def test_the_content_filter_is_counted_by_the_processes_that_take_mail_and_only_by_outcome(self):
+        processors=config()["processors"]
+        conditions=" ".join(processors["filter/rystem"]["metric_conditions"])
+        self.assertIn('scope.name == "Rystem.CommunicationServices.ContentFilter"',conditions)
+        self.assertIn('^(accepted|rejected|unavailable)$',conditions)
+        self.assertIn('^(rystem[.]email[.]content_filter[.]checks)$',conditions)
+        self.assertTrue(any('keep_keys(datapoint.attributes, ["outcome"])' in statement and "content_filter" in statement
+                            for statement in processors["transform/rystem"]["metric_statements"]))
 
     def test_minimal_context_and_review_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:

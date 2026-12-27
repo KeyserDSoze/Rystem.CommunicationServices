@@ -31,6 +31,14 @@
 {{- $port25 := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "TCP" "port" 25)) }}
 {{- $_ := set $egress "delivery" (concat $base (list $recursion $port25)) }}
 {{- end }}
+{{- /* The content filter answers the pods that accept mail, and reaches nothing. */}}
+{{- $accepting := list "portal" "api" }}
+{{- if $mail }}{{ $accepting = append $accepting "submission" }}{{ end }}
+{{- if and $v.contentFilter.enabled (not $v.contentFilter.url) }}
+{{- $filter := dict "to" (list (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "rspamd")))) "ports" (list (dict "protocol" "TCP" "port" 11333)) }}
+{{- range $role := $accepting }}{{ $_ := set $egress $role (append (index $egress $role) $filter) }}{{ end }}
+{{- $_ := set $egress "rspamd" list }}
+{{- end }}
 {{- range $job := list "seed" "db-prepare" "db-migrate" "db-grant" }}
 {{- $_ := set $egress $job $base }}
 {{- end }}
@@ -88,6 +96,14 @@ spec:
         {{- end }}
       ports:
         - {protocol: TCP, port: 3310}
+    {{- end }}
+    {{- if eq $name "rspamd" }}
+    - from:
+        {{- range $role := $accepting }}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: {{ $role }}}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 11333}
     {{- end }}
     {{- with index $metrics $name }}
     - from:

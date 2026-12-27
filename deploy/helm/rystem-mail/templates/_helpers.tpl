@@ -69,6 +69,11 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $edgeEnv := dict "ASPNETCORE_HTTP_PORTS" "" "BackendTls__Mode" "ExplicitPfx" "BackendTls__Host" "application.internal" -}}
 {{- $templates := dict -}}
 {{- if $v.features.emailTemplates }}{{ $templates = dict "EmailTemplates__Enabled" "true" }}{{ end -}}
+{{- /* The pods that accept mail are the only ones that judge its content. */ -}}
+{{- $filter := dict -}}
+{{- if $v.contentFilter.enabled -}}
+{{- $filter = dict "ContentFilter__Rspamd__Url" (default "http://rspamd:11333" $v.contentFilter.url) "ContentFilter__Rspamd__TimeoutSeconds" (toString $v.contentFilter.timeoutSeconds) "ContentFilter__RefuseWhenUnavailable" (toString $v.contentFilter.refuseWhenUnavailable) -}}
+{{- end -}}
 {{- $model := dict -}}
 
 {{- /* Portal (administration). */ -}}
@@ -76,7 +81,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- if $v.features.dnsProviders }}{{ $capabilities = append $capabilities "PostgresDnsProvisioning" }}{{ end -}}
 {{- if $mail }}{{ $capabilities = append $capabilities "PostgresMailMaintenance" }}{{ end -}}
 {{- $env := dict "Administration__TrustedProxyAddress" "127.0.0.1" "EmailDkim__Enabled" "true" "EmailDkim__WrappingKeyId" "azure-1" "EmailDelivery__CredentialKeyId" "azure-1" "Portal__PublicApiBaseUrl" (printf "https://%s" (include "rystem.host" (dict "root" $root "name" "api"))) "DataProtection__Mode" "AzureBlobKeyVault" "DataProtection__ApplicationName" "rystem-communication-services" "DataProtection__VerifyOnStartup" "true" "DataProtection__Azure__Account" $azure.storageAccount "DataProtection__Azure__Container" $azure.dataProtectionContainer "DataProtection__Azure__VaultName" $azure.keyVaultName "DataProtection__Azure__KeyName" "data-protection" "DataProtection__Azure__KeyVersion" $azure.dataProtectionKeyVersion "DataProtection__Azure__ManagedIdentityClientId" $ids.keyring -}}
-{{- $env = merge $env (deepCopy $edgeEnv) (deepCopy $templates) (deepCopy $content) -}}
+{{- $env = merge $env (deepCopy $edgeEnv) (deepCopy $templates) (deepCopy $content) (deepCopy $filter) -}}
 {{- if $v.features.spfInclude }}{{ $_ := set $env "MailPlatform__SpfInclude" $v.features.spfInclude }}{{ end -}}
 {{- if $mail -}}
 {{- $env = merge $env (dict "Mail__Enabled" "true" "Mail__MaintenanceEnabled" "true" "MailPlatform__MxHostName" (include "rystem.host" (dict "root" $root "name" "mx")) "MailPlatform__ImapHostName" (include "rystem.host" (dict "root" $root "name" "imap")) "MailPlatform__SubmissionHostName" (include "rystem.host" (dict "root" $root "name" "submission")) "MailUser__PublicUrl" (printf "https://%s" (include "rystem.host" (dict "root" $root "name" "user")))) -}}
@@ -100,7 +105,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $model "portal" (dict "image" "application" "profile" "Administration" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.portal "edge" "portalEdge" "unbound" true) -}}
 
 {{- /* Public sending API. */ -}}
-{{- $env = merge (dict "EmailPublicApi__Enabled" "true" "EmailPublicApi__TrustedProxyAddress" "127.0.0.1") (deepCopy $edgeEnv) (deepCopy $templates) -}}
+{{- $env = merge (dict "EmailPublicApi__Enabled" "true" "EmailPublicApi__TrustedProxyAddress" "127.0.0.1") (deepCopy $edgeEnv) (deepCopy $templates) (deepCopy $filter) -}}
 {{- $capabilities = list "Postgres" "PostgresTenant" "PostgresApiKeyIngress" "PostgresApiKeyAuthentication" "PostgresApiKeySendAuthorization" "PostgresEmailOutbox" "PostgresOutboxStatus" -}}
 {{- $secretEnv = deepCopy $tls -}}
 {{- if $market -}}
@@ -141,6 +146,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $host := include "rystem.host" (dict "root" $root "name" $role) -}}
 {{- $env := merge (dict "MailHost__Role" $role "ASPNETCORE_HTTP_PORTS" "" "Scaling__MetricsEnabled" "true" (printf "%s__Enabled" $usage) "true" (printf "%s__BufferDirectory" $usage) "/buffer" (printf "MailPlatform__%sHostName" $usage) $host "ContentScanner__Clamd__Host" "clamav" "Certificates__Enabled" "true" "Certificates__Hosts__0__HostName" $host "Certificates__Hosts__0__Usages" $usage "Certificates__Hosts__0__DefaultFor" $usage "Certificates__Hosts__0__CertificatePath" "/certificates/tls.crt" "Certificates__Hosts__0__KeyPath" "/certificates/tls.key") (deepCopy $content) -}}
 {{- if eq $role "mx" }}{{ $_ := set $env "Mx__Mode" "Full" }}{{ end -}}
+{{- if eq $role "submission" }}{{ $env = merge $env (deepCopy $filter) }}{{ end -}}
 {{- /* mx opens two pools of the same capability (docs/scaling.md); imap also listens for notifications. */ -}}
 {{- $_ := set $model $role (dict "image" "mailhost" "capabilities" (uniq $listener.capabilities) "pools" (len $listener.capabilities) "extraConnections" (ternary 1 0 (eq $role "imap")) "env" $env "secretEnv" (deepCopy $contentSecret) "secretFiles" (dict) "reader" $ids.secrets.mail "unbound" (eq $role "mx") "drain" $listener.drain "metricsPort" 8081 "ports" $listener.ports "mailHost" true) -}}
 {{- end -}}

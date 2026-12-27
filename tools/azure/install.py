@@ -97,7 +97,8 @@ KEDA_DIGESTS = {
     "webhooks": "sha256:6cdf87de6a64d0822bc575d6a630d77256ebc5ec64a8e4de3b3d021192ab8804",
 }
 LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory"
-SERVICES = ("portal", "api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery", "clamav")
+SERVICES = ("portal", "api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery", "clamav",
+            "rspamd")
 SERVICE_KEYS = {"autoscaling": "autoscaling", "min_replicas": "minReplicas", "max_replicas": "maxReplicas",
                 "cpu_target": "cpuTarget", "connections_target": "connectionsTarget",
                 "backlog_target": "backlogTarget", "storage": "storage", "storage_class": "storageClass"}
@@ -117,6 +118,7 @@ SHAPE = {
              "dns_providers", "dns_provisioning_zone_ids", "log_daily_quota_gb", "tags"),
     "hostnames": _shape(*HOSTS),
     "mail": _shape("enabled", "direct_delivery", "egress_check_url"),
+    "content_filter": _shape("enabled", "url", "reject_score", "refuse_when_unavailable", "overrides"),
     "marketplace": _shape("enabled", "hub_url", "entra_client_id", "webhook_key_header", "email_tag"),
     "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
                 "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
@@ -156,12 +158,15 @@ IMAGES = {
                                                              "workload_identity.py")}),
     "mailhost": _image("mailhost", "deploy/Dockerfile", {".": "."}, "mailhost"),
     "clamav": _image("clamav", "infra/azure/images/clamav.Dockerfile", {}),
+    "rspamd": _image("rspamd", "infra/azure/images/rspamd.Dockerfile",
+                     {name: f"deploy/rspamd/{name}" for name in ("local.d", "disabled-modules",
+                                                                 "rspamd.conf.local.override")}),
 }
 # Built only for an installation with mail.
 MAIL_IMAGES = ("mailhost", "clamav")
 CHART_IMAGES = {"application": "application", "mailhost": "mailhost", "portal_edge": "portalEdge",
                 "api_edge": "apiEdge", "resolver": "resolver", "database": "database", "seed": "tools",
-                "clamav": "clamav"}
+                "clamav": "clamav", "rspamd": "rspamd"}
 
 
 class InstallError(Exception):
@@ -309,6 +314,34 @@ def hostnames(settings):
     return result
 
 
+def filter_installed(settings):
+    """Whether rspamd runs in the cluster."""
+    content = settings["content_filter"]
+    return content["enabled"] and not content["url"]
+
+
+def _content_filter(given):
+    content = merge({"enabled": True, "url": None, "reject_score": 15, "refuse_when_unavailable": False,
+                     "overrides": {}}, given or {})
+    for key in ("enabled", "refuse_when_unavailable"):
+        if not isinstance(content[key], bool):
+            raise InstallError(f"content_filter.{key} is true or false, without quotes.")
+    if content["url"]:
+        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:443)?/?", str(content["url"])):
+            raise InstallError("content_filter.url is the public HTTPS address (port 443) of an rspamd you run.")
+        if not content["enabled"]:
+            raise InstallError("content_filter.url needs content_filter.enabled.")
+    score = content["reject_score"]
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 1 <= score <= 1000:
+        raise InstallError("content_filter.reject_score is a number from 1 to 1000; 15 by default.")
+    files = content["overrides"]
+    if not isinstance(files, dict) or not all(
+            re.fullmatch(r"[a-z0-9_.-]+\.(conf|inc|map)", name) and isinstance(text, str)
+            for name, text in files.items()):
+        raise InstallError("content_filter.overrides maps rspamd file names (such as spf.conf) to their text.")
+    return content
+
+
 def load_settings(path):
     try:
         given = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -325,6 +358,7 @@ def load_settings(path):
     settings["marketplace"] = merge({"enabled": False, "hub_url": None, "entra_client_id": None,
                                      "webhook_key_header": "X-API-Key", "email_tag": "email_sent"},
                                     given.get("marketplace") or {})
+    settings["content_filter"] = _content_filter(given.get("content_filter"))
 
     for key in ("subscription_id", "location", "name", "operator_ip_ranges", "acme_email", "dns_zone_id"):
         if not settings.get(key):
@@ -421,6 +455,11 @@ def chart_values(settings, outputs, registry, digests):
                                     "server": settings.get("acme_server") or LETS_ENCRYPT}},
         "highAvailability": settings["high_availability"],
         "services": services,
+        "contentFilter": {"enabled": settings["content_filter"]["enabled"],
+                          "url": settings["content_filter"]["url"] or "",
+                          "rejectScore": settings["content_filter"]["reject_score"],
+                          "refuseWhenUnavailable": settings["content_filter"]["refuse_when_unavailable"],
+                          "overrides": settings["content_filter"]["overrides"]},
     }
     if settings.get("resources"):
         values["resources"] = settings["resources"]
@@ -670,6 +709,8 @@ class Installer:
             contexts = None
             for key, image in IMAGES.items():
                 if key in MAIL_IMAGES and not self.settings["mail"]["enabled"]:
+                    continue
+                if key == "rspamd" and not filter_installed(self.settings):
                     continue
                 reference = f"{image.repository}:{commit}"
                 digests[key] = self.digest(registry["name"], reference)

@@ -11,6 +11,7 @@ images:
   database: {repository: rystem/database, digest: ""}
   tools: {repository: rystem/seed, digest: ""}
   clamav: {repository: rystem/clamav, digest: ""}
+  rspamd: {repository: rystem/rspamd, digest: ""}
 
 # Public names. The mail names are needed only with mail.enabled.
 hostnames: {portal: "", api: "", user: "", mx: "", imap: "", submission: ""}
@@ -67,6 +68,20 @@ mail:
   enabled: false
   directDelivery: false
   egressCheckUrl: ""
+
+# Outgoing mail is judged for spam and abuse before it is accepted: docs/content-filtering.md.
+contentFilter:
+  enabled: false
+  # An rspamd run elsewhere (https on port 443, public address). Empty: rspamd runs in this release.
+  url: ""
+  # Seconds the pods that accept mail wait for the filter.
+  timeoutSeconds: 5
+  # When the filter cannot answer: false accepts the message, true refuses it for now (503, SMTP 451).
+  refuseWhenUnavailable: false
+  # Score from which a message is refused.
+  rejectScore: 15
+  # More rspamd settings, file name to content, read from /etc/rspamd/override.d; they win over ours.
+  overrides: {}
 
 features:
   emailTemplates: false
@@ -134,6 +149,7 @@ services:
   delivery: {autoscaling: true, minReplicas: 1, maxReplicas: 2, backlogTarget: 500}
   # Each replica holds the whole signature database in memory.
   clamav: {autoscaling: false, minReplicas: 1, maxReplicas: 1, cpuTarget: 80, storage: 4Gi, storageClass: ""}
+  rspamd: {autoscaling: true, minReplicas: 1, maxReplicas: 2, cpuTarget: 80}
 
 resources:
   portal: {requests: {cpu: 150m, memory: 256Mi}, limits: {memory: 1Gi}}
@@ -147,6 +163,7 @@ resources:
   submission: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1536Mi}}
   delivery: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1Gi}}
   clamav: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 4Gi}}
+  rspamd: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
   edge: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
   unbound: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
   job: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

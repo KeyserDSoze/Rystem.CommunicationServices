@@ -1,0 +1,39 @@
+# Modules switched off, one for each line. The image writes "enabled = false" into local.d for each, so a file of the
+# operator in override.d switches one on again (specification 015, ADR 0280).
+# Checks of the server or domain that submits: they would judge our own users.
+spf
+dkim
+dmarc
+arc
+dkim_signing
+hfilter
+once_received
+forged_recipients
+mx_check
+asn
+greylist
+ratelimit
+# Lists and services on the internet: their terms of use are the operator's to accept.
+rbl
+emails
+url_redirector
+fuzzy_check
+reputation
+bimi
+external_services
+dcc
+rspamd_update
+# Need a Redis or keep messages or their data somewhere.
+replies
+known_senders
+neural
+history_redis
+metadata_exporter
+metric_exporter
+clickhouse
+elastic
+spamtrap
+# Other: exceptions by sender, mail headers and a virus scanner the platform has of its own.
+whitelist
+milter_headers
+antivirus

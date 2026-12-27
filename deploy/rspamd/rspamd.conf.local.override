@@ -1,0 +1,2 @@
+# No learned (Bayes) classifier: it needs a Redis and messages to learn from.
+classifier {}

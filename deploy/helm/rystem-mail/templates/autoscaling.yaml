@@ -77,4 +77,23 @@ spec:
         name: cpu
         target: {type: Utilization, averageUtilization: {{ $v.services.clamav.cpuTarget }}}
 {{- end }}
+{{- if and $v.contentFilter.enabled (not $v.contentFilter.url) $v.services.rspamd.autoscaling }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rspamd
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: rspamd
+  minReplicas: {{ $v.services.rspamd.minReplicas }}
+  maxReplicas: {{ $v.services.rspamd.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $v.services.rspamd.cpuTarget }}}
+{{- end }}
 {{- end }}

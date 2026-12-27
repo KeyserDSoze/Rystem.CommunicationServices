@@ -15,6 +15,7 @@
     "imap": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
     "submission": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
     "delivery": {"autoscaling": true, "min_replicas": 2, "max_replicas": 4},
-    "clamav": {"autoscaling": true, "min_replicas": 2, "max_replicas": 3}
+    "clamav": {"autoscaling": true, "min_replicas": 2, "max_replicas": 3},
+    "rspamd": {"autoscaling": true, "min_replicas": 2, "max_replicas": 3}
   }
 }

@@ -13,3 +13,6 @@
 {{- if and $v.mail.directDelivery (not $v.mail.enabled) -}}
 {{- fail "mail.directDelivery needs mail.enabled." -}}
 {{- end -}}
+{{- if and $v.contentFilter.url (not $v.contentFilter.enabled) -}}
+{{- fail "contentFilter.url needs contentFilter.enabled." -}}
+{{- end -}}

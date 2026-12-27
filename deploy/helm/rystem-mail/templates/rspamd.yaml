@@ -1,0 +1,108 @@
+{{- $v := .Values }}
+{{- if and $v.contentFilter.enabled (not $v.contentFilter.url) }}
+{{- $service := $v.services.rspamd }}
+{{- /* The operator's files win; ours only sets the score from which a message is refused. */}}
+{{- $overrides := merge (deepCopy $v.contentFilter.overrides) (dict "actions.conf" (printf "reject = %v;\n" $v.contentFilter.rejectScore)) }}
+# Judges outgoing mail for spam and abuse (specification 015). It holds nothing, so any replica can answer. Its
+# other settings are part of the image (deploy/rspamd).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rspamd-overrides
+data:
+  {{- range $name, $content := $overrides }}
+  {{ $name }}: {{ $content | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rspamd
+  labels:
+    app.kubernetes.io/name: rspamd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  {{- if or $v.maintenance (not $service.autoscaling) }}
+  replicas: {{ $service.minReplicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rspamd
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rspamd
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        rystem/config: {{ $overrides | toJson | sha256sum | trunc 16 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        {{- include "rystem.podSecurity" (dict "group" 11333) | nindent 8 }}
+      {{- if $v.highAvailability }}
+      topologySpreadConstraints:
+        {{- range $key := list "topology.kubernetes.io/zone" "kubernetes.io/hostname" }}
+        - maxSkew: 1
+          topologyKey: {{ $key }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: rspamd
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: rspamd
+          image: {{ include "rystem.image" (dict "root" . "name" "rspamd") }}
+          command: ["/usr/bin/rspamd", "-f"]
+          ports:
+            - {containerPort: 11333, name: http}
+          startupProbe:
+            httpGet: {path: /ping, port: 11333}
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /ping, port: 11333}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /ping, port: 11333}
+            periodSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
+          volumeMounts:
+            - {name: overrides, mountPath: /etc/rspamd/override.d, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /var/lib/rspamd}
+            - {name: run, mountPath: /var/run/rspamd}
+          securityContext:
+            {{- include "rystem.containerSecurity" 11333 | nindent 12 }}
+          resources:
+            {{- toYaml $v.resources.rspamd | nindent 12 }}
+      volumes:
+        - name: overrides
+          configMap: {name: rspamd-overrides}
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rspamd
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: rspamd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - {name: http, port: 11333, targetPort: 11333}
+{{- end }}

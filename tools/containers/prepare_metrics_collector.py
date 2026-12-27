@@ -12,13 +12,16 @@ import tempfile
 
 API_METER="Rystem.CommunicationServices.PublicEmail"
 WORKER_METER="Rystem.CommunicationServices.Workers"
+FILTER_METER="Rystem.CommunicationServices.ContentFilter"
 API_METRICS=("rystem.email.api.requests","rystem.email.api.active","rystem.email.api.duration",
              "rystem.email.api.sending_refusals")
 WORKER_METRICS=("rystem.email.worker.cycles","rystem.email.worker.duration","rystem.sending.automatic_pauses")
+FILTER_METRICS=("rystem.email.content_filter.checks",)
 PROFILE_RE="^(combined|email_api|dispatch|dns_refresh|retention)$"
 API_OUTCOMES="^(ok|accepted|bad_request|unauthorized|forbidden|not_found|conflict|too_large|unsupported_media|throttled|unavailable|other|fault|deadline|saturated|client_cancelled)$"
 WORKER_OUTCOMES="^(idle|worked|completed|recovery_required|fault|stopped)$"
 REFUSAL_REASONS="^(paused|limit|too_many_recipients)$"
+FILTER_OUTCOMES="^(accepted|rejected|unavailable)$"
 
 def name_pattern(names):
     return "^("+"|".join(name.replace(".","[.]") for name in names)+")$"
@@ -31,13 +34,16 @@ def config(azure_volume=False, mutual_tls=False):
     cycles=name_pattern(WORKER_METRICS[:2])
     refusals=name_pattern(API_METRICS[3:])
     pauses=name_pattern(WORKER_METRICS[2:])
+    checks=name_pattern(FILTER_METRICS)
     # OTTL conditions: matching conditions drop data. Fail closed on an
     # evaluation error, rather than forwarding data without the review filter.
     conditions=[
         'resource.attributes["service.name"] != "Rystem.CommunicationServices"',
         'not IsMatch(resource.attributes["service.instance.id"], "^[0-9a-f]{32}$")',
         'not IsMatch(resource.attributes["rystem.runtime.profile"], "'+PROFILE_RE+'")',
-        'not ((scope.name == "'+API_METER+'" and IsMatch(metric.name, "'+api+'")) or (scope.name == "'+WORKER_METER+'" and IsMatch(metric.name, "'+worker+'")))',
+        'not ((scope.name == "'+API_METER+'" and IsMatch(metric.name, "'+api+'")) or (scope.name == "'+WORKER_METER+'" and IsMatch(metric.name, "'+worker+'")) or (scope.name == "'+FILTER_METER+'" and IsMatch(metric.name, "'+checks+'")))',
+        'IsMatch(metric.name, "'+checks+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|email_api)$")',
+        'IsMatch(metric.name, "'+checks+'") and not IsMatch(datapoint.attributes["outcome"], "'+FILTER_OUTCOMES+'")',
         'IsMatch(metric.name, "'+api+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|email_api)$")',
         'IsMatch(metric.name, "'+worker+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch|dns_refresh|retention)$")',
         'IsMatch(metric.name, "'+calls+'") and not IsMatch(datapoint.attributes["operation"], "^(submission|status)$")',
@@ -70,6 +76,7 @@ def config(azure_volume=False, mutual_tls=False):
                 'keep_keys(datapoint.attributes, ["worker", "outcome"]) where IsMatch(metric.name, "'+cycles+'")',
                 'keep_keys(datapoint.attributes, ["reason"]) where IsMatch(metric.name, "'+refusals+'")',
                 'delete_matching_keys(datapoint.attributes, ".*") where IsMatch(metric.name, "'+pauses+'")',
+                'keep_keys(datapoint.attributes, ["outcome"]) where IsMatch(metric.name, "'+checks+'")',
                 'set(metric.description, "")'
             ]}
         },

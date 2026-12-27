@@ -22,7 +22,7 @@ PASSWORD = "correct-horse-battery-staple-unique"
 OWNER = [{"actions": ["*"], "notActions": []}]
 CONTRIBUTOR = {"actions": ["*"], "notActions": ["Microsoft.Authorization/*/Delete", "Microsoft.Authorization/*/Write",
                                                  "Microsoft.Authorization/elevateAccess/Action"]}
-BASE_IMAGES = {"application", "portal_edge", "api_edge", "resolver", "database", "seed"}
+BASE_IMAGES = {"application", "portal_edge", "api_edge", "resolver", "database", "seed", "rspamd"}
 MARKETPLACE = {"enabled": True, "hub_url": "https://hub.example.net",
                "entra_client_id": "aaaaaaaa-0000-4000-8000-000000000009"}
 KEYS = {"marketplace-hub-api-key": "agic_live_" + "h" * 30, "marketplace-webhook-key": "w" * 40,
@@ -350,6 +350,63 @@ class Settings(Installation):
         self.assertEqual("operations@example.com", values["certificates"]["issuer"]["email"])
 
 
+class ContentFilterSettings(Installation):
+    """Judging outgoing mail for spam and abuse (specification 015): on unless the settings say otherwise."""
+
+    def chart(self, **extra):
+        self.write_settings(**extra)
+        settings = install.load_settings(self.settings)
+        return install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io",
+                                    {key: "sha256:" + "a" * 64 for key in install.IMAGES})
+
+    def test_the_filter_runs_unless_the_settings_say_otherwise(self):
+        values = self.chart()
+        self.assertEqual({"enabled": True, "url": "", "rejectScore": 15, "refuseWhenUnavailable": False,
+                          "overrides": {}}, values["contentFilter"])
+        self.assertEqual({"autoscaling": True, "minReplicas": 1, "maxReplicas": 2}, values["services"]["rspamd"])
+        self.assertEqual("sha256:" + "a" * 64, values["images"]["rspamd"]["digest"])
+
+    def test_every_choice_about_the_filter_reaches_the_chart(self):
+        values = self.chart(content_filter={"url": "https://filter.example.net", "reject_score": 9.5,
+                                            "refuse_when_unavailable": True,
+                                            "overrides": {"spf.conf": "enabled = true;"}},
+                            services={"rspamd": {"max_replicas": 4}})
+        self.assertEqual({"enabled": True, "url": "https://filter.example.net", "rejectScore": 9.5,
+                          "refuseWhenUnavailable": True, "overrides": {"spf.conf": "enabled = true;"}},
+                         values["contentFilter"])
+        self.assertEqual(4, values["services"]["rspamd"]["maxReplicas"])
+        self.assertFalse(self.chart(content_filter={"enabled": False})["contentFilter"]["enabled"])
+
+    def test_impossible_settings_of_the_filter_are_refused(self):
+        for given, expected in (({"enable": True}, "content_filter.enable"), ({"enabled": "no"}, "enabled"),
+                                ({"url": "http://filter.example.net"}, "content_filter.url"),
+                                ({"url": "https://filter.example.net:8443"}, "content_filter.url"),
+                                ({"enabled": False, "url": "https://filter.example.net"}, "content_filter.enabled"),
+                                ({"reject_score": 0}, "reject_score"), ({"reject_score": True}, "reject_score"),
+                                ({"refuse_when_unavailable": "false"}, "refuse_when_unavailable"),
+                                ({"overrides": {"../x": "y"}}, "overrides"),
+                                ({"overrides": {"actions.conf": 1}}, "overrides")):
+            with self.subTest(given=given):
+                self.write_settings(content_filter=given)
+                with self.assertRaisesRegex(install.InstallError, expected):
+                    install.load_settings(self.settings)
+
+    def test_the_image_is_built_only_when_the_filter_runs_in_the_cluster(self):
+        def built():
+            return any("rystem/rspamd" in " ".join(c) for c in self.commands("az", "acr", "build"))
+
+        for given in ({"enabled": False}, {"url": "https://filter.example.net"}):
+            with self.subTest(given=given):
+                self.write_settings(content_filter=given)
+                self.install()
+                self.assertFalse(built())
+                self.assertNotIn("rspamd", self.cloud.releases[-1]["images"])
+        self.write_settings()
+        self.install()
+        self.assertTrue(built())
+        self.assertIn("digest", self.cloud.releases[-1]["images"]["rspamd"])
+
+
 class SellingSettings(Installation):
     def refused(self, expected, **marketplace):
         self.write_settings(marketplace=marketplace)
@@ -445,7 +502,9 @@ class ChartAcceptsTheValues(Installation):
                 with self.subTest(preset=preset, mail=mail, direct=direct, marketplace=sells):
                     self.write_settings(preset=preset, mail={"enabled": mail, "direct_delivery": direct,
                                                              "egress_check_url": "https://ip.example.net"},
-                                        **({"marketplace": MARKETPLACE} if sells else {}))
+                                        **({"marketplace": MARKETPLACE} if sells else {}),
+                                        # The filter is on by default; one case runs without it.
+                                        **({} if mail or sells else {"content_filter": {"enabled": False}}))
                     settings = install.load_settings(self.settings)
                     values = install.chart_values(settings, helm_outputs(mail, direct), "mailacr.azurecr.io",
                                                   {key: "sha256:" + "a" * 64 for key in install.IMAGES})

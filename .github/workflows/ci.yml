@@ -113,9 +113,17 @@ jobs:
         timeout-minutes: 3
         run: python3 tools/dsn-collector/run-ledger-admin.py src/backend/PostfixLedgerAdmin/bin/Release/net11.0/PostfixLedgerAdmin
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-dkim
+      # The real engine of the content filter, built with our settings, for the test that asks it (specification 015).
+      - name: Start the content filter
+        timeout-minutes: 5
+        run: |
+          docker build -f infra/azure/images/rspamd.Dockerfile -t rystem-rspamd deploy/rspamd
+          docker run -d --read-only --tmpfs /tmp --tmpfs /var/lib/rspamd:mode=1777 --tmpfs /var/run/rspamd:mode=1777 -p 127.0.0.1:11333:11333 rystem-rspamd
+          timeout 60 sh -c 'until curl -fsS http://127.0.0.1:11333/ping; do sleep 1; done'
       # One test project at a time: each opens its own pools on the same database server.
       - run: dotnet test Rystem.CommunicationServices.slnx --no-build --configuration Release --logger trx -m:1
         env:
+          TEST_RSPAMD: http://127.0.0.1:11333
           DKIM_FIXTURE_DIR: ${{ runner.temp }}/dkim-fixtures
           RESTORE_VERIFY_APPHOST: ${{ github.workspace }}/src/backend/Applications/bin/Release/net11.0/Applications
       - run: /usr/bin/python3 tools/dkim/verify-fixtures.py "${{ runner.temp }}/dkim-fixtures"
