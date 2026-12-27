@@ -853,3 +853,5 @@ CI for `3810a15` (spam complaint ingestion) on tag `test-20261227-complaints-2`:
 | End to end | `tools/e2e/run-portal-e2e.sh` on the code committed: 14 passed. Those journeys do not include complaints. |
 | Test data | Every report and signature was made by the tests. |
 | Not tried | Any real provider report or enrollment, including the redirect through a mailbox; upgrade of a real database; Terraform tests and the other compose smoke scripts (nothing of theirs changed); any deployment; load; CI; a second review. |
+
+CI for `8ea30a5` (content check of outgoing mail) on tag `test-20261227-content`: `CI` 52152069230, `Frontend CI` 52152069241 and `Azure Terraform validation` 52152069363 passed.
