@@ -157,6 +157,9 @@ public static class TemplateEndpoints
             case TemplateTestStatus.RequestReused: return Conflict(AdminError.IdempotencyConflict);
             case TemplateTestStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
             case TemplateTestStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
+            case TemplateTestStatus.ContentRejected:
+                return AdminError.Result(StatusCodes.Status422UnprocessableEntity, AdminError.ContentRejected);
+            case TemplateTestStatus.ContentUnchecked: return AdminError.ContentUnchecked(http);
             case TemplateTestStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
             case TemplateTestStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
             case TemplateTestStatus.ServiceArchived: return Conflict(AdminError.ServiceArchived);

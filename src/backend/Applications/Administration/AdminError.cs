@@ -54,6 +54,8 @@ public static class AdminError
     public const string NotFound="not_found";
     public const string PasswordRejected="password_rejected";
     public const string RecipientInvalid="recipient_invalid";
+    public const string ContentCheckUnavailable="content_check_unavailable";
+    public const string ContentRejected="content_rejected";
     public const string RecipientSuppressed="recipient_suppressed";
     public const string RelayAddressNotAllowed="relay_address_not_allowed";
     public const string RelayHostInvalid="relay_host_invalid";
@@ -93,6 +95,12 @@ public static class AdminError
                 refusal.Reason==SendingRefusalReason.Paused?SendingPaused:TooManyRecipients);
         http.Response.Headers.RetryAfter=refusal.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
         return Result(StatusCodes.Status429TooManyRequests,SendingLimitReached);
+    }
+
+    public static IResult ContentUnchecked(HttpContext http)
+    {
+        http.Response.Headers.RetryAfter="60";
+        return Result(StatusCodes.Status503ServiceUnavailable,ContentCheckUnavailable);
     }
 
     public static IResult TooManyRequests(HttpContext http)

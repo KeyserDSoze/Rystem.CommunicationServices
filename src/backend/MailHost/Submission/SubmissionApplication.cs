@@ -5,6 +5,8 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail.Smtp;
 using Rystem.CommunicationServices.Infrastructures.Certificates;
 using Rystem.CommunicationServices.Infrastructures.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Infrastructures.Filtering;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Rystem.CommunicationServices.Infrastructures.Scanning;
 using Rystem.CommunicationServices.Infrastructures.Storage;
@@ -80,6 +82,9 @@ public static class SubmissionApplication
         services.AddSingleton(_ => new PostgresMailCredentialStore(credentials));
         services.AddTokenAuthentication(configuration);
         services.AddSingleton(_ => new PostgresSubmissionStore(submissions));
+        // Null without a configured filter. A wrong setting stops the process before anything listens.
+        services.AddSingleton(x => ContentFilterConfiguration.Create(configuration,
+            x.GetRequiredService<ILogger<RspamdContentFilter>>())!);
         // Before the listeners: nothing is accepted until the process has shown that it can do its work safely.
         services.AddHostedService(x => new Startup(options, x.GetRequiredService<PostgresMailCredentialStore>(),
             x.GetRequiredService<PostgresSubmissionStore>(), x.GetRequiredService<ICertificateSource>()));
@@ -89,7 +94,7 @@ public static class SubmissionApplication
             var certificates = x.GetRequiredService<ICertificateSource>();
             var authentication = new SubmissionAuthentication(x.GetRequiredService<IMailAuthenticator>(),
                 new SubmissionService(x.GetRequiredService<PostgresSubmissionStore>(), content, scanner,
-                    new SubmittedMimeReader(), TimeProvider.System),
+                    new SubmittedMimeReader(), TimeProvider.System, x.GetService<OutgoingContentCheck>()),
                 new PrincipalConnections(options.MaximumConnectionsPerPrincipal),
                 new SemaphoreSlim(options.MaximumConcurrentMessages),
                 new UploadBudget(options.MaximumUploadBytes, options.MaximumUploadBytesPerPrincipal));

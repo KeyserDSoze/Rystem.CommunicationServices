@@ -7,7 +7,8 @@ public enum TemplatedSendStatus
 {
     Denied, New, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured,
     Unavailable, InvalidVariables, MissingVariable, InvalidVariable, RenderedTooLarge, RenderedEmpty, InvalidSubject, SenderDomainNotReady,
-    RecipientUnsubscribed, UnsubscribeUnavailable, SubscriptionInactive, ServiceArchived, SendingRefused }
+    RecipientUnsubscribed, UnsubscribeUnavailable, SubscriptionInactive, ServiceArchived, SendingRefused, ContentRejected,
+    ContentUnchecked }
 
 /// <summary>Variable is a name path of the template, never a value.</summary>
 public sealed record TemplatedSendResult(TemplatedSendStatus Status, Guid? MessageId = null, int? Version = null,
@@ -28,4 +29,7 @@ public interface ITemplateSendStore
     Task<PublishedTemplate?> ReadAsync(ApiKeySendFence fence, Guid templateId, int? version, CancellationToken ct);
     Task<TemplatedSendResult> EnqueueAsync(ApiKeySendFence fence, EmailSubmission submission, Guid templateId, int version,
         byte[] requestFingerprint, CancellationToken ct);
+
+    /// <summary>Counts a message the content filter refused.</summary>
+    Task ContentRefusedAsync(ApiKeySendFence fence, CancellationToken ct);
 }

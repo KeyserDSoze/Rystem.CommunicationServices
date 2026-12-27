@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Mail.Submission;
 
 /// <summary>Takes one authenticated message into the outbox (008-US-05). Accepted is answered only after the commit.</summary>
 public sealed class SubmissionService(ISubmissionStore store, IContentStore content, IContentScanner? scanner,
-    ISubmittedMimeReader mime, TimeProvider clock)
+    ISubmittedMimeReader mime, TimeProvider clock, OutgoingContentCheck? filter = null)
 {
     /// <summary>What a DKIM signature covers here; below the 72 MiB planned for mailbox messages.</summary>
     public const int MaximumMessageBytes = 10 * 1024 * 1024;
@@ -50,6 +50,16 @@ public sealed class SubmissionService(ISubmissionStore store, IContentStore cont
             if (outcome != ContentScanOutcome.Clean)
                 return Refused(outcome == ContentScanOutcome.Infected ? SubmissionStatus.Infected : SubmissionStatus.ScanUnavailable);
         }
+        // Before anything is stored: a refused message leaves only its count.
+        if (filter is not null)
+            switch (await filter.CheckAsync(identity.TenantId, message, ct))
+            {
+                case ContentDecision.Rejected:
+                    await store.ContentRefusedAsync(identity.TenantId, identity.PrincipalId, ct);
+                    return Refused(SubmissionStatus.ContentRejected);
+                case ContentDecision.Unavailable:
+                    return Refused(SubmissionStatus.ContentUnchecked);
+            }
 
         // The record comes before the object, so an abandoned upload is found and removed.
         if (await store.ReserveContentAsync(identity.TenantId, ct) is not { } contentId)

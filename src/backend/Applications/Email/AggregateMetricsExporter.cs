@@ -3,6 +3,7 @@ using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
+using Rystem.CommunicationServices.Infrastructures.Filtering;
 
 namespace Rystem.CommunicationServices.Applications.Email;
 
@@ -39,8 +40,8 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
 
     public static string[] MeterNames(string profile)=>profile switch
     {
-        "combined"=>[PublicEmailRequestBudget.MeterName,WorkerTelemetry.MeterName],
-        "email_api"=>[PublicEmailRequestBudget.MeterName],
+        "combined"=>[PublicEmailRequestBudget.MeterName,WorkerTelemetry.MeterName,RspamdContentFilter.MeterName],
+        "email_api"=>[PublicEmailRequestBudget.MeterName,RspamdContentFilter.MeterName],
         "dispatch" or "dns_refresh" or "retention"=>[WorkerTelemetry.MeterName],
         _=>throw new InvalidOperationException("No email metrics for this runtime profile.")
     };

@@ -53,7 +53,7 @@ public sealed class ReplicaMigrationTests : PostgresHostFixture
                 (SELECT string_agg(name,',') FROM email_delivery_nodes))
             """;
         var expected = $"{PostgresAdministratorStore.SchemaVersion} 1 t 1 mail-vm";
-        Assert.Equal(74, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(75, PostgresAdministratorStore.SchemaVersion);
         Assert.Equal(expected, await Text(summary));
 
         await Execute("DELETE FROM rystem_schema_migrations WHERE version>=70");

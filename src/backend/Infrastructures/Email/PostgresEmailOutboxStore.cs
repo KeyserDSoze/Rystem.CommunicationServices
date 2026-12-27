@@ -18,8 +18,9 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
     // With templates enabled the same login also holds the three template functions, and never otherwise.
     private readonly string[] functions = templates
         ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
-            "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
-        : ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe"];
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
+        : ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused"];
 
     public PostgresEmailOutboxStore(string connectionString, bool templates = false)
         : this(NpgsqlDataSource.Create(connectionString), templates) { }
@@ -53,7 +54,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
                     AND has_function_privilege(current_user,p.oid,'EXECUTE')
                     AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_enqueue' THEN 25
                         WHEN 'rystem_api_key_outbox_template_enqueue' THEN 28 WHEN 'rystem_api_key_unsubscribe_base' THEN 0
-                        WHEN 'rystem_api_key_unsubscribe' THEN 1 ELSE 13 END),false)
+                        WHEN 'rystem_api_key_unsubscribe' THEN 1 WHEN 'rystem_api_key_outbox_replay' THEN 14
+                        WHEN 'rystem_api_key_content_refused' THEN 2 ELSE 13 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname=ANY(@functions))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -100,6 +102,37 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             12 => new(OutboxEnqueueStatus.UnsubscribeUnavailable),
             _ => new(OutboxEnqueueStatus.Denied)
         };
+    }
+
+    public async Task<OutboxEnqueueResult?> ReplayAsync(ApiKeySendFence fence,EmailSubmission submission,CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand("""
+            SELECT * FROM rystem_api_key_outbox_replay(@tenant,@key,@sender,@domain,@address,@name,@tv,@sv,@dv,@group,@gv,
+                @idempotency,@fingerprint,@fingerprint_version)
+            """);
+        BindFence(command,fence);
+        command.Parameters.AddWithValue("idempotency",submission.IdempotencyKey);
+        command.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
+        command.Parameters.AddWithValue("fingerprint_version",submission.FingerprintVersionNumber);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return new(OutboxEnqueueStatus.Denied);
+        return reader.GetInt32(0) switch
+        {
+            9 => null,
+            2 when !reader.IsDBNull(1) => new(OutboxEnqueueStatus.Duplicate,reader.GetGuid(1)),
+            3 => new(OutboxEnqueueStatus.Conflict),
+            _ => new(OutboxEnqueueStatus.Denied)
+        };
+    }
+
+    public async Task ContentRefusedAsync(ApiKeySendFence fence,CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand("SELECT rystem_api_key_content_refused(@tenant,@key)");
+        command.Parameters.AddWithValue("tenant",fence.TenantId);
+        command.Parameters.AddWithValue("key",fence.KeyId);
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     private static void BindFence(NpgsqlCommand command,ApiKeySendFence fence)

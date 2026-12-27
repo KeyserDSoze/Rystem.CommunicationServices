@@ -1,6 +1,7 @@
 using System.Text;
 using MimeKit;
 using Rystem.CommunicationServices.Business.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 
@@ -14,28 +15,37 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         // A submitted message is never rebuilt from parts.
         if(envelope is null || envelope.Stored || serverDate==default) return null;
         var submission=lease.Submission;
+        return new OutboundEmail(envelope,Write(envelope.From,envelope.FromDisplayName,envelope.To,envelope.Cc,
+            envelope.ReplyTo,submission,envelope.ListUnsubscribe,envelope.OneClick,serverDate,envelope.InternetMessageId));
+    }
+
+    /// <summary>The message as it is sent. The content filter judges one written the same way before acceptance.</summary>
+    internal static byte[] Write(string from,string? fromDisplayName,IEnumerable<string> to,IEnumerable<string> cc,
+        IEnumerable<string> replyTo,EmailSubmission submission,string? listUnsubscribe,bool oneClick,
+        DateTimeOffset serverDate,string messageId)
+    {
         using var message=new MimeMessage();
-        message.From.Add(new MailboxAddress(string.Empty,envelope.From));
-        if(envelope.FromDisplayName is { } name)
-            message.Headers[message.Headers.IndexOf(HeaderId.From)].SetRawValue(NamedMailbox(name,envelope.From));
+        message.From.Add(new MailboxAddress(string.Empty,from));
+        if(fromDisplayName is { } name)
+            message.Headers[message.Headers.IndexOf(HeaderId.From)].SetRawValue(NamedMailbox(name,from));
         // Bcc recipients exist only in the transport envelope, never in a header.
-        foreach(var recipient in envelope.To)
+        foreach(var recipient in to)
             message.To.Add(new MailboxAddress(string.Empty,recipient));
-        foreach(var recipient in envelope.Cc)
+        foreach(var recipient in cc)
             message.Cc.Add(new MailboxAddress(string.Empty,recipient));
-        foreach(var address in envelope.ReplyTo)
+        foreach(var address in replyTo)
             message.ReplyTo.Add(new MailboxAddress(string.Empty,address));
         message.Subject=submission.Subject;
-        if (envelope.ListUnsubscribe is { } unsubscribe)
+        if (listUnsubscribe is { } unsubscribe)
         {
             // Folded here, between the two URIs only: MimeKit must not break inside one.
             message.Headers.Add(HeaderId.ListUnsubscribe,unsubscribe);
             message.Headers[message.Headers.IndexOf(HeaderId.ListUnsubscribe)].SetRawValue(
                 Encoding.ASCII.GetBytes("\r\n "+unsubscribe.Replace(">, <",">,\r\n <",StringComparison.Ordinal)+"\r\n"));
-            if (envelope.OneClick) message.Headers.Add(HeaderId.ListUnsubscribePost,UnsubscribeHeaders.OneClick);
+            if (oneClick) message.Headers.Add(HeaderId.ListUnsubscribePost,UnsubscribeHeaders.OneClick);
         }
         message.Date=serverDate.ToUniversalTime();
-        message.MessageId=envelope.InternetMessageId;
+        message.MessageId=messageId;
         if (submission.HtmlBody is null)
             message.Body=CreateTextPart("plain",submission.TextBody!);
         else if (submission.TextBody is null)
@@ -55,7 +65,7 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         options.EnsureNewLine=true;
         using var output=new MemoryStream();
         message.WriteTo(options,output);
-        return new OutboundEmail(envelope,output.ToArray());
+        return output.ToArray();
     }
 
     private const string AtomSpecials="!#$%&'*+-/=?^_`{|}~";
@@ -100,4 +110,14 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
         part.ContentTransferEncoding=ContentEncoding.Base64;
         return part;
     }
+}
+
+/// <summary>An accepted request as it would be sent now. Its Message-ID and date are not the ones it will get.</summary>
+public sealed class MimeKitContentDraft : IContentDraft
+{
+    public byte[] Write(EmailSubmission submission) => MimeKitEmailComposer.Write(submission.From,null,
+        submission.Recipients,submission.Cc,submission.ReplyTo,submission,
+        UnsubscribeHeaders.Value(submission.UnsubscribeUrl,submission.Unsubscribe?.Mailto),
+        submission.UnsubscribeUrl is not null,DateTimeOffset.UtcNow,
+        Guid.NewGuid().ToString("N")+submission.From[submission.From.LastIndexOf('@')..]);
 }

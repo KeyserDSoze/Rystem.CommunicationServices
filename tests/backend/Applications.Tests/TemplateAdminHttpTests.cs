@@ -24,7 +24,7 @@ using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
 
-public sealed class TemplateAdminHttpTests : PostgresHostFixture
+public sealed partial class TemplateAdminHttpTests : PostgresHostFixture
 {
     private const string Templates = "/api/admin/email/templates";
     private const string TenantInitial = "tenant-initial-secret-123";

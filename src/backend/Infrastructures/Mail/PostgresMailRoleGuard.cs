@@ -43,7 +43,8 @@ public static class PostgresMailRoleGuard
     ];
 
     private static readonly string[] Submit =
-        ["rystem_submit_check()/4", "rystem_submit_fits()/2", "rystem_submit_reserve()/1", "rystem_submit_enqueue()/10"];
+        ["rystem_submit_check()/4", "rystem_submit_fits()/2", "rystem_submit_reserve()/1", "rystem_submit_enqueue()/10",
+            "rystem_submit_content_refused()/2"];
 
     public static Task ValidateSubmitAsync(NpgsqlDataSource source, CancellationToken ct) =>
         ValidateAsync(source, Submit, "The mail submission role (PostgresMailSubmit) does not have exactly its grants.", ct);

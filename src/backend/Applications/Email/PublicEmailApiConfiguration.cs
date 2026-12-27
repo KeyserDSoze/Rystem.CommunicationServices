@@ -23,7 +23,7 @@ public static class PublicEmailApiConfiguration
         services.AddSingleton<ITemplateSendStore>(sp=>sp.GetRequiredService<PostgresEmailOutboxStore>());
         services.AddSingleton(sp=>new TemplatedSendService(sp.GetRequiredService<ITemplateSendStore>(),
             sp.GetRequiredService<TemplateCompiler>(),sp.GetRequiredService<DomainAdmissionPolicy>(),
-            sp.GetRequiredService<PostgresEmailOutboxStore>()));
+            sp.GetRequiredService<PostgresEmailOutboxStore>(),sp.GetService<OutgoingContentCheck>()));
         services.AddSingleton(sp=>new PostgresOutboxStatusStore(DatabaseSources.Create(sp,"PostgresOutboxStatus")));
         services.AddSingleton(sp=>new ApiKeyIngress(sp.GetRequiredService<PostgresApiKeyIngressStore>(),
             new ApiKeyAuthenticationService(sp.GetRequiredService<PostgresApiKeyAuthenticationStore>()),
@@ -32,7 +32,8 @@ public static class PublicEmailApiConfiguration
         services.AddSingleton(sp=>new ApiKeySendAuthorizationService(sp.GetRequiredService<PostgresApiKeySendAuthorizationStore>(),
             sp.GetRequiredService<DomainAdmissionPolicy>()));
         services.AddSingleton(sp=>new EmailOutboxService(sp.GetRequiredService<PostgresEmailOutboxStore>(),
-            sp.GetRequiredService<DomainAdmissionPolicy>(),sp.GetRequiredService<PostgresEmailOutboxStore>()));
+            sp.GetRequiredService<DomainAdmissionPolicy>(),sp.GetRequiredService<PostgresEmailOutboxStore>(),
+            sp.GetService<OutgoingContentCheck>()));
         services.AddSingleton(sp=>new UnsubscribeService(sp.GetRequiredService<PostgresEmailOutboxStore>()));
         services.AddSingleton(sp=>new OutboxStatusService(sp.GetRequiredService<PostgresOutboxStatusStore>()));
     }

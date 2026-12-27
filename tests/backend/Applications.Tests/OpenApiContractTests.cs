@@ -83,7 +83,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
             GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                 rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea) TO {enqueue};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid) TO {enqueue};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid),
                 rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
             """);
@@ -138,7 +138,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             if (services is not null) builder.ConfigureTestServices(services);
         });
 
-    private WebApplicationFactory<Program> PublicHost(Action<IServiceCollection>? services = null)
+    private WebApplicationFactory<Program> PublicHost(Action<IServiceCollection>? services = null,
+        string? contentFilter = null)
     {
         string Role(int index) => new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = roles[index], Password = password }.ConnectionString;
         return Factory(new()
@@ -151,7 +152,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             ["ConnectionStrings:PostgresApiKeyAuthentication"] = Role(1),
             ["ConnectionStrings:PostgresApiKeySendAuthorization"] = Role(2),
             ["ConnectionStrings:PostgresEmailOutbox"] = Role(3),
-            ["ConnectionStrings:PostgresOutboxStatus"] = Role(4)
+            ["ConnectionStrings:PostgresOutboxStatus"] = Role(4),
+            ["ContentFilter:Rspamd:Url"] = contentFilter,
+            ["ContentFilter:RefuseWhenUnavailable"] = "true"
         }, services);
     }
 
@@ -401,7 +404,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 // A refusal of a template request has a body; a malformed request has none.
                 // A rate limit has no body; a used-up sending allowance says which and when to retry.
                 if (described["content"] is not { } content || text.Length == 0 && response.StatusCode is HttpStatusCode.BadRequest
-                    or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                    or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
                     Assert.Empty(text);
                     return null;
@@ -542,6 +545,19 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             using var slow = Client(expired);
             await Get(await Send(slow, HttpMethod.Get, Messages + "/" + id, secret), HttpStatusCode.ServiceUnavailable);
             await Post(await Send(slow, HttpMethod.Post, Messages, secret, "slow", Json(Request())), HttpStatusCode.ServiceUnavailable);
+        }
+
+        // The content filter refuses a message, or cannot answer where that refuses.
+        await using (var filter = await Mail.FakeRspamd.StartAsync())
+        await using (var judged = PublicHost(contentFilter: filter.Url))
+        {
+            using var target = Client(judged);
+            filter.Answer = Mail.FakeRspamd.Behaviour.RejectAll;
+            await Post(await Send(target, HttpMethod.Post, Messages, secret, "spam", Json(Request())),
+                HttpStatusCode.UnprocessableEntity);
+            filter.Answer = Mail.FakeRspamd.Behaviour.Fail;
+            await Post(await Send(target, HttpMethod.Post, Messages, secret, "unchecked", Json(Request())),
+                HttpStatusCode.ServiceUnavailable);
         }
 
         var invalid = Request();

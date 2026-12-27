@@ -63,6 +63,9 @@ public static class MessageAdminEndpoints
             case TestSendStatus.SenderDomainNotReady: return Conflict(AdminError.SenderDomainNotReady);
             case TestSendStatus.TransportNotConfigured: return Conflict(AdminError.TransportNotConfigured);
             case TestSendStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
+            case TestSendStatus.ContentRejected:
+                return AdminError.Result(StatusCodes.Status422UnprocessableEntity, AdminError.ContentRejected);
+            case TestSendStatus.ContentUnchecked: return AdminError.ContentUnchecked(http);
             case TestSendStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
             case TestSendStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
             case TestSendStatus.ServiceArchived: return Conflict(AdminError.ServiceArchived);

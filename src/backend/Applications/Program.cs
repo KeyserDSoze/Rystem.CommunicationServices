@@ -21,6 +21,7 @@ using Rystem.CommunicationServices.Applications.Email;
 using Rystem.CommunicationServices.Business.Administration;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Templates;
+using Rystem.CommunicationServices.Infrastructures.Filtering;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var verifyRestoredDatabase = args.Length == 1 && args[0] == "--verify-restored-database";
@@ -261,6 +262,9 @@ builder.Services.AddSingleton<PostgresMessageQueryStore>();
 builder.Services.AddSingleton<IMessageQueryStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
 builder.Services.AddSingleton<IMailEventReader, PostgresMailEventReader>();
 builder.Services.AddSingleton<IPortalTestSendStore>(sp => sp.GetRequiredService<PostgresMessageQueryStore>());
+// Null without a configured filter: outgoing mail is then not judged.
+builder.Services.AddSingleton(sp => ContentFilterConfiguration.Create(sp.GetRequiredService<IConfiguration>(),
+    sp.GetRequiredService<ILogger<RspamdContentFilter>>())!);
 builder.Services.AddSingleton<PortalTestSendService>();
 builder.Services.TryAddSingleton<IHostResolver, SystemHostResolver>();
 // Null without a configured key: relay passwords are then neither saved nor used.
@@ -408,6 +412,8 @@ if(RuntimeProfiles.MapsAdministration(runtimeProfile))
     KeyRingStartupVerification.VerifyIfEnabled(app.Services,app.Configuration);
 
 var enabled = app.Configuration.GetValue("Administration:Enabled", true);
+// A wrong content filter setting stops the process before anything listens.
+_ = app.Services.GetService<OutgoingContentCheck>();
 if (app.Configuration.GetValue<bool>(MailConfiguration.Enabled)) _ = app.Services.GetRequiredService<MailHostSettings>();
 if (enabled && !app.Services.GetRequiredService<SecondFactorPolicy>().Required &&
     !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))

@@ -163,6 +163,12 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="idempotency_conflict"});
             case OutboxEnqueueStatus.RecipientSuppressed:
                 return Results.Conflict(new {code="recipient_suppressed"});
+            // Nothing of the message or of the rules that judged it is answered (015).
+            case OutboxEnqueueStatus.ContentRejected:
+                return Results.Json(new {code="content_rejected"},statusCode:StatusCodes.Status422UnprocessableEntity);
+            case OutboxEnqueueStatus.ContentUnchecked:
+                http.Response.Headers.RetryAfter="60";
+                return Results.Json(new {code="content_check_unavailable"},statusCode:StatusCodes.Status503ServiceUnavailable);
             case OutboxEnqueueStatus.SubscriptionInactive:
                 return Results.Json(new {code="subscription_inactive"},statusCode:StatusCodes.Status403Forbidden);
             case OutboxEnqueueStatus.ServiceArchived:
@@ -228,6 +234,8 @@ public static class PublicEmailEndpoints
                     TemplatedSendStatus.UnsubscribeUnavailable=>OutboxEnqueueStatus.UnsubscribeUnavailable,
                     TemplatedSendStatus.Throttled=>OutboxEnqueueStatus.Throttled,
                     TemplatedSendStatus.CapacityExceeded=>OutboxEnqueueStatus.CapacityExceeded,
+                    TemplatedSendStatus.ContentRejected=>OutboxEnqueueStatus.ContentRejected,
+                    TemplatedSendStatus.ContentUnchecked=>OutboxEnqueueStatus.ContentUnchecked,
                     _=>OutboxEnqueueStatus.Denied
                 });
         }

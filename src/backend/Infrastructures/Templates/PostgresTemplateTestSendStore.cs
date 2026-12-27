@@ -12,6 +12,27 @@ namespace Rystem.CommunicationServices.Infrastructures.Templates;
 /// <summary>Stores a rendered template test through its restricted function, in the tenant role and its scope.</summary>
 public sealed class PostgresTemplateTestSendStore(TenantDatabase database) : ITemplateTestSendStore
 {
+    public async Task<TemplateTestResult?> ReplayAsync(MembershipActor actor, EmailSubmission submission,
+        byte[] requestFingerprint, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        await using var command = new NpgsqlCommand(
+            "SELECT * FROM rystem_admin_outbox_test_replay(@tenant, @actor, @version, @idempotency, @request)",
+            scope.Connection, scope.Transaction);
+        TransportSql.AddActor(command, actor);
+        command.Parameters.AddWithValue("idempotency", submission.IdempotencyKey);
+        command.Parameters.AddWithValue("request", requestFingerprint);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return new(TemplateTestStatus.Forbidden);
+        return reader.GetInt32(0) switch
+        {
+            9 => null,
+            0 => new(TemplateTestStatus.Enqueued, reader.GetGuid(1)),
+            13 => new(TemplateTestStatus.RequestReused),
+            _ => new(TemplateTestStatus.Forbidden)
+        };
+    }
+
     public async Task<TemplateTestResult> EnqueueAsync(MembershipActor actor, EmailSubmission submission,
         TemplateTestOrigin origin, CancellationToken ct)
     {

@@ -37,7 +37,7 @@ public sealed class TemplatedSendRequest
 
 /// <summary>Renders once, before the message is stored. A replay is answered without reading the template.</summary>
 public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompiler compiler, DomainAdmissionPolicy policy,
-    IHostedUnsubscribeLinks? links = null)
+    IHostedUnsubscribeLinks? links = null, OutgoingContentCheck? content = null)
 {
     public async Task<TemplatedSendResult> SendAsync(ApiKeySendFence fence, TemplatedSendRequest request, CancellationToken ct)
     {
@@ -77,6 +77,15 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
                 envelope.ReplyTo.ToArray(), envelope.Unsubscribe) is not { } submission)
             return new(TemplatedSendStatus.InvalidSubject);
         if (hosted is not null) submission = submission.WithUnsubscribeLink(hosted);
+        if (content is not null)
+            switch (await content.CheckAsync(fence.TenantId, submission, ct))
+            {
+                case ContentDecision.Rejected:
+                    await store.ContentRefusedAsync(fence, ct);
+                    return new(TemplatedSendStatus.ContentRejected);
+                case ContentDecision.Unavailable:
+                    return new(TemplatedSendStatus.ContentUnchecked);
+            }
         return await store.EnqueueAsync(fence, submission, request.TemplateId, published.Version, fingerprint, ct);
     }
 }

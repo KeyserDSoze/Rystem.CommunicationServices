@@ -9,7 +9,8 @@ public enum SubmissionStatus
     TransportUnavailable = 6, DomainNotReady = 7, SubscriptionInactive = 9, ServiceArchived = 10,
     SendingPaused = 11, SendingLimit = 12, TooManyRecipients = 13,
     // Decided here.
-    Author, Malformed, NotAscii, HeaderTooLarge, TooLarge, Infected, ScanUnavailable, Unavailable
+    Author, Malformed, NotAscii, HeaderTooLarge, TooLarge, Infected, ScanUnavailable, Unavailable,
+    ContentRejected, ContentUnchecked
 }
 
 /// <param name="Scan">Whether the organization requires a malware scan.</param>
@@ -42,6 +43,9 @@ public interface ISubmissionStore
 
     /// <summary>Whether a message of this many recipients fits the organization's allowance now.</summary>
     Task<SubmissionStatus> FitsAsync(Guid tenantId, int recipients, CancellationToken ct);
+
+    /// <summary>Counts a message of this principal that the content filter refused.</summary>
+    Task ContentRefusedAsync(Guid tenantId, Guid principalId, CancellationToken ct);
 
     /// <summary>The record of a content object, made before the object.</summary>
     Task<Guid?> ReserveContentAsync(Guid tenantId, CancellationToken ct);

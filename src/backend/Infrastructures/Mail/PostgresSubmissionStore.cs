@@ -6,7 +6,7 @@ using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-/// <summary>PostgresMailSubmit: four functions, no table (008-FR-030).</summary>
+/// <summary>PostgresMailSubmit: five functions, no table (008-FR-030).</summary>
 public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissionStore, IAsyncDisposable
 {
     public PostgresSubmissionStore(string connectionString) : this(NpgsqlDataSource.Create(connectionString)) { }
@@ -32,6 +32,14 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = recipients });
         return await command.ExecuteScalarAsync(ct) is int status ? Status(status) : SubmissionStatus.Unavailable;
+    }
+
+    public async Task ContentRefusedAsync(Guid tenantId, Guid principalId, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT rystem_submit_content_refused($1, $2)");
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = principalId });
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<Guid?> ReserveContentAsync(Guid tenantId, CancellationToken ct)

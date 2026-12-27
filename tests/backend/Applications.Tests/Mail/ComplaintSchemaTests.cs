@@ -40,8 +40,8 @@ public sealed class ComplaintSchemaTests : PostgresHostFixture
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
 
-        Assert.Equal(74, PostgresAdministratorStore.SchemaVersion);
-        Assert.Equal(74, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(75, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(75, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.Equal(false, await Scalar("SELECT complaint FROM email_recipient_suppressions"));
         Assert.Equal("40:3:0", await Scalar("SELECT sample||':'||hard||':'||complaints FROM email_sending_outcomes"));
         Assert.Equal("12:5:168:5:3", await Scalar("""

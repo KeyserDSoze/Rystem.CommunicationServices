@@ -95,7 +95,10 @@ public sealed class SubmissionMailHandler(MailIdentity identity, IMailAuthentica
         SubmissionStatus.HeaderTooLarge => new(552, "5.3.4", "Message header too large"),
         SubmissionStatus.TooLarge => new(552, "5.3.4", "Message too large"),
         SubmissionStatus.Infected => new(554, "5.7.1", "The content is not accepted"),
-        SubmissionStatus.ScanUnavailable => new(451, "4.7.1", "The message cannot be checked now, try again later"),
+        SubmissionStatus.ScanUnavailable or SubmissionStatus.ContentUnchecked =>
+            new(451, "4.7.1", "The message cannot be checked now, try again later"),
+        SubmissionStatus.ContentRejected =>
+            new(554, "5.7.1", "The content is not accepted: it was judged spam or abuse"),
         _ => new(451, "4.3.0", "Temporary failure, try again later")
     };
 }

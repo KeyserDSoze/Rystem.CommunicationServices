@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Infrastructures.Filtering;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -38,16 +39,16 @@ public sealed class AggregateMetricsExporterTests
     }
 
     [Theory]
-    [InlineData("EmailApi","email_api",PublicEmailRequestBudget.MeterName)]
+    [InlineData("EmailApi","email_api",PublicEmailRequestBudget.MeterName,RspamdContentFilter.MeterName)]
     [InlineData("Dispatch","dispatch",WorkerTelemetry.MeterName)]
     [InlineData("DnsRefresh","dns_refresh",WorkerTelemetry.MeterName)]
     [InlineData("Retention","retention",WorkerTelemetry.MeterName)]
-    public void Isolated_profile_exports_only_its_meter(string profile,string label,string meter)
+    public void Isolated_profile_exports_only_its_meters(string profile,string label,params string[] meters)
     {
         var config=Settings(true,"https://collector.internal:4318/v1/metrics");
         config["HostRuntime:Profile"]=profile;
         Assert.Equal(label,AggregateMetricsExporter.ProfileLabel(config));
-        Assert.Equal(new[]{meter},AggregateMetricsExporter.MeterNames(label));
+        Assert.Equal(meters,AggregateMetricsExporter.MeterNames(label));
     }
 
     [Fact]

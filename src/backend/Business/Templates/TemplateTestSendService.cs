@@ -12,7 +12,7 @@ public enum TemplateTestStatus
     Enqueued, Forbidden, NotFound, InvalidRequest, InvalidTemplate, Unrenderable, RecipientInvalid, SenderNotReady,
     SenderNotAllowed, TemplateUnavailable, VersionConflict, RequestReused, TransportNotConfigured, RecipientSuppressed,
     SendingOnHold, LimitReached, Throttled, CapacityExceeded, SenderDomainNotReady, SubscriptionInactive, ServiceArchived,
-    SendingRefused
+    SendingRefused, ContentRejected, ContentUnchecked
 }
 
 public sealed record TemplateTestResult(TemplateTestStatus Status, Guid? MessageId = null, TimeSpan? RetryAfter = null,
@@ -25,12 +25,17 @@ public interface ITemplateTestSendStore
 {
     Task<TemplateTestResult> EnqueueAsync(MembershipActor actor, EmailSubmission submission, TemplateTestOrigin origin,
         CancellationToken ct);
+
+    /// <summary>What a repeat of an accepted test request is answered, without storing anything.</summary>
+    /// <returns>Null when this request was not seen.</returns>
+    Task<TemplateTestResult?> ReplayAsync(MembershipActor actor, EmailSubmission submission, byte[] requestFingerprint,
+        CancellationToken ct);
 }
 
 /// <summary>A portal test of a draft or published version (011-FR-014): one recipient, no API key, the same
 /// suppression, limits, signing and delivery as any other message.</summary>
 public sealed class TemplateTestSendService(TemplateService templates, IPortalTestSendStore senders,
-    ITemplateTestSendStore store, DomainAdmissionPolicy policy)
+    ITemplateTestSendStore store, DomainAdmissionPolicy policy, OutgoingContentCheck? content = null)
 {
     /// <summary>One request identifier stores one message, so a repeated click or retry cannot send twice.</summary>
     public async Task<TemplateTestResult> SendAsync(MembershipActor actor, Guid templateId, int version, Guid senderId,
@@ -66,6 +71,18 @@ public sealed class TemplateTestSendService(TemplateService templates, IPortalTe
                 Rendering: envelope is null ? null : new(TemplateRenderingStatus.InvalidSubject));
         }
         var fingerprint = TemplateRequestFingerprint.Compute(submission, templateId, version, variables);
+        if (content is not null)
+        {
+            if (await store.ReplayAsync(actor, submission, fingerprint, ct) is { } replay) return replay;
+            switch (await content.CheckAsync(actor.TenantId, submission, ct))
+            {
+                case ContentDecision.Rejected:
+                    await senders.ContentRefusedAsync(actor, ct);
+                    return new(TemplateTestStatus.ContentRejected);
+                case ContentDecision.Unavailable:
+                    return new(TemplateTestStatus.ContentUnchecked);
+            }
+        }
         return await store.EnqueueAsync(actor, submission,
             new(templateId, version, preview.Version!.Version.Revision, fingerprint), ct);
     }

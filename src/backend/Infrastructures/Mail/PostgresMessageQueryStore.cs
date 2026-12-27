@@ -41,6 +41,16 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         };
     }
 
+    public async Task ContentRefusedAsync(MembershipActor actor, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        await using var command = new NpgsqlCommand("SELECT rystem_admin_content_refused(@tenant, @actor, @version)",
+            scope.Connection, scope.Transaction);
+        TransportSql.AddActor(command, actor);
+        await command.ExecuteNonQueryAsync(ct);
+        await scope.Transaction.CommitAsync(ct);
+    }
+
     public async Task<TestSendResult> EnqueueAsync(MembershipActor actor, EmailSubmission submission, CancellationToken ct)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
