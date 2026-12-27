@@ -104,6 +104,9 @@ class Hub(unittest.TestCase):
         self.assertEqual(body["eventId"], self.delivered[-1][0]["X-Agic-Event-Id"])
         self.assertEqual((409, "subscription_not_active"),
                          (lambda s, a: (s, a["error"]["code"]))(*self.report("batch-2", 1)))
+        # As the hub: billed is false of whatever is not active, test purchase or not.
+        days = self.ask("GET", "/api/public/marketplace/usage/reconciliation?subscriptionId=sub-1")[1]
+        self.assertEqual(("Suspended", False), (days["marketplaceStatus"], days["billed"]))
 
     def test_a_report_is_rated_and_the_days_are_reconciled(self):
         self.buy()

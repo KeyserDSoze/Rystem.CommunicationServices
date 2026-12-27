@@ -45,7 +45,7 @@ PAU is the hub's unit of cost. The portal shows the hub's figures exactly as rec
 | Included, used, remaining, beyond the plan | the hub's status | five minutes |
 | Cost of each of the latest reports | the hub's answer to the report | at once |
 | Cost by day and tag, what the hub sent to Microsoft for the day (monthly fee included) and the day's share of the fee, for the last 31 days | the hub's reconciliation | hourly, about five minutes after a report, daily once cancelled |
-| Monthly fee, what was charged of it in the current fee period, that period and how it is charged | the hub's status (`fee`) | five minutes; the charged amount moves after the hub closes a day (UTC), so it starts at 0 |
+| Monthly fee, what was charged of it in the current fee period, that period and how it is charged | the hub's status (`fee`) | five minutes; the charged amount moves after the hub closes a day (UTC), so it starts at 0; not shown once cancelled, as the status is no longer read |
 
 **Not yet rated** means the hub has given no figure: usage still waiting to be reported, or days not read yet.
 

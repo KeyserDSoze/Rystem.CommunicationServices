@@ -66,8 +66,9 @@ public sealed class FakeHub : IAsyncDisposable
         """;
 
     /// <summary>Section 4.4 of the contract: the second tag of the day has not been rated.</summary>
-    public static string Reconciliation(string subscription = "sub-1", bool billed = true, DateTimeOffset? endedAt = null) => $$$"""
-        {"subscriptionId":"{{{subscription}}}","marketplaceStatus":"Subscribed","billed":{{{(billed ? "true" : "false")}}},
+    public static string Reconciliation(string subscription = "sub-1", bool billed = true, DateTimeOffset? endedAt = null,
+        string marketplace = "Subscribed") => $$$"""
+        {"subscriptionId":"{{{subscription}}}","marketplaceStatus":"{{{marketplace}}}","billed":{{{(billed ? "true" : "false")}}},
          "meteredThrough":"2026-12-25","endedAt":{{{(endedAt is { } ended ? $"\"{ended:O}\"" : "null")}}},"allowances":[],
          "days":[
            {"date":"2026-12-24","tags":[{"tagCode":"email_sent","events":1,"quantity":10,"includedQuantity":10,

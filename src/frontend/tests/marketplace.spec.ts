@@ -152,6 +152,21 @@ test.describe("west of Greenwich",()=>{
   });
 });
 
+// The status of a cancelled subscription is read no more: what was charged after it would be out of date (013-AC-23).
+test("a cancelled subscription shows no charged amount that is no longer read",async({page})=>{
+  await portal(page,shows({state:"unsubscribed",isTest:false,fee:{accrual:"upfront_subscription_month",monthlyPau:2900,
+    accruedPau:0,periodStart:allowance.periodStart,periodEnd:allowance.periodEnd}}));
+  await button(page,"Subscription section").click();
+  const card=page.getByTestId("subscription-fee");
+  await expect(card.getByText("Monthly fee: 2,900 PAU",{exact:true})).toBeVisible();
+  await expect(card.getByText("What was charged is under Cost by day.",{exact:true})).toBeVisible();
+  await expect(card.getByText("Charged so far",{exact:false})).toHaveCount(0);
+  await expect(card.getByText("The charged amount is updated",{exact:false})).toHaveCount(0);
+  await button(page,"Italiano").click();
+  await expect(card.getByText("Quanto è stato addebitato è in Costo per giorno.",{exact:true})).toBeVisible();
+  await expect(card.getByText("Addebitato finora",{exact:false})).toHaveCount(0);
+});
+
 test("before the billing service has rated anything the portal says so",async({page})=>{
   await portal(page,shows({days:[],usageReadAt:null,reports:[],billed:null}));
   await button(page,"Subscription section").click();

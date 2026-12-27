@@ -531,6 +531,28 @@ public sealed partial class MarketplaceCycleTests : PostgresHostFixture, IAsyncL
             """));
     }
 
+    // The hub says billed=false of every subscription that is not active, not only of a test or trial one.
+    [Theory]
+    [InlineData("Suspended")]
+    [InlineData("Unsubscribed")]
+    public async Task Whether_the_hub_bills_is_not_learnt_from_a_stopped_subscription(string marketplace)
+    {
+        await ActivateAsync();
+        hub.Always(200, FakeHub.Reconciliation(billed: false, marketplace: marketplace));
+        await cycles.ReadUsageAsync(Ct);
+        Assert.Equal(true, await Scalar("SELECT usage_billed IS NULL FROM marketplace_subscriptions"));
+
+        await Due("usage_read_due");
+        hub.Always(200, FakeHub.Reconciliation());
+        await cycles.ReadUsageAsync(Ct);
+        await Due("usage_read_due");
+        hub.Always(200, FakeHub.Reconciliation(billed: false, marketplace: marketplace));
+
+        Assert.True(await cycles.ReadUsageAsync(Ct));
+
+        Assert.Equal(true, await Scalar("SELECT usage_billed FROM marketplace_subscriptions"));
+    }
+
     [Fact]
     public async Task The_days_are_read_again_soon_after_a_report()
     {

@@ -164,7 +164,8 @@ class Hub:
 
     def reconciliation(self, identifier):
         with self.lock:
-            if identifier not in self.subscriptions:
+            item = self.subscriptions.get(identifier)
+            if item is None:
                 return error(404, "subscription_not_found")
             days = []
             reported = self.reported(identifier)
@@ -175,7 +176,8 @@ class Hub:
                 days.append({"date": date, "usageEvent": None, "tags": [
                     {"tagCode": "email_sent", "events": len(of_day),
                      "quantity": sum(body["quantity"] for body in of_day), **totals}]})
-            return 200, {"subscriptionId": identifier, "billed": True, "days": days}
+            return 200, {"subscriptionId": identifier, "marketplaceStatus": item["status"],
+                         "billed": item["status"] == "Subscribed", "days": days}
 
     def answer(self, method, url, headers, body):
         path, query = url.path, dict(urllib.parse.parse_qsl(url.query))

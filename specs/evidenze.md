@@ -741,3 +741,23 @@ CI for `e87841c` (services) on tag `test-20261227-services`: `CI` 52031822544, `
 CI for `6df41e0` on tag `test-20261227-limits`: `CI` 52057492915 failed in one test, `A_new_database_is_migrated_within_the_lock_table_of_the_smallest_server` (1,657 entries, limit 1,600). The same schema holds 1,160 entries on PostgreSQL 17.10 (Alpine, used locally) and 1,628 on 17.11 (Debian, used by CI), mostly extra object locks. The limit of the test is now three quarters of the 3,200 entries of a 50-connection server, and CI raises `max_locks_per_transaction` of its test database, whose parallel test classes came close to the default table. The presets use servers with 429 connections or more.
 
 CI for `d42413a` on tag `test-20261227-limits-2`: `CI` 52059760612, `Frontend CI` 52059760507 and `Azure Terraform validation` 52059760593 passed.
+
+## Rehearsal with the real Licensing Hub (013), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Platform `edf0d2c` (schema 73) plus the two fixes below, not committed. Licensing Hub `feat/marketplace-saas-metering` `307996f`, run from a private export. `fix/e2e-portal-navigation` `7788b70` merges into it with no conflict (private clone) and the merged web image builds; its end-to-end tests were not run. |
+| Setup | Both local stacks on Docker: the hub with its Entra and Microsoft emulators, the platform with the stand-in hub replaced by a TLS proxy to the real one and a relay that can refuse recipients. Bundles: 2,900 PAU fee `upfront_subscription_month`, 5 included, 2 PAU each; and 2 PAU each on consumption; both `wholePauOnly`. Late window 3 minutes instead of 4 hours. |
+| Shortcuts | The day of the two active subscriptions was closed by moving their records in the private hub database one day back. The platform's next read of the days was brought forward in its database. |
+| Purchase to cost | Landing page sign-in, organization, confirm and activation, sign-in with Microsoft, two services sending: 9 recipients, 5 included, 8 PAU; with the fee 2,908 PAU sent for the day. Portal in English and Italian. |
+| Cancel the same day | 2 recipients within the included quantity: 2,900 PAU sent (run twice). |
+| Suspend, reinstate | 2 recipients accepted before the suspension and reported after it: accepted late; sending refused while suspended; after reinstatement 12 PAU sent, 4 of them late. |
+| Cancel then report | Within the window: billed (10 PAU, 6 late). After the window (control): refused by the hub, shown as not billed, only the earlier 2 PAU sent. |
+| Limits and pause | Over the hourly limit (`429`), operator pause and automatic pause (`403 sending_paused`): what the platform refuses is neither delivered nor counted. The automatic pause came after the relay permanently refused 6 of 27 recipients; those 6 had been accepted and stay billed. |
+| Reconciliation | Six usage events at the Microsoft emulator, each with the quantity, instant, dimension and plan the hub says it sent. Platform and hub counted the same recipients, except the one of the control. |
+| Found and fixed | (1) The hub answers `billed: false` for every suspended or cancelled subscription; the portal told a paying customer "Test or trial: this fee is not charged". The value is now taken only while the hub says `Subscribed`. (2) After a cancellation the portal showed "Charged so far in this period: 0 PAU" for good while the hub had charged 2,900: not shown once cancelled. The stand-in hub now answers `billed` as the real one. |
+| Red, then green | 2 backend cases and 1 browser test failed before the fixes, and the stand-in test. After: 131 Marketplace backend tests, 286 browser tests, 8 development-server tests, 70 `tools/e2e` tests, type check, Release build without warnings. Full backend suite, `run-portal-e2e.sh` and CI not run. |
+| Seen in the hub (not changed) | The license page shows "Billable PAU 0, 0.00 EUR" for a plan with a bundle. `billed` is not described in its contract. A subscription with no day rated yet is rated only from the day before the run: 22 recipients (44 PAU) moved three days back in the private database, with the rated mark cleared, were not sent. The code says this is intended; section 6 of the contract says the first run sends what was accumulated, and the manual run accepts only the previous day. |
+| Left as is | Once cancelled, included/used figures stay at the last status read and the days are read once a day. A consumption-only plan shows "Monthly fee: 0 PAU". |
+| Screenshots | `/root/.cache/rystem-screens/mkt-e2e-*`. |
+| Not covered | Real Partner Center offer, Fulfillment and Metering APIs, Entra ID, public webhook delivery, natural day and month rollover, the 4 hour window, SMTP submission (mail hosts not started). |

@@ -96,7 +96,9 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
         if (Object(body) is not { } answer || Text(answer, "subscriptionId") != subscriptionId ||
             !answer.TryGetProperty("days", out var days) || days.ValueKind != JsonValueKind.Array)
             return new(null, Unreadable);
-        bool? billed = answer.TryGetProperty("billed", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False
+        // The hub answers false for every subscription that is not active: only then does it mean test or trial.
+        bool? billed = Text(answer, "marketplaceStatus") is null or "Subscribed" &&
+            answer.TryGetProperty("billed", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? b.GetBoolean() : null;
         return new(new(billed, Objects(days).Where(x => Day(x) is not null).Take(100)
             .Select(x => new HubUsageDay(Day(x)!, Tags(x), Metering(x))).ToList(), Time(answer, "endedAt")));
