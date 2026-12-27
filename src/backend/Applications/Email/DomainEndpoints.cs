@@ -43,16 +43,17 @@ public static class DomainEndpoints
         Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
 
-    private static async Task<IResult> List(Guid? after, int? limit, HttpContext http, DomainRegistrationService service, CancellationToken ct)
+    private static async Task<IResult> List(Guid? after, int? limit, Guid? serviceId, HttpContext http,
+        DomainRegistrationService service, CancellationToken ct)
     {
         var count = limit ?? 50;
         if (count is < 1 or > 100) return Results.BadRequest();
-        return Results.Ok(await service.ListAsync(Actor(http).TenantId, after, count, ct));
+        return Results.Ok(await service.ListAsync(Actor(http).TenantId, after, count, ct, serviceId));
     }
 
     private static async Task<IResult> Register(RegisterRequest request, HttpContext http, DomainRegistrationService service, CancellationToken ct)
     {
-        var result = await service.RegisterAsync(Actor(http), request.Name, ct);
+        var result = await service.RegisterAsync(Actor(http), request.Name, ct, request.ServiceId);
         return result.Status == DomainStatus.Invalid
             ? AdminError.Result(StatusCodes.Status400BadRequest, AdminError.DomainNotAllowed)
             : Result(result, StatusCodes.Status201Created);
@@ -143,6 +144,7 @@ public static class DomainEndpoints
             DomainReason.LimitReached => AdminError.LimitReached,
             DomainReason.AlreadyExists => AdminError.AlreadyExists,
             DomainReason.VersionConflict => AdminError.VersionConflict,
+            DomainReason.ServiceArchived => AdminError.ServiceArchived,
             // Disabled here, or claimed elsewhere: the answer does not say which.
             _ => AdminError.DomainUnavailable
         }),
@@ -153,5 +155,5 @@ public static class DomainEndpoints
 
     public sealed record ActivateDkimRequest([property: JsonRequired] Guid? ExpectedActiveKeyId);
     public sealed record EnabledRequest(bool? Enabled);
-    public sealed record RegisterRequest(string? Name);
+    public sealed record RegisterRequest(string? Name, Guid? ServiceId = null);
 }

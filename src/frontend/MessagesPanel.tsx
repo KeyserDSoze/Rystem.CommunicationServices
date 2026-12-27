@@ -7,6 +7,7 @@ import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {errorKey} from "./errors";
 import {Section} from "./PortalNavigation";
+import {ServiceLabel,useServices} from "./services";
 
 type Link={section:Section;label:TextKey};
 type Period=""|"day"|"week"|"month";
@@ -215,6 +216,7 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
 }){
   const t=(key:TextKey)=>translate(language,key);
   const words:Words={t,busy,platform,onSelect,when:value=>new Date(value).toLocaleString(language)};
+  const services=useServices(language);
   const [senders,setSenders]=useState<api.Sender[]>([]);
   const [loaded,setLoaded]=useState(false);
   const [sender,setSender]=useState("");
@@ -233,7 +235,7 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
   // A late answer of an earlier choice is dropped.
   const list=async(chosen:Filters,cursor:string)=>{
     const call=++latest.current;
-    const answer=await api.listMessages({state:chosen.state,sender:chosen.sender,from:chosen.from,after:cursor});
+    const answer=await api.listMessages({state:chosen.state,sender:chosen.sender,from:chosen.from,after:cursor,serviceId:services.filter});
     if(call!==latest.current)return;
     // The list has no events: an open message is read again so that its timeline stays.
     const shown=answer.items.some(x=>x.id===view.current.opened)?await api.readMessage(view.current.opened):null;
@@ -242,7 +244,7 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
     return answer;
   };
   const reload=async()=>{
-    const found=await api.listSenders();
+    const found=await api.listSenders(undefined,services.filter);
     setSenders(found);
     const usable=found.filter(x=>x.enabled);
     setSender(old=>usable.some(x=>x.id===old)?old:usable.length===1?usable[0].id:"");
@@ -343,6 +345,7 @@ export function MessagesPanel({language,dark,busy,perform,platform,onSelect,onSi
         </XStack>
         <Headline message={x} t={t}/>
         <Muted>{t("fromLabel")} {x.from}</Muted>
+        <ServiceLabel language={language} id={x.serviceId}/>
         <Recipients message={x} t={t}/>
         {opened===x.id&&<Facts message={x} words={words}/>}
         <Action small expanded={opened===x.id} disabled={busy} onPress={()=>{

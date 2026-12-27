@@ -21,6 +21,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","csrf_
   "recipient_invalid","recipient_suppressed",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
+  "service_archived",
   "subscription_inactive",
   "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
   "test_limit_reached","throttled","transport_not_allowed","transport_not_configured","unauthorized",
@@ -149,7 +150,22 @@ export async function logout(): Promise<void> {
   await request(auth + "/logout", "POST", {}, await token());
 }
 
-export interface Domain {
+/** The service something belongs to. A server from before services says none. */
+export interface Scoped { serviceId?: string }
+const serviceOf=(x:unknown):Scoped=>{
+  if(x===undefined)return {};
+  if(!nonemptyId(x))throw new ApiFailure(0);
+  return {serviceId:x};
+};
+/** The query that narrows a list to one service; none is all of them. */
+const ofService=(serviceId:string|undefined,separator:"?"|"&"="&")=>{
+  if(serviceId===undefined)return "";
+  if(!nonemptyId(serviceId))throw new ApiFailure(400);
+  return separator+"serviceId="+serviceId;
+};
+const into=(serviceId:string|undefined)=>serviceId===undefined?{}:{serviceId};
+
+export interface Domain extends Scoped {
   id: string; name: string; txtName: string; txtValue: string;
   verified: boolean; verifiedUntil: string|null; enabled: boolean; claimed: boolean;
 }
@@ -164,16 +180,16 @@ function domain(value: unknown): Domain {
       typeof x.claimed !== "boolean" ||
       !(x.verifiedUntil === null || validDate(x.verifiedUntil))) throw new ApiFailure(0);
   return {id:x.id,name:x.name,txtName:x.txtName,txtValue:x.txtValue,
-    verified:x.verified,verifiedUntil:x.verifiedUntil,enabled:x.enabled,claimed:x.claimed};
+    verified:x.verified,verifiedUntil:x.verifiedUntil,enabled:x.enabled,claimed:x.claimed,...serviceOf(x.serviceId)};
 }
 const domains = "/api/admin/email/domains";
-export async function listDomains(): Promise<Domain[]> {
-  const values = await request(domains + "?limit=100", "GET");
+export async function listDomains(serviceId?:string): Promise<Domain[]> {
+  const values = await request(domains + "?limit=100" + ofService(serviceId), "GET");
   if (!Array.isArray(values) || values.length > 100) throw new ApiFailure(0);
   return values.map(domain);
 }
-export async function registerDomain(name:string): Promise<void> {
-  await request(domains,"POST",{name},await token());
+export async function registerDomain(name:string,serviceId?:string): Promise<void> {
+  await request(domains,"POST",{name,...into(serviceId)},await token());
 }
 export async function verifyDomain(id:string): Promise<void> {
   if (!uuid.test(id)) throw new ApiFailure(400);
@@ -184,7 +200,7 @@ export async function enableDomain(id:string,enabled:boolean): Promise<void> {
   await request(domains+"/"+id+"/enabled","POST",{enabled},await token());
 }
 
-export interface Sender { id:string; domainId:string; address:string; enabled:boolean; version:number; displayName:string|null; profileVersion:number }
+export interface Sender extends Scoped { id:string; domainId:string; address:string; enabled:boolean; version:number; displayName:string|null; profileVersion:number }
 function sender(value:unknown):Sender {
   if(!value||typeof value!=="object") throw new ApiFailure(0);
   const x=value as Partial<Sender>;
@@ -194,12 +210,12 @@ function sender(value:unknown):Sender {
     (x.displayName!==null&&(typeof x.displayName!=="string"||!x.displayName||x.displayName.length>200))||
     typeof x.profileVersion!=="number"||!Number.isSafeInteger(x.profileVersion)||x.profileVersion<0) throw new ApiFailure(0);
   return {id:x.id,domainId:x.domainId,address:x.address,enabled:x.enabled,version:x.version,
-    displayName:x.displayName,profileVersion:x.profileVersion};
+    displayName:x.displayName,profileVersion:x.profileVersion,...serviceOf(x.serviceId)};
 }
 const senders="/api/admin/email/senders";
-export async function listSenders(after?:string):Promise<Sender[]> {
+export async function listSenders(after?:string,serviceId?:string):Promise<Sender[]> {
   if(after&&!uuid.test(after)) throw new ApiFailure(400);
-  const x=await request(senders+"?limit=50"+(after?"&after="+after:""),"GET");
+  const x=await request(senders+"?limit=50"+(after?"&after="+after:"")+ofService(serviceId),"GET");
   if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
   return x.map(sender);
 }
@@ -217,7 +233,7 @@ export async function enableSender(id:string,enabled:boolean):Promise<void> {
 }
 
 export interface KeyGrant { action:"email.send"; target:"sender"|"group"; targetId:string }
-export interface KeyMetadata { id:string; name:string; createdAt:string; expiresAt:string; revokedAt:string|null; replacedBy:string|null; grants:KeyGrant[] }
+export interface KeyMetadata extends Scoped { id:string; name:string; createdAt:string; expiresAt:string; revokedAt:string|null; replacedBy:string|null; grants:KeyGrant[] }
 const validDate=(x:unknown):x is string=>typeof x==="string"&&x.length<=64&&Number.isFinite(Date.parse(x));
 function keyGrants(value:unknown):KeyGrant[] {
   if(!Array.isArray(value)||value.length<1||value.length>100) throw new ApiFailure(0);
@@ -236,12 +252,13 @@ function keyMetadata(value:unknown):KeyMetadata {
   if(!nonemptyId(x.id)||typeof x.name!=="string"||!validAdminName(x.name)||
     !validDate(x.createdAt)||!validDate(x.expiresAt)||!(x.revokedAt===null||validDate(x.revokedAt))||
     !(x.replacedBy===null||nonemptyId(x.replacedBy))) throw new ApiFailure(0);
-  return {id:x.id,name:x.name,createdAt:x.createdAt,expiresAt:x.expiresAt,revokedAt:x.revokedAt,replacedBy:x.replacedBy,grants:keyGrants(x.grants)};
+  return {id:x.id,name:x.name,createdAt:x.createdAt,expiresAt:x.expiresAt,revokedAt:x.revokedAt,replacedBy:x.replacedBy,grants:keyGrants(x.grants),
+    ...serviceOf(x.serviceId)};
 }
 const keys="/api/admin/email/api-keys";
-export async function listKeys(after?:string):Promise<KeyMetadata[]> {
+export async function listKeys(after?:string,serviceId?:string):Promise<KeyMetadata[]> {
   if(after&&!uuid.test(after)) throw new ApiFailure(400);
-  const x=await request(keys+"?limit=50"+(after?"&after="+after:""),"GET");
+  const x=await request(keys+"?limit=50"+(after?"&after="+after:"")+ofService(serviceId),"GET");
   if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
   return x.map(keyMetadata);
 }
@@ -252,7 +269,7 @@ export async function revokeKey(id:string):Promise<void> {
 
 export const validAdminName=(name:string)=>name.length>=1&&name.length<=80&&/^[A-Za-z0-9](?:[A-Za-z0-9 ._-]*[A-Za-z0-9])?$/.test(name);
 const nonemptyId=(id:unknown):id is string=>typeof id==="string"&&uuid.test(id)&&id!=="00000000-0000-0000-0000-000000000000";
-export interface SenderGroup { id:string; name:string; enabled:boolean; version:number; senderIds:string[] }
+export interface SenderGroup extends Scoped { id:string; name:string; enabled:boolean; version:number; senderIds:string[] }
 function senderGroup(value:unknown):SenderGroup {
   if(!value||typeof value!=="object") throw new ApiFailure(0);
   const x=value as Partial<SenderGroup>;
@@ -260,18 +277,18 @@ function senderGroup(value:unknown):SenderGroup {
     typeof x.enabled!=="boolean"||typeof x.version!=="number"||!Number.isSafeInteger(x.version)||x.version<0||
     !Array.isArray(x.senderIds)||x.senderIds.length>100||!x.senderIds.every(nonemptyId)||
     new Set(x.senderIds.map(id=>id.toLowerCase())).size!==x.senderIds.length) throw new ApiFailure(0);
-  return {id:x.id,name:x.name,enabled:x.enabled,version:x.version,senderIds:[...x.senderIds]};
+  return {id:x.id,name:x.name,enabled:x.enabled,version:x.version,senderIds:[...x.senderIds],...serviceOf(x.serviceId)};
 }
 const groups="/api/admin/email/sender-groups";
-export async function listGroups(after?:string):Promise<SenderGroup[]> {
+export async function listGroups(after?:string,serviceId?:string):Promise<SenderGroup[]> {
   if(after&&!nonemptyId(after)) throw new ApiFailure(400);
-  const x=await request(groups+"?limit=50"+(after?"&after="+after:""),"GET");
+  const x=await request(groups+"?limit=50"+(after?"&after="+after:"")+ofService(serviceId),"GET");
   if(!Array.isArray(x)||x.length>50) throw new ApiFailure(0);
   return x.map(senderGroup);
 }
-export async function createGroup(name:string):Promise<SenderGroup> {
+export async function createGroup(name:string,serviceId?:string):Promise<SenderGroup> {
   if(!validAdminName(name)) throw new ApiFailure(400);
-  return senderGroup(await request(groups,"POST",{name},await token()));
+  return senderGroup(await request(groups,"POST",{name,...into(serviceId)},await token()));
 }
 async function groupMutation(id:string,path:string,expectedVersion:number,body:object):Promise<SenderGroup> {
   if(!nonemptyId(id)||!Number.isSafeInteger(expectedVersion)||expectedVersion<0) throw new ApiFailure(400);
@@ -481,6 +498,36 @@ export async function resetAdministratorPassword(id:string,temporaryPassword:str
 }
 
 export interface AuditEvent {id:string;tenantId:string;actorTenantId:string;actorAdministratorId:string;targetAdministratorId:string|null;action:string;occurredAt:string}
+/** A named area of the organization with its own domains, senders, keys and usage. Never deleted. */
+export interface Service {id:string;name:string;isDefault:boolean;archived:boolean;version:number;domains:number;senders:number;apiKeys:number;
+  mailboxes:number}
+function service(value:unknown):Service{
+  const x=(value??{}) as Partial<Service>;
+  const counted=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
+  if(!nonemptyId(x.id)||typeof x.name!=="string"||!x.name||x.name.length>80||typeof x.isDefault!=="boolean"||typeof x.archived!=="boolean"||
+    !counted(x.version)||!counted(x.domains)||!counted(x.senders)||!counted(x.apiKeys)||!counted(x.mailboxes))throw new ApiFailure(0);
+  return {id:x.id,name:x.name,isDefault:x.isDefault,archived:x.archived,version:x.version,domains:x.domains,senders:x.senders,
+    apiKeys:x.apiKeys,mailboxes:x.mailboxes};
+}
+const services="/api/admin/organizations/current/services";
+export const validServiceName=(name:string)=>{
+  const trimmed=name.trim();
+  return trimmed.length>=1&&trimmed.length<=80&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(name);
+};
+export async function listServices():Promise<Service[]>{
+  const v=await request(services,"GET");
+  if(!Array.isArray(v)||v.length>50)throw new ApiFailure(0);
+  return v.map(service);
+}
+export async function createService(name:string):Promise<void>{await request(services,"POST",{name:name.trim()},await token());}
+const serviceChange=async(id:string,change:"rename"|"archive"|"restore",body:object)=>{
+  if(!nonemptyId(id))throw new ApiFailure(400);
+  await request(services+"/"+id+"/"+change,"POST",body,await token());
+};
+export const renameService=(id:string,name:string,version:number)=>serviceChange(id,"rename",{name:name.trim(),version});
+export const archiveService=(id:string,version:number)=>serviceChange(id,"archive",{version});
+export const restoreService=(id:string,version:number)=>serviceChange(id,"restore",{version});
+
 export async function listAudit(tenantId:string,limit:50|100=50):Promise<AuditEvent[]>{
  if(!nonemptyId(tenantId)||(limit!==50&&limit!==100))throw new ApiFailure(400);
  const v=await request(currentOrganization+"/audit?limit="+limit,"GET");
@@ -948,7 +995,7 @@ export const encryptions=["none","unverified","verified"] as const;
 export type Encryption=typeof encryptions[number];
 export interface MessageDelivery {transport:TransportKind;state:typeof unitStates[number];attempts:number;nextAttemptAt:string|null;
   expiresAt:string;reason:string|null;tls:Encryption|null}
-export interface Message {id:string;createdAt:string;origin:"api_key"|"portal_test"|"mailbox";state:MessageState;failure:string|null;
+export interface Message extends Scoped {id:string;createdAt:string;origin:"api_key"|"portal_test"|"mailbox";state:MessageState;failure:string|null;
   from:string;subject:string|null;retained:boolean;recipients:MessageRecipient[];deliveries:MessageDelivery[];
   /** Only in the detail of one message, oldest first. */
   events:MessageEvent[]}
@@ -960,7 +1007,7 @@ export const eventReasons=["mailbox_unknown","rejected","domain_invalid","null_m
 export interface MessageEvent {sequence:number;type:typeof eventTypes[number];occurredAt:string;recipientIndex:number|null;
   smtpCode:number|null;enhancedStatus:string|null;reason:typeof eventReasons[number]|null}
 export interface MessagePage {items:Message[];next:string|null}
-export interface MessageFilter {state:MessageState|"";sender:string;from:string;after:string}
+export interface MessageFilter {state:MessageState|"";sender:string;from:string;after:string;serviceId?:string}
 
 const code=(x:unknown):x is string=>typeof x==="string"&&/^[a-z_]{1,64}$/.test(x);
 const instantOrNull=(x:unknown):x is string|null=>x===null||validDate(x);
@@ -1003,7 +1050,7 @@ function message(value:unknown):Message{
     !(x.events===undefined||Array.isArray(x.events)&&x.events.length<=1000))throw new ApiFailure(0);
   return {id:x.id,createdAt:x.createdAt,origin:x.origin,state:x.state,failure:x.failure,from:x.from,subject:x.subject,
     retained:x.retained,recipients:x.recipients.map(messageRecipient),deliveries:x.deliveries.map(messageDelivery),
-    events:(x.events??[]).map(messageEvent)};
+    events:(x.events??[]).map(messageEvent),...serviceOf(x.serviceId)};
 }
 const messages="/api/admin/email/messages";
 export const messagePageSize=25;
@@ -1011,7 +1058,7 @@ export async function listMessages(filter:MessageFilter):Promise<MessagePage>{
   if(filter.after&&!nonemptyId(filter.after)||filter.sender&&!nonemptyId(filter.sender))throw new ApiFailure(400);
   // The edge admits these parameters only, in this order.
   const query="?limit="+messagePageSize+(filter.after?"&after="+filter.after:"")+(filter.state?"&state="+filter.state:"")+
-    (filter.sender?"&sender="+filter.sender:"")+(filter.from?"&from="+filter.from:"");
+    (filter.sender?"&sender="+filter.sender:"")+(filter.from?"&from="+filter.from:"")+ofService(filter.serviceId);
   const v=await request(messages+query,"GET");
   if(!v||typeof v!=="object")throw new ApiFailure(0);
   const x=v as Partial<MessagePage>;
@@ -1032,7 +1079,7 @@ export async function sendTestMessage(senderId:string,recipient:string):Promise<
 
 export const versionStates=["draft","published","retired"] as const;
 export type VersionState=typeof versionStates[number];
-export interface TemplateSummary {id:string;name:string;currentVersion:number|null;draftVersion:number|null;archived:boolean;revision:number}
+export interface TemplateSummary extends Scoped {id:string;name:string;currentVersion:number|null;draftVersion:number|null;archived:boolean;revision:number}
 export interface TemplateUsage {allSenders:boolean;senderIds:string[];allKeys:boolean;keyIds:string[]}
 export interface VersionSummary {number:number;state:VersionState;revision:number;publishedAt:string|null}
 export interface TemplateDetail extends TemplateSummary {usage:TemplateUsage;versions:VersionSummary[]}
@@ -1051,7 +1098,8 @@ function templateSummary(value:unknown):TemplateSummary{
   const x=value as Partial<TemplateSummary>;
   if(!nonemptyId(x.id)||typeof x.name!=="string"||x.name.length>80||!numberOrNull(x.currentVersion)||!numberOrNull(x.draftVersion)||
     typeof x.archived!=="boolean"||!whole(x.revision))throw new ApiFailure(0);
-  return {id:x.id,name:x.name,currentVersion:x.currentVersion,draftVersion:x.draftVersion,archived:x.archived,revision:x.revision};
+  return {id:x.id,name:x.name,currentVersion:x.currentVersion,draftVersion:x.draftVersion,archived:x.archived,revision:x.revision,
+    ...serviceOf(x.serviceId)};
 }
 function versionSummary(value:unknown):VersionSummary{
   if(!value||typeof value!=="object")throw new ApiFailure(0);
@@ -1079,14 +1127,16 @@ function templatePath(id:string,rest=""):string{
   if(!nonemptyId(id))throw new ApiFailure(400);
   return templates+"/"+id+rest;
 }
-export async function listTemplates(after?:string):Promise<TemplateSummary[]>{
+export async function listTemplates(after?:string,serviceId?:string):Promise<TemplateSummary[]>{
   if(after&&!nonemptyId(after))throw new ApiFailure(400);
-  const v=await request(templates+"?limit="+templatePageSize+(after?"&after="+after:""),"GET");
+  const v=await request(templates+"?limit="+templatePageSize+(after?"&after="+after:"")+ofService(serviceId),"GET");
   if(!Array.isArray(v)||v.length>templatePageSize)throw new ApiFailure(0);
   return v.map(templateSummary);
 }
 const change=async(path:string,body:object)=>request(path,"POST",body,await token());
-export async function createTemplate(name:string):Promise<TemplateDetail>{return templateDetail(await change(templates,{name}));}
+export async function createTemplate(name:string,serviceId?:string):Promise<TemplateDetail>{
+  return templateDetail(await change(templates,{name,...into(serviceId)}));
+}
 export async function readTemplate(id:string):Promise<TemplateDetail>{return templateDetail(await request(templatePath(id),"GET"));}
 export async function readTemplateVersion(id:string,number:number):Promise<TemplateVersion>{
   return templateVersion(await request(templatePath(id,"/versions/"+number),"GET"));
@@ -1228,15 +1278,15 @@ export async function checkSenderReadiness(domainId:string):Promise<SenderReadin
 
 // Mailboxes, aliases, mailbox users and receiving domains (MailAdminEndpoints.cs). Never message content.
 export type MailDomainState="disabled"|"pending_mx"|"active";
-export interface MailDomain {domainId:string;name:string;verified:boolean;state:MailDomainState;
+export interface MailDomain extends Scoped {domainId:string;name:string;verified:boolean;state:MailDomainState;
   postmasterMailboxId:string|null;catchAllMailboxId:string|null;mxCheckedAt:string|null}
-export interface Mailbox {id:string;kind:"user"|"shared";address:string;displayName:string;ownerUserId:string|null;enabled:boolean;hold:boolean;
+export interface Mailbox extends Scoped {id:string;kind:"user"|"shared";address:string;displayName:string;ownerUserId:string|null;enabled:boolean;hold:boolean;
   usedBytes:number;quotaBytes:number;messages:number;quotaMessages:number;retentionDays:number|null}
 export interface MailAccess {userId:string;read:boolean;write:boolean;sendAs:boolean}
 export const mailFolders=["inbox","drafts","sent","trash","junk","archive",""] as const;
 export interface MailArrival {receivedAt:string;size:number;junk:boolean;spf:string;dkim:string;dmarc:string;scanned:boolean}
 export interface MailboxDetail {mailbox:Mailbox;grants:MailAccess[];folders:{folder:typeof mailFolders[number];messages:number;unread:number}[];recent:MailArrival[]}
-export interface MailAlias {id:string;address:string;enabled:boolean;mailboxIds:string[]}
+export interface MailAlias extends Scoped {id:string;address:string;enabled:boolean;mailboxIds:string[]}
 export interface MailUser {id:string;login:string;displayName:string;enabled:boolean}
 export interface MailSettings {malwareScanRequired:boolean;maxMessageBytes:number;dmarcRejectToJunk:boolean;allowedSenders:string[];
   blockedSenders:string[];defaultQuotaBytes:number;defaultQuotaMessages:number;trashJunkDays:number;retentionDays:number|null;
@@ -1256,7 +1306,7 @@ function mailDomain(value:unknown):MailDomain{
   if(!nonemptyId(x.domainId)||!text(x.name,253)||typeof x.verified!=="boolean"||!oneOf(x.state,["disabled","pending_mx","active"] as const)||
     !optionalId(x.postmasterMailboxId)||!optionalId(x.catchAllMailboxId)||!(x.mxCheckedAt===null||validDate(x.mxCheckedAt)))throw new ApiFailure(0);
   return {domainId:x.domainId,name:x.name,verified:x.verified,state:x.state,postmasterMailboxId:x.postmasterMailboxId,
-    catchAllMailboxId:x.catchAllMailboxId,mxCheckedAt:x.mxCheckedAt};
+    catchAllMailboxId:x.catchAllMailboxId,mxCheckedAt:x.mxCheckedAt,...serviceOf(x.serviceId)};
 }
 function mailbox(value:unknown):Mailbox{
   const x=object<Mailbox>(value);
@@ -1264,7 +1314,8 @@ function mailbox(value:unknown):Mailbox{
     typeof x.enabled!=="boolean"||typeof x.hold!=="boolean"||!count(x.usedBytes)||!count(x.quotaBytes)||!count(x.messages)||
     !count(x.quotaMessages)||!(x.retentionDays===null||count(x.retentionDays)))throw new ApiFailure(0);
   return {id:x.id,kind:x.kind,address:x.address,displayName:x.displayName,ownerUserId:x.ownerUserId,enabled:x.enabled,hold:x.hold,
-    usedBytes:x.usedBytes,quotaBytes:x.quotaBytes,messages:x.messages,quotaMessages:x.quotaMessages,retentionDays:x.retentionDays};
+    usedBytes:x.usedBytes,quotaBytes:x.quotaBytes,messages:x.messages,quotaMessages:x.quotaMessages,retentionDays:x.retentionDays,
+    ...serviceOf(x.serviceId)};
 }
 function mailboxDetail(value:unknown):MailboxDetail{
   const x=object<MailboxDetail>(value);
@@ -1289,7 +1340,8 @@ function mailboxDetail(value:unknown):MailboxDetail{
 function mailAlias(value:unknown):MailAlias{
   const x=object<MailAlias>(value);
   if(!nonemptyId(x.id)||!text(x.address,254)||typeof x.enabled!=="boolean")throw new ApiFailure(0);
-  return {id:x.id,address:x.address,enabled:x.enabled,mailboxIds:list(x.mailboxIds,100,id=>{if(!nonemptyId(id))throw new ApiFailure(0);return id;})};
+  return {id:x.id,address:x.address,enabled:x.enabled,mailboxIds:list(x.mailboxIds,100,id=>{if(!nonemptyId(id))throw new ApiFailure(0);return id;}),
+    ...serviceOf(x.serviceId)};
 }
 function mailUser(value:unknown):MailUser{
   const x=object<MailUser>(value);
@@ -1311,8 +1363,8 @@ const mail="/api/admin/mail";
 const mailId=(id:string)=>{if(!nonemptyId(id))throw new ApiFailure(400);return id;};
 const mailPost=async(path:string,body:unknown)=>request(mail+path,"POST",body,await token());
 const created=(value:unknown)=>{const x=object<{id:string}>(value);if(!nonemptyId(x.id))throw new ApiFailure(0);return x.id;};
-export async function listMailDomains():Promise<{mxHost:string|null;domains:MailDomain[]}>{
-  const x=object<{mxHost:unknown;domains:unknown}>(await request(mail+"/domains","GET"));
+export async function listMailDomains(serviceId?:string):Promise<{mxHost:string|null;domains:MailDomain[]}>{
+  const x=object<{mxHost:unknown;domains:unknown}>(await request(mail+"/domains"+ofService(serviceId,"?"),"GET"));
   if(!(x.mxHost===null||text(x.mxHost,253)))throw new ApiFailure(0);
   return {mxHost:x.mxHost,domains:list(x.domains,1000,mailDomain)};
 }
@@ -1320,8 +1372,8 @@ export async function enableMailDomain(id:string,postmasterMailboxId:string){awa
 export async function checkMailDomain(id:string){await mailPost("/domains/"+mailId(id)+"/check",{});}
 export async function disableMailDomain(id:string){await mailPost("/domains/"+mailId(id)+"/disable",{});}
 export async function setCatchAll(id:string,mailboxId:string|null){await mailPost("/domains/"+mailId(id)+"/catch-all",{mailboxId});}
-export async function listMailboxes():Promise<Mailbox[]>{
-  return list(object<{mailboxes:unknown}>(await request(mail+"/mailboxes","GET")).mailboxes,10000,mailbox);
+export async function listMailboxes(serviceId?:string):Promise<Mailbox[]>{
+  return list(object<{mailboxes:unknown}>(await request(mail+"/mailboxes"+ofService(serviceId,"?"),"GET")).mailboxes,10000,mailbox);
 }
 export async function readMailbox(id:string):Promise<MailboxDetail>{return mailboxDetail(await request(mail+"/mailboxes/"+mailId(id),"GET"));}
 export interface NewMailbox {domainId:string;localPart:string;kind:"user"|"shared";displayName:string;ownerUserId:string|null;
@@ -1332,8 +1384,8 @@ export interface MailboxChanges {displayName:string;enabled:boolean;hold:boolean
 export async function updateMailbox(id:string,value:MailboxChanges){await mailPost("/mailboxes/"+mailId(id),value);}
 export async function deleteMailbox(id:string){await mailPost("/mailboxes/"+mailId(id)+"/delete",{});}
 export async function setMailboxAccess(id:string,value:MailAccess){await mailPost("/mailboxes/"+mailId(id)+"/access",value);}
-export async function listAliases():Promise<MailAlias[]>{
-  return list(object<{aliases:unknown}>(await request(mail+"/aliases","GET")).aliases,10000,mailAlias);
+export async function listAliases(serviceId?:string):Promise<MailAlias[]>{
+  return list(object<{aliases:unknown}>(await request(mail+"/aliases"+ofService(serviceId,"?"),"GET")).aliases,10000,mailAlias);
 }
 export async function createAlias(value:{domainId:string;localPart:string;mailboxIds:string[];reuseDeletedAddress:boolean}){
   return created(await mailPost("/aliases",value));
@@ -1527,10 +1579,14 @@ export interface Rating {ratedPau:number|null;includedQuantity:number|null;billa
 export interface UsageReport {meter:string;tagCode:string;quantity:number;createdAt:string;reportedAt:string|null;error:string|null;rating:Rating|null}
 export interface MeterUsage {meter:string|null;tagCode:string|null;allowance:Allowance|null;reportedUnits:number;pendingUnits:number}
 export interface TagUsage extends Rating {meter:string|null;tagCode:string;quantity:number|null}
-export interface UsageDay {date:string;tags:TagUsage[];usageEvent:{quantity:number|null;status:string|null}|null}
+export interface UsageDay {date:string;tags:TagUsage[];usageEvent:{quantity:number|null;status:string|null;feePau:number|null}|null}
+/** What one service was counted in the current period: a quantity, never a cost. */
+export interface ServiceUsage {serviceId:string;name:string;archived:boolean;meter:string;units:number}
+/** The recurring fee as the billing service gave it. An older one gives none. */
+export interface Fee {accrual:string|null;monthlyPau:number|null;accruedPau:number|null;periodStart:string|null;periodEnd:string|null}
 export interface Subscription {subscriptionId:string;state:SubscriptionState;planId:string|null;seats:number|null;isTest:boolean;
   isFreeTrial:boolean;termStart:string|null;termEnd:string|null;statusCheckedAt:string|null;
-  meters:MeterUsage[];billed:boolean|null;usageReadAt:string|null;days:UsageDay[];reports:UsageReport[]}
+  meters:MeterUsage[];billed:boolean|null;usageReadAt:string|null;days:UsageDay[];reports:UsageReport[];services:ServiceUsage[];fee:Fee|null}
 export interface ListedSubscription {subscriptionId:string;organizationName:string|null;state:SubscriptionState;planId:string|null;
   isTest:boolean;problem:string|null;confirmError:string|null;statusError:string|null;statusCheckedAt:string|null;reportError:string|null;
   usageReadError:string|null;usageReadAt:string|null;pending:{meter:string;units:number;oldestAt:string|null}[];
@@ -1563,7 +1619,7 @@ const usageDays=(x:unknown):UsageDay[]=>items(x,100).map(day=>{
   const sent=day.usageEvent as Item|null|undefined;
   return {date:required(day.date),
     tags:items(day.tags??[],20).map(t=>({meter:shortText(t.meter,40),tagCode:required(t.tagCode),quantity:amount(t.quantity),...rating(t)})),
-    usageEvent:sent?{quantity:amount(sent.quantity),status:shortText(sent.status,40)}:null};
+    usageEvent:sent?{quantity:amount(sent.quantity),status:shortText(sent.status,40),feePau:amount(sent.feePau)}:null};
 });
 export async function readSubscription():Promise<Subscription>{
   const x=await request("/api/admin/marketplace/subscription","GET") as Item|null;
@@ -1575,6 +1631,10 @@ export async function readSubscription():Promise<Subscription>{
       allowance:m.allowance?allowanceOf(m.allowance as Item):null,
       reportedUnits:quantity(m.reportedUnits),pendingUnits:quantity(m.pendingUnits)})),
     billed:typeof x.billed==="boolean"?x.billed:null,usageReadAt:moment(x.usageReadAt),days:usageDays(x.days),
+    services:items(x.services??[],1000).map(s=>({serviceId:required(s.serviceId),name:required(s.name),archived:s.archived===true,
+      meter:required(s.meter),units:quantity(s.units)})),
+    fee:x.fee?((f:Item)=>({accrual:shortText(f.accrual,64),monthlyPau:amount(f.monthlyPau),accruedPau:amount(f.accruedPau),
+      periodStart:moment(f.periodStart),periodEnd:moment(f.periodEnd)}))(x.fee as Item):null,
     reports:items(x.reports,50).map(r=>{
       if(!validDate(r.createdAt))throw new ApiFailure(0);
       return {meter:required(r.meter),tagCode:required(r.tagCode),quantity:quantity(r.quantity),createdAt:r.createdAt,

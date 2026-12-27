@@ -7,6 +7,8 @@ import {Language,TextKey,translate} from "./i18n";
 const actions:Record<string,TextKey>={
  "organization.created":"auditOrganizationCreated","organization.renamed":"auditOrganizationRenamed",
  "organization.suspended":"auditOrganizationSuspended","organization.reactivated":"auditOrganizationReactivated",
+ "service.created":"auditServiceCreated","service.renamed":"auditServiceRenamed","service.archived":"auditServiceArchived",
+ "service.restored":"auditServiceRestored",
  "administrator.bootstrapped":"auditAdminBootstrapped","administrator.password_changed":"auditPasswordChanged",
  "administrator.password_reset":"auditPasswordReset","administrator.recovered":"auditAdminRecovered",
  "administrator.mfa_enrolled":"auditMfaEnrolled","administrator.mfa_replaced":"auditMfaReplaced",

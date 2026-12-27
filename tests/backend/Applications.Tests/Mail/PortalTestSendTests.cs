@@ -142,7 +142,7 @@ public sealed class PortalTestSendTests : PostgresHostFixture
     public async Task The_tenant_role_needs_only_the_three_message_functions()
     {
         await using var lab = await LabAsync();
-        var connection = await lab.RoleAsync("rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), "
+        var connection = await lab.RoleAsync("rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer,uuid), "
             + "rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text)");
         await using var restricted = TenantDatabase.FromDedicatedSource(NpgsqlDataSource.Create(connection));
         var store = new PostgresMessageQueryStore(restricted);

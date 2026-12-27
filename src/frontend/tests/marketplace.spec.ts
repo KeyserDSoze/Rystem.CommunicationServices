@@ -110,7 +110,7 @@ test("an organization sees its plan, its allowance and what was reported",async(
   await expect(page.getByRole("heading",{level:1})).toHaveText("Subscription and usage");
   const main=page.getByRole("main");
   for(const text of ["Plan: business","Status: Active","Test purchase","Included in the plan: 1,000","Used: 1,015","Remaining: 0",
-    "Beyond the plan: 15","Reported by this service in this period: 1,012","Accepted, not reported yet: 5",
+    "Beyond the plan: 15","Reported for billing in this period: 1,012","Accepted, not reported yet: 5",
     "Each recipient of an accepted message counts as one email."])
     await expect(main.getByText(text,{exact:false}).first()).toBeVisible();
   await expect(main.getByText("not accepted yet, will be sent again",{exact:false})).toBeVisible();
@@ -172,7 +172,7 @@ test("every meter of the subscription is shown",async({page})=>{
   await portal(page,shows({meters:[meter,{meter:"storage",tagCode:"storage_gb",allowance:null,reportedUnits:4,pendingUnits:1}]}));
   await button(page,"Subscription section").click();
   const main=page.getByRole("main");
-  for(const text of ["storage_gb","Reported by this service in this period: 4","Accepted, not reported yet: 1"])
+  for(const text of ["storage_gb","Reported for billing in this period: 4","Accepted, not reported yet: 1"])
     await expect(main.getByText(text,{exact:true}).first()).toBeVisible();
 });
 
@@ -191,7 +191,7 @@ test("a plan without included emails says so instead of waiting for figures",asy
   await button(page,"Subscription section").click();
   const main=page.getByRole("main");
   await expect(main.getByText("The plan includes no emails in advance.",{exact:true})).toBeVisible();
-  await expect(main.getByText("Reported by this service in this period: 1,012",{exact:true})).toBeVisible();
+  await expect(main.getByText("Reported for billing in this period: 1,012",{exact:true})).toBeVisible();
   await expect(main.getByText("not available yet",{exact:false})).toHaveCount(0);
   await button(page,"Italiano").click();
   await expect(main.getByText("Il piano non include email prestabilite.",{exact:true})).toBeVisible();
@@ -201,7 +201,7 @@ test("a plan without included emails says so instead of waiting for figures",asy
 test("the period of the allowance is enough to count in",async({page})=>{
   await portal(page,shows({termStart:null,termEnd:null}));
   await button(page,"Subscription section").click();
-  await expect(page.getByRole("main").getByText("Reported by this service in this period: 1,012",{exact:true})).toBeVisible();
+  await expect(page.getByRole("main").getByText("Reported for billing in this period: 1,012",{exact:true})).toBeVisible();
 });
 
 // Without a term or an allowance there is no period to count in: the figure is the total.
@@ -209,10 +209,10 @@ test("without a period from the billing service the reported emails are a total"
   await portal(page,shows({meters:[{...meter,allowance:null}],termStart:null,termEnd:null}));
   await button(page,"Subscription section").click();
   const main=page.getByRole("main");
-  await expect(main.getByText("Reported by this service so far: 1,012",{exact:true})).toBeVisible();
+  await expect(main.getByText("Reported for billing so far: 1,012",{exact:true})).toBeVisible();
   await expect(main.getByText("in this period",{exact:false})).toHaveCount(0);
   await button(page,"Italiano").click();
-  await expect(main.getByText("Comunicate da questo servizio finora: 1.012",{exact:true})).toBeVisible();
+  await expect(main.getByText("Comunicate per la fatturazione finora: 1.012",{exact:true})).toBeVisible();
 });
 
 test("an organization without a subscription has no such section",async({page})=>{

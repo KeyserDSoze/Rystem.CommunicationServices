@@ -24,6 +24,7 @@ async function portal(page:Page,platform=false){
       limits:{destinationSessions:2,destinationPerMinute:30,addressSessions:20,tenantConcurrent:10,tenantPerMinute:100},warmupCaps:[50],revision:1,preflightRequestedAt:null,addresses:[],nodes:[]});
     if(path.endsWith("/organizations"))return json([{id:tenantId,name:"Platform",createdAt:at,active:true}]);
     if(path.endsWith("/organizations/current"))return json({id:tenantId,name:"Example",createdAt:at});
+    if(path.endsWith("/organizations/current/services"))return json([{id,name:"Main",isDefault:true,archived:false,version:0,domains:1,senders:1,apiKeys:1,mailboxes:0}]);
     if(path.endsWith("/administrators"))return json([{id,tenantId,username:"owner",enabled:true,mustChangePassword:false,isPlatformAdministrator:platform}]);
     if(path.endsWith("/audit"))return json([]);
     if(path.endsWith("/auth/mfa"))return json({enrolled:true,recoveryCodesRemaining:7});
@@ -41,14 +42,16 @@ const sections:[string,string,string,string[]][]=[
   ["Suppressions","No suppressions on this page.","Refresh suppressions and hold",["POST email/suppressions/list","GET email/suppressions/hold","POST email/unsubscribes/list"]],
   ["Delivery","Delivery option in use: Platform relay","Refresh delivery settings",["GET email/transport"]],
   ["Membership","Password changed","Refresh administrators",["GET organizations/current/administrators","GET organizations/current"]],
+  ["Services","First service: it can't be archived.","Refresh services",["GET organizations/current/services"]],
   ["Audit","No recent audit events.","Latest 50 events",["GET organizations/current/audit"]],
   ["Account","Unused recovery codes: 7","Refresh second factor status",["GET auth/mfa"]]];
 
 for(const [name,shown,refresh,expected] of sections){
   test(name+" loads when opened and can be refreshed",async({page})=>{
     const calls=await portal(page);
-    // The overview reads its own status when the portal opens.
+    // The overview reads its own status when the portal opens, and the portal the organization's services.
     await expect.poll(()=>calls).toContain("GET email/readiness");
+    await expect.poll(()=>calls).toContain("GET organizations/current/services");
     calls.length=0;
     await button(page,name+" section").click();
     await expect(page.getByText(shown,{exact:false}).first()).toBeVisible();
@@ -63,6 +66,7 @@ for(const [name,shown,refresh,expected] of sections){
 test("platform sections load when opened",async({page})=>{
   const calls=await portal(page,true);
   await expect.poll(()=>calls).toContain("GET email/readiness");
+  await expect.poll(()=>calls).toContain("GET organizations/current/services");
   calls.length=0;
   await button(page,"Organizations section").click();
   await expect(page.getByText("Platform",{exact:true}).first()).toBeVisible();

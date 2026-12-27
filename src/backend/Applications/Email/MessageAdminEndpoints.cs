@@ -20,14 +20,14 @@ public static class MessageAdminEndpoints
     }
 
     private static async Task<IResult> List(HttpContext http, IMessageQueryStore store, int? limit, Guid? after, string? state,
-        Guid? sender, string? from, string? to, CancellationToken ct)
+        Guid? sender, string? from, string? to, Guid? serviceId, CancellationToken ct)
     {
         if (limit is < 1 or > MaximumPage || after == Guid.Empty || sender == Guid.Empty ||
             state is not null && !MessageStates.All.Contains(state, StringComparer.Ordinal) ||
             !TryInstant(from, out var since) || !TryInstant(to, out var until))
             return AdminError.Result(StatusCodes.Status400BadRequest, AdminError.InvalidRequest);
         return Results.Ok(await store.ListAsync(TransportEndpoints.Actor(http),
-            new(state, sender, since, until, after, limit ?? DefaultPage), ct));
+            new(state, sender, since, until, after, limit ?? DefaultPage, serviceId), ct));
     }
 
     private static async Task<IResult> Read(Guid id, HttpContext http, IMessageQueryStore store, IMailEventReader events,
@@ -65,6 +65,7 @@ public static class MessageAdminEndpoints
             case TestSendStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
             case TestSendStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
             case TestSendStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
+            case TestSendStatus.ServiceArchived: return Conflict(AdminError.ServiceArchived);
             case TestSendStatus.LimitReached:
                 http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
                     .ToString(CultureInfo.InvariantCulture);

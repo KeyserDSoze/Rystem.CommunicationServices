@@ -308,13 +308,14 @@ public sealed class TemplateTestSendTests : PostgresHostFixture
             INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
                 VALUES ('{tenant}','{administrator}','admin','unused',false,0);
             """);
-        await using var source = NpgsqlDataSource.Create(ScopedConnection);
-        var scoped = new TenantDatabase(source, null);
-        var actor = new MembershipActor(tenant, administrator, 0);
-        var templates = Templates(scoped);
-        var id = (await templates.CreateAsync(actor, "Kept", Ct)).Template!.Summary.Id;
-        Assert.Equal(DomainStatus.Success, (await templates.CreateDraftAsync(actor, id, 0, null, Ct)).Status);
+        // Written as schema 58 had them: the template store follows the current schema only.
+        var id = Guid.NewGuid();
+        await Execute($"""
+            INSERT INTO email_templates(tenant_id,id,name,revision) VALUES ('{tenant}','{id}','Kept',1);
+            INSERT INTO email_template_versions(tenant_id,template_id,number,revision) VALUES ('{tenant}','{id}',1,1);
+            """);
 
+        await using var source = NpgsqlDataSource.Create(ScopedConnection);
         var store = new PostgresAdministratorStore(source);
         await store.MigrateAsync();
         await store.MigrateAsync();

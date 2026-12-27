@@ -589,13 +589,13 @@ The key encrypts the stored passwords: losing it means entering them again. With
 
 Delivery is retried until the organization's retry window (1–120 hours, default 120) ends; there is no attempt limit. Messages queued before the upgrade keep at least 24 hours. No table privilege is added to any role.
 
-### Schema 56: messages in the portal and test messages (ADR 0265)
+### Schema 56: messages in the portal and test messages (ADR 0265, updated by schema 72)
 
 Stop the application and the workers, run the initialization of section 1, then grant the new functions to the tenant role only:
 
 ```sql
 GRANT EXECUTE ON FUNCTION
-    rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer),
+    rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer, uuid),
     rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text)
 TO rystem_tenant;
@@ -740,3 +740,11 @@ Existing DNS connections keep writing TXT and MX only; connect a zone again to l
 Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it now needs `RYSTEM_MARKETPLACE_PASSWORD` for the new login `rystem_marketplace`, also where nothing is sold) and `provision.sh grant` with the same optional variables as before, copy the updated `nginx.conf`, `email-proxy.conf` and `admin-nginx.conf`, and start the new images of every process together. Existing organizations, mail and keys are unchanged: an organization that has no subscription has no new rule. The [marketplace mode](marketplace.md) stays off until configured.
 
 By hand: apply every file under `deploy/database/roles/` again. `rystem_marketplace` gets exactly `roles/rystem_marketplace.sql` (functions only, no table); `rystem_auth` gets two functions and `rystem_tenant` read access to its own subscription and usage, both in their files. A process refuses a role with more or less.
+
+### Schema 72: services inside an organization (ADR 0277)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh grant` with the same optional variables as before (no new login), copy the updated `admin-nginx.conf` and start the new images of every process together. The initialization writes the service on every existing domain, sender, key, template, mailbox, alias, message and usage record, so allow time for it where many messages are retained.
+
+Every organization gets a first [service](../specs/014-organization-services/spec.md), named after it, and everything it has goes into it. Keys, senders, templates, mailboxes and queued messages keep working; applications using the send API or SMTP change nothing.
+
+By hand: apply every file under `deploy/database/roles/` again. `rystem_tenant` gets read, add and rename or archive access to `organization_services`, the `service_id` column where it inserts or reads by column, and the new signature of `rystem_admin_message_list` (the old function is dropped). No other role changes. A process refuses a role with more or less. Rolling back means restoring the backup.

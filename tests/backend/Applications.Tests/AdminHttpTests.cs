@@ -836,15 +836,12 @@ public sealed class AdminHttpTests : PostgresHostFixture
             INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
                 VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
             """);
-        var policy=new DomainAdmissionPolicy(allowTestDomains:true);
         await using var source=NpgsqlDataSource.Create(ScopedConnection);
-        await using var scoped=new TenantDatabase(source,null);
-        var actor=new MembershipActor(tenant,admin,0);
-        // The current sender store expects the latest columns, so the old row is written directly.
+        // The current stores expect the latest columns, so the old rows are written without them.
         var sender=Guid.NewGuid();
         await Execute($"INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domain}','sender@mail.test')");
-        var issued=await new PostgresApiKeyStore(scoped,policy).IssueAsync(actor,"Upgrade",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
-        var secret=issued.Credential!.RevealOnce()!;
+        var issued=await OlderSchema.IssueKeyAsync(db,tenant,admin,sender);
+        var secret=issued.RevealOnce()!;
         async Task<Guid> Legacy(string key,string? html)
         {
             var submission=EmailSubmission.TryCreate(sender,"sender@mail.test",["first@example.org","second@example.net"],
@@ -855,7 +852,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     ARRAY['first@example.org','second@example.net'],'Synthetic SMTP acceptance','Synthetic body',@html,@version)
                 """,db);
             cmd.Parameters.AddWithValue("tenant",tenant);
-            cmd.Parameters.AddWithValue("key",issued.Key!.Id);
+            cmd.Parameters.AddWithValue("key",issued.Id);
             cmd.Parameters.AddWithValue("sender",sender);
             cmd.Parameters.AddWithValue("domain",domain);
             cmd.Parameters.AddWithValue("idempotency",key);
@@ -975,7 +972,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
         await using var source=NpgsqlDataSource.Create(ScopedConnection);
         await using var scoped=new TenantDatabase(source,null);
         var actor=new MembershipActor(tenant,admin,0);
-        var issued=await new PostgresApiKeyStore(scoped,policy).IssueAsync(actor,"Upgrade",30,[new("email.send",GrantTarget.Sender,sender)],CancellationToken.None);
+        var issued=await OlderSchema.IssueKeyAsync(db,tenant,admin,sender);
         var submission=EmailSubmission.TryCreate(sender,"sender@mail.test",["first@example.org"],"Subject","Body","queued")!;
         Guid queued;
         await using(var cmd=new NpgsqlCommand("""
@@ -985,7 +982,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             """,db))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);
-            cmd.Parameters.AddWithValue("key",issued.Key!.Id);
+            cmd.Parameters.AddWithValue("key",issued.Id);
             cmd.Parameters.AddWithValue("sender",sender);
             cmd.Parameters.AddWithValue("domain",domain);
             cmd.Parameters.AddWithValue("fingerprint",submission.CopyFingerprint());
@@ -1034,7 +1031,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             var lease=EmailSubmission.TryCreate(sender,"sender@mail.test",["first@example.org"],"Subject","Body","after")!;
             await using var outbox=new PostgresEmailOutboxStore(ConnectionFor(enqueue));
             await outbox.ValidateAsync(runtime,tenantDatabase,CancellationToken.None);
-            var fence=new ApiKeySendFence(tenant,issued.Key!.Id,sender,domain,"sender@mail.test","mail.test",0,0,0,null,null);
+            var fence=new ApiKeySendFence(tenant,issued.Id,sender,domain,"sender@mail.test","mail.test",0,0,0,null,null);
             var after=await new EmailOutboxService(outbox,policy).EnqueueAsync(fence,lease,CancellationToken.None);
             Assert.Equal(OutboxEnqueueStatus.Enqueued,after.Status);
             await using var workerStore=new PostgresDeliveryStore(ConnectionFor(worker));
@@ -2140,7 +2137,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_transport_return_path(uuid,uuid,bigint) TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_unsubscribe_list(uuid,uuid,bigint,text,text,integer), rystem_unsubscribe_remove(uuid,uuid,bigint,text,text) TO {role};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
-                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer,uuid), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
                 CREATE FUNCTION check_runtime_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
                     IF current_user <> '{role}' THEN RAISE EXCEPTION 'membership insert did not use tenant role'; END IF;
@@ -2267,15 +2264,16 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_transport_return_path(uuid,uuid,bigint) TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_unsubscribe_list(uuid,uuid,bigint,text,text,integer), rystem_unsubscribe_remove(uuid,uuid,bigint,text,text) TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {scoped};
-                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {scoped};
+                GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer,uuid), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {scoped};
                 GRANT SELECT(tenant_id,domain_id,id,public_key,created_at,publication_version,publication_verified_until,publication_domain_version,lifecycle_state), INSERT(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope), UPDATE(publication_version,publication_verified_until,publication_domain_version,lifecycle_state) ON email_dkim_keys TO {scoped};
                 GRANT SELECT, INSERT ON email_dkim_audit TO {scoped};
                 GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {scoped};
                 GRANT SELECT, INSERT ON email_sender_audit TO {scoped};
-                GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {scoped};
+                GRANT SELECT, INSERT(tenant_id,id,name,service_id), UPDATE(enabled,version) ON email_sender_groups TO {scoped};
+                GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(name,archived_at,version) ON organization_services TO {scoped};
                 GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {scoped};
                 GRANT SELECT, INSERT ON email_sender_group_audit TO {scoped};
-                GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by) ON email_api_keys TO {scoped};
+                GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by,service_id) ON email_api_keys TO {scoped};
                 GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {scoped};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]),
                     rystem_api_key_revoke(uuid,uuid,bigint,uuid),rystem_api_key_rotate(uuid,uuid,bigint,uuid,uuid,bytea,integer) TO {scoped};

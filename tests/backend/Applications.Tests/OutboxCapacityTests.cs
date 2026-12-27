@@ -91,10 +91,9 @@ public sealed class OutboxCapacityTests : PostgresHostFixture
         // Schemas before 47 have no selection; the upgrade selects the platform relay for existing organizations.
         if (await Scalar(source, "SELECT to_regclass('email_transport_configurations') IS NOT NULL") is true)
             await Execute(source, $"INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1)");
-        await using var scoped = new TenantDatabase(source, null);
-        var issued = await new PostgresApiKeyStore(scoped, new DomainAdmissionPolicy(allowTestDomains: true))
-            .IssueAsync(new(tenant, admin, 0), "Capacity", 30, [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None);
-        return new(tenant, issued.Key!.Id, sender, domain, domainName);
+        await using var db = await source.OpenConnectionAsync();
+        var key = await OlderSchema.IssueKeyAsync(db, tenant, admin, sender);
+        return new(tenant, key.Id, sender, domain, domainName);
     }
 
     private static Task Fill(NpgsqlDataSource source, Tenant tenant, string state, int count) => Execute(source, $"""

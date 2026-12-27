@@ -82,6 +82,7 @@ public sealed class PostgresMarketplaceStore(NpgsqlDataSource dataSource) : IMar
         {
             claim.SubscriptionId, claim.Revision, State = state is { } value ? Name(value) : null,
             answer.Status?.PlanId, answer.Status?.TermStart, answer.Status?.TermEnd, answer.Status?.Allowances,
+            answer.Status?.Fee,
             answer.Error, NextSeconds = (int)next.TotalSeconds
         }, Json));
         await command.ExecuteNonQueryAsync(ct);

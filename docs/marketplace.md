@@ -11,7 +11,7 @@ Off by default. A self-run installation behaves as before until it is switched o
 3. A moment later the platform asks the hub to confirm the purchase, and retries until it succeeds. The subscription becomes active and the organization may send.
 4. The buyer opens the portal and uses **Sign in with Microsoft**. They set up their domain, senders and API keys as any organization does. The operator's relay or delivery settings apply.
 5. Every recipient accepted for sending, by the public API or by SMTP submission, is one email. It is recorded in the same database transaction as the acceptance and reported to the hub within a few seconds, with a key that never changes, so a retry is not counted twice.
-6. The customer sees plan, state, included, used and remaining quantity and the [cost](#cost-in-pau) under **Subscription and usage**. The operator sees every subscription, its quantities and cost, what waits to be reported and errors under **Marketplace**.
+6. The customer sees plan, state, included, used and remaining quantity, the [cost and monthly fee](#cost-in-pau) and, with more than one [service](#services-of-a-customer), the emails of each under **Subscription and usage**. The operator sees every subscription, its quantities and cost, what waits to be reported and errors under **Marketplace**.
 
 Each purchase is its own organization, even when the same Microsoft tenant buys twice.
 
@@ -44,11 +44,18 @@ PAU is the hub's unit of cost. The portal shows the hub's figures exactly as rec
 |---|---|---|
 | Included, used, remaining, beyond the plan | the hub's status | five minutes |
 | Cost of each of the latest reports | the hub's answer to the report | at once |
-| Cost by day and tag, and what the hub sent to Microsoft for the day (monthly fee included), for the last 31 days | the hub's reconciliation | hourly, about five minutes after a report, daily once cancelled |
+| Cost by day and tag, what the hub sent to Microsoft for the day (monthly fee included) and the day's share of the fee, for the last 31 days | the hub's reconciliation | hourly, about five minutes after a report, daily once cancelled |
+| Monthly fee, what was charged of it in the current fee period, that period and how it is charged | the hub's status (`fee`) | five minutes; the charged amount moves after the hub closes a day (UTC), so it starts at 0 |
 
 **Not yet rated** means the hub has given no figure: usage still waiting to be reported, or days not read yet.
 
+A hub that does not give a fee shows none. A test or trial subscription the hub does not bill says that the fee is not charged.
+
 Sent e-mail is the only billed item. It is reported under the tag `email_sent`; if the hub names it otherwise, set the installer's `marketplace.email_tag` (chart `marketplace.emailTag`, or `Marketplace__Tags__Email` on the `Dispatch` and `Administration` processes, with the same value). Reports already formed keep their tag.
+
+## Services of a customer
+
+A customer can keep separate [services](../specs/014-organization-services/spec.md), for example one for each application. The subscription is one: the included emails are shared and the cost is of the whole subscription. Usage is reported to the hub for the subscription, without the service. With more than one service the page shows how many emails each sent in the current period, as a quantity only.
 
 ## Set it up
 
@@ -151,8 +158,7 @@ The [local stack](getting-started.md#try-it-on-your-machine) includes a stand-in
 
 ## Limits of this release
 
-- One "service" per organization; per-customer sending limits and automatic abuse suspension are not there yet.
-- A monthly fee of the plan is not shown on its own: it is inside the figure the hub sent to Microsoft for each day (OQ-034).
+- Sending limits per customer or per service, and automatic abuse suspension, are not there yet.
 - Each purchase is its own organization. A person who administers two with the same company name sees two identical names in the organization chooser.
 - The portal shows the plan's period as the hub gives it. For a plan with no included emails, when the hub has no subscription term, it shows the emails reported so far instead of those of a period.
 - The hub allows 300 requests a minute for the key. All replicas share at most 270: when busy, usage is sent less often in larger reports, never lost. Status reads take about 22 a minute per 100 subscriptions, so beyond about 1,000 subscriptions they no longer keep to five minutes. Reading the cost by day takes about 2 a minute per 100 idle subscriptions, at most 20 per 100 that are sending, and waits when the calls are needed for usage.

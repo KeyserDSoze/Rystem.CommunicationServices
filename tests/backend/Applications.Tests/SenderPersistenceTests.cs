@@ -68,10 +68,11 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT SELECT, UPDATE(verification_version) ON email_domains TO {role};
             GRANT SELECT, INSERT(tenant_id,id,domain_id,address,display_name), UPDATE(enabled,version,display_name,profile_version) ON email_senders TO {role};
             GRANT SELECT, INSERT ON email_sender_audit TO {role};
-            GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(enabled,version) ON email_sender_groups TO {role};
+            GRANT SELECT, INSERT(tenant_id,id,name,service_id), UPDATE(enabled,version) ON email_sender_groups TO {role};
+            GRANT SELECT, INSERT(tenant_id,id,name), UPDATE(name,archived_at,version) ON organization_services TO {role};
             GRANT SELECT, INSERT, DELETE ON email_sender_group_members TO {role};
             GRANT SELECT, INSERT ON email_sender_group_audit TO {role};
-            GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by) ON email_api_keys TO {role};
+            GRANT SELECT(tenant_id,id,name,created_at,expires_at,revoked_at,replaced_by,service_id) ON email_api_keys TO {role};
             GRANT SELECT ON email_api_key_grants,email_api_key_audit TO {role};
             GRANT EXECUTE ON FUNCTION rystem_api_key_issue(uuid,uuid,bigint,uuid,text,bytea,integer,uuid[],uuid[]) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_api_key_revoke(uuid,uuid,bigint,uuid) TO {role};
@@ -82,7 +83,7 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_transport_return_path(uuid,uuid,bigint) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_unsubscribe_list(uuid,uuid,bigint,text,text,integer), rystem_unsubscribe_remove(uuid,uuid,bigint,text,text) TO {role};
             GRANT EXECUTE ON FUNCTION rystem_readiness(uuid,uuid,bigint) TO {role};
-            GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
+            GRANT EXECUTE ON FUNCTION rystem_transport_read(uuid,uuid,bigint), rystem_transport_save(uuid,uuid,bigint,smallint,text,integer,smallint,text,bytea,text,smallint,integer,bigint), rystem_transport_secret(uuid,uuid,bigint), rystem_transport_selection(uuid), rystem_transport_test_reserve(uuid,uuid,bigint), rystem_transport_direct_dns(uuid,uuid,bigint), rystem_transport_readiness(uuid,uuid,bigint), rystem_transport_readiness_save(uuid,uuid,bigint,uuid,text[]), rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer,uuid), rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_message_events(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_template_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text,text,uuid,integer,bigint,bytea) TO {role};
             """);
         scoped.Username = role;
         scoped.Password = password;

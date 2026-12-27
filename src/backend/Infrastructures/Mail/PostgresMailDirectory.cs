@@ -24,19 +24,22 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
     private const long MebiByte = 1024 * 1024, MaximumQuotaBytes = MebiByte * MebiByte;
     private const string MailboxColumns = """
         m.id, m.kind, a.address, m.display_name, m.owner_principal_id, m.enabled, m.hold, m.used_bytes, m.quota_bytes,
-        m.message_count, m.quota_messages, m.retention_days
+        m.message_count, m.quota_messages, m.retention_days, m.service_id
         """;
     private static readonly string[] SpecialFolders = ["", "inbox", "drafts", "sent", "trash", "junk", "archive"];
 
-    public Task<(MailOutcome Outcome, IReadOnlyList<MailDomainView> Domains)> ListDomainsAsync(MembershipActor actor, CancellationToken ct) =>
+    public Task<(MailOutcome Outcome, IReadOnlyList<MailDomainView> Domains)> ListDomainsAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null) =>
         ListAsync(actor, """
             SELECT d.id, d.name, COALESCE(d.verified_until > statement_timestamp(), false) AND d.enabled,
-                COALESCE(i.state, 0), i.postmaster_mailbox_id, i.catch_all_mailbox_id, i.mx_checked_at
+                COALESCE(i.state, 0), i.postmaster_mailbox_id, i.catch_all_mailbox_id, i.mx_checked_at, d.service_id
             FROM email_domains d LEFT JOIN mail_inbound_domains i ON i.tenant_id = d.tenant_id AND i.domain_id = d.id
-            WHERE d.tenant_id = @tenant AND d.claimed AND NOT d.retired ORDER BY d.name
+            WHERE d.tenant_id = @tenant AND d.claimed AND NOT d.retired AND (@service IS NULL OR d.service_id = @service)
+            ORDER BY d.name
             """, reader => new MailDomainView(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2),
             (InboundState)reader.GetInt32(3), Id(reader, 4), Id(reader, 5),
-            reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6)), ct);
+            reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6), reader.GetGuid(7)), ct,
+            ("service", Nullable(NpgsqlDbType.Uuid, serviceId)));
 
     public Task<MailOutcome> EnableDomainAsync(MembershipActor actor, Guid domainId, Guid postmasterMailboxId, CancellationToken ct) =>
         ChangeAsync(actor, "domain.receiving_enabled", domainId, async scope =>
@@ -44,7 +47,7 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
             var domain = await DomainAsync(scope, actor, domainId, ct);
             if (domain is null) return MailOutcome.NotFound;
             if (!domain.Value.Claimed || !domain.Value.Verified) return MailOutcome.DomainUnavailable;
-            if (!await UsableMailboxAsync(scope, actor, postmasterMailboxId, ct)) return MailOutcome.NotFound;
+            if (!await UsableMailboxAsync(scope, actor, postmasterMailboxId, domain.Value.Service, ct)) return MailOutcome.NotFound;
             await ExecuteAsync(scope, """
                 INSERT INTO mail_inbound_domains(tenant_id, domain_id, name, state, postmaster_mailbox_id)
                     VALUES (@tenant, @domain, @name, 1, @postmaster)
@@ -79,7 +82,8 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
     public Task<MailOutcome> SetCatchAllAsync(MembershipActor actor, Guid domainId, Guid? mailboxId, CancellationToken ct) =>
         ChangeAsync(actor, mailboxId is null ? "domain.catch_all_removed" : "domain.catch_all_set", domainId, async scope =>
         {
-            if (mailboxId is { } id && !await UsableMailboxAsync(scope, actor, id, ct)) return MailOutcome.NotFound;
+            if (mailboxId is { } id && (await DomainAsync(scope, actor, domainId, ct) is not { } domain
+                    || !await UsableMailboxAsync(scope, actor, id, domain.Service, ct))) return MailOutcome.NotFound;
             var changed = await ExecuteAsync(scope, """
                 UPDATE mail_inbound_domains SET catch_all_mailbox_id = @mailbox, version = version + 1
                 WHERE tenant_id = @tenant AND domain_id = @domain
@@ -87,12 +91,14 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
             return changed == 1 ? MailOutcome.Success : MailOutcome.NotFound;
         }, ct);
 
-    public Task<(MailOutcome Outcome, IReadOnlyList<MailboxView> Mailboxes)> ListMailboxesAsync(MembershipActor actor, CancellationToken ct) =>
+    public Task<(MailOutcome Outcome, IReadOnlyList<MailboxView> Mailboxes)> ListMailboxesAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null) =>
         ListAsync(actor, $"""
             SELECT {MailboxColumns} FROM mail_mailboxes m
             JOIN mail_addresses a ON a.tenant_id = m.tenant_id AND a.mailbox_id = m.id
-            WHERE m.tenant_id = @tenant AND m.deleted_at IS NULL ORDER BY a.address LIMIT {MaximumMailboxes}
-            """, Mailbox, ct);
+            WHERE m.tenant_id = @tenant AND m.deleted_at IS NULL AND (@service IS NULL OR m.service_id = @service)
+            ORDER BY a.address LIMIT {MaximumMailboxes}
+            """, Mailbox, ct, ("service", Nullable(NpgsqlDbType.Uuid, serviceId)));
 
     public async Task<(MailOutcome Outcome, MailboxDetail? Detail)> ReadMailboxAsync(MembershipActor actor, Guid id, CancellationToken ct)
     {
@@ -130,7 +136,7 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
         var id = Guid.NewGuid();
         var outcome = await ChangeAsync(actor, "mailbox.created", id, async scope =>
         {
-            var (checkedAddress, address) = await ClaimAddressAsync(scope, actor, mailbox.DomainId, mailbox.LocalPart,
+            var (checkedAddress, address, service) = await ClaimAddressAsync(scope, actor, mailbox.DomainId, mailbox.LocalPart,
                 mailbox.ReuseDeletedAddress, ct);
             if (checkedAddress != MailOutcome.Success) return checkedAddress;
             if (mailbox.OwnerPrincipalId is { } owner && !await ExistsAsync(scope,
@@ -139,12 +145,14 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
             if (await CountAsync(scope, "SELECT count(*) FROM mail_mailboxes WHERE tenant_id = @tenant AND deleted_at IS NULL", actor, ct)
                 >= MaximumMailboxes) return MailOutcome.LimitReached;
             await ExecuteAsync(scope, """
-                INSERT INTO mail_mailboxes(tenant_id, id, kind, display_name, owner_principal_id, quota_bytes, quota_messages)
+                INSERT INTO mail_mailboxes(tenant_id, id, kind, display_name, owner_principal_id, quota_bytes, quota_messages,
+                    service_id)
                 SELECT @tenant, @id, @kind, @name, @owner,
-                    COALESCE(@quota, s.default_quota_bytes, 10737418240), COALESCE(s.default_quota_messages, 1000000)
+                    COALESCE(@quota, s.default_quota_bytes, 10737418240), COALESCE(s.default_quota_messages, 1000000), @service
                 FROM (VALUES (1)) one LEFT JOIN mail_settings s ON s.tenant_id = @tenant
                 """, ct, ("tenant", actor.TenantId), ("id", id), ("kind", (int)mailbox.Kind), ("name", name),
-                ("owner", Nullable(NpgsqlDbType.Uuid, mailbox.OwnerPrincipalId)), ("quota", Nullable(NpgsqlDbType.Bigint, mailbox.QuotaBytes)));
+                ("owner", Nullable(NpgsqlDbType.Uuid, mailbox.OwnerPrincipalId)), ("quota", Nullable(NpgsqlDbType.Bigint, mailbox.QuotaBytes)),
+                ("service", service));
             await ExecuteAsync(scope,
                 "INSERT INTO mail_addresses(address, tenant_id, domain_id, mailbox_id) VALUES (@address, @tenant, @domain, @id)",
                 ct, ("address", address), ("tenant", actor.TenantId), ("domain", mailbox.DomainId), ("id", id));
@@ -215,7 +223,7 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
         {
             if ((rights & ~(MailRights.Read | MailRights.Write | MailRights.SendAs)) != 0) return MailOutcome.Invalid;
             if (rights.HasFlag(MailRights.Write)) rights |= MailRights.Read;
-            if (!await UsableMailboxAsync(scope, actor, mailboxId, ct) || !await ExistsAsync(scope,
+            if (!await UsableMailboxAsync(scope, actor, mailboxId, null, ct) || !await ExistsAsync(scope,
                     "SELECT 1 FROM mail_principals WHERE tenant_id = @tenant AND id = @id", ct, ("tenant", actor.TenantId), ("id", principalId)))
                 return MailOutcome.NotFound;
             await ExecuteAsync(scope,
@@ -231,14 +239,17 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
             return MailOutcome.Success;
         }, ct);
 
-    public Task<(MailOutcome Outcome, IReadOnlyList<MailAliasView> Aliases)> ListAliasesAsync(MembershipActor actor, CancellationToken ct) =>
+    public Task<(MailOutcome Outcome, IReadOnlyList<MailAliasView> Aliases)> ListAliasesAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null) =>
         ListAsync(actor, $"""
             SELECT l.id, a.address, l.enabled,
-                ARRAY(SELECT t.mailbox_id FROM mail_alias_targets t WHERE t.tenant_id = l.tenant_id AND t.alias_id = l.id ORDER BY 1)
+                ARRAY(SELECT t.mailbox_id FROM mail_alias_targets t WHERE t.tenant_id = l.tenant_id AND t.alias_id = l.id ORDER BY 1),
+                l.service_id
             FROM mail_aliases l JOIN mail_addresses a ON a.tenant_id = l.tenant_id AND a.alias_id = l.id
-            WHERE l.tenant_id = @tenant ORDER BY a.address LIMIT {MaximumAliases}
+            WHERE l.tenant_id = @tenant AND (@service IS NULL OR l.service_id = @service)
+            ORDER BY a.address LIMIT {MaximumAliases}
             """, reader => new MailAliasView(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2),
-            reader.GetFieldValue<Guid[]>(3)), ct);
+            reader.GetFieldValue<Guid[]>(3), reader.GetGuid(4)), ct, ("service", Nullable(NpgsqlDbType.Uuid, serviceId)));
 
     public async Task<(MailOutcome Outcome, Guid Id)> CreateAliasAsync(MembershipActor actor, NewAlias alias, CancellationToken ct)
     {
@@ -247,12 +258,13 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
         var id = Guid.NewGuid();
         var outcome = await ChangeAsync(actor, "alias.created", id, async scope =>
         {
-            var (checkedAddress, address) = await ClaimAddressAsync(scope, actor, alias.DomainId, alias.LocalPart,
+            var (checkedAddress, address, service) = await ClaimAddressAsync(scope, actor, alias.DomainId, alias.LocalPart,
                 alias.ReuseDeletedAddress, ct);
             if (checkedAddress != MailOutcome.Success) return checkedAddress;
             if (await CountAsync(scope, "SELECT count(*) FROM mail_aliases WHERE tenant_id = @tenant", actor, ct) >= MaximumAliases)
                 return MailOutcome.LimitReached;
-            await ExecuteAsync(scope, "INSERT INTO mail_aliases(tenant_id, id) VALUES (@tenant, @id)", ct, ("tenant", actor.TenantId), ("id", id));
+            await ExecuteAsync(scope, "INSERT INTO mail_aliases(tenant_id, id, service_id) VALUES (@tenant, @id, @service)", ct,
+                ("tenant", actor.TenantId), ("id", id), ("service", service));
             await ExecuteAsync(scope,
                 "INSERT INTO mail_addresses(address, tenant_id, domain_id, alias_id) VALUES (@address, @tenant, @domain, @id)",
                 ct, ("address", address), ("tenant", actor.TenantId), ("domain", alias.DomainId), ("id", id));
@@ -517,22 +529,26 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
 
     private static MailboxView Mailbox(NpgsqlDataReader reader) => new(reader.GetGuid(0), (MailboxKind)reader.GetInt16(1),
         reader.GetString(2), reader.GetString(3), Id(reader, 4), reader.GetBoolean(5), reader.GetBoolean(6), reader.GetInt64(7),
-        reader.GetInt64(8), reader.GetInt64(9), reader.GetInt64(10), reader.IsDBNull(11) ? null : reader.GetInt32(11));
+        reader.GetInt64(8), reader.GetInt64(9), reader.GetInt64(10), reader.IsDBNull(11) ? null : reader.GetInt32(11),
+        reader.GetGuid(12));
 
     private static Guid? Id(NpgsqlDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetGuid(index);
 
     private static NpgsqlParameter Nullable<T>(NpgsqlDbType type, T? value) where T : struct =>
         new() { NpgsqlDbType = type, Value = (object?)value ?? DBNull.Value };
 
-    private static async Task<(MailOutcome, string)> ClaimAddressAsync(TenantTransaction scope, MembershipActor actor,
+    /// <returns>With the address, the service of its domain: what is created for it belongs to that one.</returns>
+    private static async Task<(MailOutcome, string, Guid)> ClaimAddressAsync(TenantTransaction scope, MembershipActor actor,
         Guid domainId, string? localPart, bool reuse, CancellationToken ct)
     {
         var domain = await DomainAsync(scope, actor, domainId, ct);
-        if (domain is null) return (MailOutcome.NotFound, "");
-        if (!domain.Value.Claimed) return (MailOutcome.DomainUnavailable, "");
+        if (domain is null) return (MailOutcome.NotFound, "", default);
+        if (await ServiceAreas.StateAsync(scope, actor.TenantId, domain.Value.Service, ct) == ServiceAreaState.Archived)
+            return (MailOutcome.ServiceArchived, "", default);
+        if (!domain.Value.Claimed) return (MailOutcome.DomainUnavailable, "", default);
         var address = localPart is null || localPart.Contains('@') ? null
             : RecipientAddress.TryParse(localPart.Trim() + "@" + domain.Value.Name);
-        if (address is null) return (MailOutcome.AddressInvalid, "");
+        if (address is null) return (MailOutcome.AddressInvalid, "", default);
         var existing = await QueryAsync(scope, """
             SELECT released_at IS NULL, released_at > clock_timestamp() - interval '720 hours' FROM mail_addresses
             WHERE tenant_id = @tenant AND address = @address
@@ -540,35 +556,40 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
             ct, ("tenant", actor.TenantId), ("address", address.Value));
         if (existing.Count > 0)
         {
-            if (existing[0].InUse) return (MailOutcome.AlreadyExists, "");
-            if (existing[0].Recent && !reuse) return (MailOutcome.AddressReserved, "");
+            if (existing[0].InUse) return (MailOutcome.AlreadyExists, "", default);
+            if (existing[0].Recent && !reuse) return (MailOutcome.AddressReserved, "", default);
             await ExecuteAsync(scope, "DELETE FROM mail_addresses WHERE tenant_id = @tenant AND address = @address",
                 ct, ("tenant", actor.TenantId), ("address", address.Value));
         }
-        return (MailOutcome.Success, address.Value);
+        return (MailOutcome.Success, address.Value, domain.Value.Service);
     }
 
-    private static async Task<(string Name, bool Claimed, bool Verified)?> DomainAsync(TenantTransaction scope,
+    private static async Task<(string Name, bool Claimed, bool Verified, Guid Service)?> DomainAsync(TenantTransaction scope,
         MembershipActor actor, Guid domainId, CancellationToken ct)
     {
         var rows = await QueryAsync(scope, """
-            SELECT name, claimed, COALESCE(verified_until > statement_timestamp(), false) AND enabled FROM email_domains
+            SELECT name, claimed, COALESCE(verified_until > statement_timestamp(), false) AND enabled, service_id FROM email_domains
             WHERE tenant_id = @tenant AND id = @id AND NOT retired
-            """, reader => (reader.GetString(0), reader.GetBoolean(1), reader.GetBoolean(2)),
+            """, reader => (reader.GetString(0), reader.GetBoolean(1), reader.GetBoolean(2), reader.GetGuid(3)),
             ct, ("tenant", actor.TenantId), ("id", domainId));
         return rows.Count == 0 ? null : rows[0];
     }
 
-    private static Task<bool> UsableMailboxAsync(TenantTransaction scope, MembershipActor actor, Guid id, CancellationToken ct) =>
-        ExistsAsync(scope, "SELECT 1 FROM mail_mailboxes WHERE tenant_id = @tenant AND id = @id AND enabled AND deleted_at IS NULL",
-            ct, ("tenant", actor.TenantId), ("id", id));
+    /// <summary>With a service, a mailbox of another one is like one that does not exist.</summary>
+    private static Task<bool> UsableMailboxAsync(TenantTransaction scope, MembershipActor actor, Guid id, Guid? serviceId,
+        CancellationToken ct) => ExistsAsync(scope, """
+            SELECT 1 FROM mail_mailboxes WHERE tenant_id = @tenant AND id = @id AND enabled AND deleted_at IS NULL
+                AND (@service IS NULL OR service_id = @service)
+            """, ct, ("tenant", actor.TenantId), ("id", id), ("service", Nullable(NpgsqlDbType.Uuid, serviceId)));
 
     private static async Task<MailOutcome> SetTargetsAsync(TenantTransaction scope, MembershipActor actor, Guid aliasId,
         Guid[] targets, CancellationToken ct)
     {
+        var service = (await QueryAsync(scope, "SELECT service_id FROM mail_aliases WHERE tenant_id = @tenant AND id = @id",
+            reader => reader.GetGuid(0), ct, ("tenant", actor.TenantId), ("id", aliasId))).Single();
         foreach (var target in targets)
         {
-            if (!await UsableMailboxAsync(scope, actor, target, ct)) return MailOutcome.NotFound;
+            if (!await UsableMailboxAsync(scope, actor, target, service, ct)) return MailOutcome.NotFound;
             await ExecuteAsync(scope, "INSERT INTO mail_alias_targets(tenant_id, alias_id, mailbox_id) VALUES (@tenant, @alias, @mailbox)",
                 ct, ("tenant", actor.TenantId), ("alias", aliasId), ("mailbox", target));
         }
@@ -576,11 +597,11 @@ public sealed partial class PostgresMailDirectory(TenantDatabase database, ICont
     }
 
     private async Task<(MailOutcome, IReadOnlyList<T>)> ListAsync<T>(MembershipActor actor, string sql,
-        Func<NpgsqlDataReader, T> read, CancellationToken ct)
+        Func<NpgsqlDataReader, T> read, CancellationToken ct, params (string Name, object Value)[] filters)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return (MailOutcome.Forbidden, []);
-        return (MailOutcome.Success, await QueryAsync(scope, sql, read, ct, ("tenant", actor.TenantId)));
+        return (MailOutcome.Success, await QueryAsync(scope, sql, read, ct, [("tenant", actor.TenantId), .. filters]));
     }
 
     /// <summary>One audited change: committed only when it succeeds.</summary>

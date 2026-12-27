@@ -39,9 +39,10 @@ public static class MailAdminEndpoints
         group.MapPost("/settings", SaveSettings).AddEndpointFilter(AdminEndpoints.ValidateCsrf);
     }
 
-    private static async Task<IResult> ListDomains(HttpContext http, IMailDirectory directory, MailHostSettings host, CancellationToken ct)
+    private static async Task<IResult> ListDomains(Guid? serviceId, HttpContext http, IMailDirectory directory, MailHostSettings host,
+        CancellationToken ct)
     {
-        var (outcome, domains) = await directory.ListDomainsAsync(TransportEndpoints.Actor(http), ct);
+        var (outcome, domains) = await directory.ListDomainsAsync(TransportEndpoints.Actor(http), ct, serviceId);
         return outcome == MailOutcome.Success ? Results.Ok(new
         {
             mxHost = host.MxHostName,
@@ -49,7 +50,8 @@ public static class MailAdminEndpoints
             {
                 domainId = x.DomainId, name = x.Name, verified = x.Verified,
                 state = x.State switch { InboundState.Active => "active", InboundState.PendingMx => "pending_mx", _ => "disabled" },
-                postmasterMailboxId = x.PostmasterMailboxId, catchAllMailboxId = x.CatchAllMailboxId, mxCheckedAt = x.MxCheckedAt
+                postmasterMailboxId = x.PostmasterMailboxId, catchAllMailboxId = x.CatchAllMailboxId, mxCheckedAt = x.MxCheckedAt,
+                serviceId = x.ServiceId
             })
         }) : Failure(outcome);
     }
@@ -74,9 +76,9 @@ public static class MailAdminEndpoints
     private static async Task<IResult> CatchAll(Guid id, CatchAllRequest request, HttpContext http, IMailDirectory directory,
         CancellationToken ct) => Done(await directory.SetCatchAllAsync(TransportEndpoints.Actor(http), id, request.MailboxId, ct));
 
-    private static async Task<IResult> ListMailboxes(HttpContext http, IMailDirectory directory, CancellationToken ct)
+    private static async Task<IResult> ListMailboxes(Guid? serviceId, HttpContext http, IMailDirectory directory, CancellationToken ct)
     {
-        var (outcome, mailboxes) = await directory.ListMailboxesAsync(TransportEndpoints.Actor(http), ct);
+        var (outcome, mailboxes) = await directory.ListMailboxesAsync(TransportEndpoints.Actor(http), ct, serviceId);
         return outcome == MailOutcome.Success ? Results.Ok(new { mailboxes = mailboxes.Select(View) }) : Failure(outcome);
     }
 
@@ -118,9 +120,9 @@ public static class MailAdminEndpoints
         return Done(await directory.SetGrantAsync(TransportEndpoints.Actor(http), id, user, rights, ct));
     }
 
-    private static async Task<IResult> ListAliases(HttpContext http, IMailDirectory directory, CancellationToken ct)
+    private static async Task<IResult> ListAliases(Guid? serviceId, HttpContext http, IMailDirectory directory, CancellationToken ct)
     {
-        var (outcome, aliases) = await directory.ListAliasesAsync(TransportEndpoints.Actor(http), ct);
+        var (outcome, aliases) = await directory.ListAliasesAsync(TransportEndpoints.Actor(http), ct, serviceId);
         return outcome == MailOutcome.Success ? Results.Ok(new { aliases }) : Failure(outcome);
     }
 
@@ -199,7 +201,7 @@ public static class MailAdminEndpoints
     {
         id = x.Id, kind = x.Kind == MailboxKind.User ? "user" : "shared", address = x.Address, displayName = x.DisplayName,
         ownerUserId = x.OwnerPrincipalId, enabled = x.Enabled, hold = x.Hold, usedBytes = x.UsedBytes, quotaBytes = x.QuotaBytes,
-        messages = x.Messages, quotaMessages = x.QuotaMessages, retentionDays = x.RetentionDays
+        messages = x.Messages, quotaMessages = x.QuotaMessages, retentionDays = x.RetentionDays, serviceId = x.ServiceId
     };
 
     internal static IResult Done(MailOutcome outcome) => outcome == MailOutcome.Success ? Results.NoContent() : Failure(outcome);
@@ -226,6 +228,7 @@ public static class MailAdminEndpoints
             MailOutcome.MxNotReady => Refused(409, AdminError.MailMxNotReady),
             MailOutcome.UserWithoutMailbox => Refused(409, AdminError.MailUserWithoutMailbox),
             MailOutcome.NoticeUnavailable => Refused(409, AdminError.MailNoticeUnavailable),
+            MailOutcome.ServiceArchived => Refused(409, AdminError.ServiceArchived),
             MailOutcome.Unavailable => Refused(503, AdminError.DnsUnavailable),
             _ => Refused(400, AdminError.InvalidRequest)
         };

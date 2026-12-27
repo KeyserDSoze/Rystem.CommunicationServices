@@ -36,7 +36,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
         List<Allowance> allowances;
         await using (var command = Command("""
             SELECT subscription_id, state, plan_id, seats, is_test, is_free_trial, term_start, term_end, status_checked_at,
-                status_error, allowances::text, usage_billed, usage_read_at, usage_days::text
+                status_error, allowances::text, usage_billed, usage_read_at, usage_days::text, fee::text
             FROM marketplace_subscriptions WHERE tenant_id = @tenant
             """))
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -51,7 +51,10 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
                 reader.IsDBNull(11) ? null : reader.GetBoolean(11), Time(12),
                 days.OrderByDescending(x => x.Date, StringComparer.Ordinal).Select(x => new UsageDay(x.Date,
                     (x.Tags ?? []).Select(t => new TagUsage(meters.MeterOf(t.TagCode), t.TagCode, t.Quantity,
-                        t.IncludedQuantity, t.BillableQuantity, t.RatedPau)).ToList(), x.UsageEvent)).ToList(), []);
+                        t.IncludedQuantity, t.BillableQuantity, t.RatedPau)).ToList(), x.UsageEvent)).ToList(), [])
+            {
+                Fee = Text(14) is { } fee ? JsonSerializer.Deserialize<HubFee>(fee, Json) : null
+            };
         }
 
         // Every meter that has a tag, and any other tag or meter this organization has usage of.
@@ -73,23 +76,49 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
                 if (!reader.IsDBNull(2)) waiting[key] = waiting.GetValueOrDefault(key) + reader.GetInt64(2);
             }
 
+        // Reported within the period the hub counts (the term when the plan includes nothing).
+        DateTimeOffset Since(Allowance? allowance) =>
+            (allowance?.PeriodStart ?? view.TermStart)?.ToUniversalTime() ?? DateTimeOffset.UnixEpoch;
+
         var usage = new List<MeterUsage>();
         foreach (var row in rows)
         {
             var allowance = allowances.FirstOrDefault(x => x.TagCode == row.Tag);
-            // Reported within the period the hub counts (the term when the plan includes nothing).
             await using var command = Command("""
                 SELECT COALESCE(sum(quantity), 0) FROM marketplace_usage_batches
                 WHERE tenant_id = @tenant AND tag_code = @tag AND reported_at IS NOT NULL AND occurred_at >= @since
                 """);
             command.Parameters.AddWithValue("tag", NpgsqlTypes.NpgsqlDbType.Text, (object?)row.Tag ?? DBNull.Value);
-            command.Parameters.AddWithValue("since", (allowance?.PeriodStart ?? view.TermStart)?.ToUniversalTime()
-                ?? DateTimeOffset.UnixEpoch);
+            command.Parameters.AddWithValue("since", Since(allowance));
             var reported = (long)(await command.ExecuteScalarAsync(ct))!;
             var pending = waiting.GetValueOrDefault(row);
             // A tag used before a change of the setting is shown only while it still has something to show.
             if (reported > 0 || pending > 0 || meters.Tags.Any(x => x.Key == row.Meter && x.Value == row.Tag))
                 usage.Add(new(row.Meter, row.Tag, allowance, reported, pending));
+        }
+
+        // Each service's share of what the meters say: waiting, and reported within the same period.
+        var services = new List<ServiceUsage>();
+        foreach (var meter in usage.Select(x => x.Meter).OfType<string>().Distinct())
+        {
+            var tag = meters.Tags.GetValueOrDefault(meter);
+            await using var command = Command("""
+                SELECT s.id, s.name, s.archived_at IS NOT NULL, COALESCE(sum(u.quantity), 0)
+                FROM organization_services s
+                LEFT JOIN (marketplace_usage u LEFT JOIN marketplace_usage_batches b
+                        ON b.tenant_id = u.tenant_id AND b.id = u.batch_id)
+                    ON u.tenant_id = s.tenant_id AND u.service_id = s.id AND u.meter = @meter
+                        AND (b.reported_at IS NULL OR b.occurred_at >= @since)
+                WHERE s.tenant_id = @tenant
+                GROUP BY s.tenant_id, s.id
+                HAVING s.archived_at IS NULL OR sum(u.quantity) > 0
+                ORDER BY s.is_default DESC, s.created_at, s.id
+                """);
+            command.Parameters.AddWithValue("meter", meter);
+            command.Parameters.AddWithValue("since", Since(allowances.FirstOrDefault(x => x.TagCode == tag)));
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                services.Add(new(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2), meter, reader.GetInt64(3)));
         }
 
         await using (var command = Command($"""
@@ -110,7 +139,7 @@ public sealed class PostgresMarketplaceViewStore(TenantDatabase database, Npgsql
                     reader.IsDBNull(5) ? null : reader.GetString(5),
                     rating == new UsageRating(null, null, null, null) ? null : rating));
             }
-            return view with { Meters = usage, Reports = reports };
+            return view with { Meters = usage, Reports = reports, Services = services };
         }
     }
 

@@ -40,13 +40,65 @@ def ingress_rules(name="admin-nginx.conf",variable="admin_route"):
     for line in block.splitlines():
         if not line.strip() or line.strip()=="default denied;":
             continue
-        match=re.fullmatch(r'\s*"~(\*?)(\^.+\$)"\s+(read|write|list|audit|messages|callback|autoconfig);\s*',line)
+        match=re.fullmatch(r'\s*"~(\*?)(\^.+\$)"\s+(read|write|list|scoped|scopedmail|audit|messages|callback|autoconfig);\s*',line)
         if not match:
             raise ValueError("Unsupported ingress map rule")
         result.append((re.compile(match[2],re.IGNORECASE if match[1] else 0),match[3]))
     return result
 
+def admits(method,path,args=""):
+    """What the admin edge does with a request: its route map, then its query map."""
+    kinds=[kind for pattern,kind in ingress_rules() if pattern.fullmatch(method+":"+path)]
+    if not kinds:
+        return False
+    config=(ROOT/"deploy/nginx/admin-nginx.conf").read_text()
+    block=config.split('map "$admin_route:$args" $admin_query_ok {',1)[1].split("\n    }",1)[0]
+    value=kinds[0]+":"+args
+    for line in block.splitlines():
+        rule=re.fullmatch(r'\s*"(~?)(.*)"\s+1;\s*',line)
+        if rule and (re.search(rule[2],value) if rule[1] else value==rule[2]):
+            return True
+    return False
+
 class AdminRouteContract(unittest.TestCase):
+    # The lists of an organization's things can be narrowed to one service (014-AC-09), in one fixed place.
+    def test_lists_admit_one_service_and_nothing_else_does(self):
+        service="serviceId="+ID
+        for path in ("email/domains","email/senders","email/sender-groups","email/api-keys","email/templates"):
+            for args in ("","limit=100",service,"limit=100&"+service,"after="+ID+"&"+service,
+                         "limit=50&after="+ID+"&"+service,"after="+ID+"&limit=50&"+service,"after="+ID+"&limit=50"):
+                with self.subTest(path=path,args=args):
+                    self.assertTrue(admits("GET","/api/admin/"+path,args))
+            for args in (service+"&limit=100",service+"&"+service,"serviceId=all","serviceId=","name=x",
+                         "limit=100&"+service+"&x=1"):
+                with self.subTest(path=path,args=args):
+                    self.assertFalse(admits("GET","/api/admin/"+path,args))
+        for path in ("mail/domains","mail/mailboxes","mail/aliases"):
+            for args in ("",service):
+                with self.subTest(path=path,args=args):
+                    self.assertTrue(admits("GET","/api/admin/"+path,args))
+            for args in ("limit=100",service+"&x=1","serviceId=all","x=1&"+service):
+                with self.subTest(path=path,args=args):
+                    self.assertFalse(admits("GET","/api/admin/"+path,args))
+        self.assertTrue(admits("GET","/api/admin/email/messages","limit=25&state=failed&"+service))
+        self.assertTrue(admits("GET","/api/admin/email/messages","limit=25&sender="+ID+"&from=2026-12-01T00:00:00Z&"+service))
+        self.assertFalse(admits("GET","/api/admin/email/messages","limit=25&"+service+"&state=failed"))
+        self.assertTrue(admits("GET","/api/admin/organizations/current/services"))
+        for path in ("organizations","organizations/current/services","organizations/current/audit",
+                     "organizations/current/administrators","mail/users","mail/settings","email/readiness",
+                     "marketplace/subscription"):
+            with self.subTest(path=path):
+                self.assertFalse(admits("GET","/api/admin/"+path,service))
+
+    # Services are never deleted, so the edge has no such route either.
+    def test_services_have_no_other_route(self):
+        rules=ingress_rules()
+        services="/api/admin/organizations/current/services"
+        for route in ("DELETE:"+services+"/"+ID,"POST:"+services+"/"+ID,"POST:"+services+"/"+ID+"/delete",
+                      "GET:"+services+"/"+ID,"GET:"+services+"/"+ID+"/archive","POST:"+services+"/not-a-guid/archive"):
+            with self.subTest(route=route):
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
+
     def test_every_literal_admin_route_admitted(self):
         actual=routes()
         self.assertGreaterEqual(len(actual),30)

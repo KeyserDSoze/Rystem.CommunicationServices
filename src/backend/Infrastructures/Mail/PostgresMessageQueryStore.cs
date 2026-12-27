@@ -63,6 +63,8 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         try { opened = await command.ExecuteReaderAsync(ct); }
         catch (PostgresException ex) when (ex.SqlState == PostgresEmailOutboxStore.SubscriptionInactive)
         { return new(TestSendStatus.SubscriptionInactive); }
+        catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)
+        { return new(TestSendStatus.ServiceArchived); }
         await using (var reader = opened)
         {
             if (!await reader.ReadAsync(ct)) return new(TestSendStatus.Forbidden);
@@ -92,7 +94,8 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         await using var command = new NpgsqlCommand("""
-            SELECT * FROM rystem_admin_message_list(@tenant, @actor, @version, @message, @state, @sender, @from, @to, @after, @limit)
+            SELECT * FROM rystem_admin_message_list(@tenant, @actor, @version, @message, @state, @sender, @from, @to, @after, @limit,
+                @service)
             """, scope.Connection, scope.Transaction);
         TransportSql.AddActor(command, actor);
         Optional(command, "message", NpgsqlDbType.Uuid, message);
@@ -102,6 +105,7 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         Optional(command, "to", NpgsqlDbType.TimestampTz, filter.To?.ToUniversalTime());
         Optional(command, "after", NpgsqlDbType.Uuid, filter.After);
         command.Parameters.AddWithValue("limit", filter.Limit);
+        Optional(command, "service", NpgsqlDbType.Uuid, filter.ServiceId);
         var found = new List<MessageView>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -109,7 +113,8 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
                 reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2), reader.GetString(3), reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetGuid(6), reader.GetString(7),
                 reader.IsDBNull(8) ? null : reader.GetString(8), reader.GetBoolean(9),
-                Parse<MessageRecipient>(reader.GetString(10)), Parse<MessageDelivery>(reader.GetString(11))));
+                Parse<MessageRecipient>(reader.GetString(10)), Parse<MessageDelivery>(reader.GetString(11)))
+            { ServiceId = reader.GetGuid(12) });
         return found;
     }
 

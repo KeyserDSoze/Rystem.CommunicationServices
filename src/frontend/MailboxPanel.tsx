@@ -6,6 +6,7 @@ import {Language,TextKey,translate} from "./i18n";
 import {Choice,MailOff,fileSize,gibibyte,positive,useMailLoad} from "./mailUi";
 import {MailboxView} from "./MailboxView";
 import {Section} from "./PortalNavigation";
+import {ServiceLabel,useServices} from "./services";
 import {Action,Actions,Card,Muted,Subtitle} from "./ui";
 import {Perform} from "./useAutoLoad";
 
@@ -24,9 +25,11 @@ export function MailboxPanel({language,dark,busy,perform,onSelect}:{
   const [size,setSize]=useState("");
   const [reserved,setReserved]=useState(false);
   const t=(key:TextKey)=>translate(language,key);
+  const services=useServices(language);
   const {state,reload}=useMailLoad(busy,perform,async()=>{
-    const list=await api.listMailboxes();
-    const verified=(await api.listMailDomains()).domains.filter(x=>x.verified);
+    const list=await api.listMailboxes(services.filter);
+    // A mailbox is of its domain's service, and an archived one takes no new mailbox.
+    const verified=(await api.listMailDomains(services.filter)).domains.filter(x=>x.verified&&!services.of(x.serviceId)?.archived);
     setUsers(await api.listMailUsers());setBoxes(list);setDomains(verified);setOpen(null);
     setDomainId(current=>current??(verified.length===1?verified[0].domainId:null));
   });
@@ -53,13 +56,13 @@ export function MailboxPanel({language,dark,busy,perform,onSelect}:{
     <Muted>{t("mbIntro")}</Muted>
     <Action disabled={busy} onPress={()=>void perform(reload,true)}>{t("loadMailboxes")}</Action>
     {state==="ready"&&<>
-      {domains.length===0?<Card><Paragraph>{t("mbNoDomain")}</Paragraph>
+      {services.current?.archived?<Paragraph>{t("svcArchivedNote")}</Paragraph>:domains.length===0?<Card><Paragraph>{t("mbNoDomain")}</Paragraph>
         <Action disabled={busy} onPress={()=>onSelect("domains")}>{t("openDomains")}</Action></Card>
       :<Card>
         <Subtitle>{t("addMailbox")}</Subtitle>
         <Paragraph fontSize={14} fontWeight="600">{t("mbDomain")}</Paragraph>
         <Actions>{domains.map(x=><Choice key={x.domainId} disabled={busy} chosen={domainId===x.domainId}
-          onPress={()=>setDomainId(x.domainId)}>{x.name}</Choice>)}</Actions>
+          onPress={()=>setDomainId(x.domainId)}>{x.name+services.suffix(x.serviceId)}</Choice>)}</Actions>
         <AdminField label={t("mbLocalPart")} value={localPart} onChange={value=>{setLocalPart(value);setReserved(false);}} dark={dark} busy={busy} maxLength={64}/>
         {domain&&!!localPart.trim()&&<Muted>{t("mbAddress")+" "+localPart.trim().toLowerCase()+"@"+domain.name}</Muted>}
         <AdminField label={t("mbName")} value={displayName} onChange={setDisplayName} dark={dark} busy={busy} maxLength={100}/>
@@ -80,6 +83,7 @@ export function MailboxPanel({language,dark,busy,perform,onSelect}:{
       {boxes.map(box=><Card key={box.id}>
         <Paragraph fontSize={17} fontWeight="700" style={{wordBreak:"break-all"}}>{box.address}</Paragraph>
         <Paragraph>{box.displayName} · {t(box.kind==="user"?"mbPersonal":"mbShared")} · {t(box.enabled?"mbAccepts":"mbRefuses")}{box.hold?" · "+t("mbHeld"):""}</Paragraph>
+        <ServiceLabel language={language} id={box.serviceId}/>
         <Muted>{t("mbMessages")+" "+box.messages+" · "+t("mbUsed")+" "+fileSize(box.usedBytes,language)+" / "+fileSize(box.quotaBytes,language)}</Muted>
         <Action disabled={busy} label={t("openMailbox")+" "+box.address}
           onPress={()=>void perform(async()=>setOpen(await api.readMailbox(box.id)),true)}>{t("openMailbox")}</Action>

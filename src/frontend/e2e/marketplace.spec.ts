@@ -88,10 +88,25 @@ test("a purchase creates the customer organization, whose buyer signs in with Mi
   await expect.poll(()=>bought().units,{timeout:60000}).toBe(3);
 
   await button(page,"Subscription section").click();
-  await expect(page.getByText("Reported by this service in this period: 3",{exact:true})).toBeVisible();
+  await expect(page.getByText("Reported for billing in this period: 3",{exact:true})).toBeVisible();
   await expect(page.getByText("Accepted, not reported yet: 0",{exact:true})).toBeVisible();
   // Three emails within the stand-in's allowance: rated, at no cost.
   await expect(page.getByText(/· sent · Cost: 0 PAU/).first()).toBeVisible();
+  // The recurring fee, as the hub gave it.
+  const fee=page.getByTestId("subscription-fee");
+  await expect(fee.getByText("Monthly fee: 2,900 PAU",{exact:true})).toBeVisible();
+  await expect(fee.getByText("Charged so far in this period: 0 PAU",{exact:true})).toBeVisible();
+
+  // With a second service, usage says whose it is, in quantity only.
+  await expect(page.getByTestId("usage-by-service")).toHaveCount(0);
+  await button(page,"Services section").click();
+  await field(page,"Service name").fill("Mobile app");
+  await button(page,"Add service").click();
+  await expect(page.locator('[data-testid^="service-"]').filter({hasText:"Mobile app"})).toBeVisible();
+  await button(page,"Subscription section").click();
+  const byService=page.getByTestId("usage-by-service");
+  await expect(byService.getByText("Contoso Marketplace: 3",{exact:true})).toBeVisible();
+  await expect(byService.getByText("Mobile app: 0",{exact:true})).toBeVisible();
   expect(seen.problems).toEqual([]);
   expect(seen.refused.filter(x=>!x.endsWith("/api/admin/auth/me")&&!x.includes("/verify"))).toEqual([]);
 });

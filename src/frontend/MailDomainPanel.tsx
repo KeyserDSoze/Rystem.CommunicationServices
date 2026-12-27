@@ -4,6 +4,7 @@ import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,TextKey,translate} from "./i18n";
 import {Choice,MailOff,useMailLoad} from "./mailUi";
+import {ServiceLabel,together,useServices} from "./services";
 import {Section} from "./PortalNavigation";
 import {Action,Actions,Card,Muted,useColors} from "./ui";
 import {Perform} from "./useAutoLoad";
@@ -20,16 +21,17 @@ export function MailDomainPanel({language,busy,perform,onSelect}:{
   const [changing,setChanging]=useState<string|null>(null);
   const t=(key:TextKey)=>translate(language,key);
   const c=useColors();
+  const services=useServices(language);
   const {state,reload}=useMailLoad(busy,perform,async()=>{
-    const domains=await api.listMailDomains();
-    setData(domains);setBoxes(await api.listMailboxes());setChosen({});setConfirm(null);setChanging(null);
+    const domains=await api.listMailDomains(services.filter);
+    setData(domains);setBoxes(await api.listMailboxes(services.filter));setChosen({});setConfirm(null);setChanging(null);
   });
   const change=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
   const address=(id:string|null)=>boxes.find(x=>x.id===id)?.address??"—";
-  const usable=boxes.filter(x=>x.enabled);
+  const usable=(domain:api.MailDomain)=>boxes.filter(x=>x.enabled&&together(x,domain));
   const choices=(domain:api.MailDomain)=><YStack gap="$2">
     <Paragraph fontSize={14} fontWeight="600">{t("mdPostmaster")}</Paragraph>
-    <Actions>{usable.map(box=><Choice key={box.id} disabled={busy} chosen={chosen[domain.domainId]===box.id}
+    <Actions>{usable(domain).map(box=><Choice key={box.id} disabled={busy} chosen={chosen[domain.domainId]===box.id}
       onPress={()=>setChosen(old=>({...old,[domain.domainId]:box.id}))}>{box.address}</Choice>)}</Actions>
   </YStack>;
   const enable=(domain:api.MailDomain,label:TextKey)=><Action kind="primary" disabled={busy||!chosen[domain.domainId]}
@@ -46,9 +48,10 @@ export function MailDomainPanel({language,busy,perform,onSelect}:{
       {data.domains.map(domain=><Card key={domain.domainId} testID={"mail-domain-"+domain.name}>
         <Paragraph fontSize={17} fontWeight="700" style={{wordBreak:"break-all"}}>{domain.name}</Paragraph>
         <Paragraph fontWeight="700" color={(domain.state==="active"?c.good:domain.state==="pending_mx"?c.warn:c.muted) as never}>{t(states[domain.state])}</Paragraph>
+        <ServiceLabel language={language} id={domain.serviceId}/>
         {!domain.verified&&<><Paragraph>{t("mdUnverified")}</Paragraph>
           <Action disabled={busy} onPress={()=>onSelect("domains")}>{t("openDomains")}</Action></>}
-        {domain.state==="disabled"&&domain.verified&&(usable.length===0
+        {domain.state==="disabled"&&domain.verified&&(usable(domain).length===0
           ?<><Paragraph>{t("mdNeedMailbox")}</Paragraph><Action disabled={busy} onPress={()=>onSelect("mailboxes")}>{t("openMailboxes")}</Action></>
           :<>{choices(domain)}
             <Paragraph fontSize={14} lineHeight={21}>{t("mdWarning")}</Paragraph>
@@ -70,7 +73,7 @@ export function MailDomainPanel({language,busy,perform,onSelect}:{
           <Actions>
             <Choice disabled={busy} chosen={!domain.catchAllMailboxId}
               onPress={()=>change(()=>api.setCatchAll(domain.domainId,null))}>{t("mdCatchAllRefuse")}</Choice>
-            {usable.map(box=><Choice key={box.id} disabled={busy} chosen={domain.catchAllMailboxId===box.id}
+            {usable(domain).map(box=><Choice key={box.id} disabled={busy} chosen={domain.catchAllMailboxId===box.id}
               onPress={()=>change(()=>api.setCatchAll(domain.domainId,box.id))}>{box.address}</Choice>)}
           </Actions>
           <Muted>{t("mdCatchAllNote")}</Muted>

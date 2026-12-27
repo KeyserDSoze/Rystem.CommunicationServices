@@ -29,6 +29,8 @@ public sealed record MessageView(Guid Id, DateTimeOffset CreatedAt, DateTimeOffs
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<MessageEvent>? Events { get; init; }
 
+    public Guid ServiceId { get; init; }
+
     public override string ToString() => "MessageView [redacted]";
 }
 
@@ -38,7 +40,8 @@ public sealed record MessageEvent(int Sequence, string Type, DateTimeOffset Occu
 /// <param name="Next">The message to continue after, or null on the last page.</param>
 public sealed record MessagePage(IReadOnlyList<MessageView> Items, Guid? Next);
 
-public sealed record MessageFilter(string? State, Guid? SenderId, DateTimeOffset? From, DateTimeOffset? To, Guid? After, int Limit);
+public sealed record MessageFilter(string? State, Guid? SenderId, DateTimeOffset? From, DateTimeOffset? To, Guid? After, int Limit,
+    Guid? ServiceId = null);
 
 /// <summary>Messages of one organization, newest first. Only its current administrator sees anything.</summary>
 public interface IMessageQueryStore

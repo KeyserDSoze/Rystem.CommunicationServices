@@ -46,14 +46,17 @@ public sealed class PostgresTemplateStore(TenantDatabase database) : ITemplateSt
             throw new InvalidOperationException("PostgresTenant lacks the grants of the enabled email templates.");
     }
 
-    public async Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct)
+    public async Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         await using var command = Command(scope, $"""
-            {SummaryQuery} WHERE t.tenant_id=@tenant AND (@after IS NULL OR t.id>@after) ORDER BY t.id LIMIT @limit
+            {SummaryQuery} WHERE t.tenant_id=@tenant AND (@after IS NULL OR t.id>@after)
+                AND (@service IS NULL OR t.service_id=@service) ORDER BY t.id LIMIT @limit
             """, actor.TenantId);
         command.Parameters.AddWithValue("after", NpgsqlDbType.Uuid, (object?)after ?? DBNull.Value);
+        command.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
         command.Parameters.AddWithValue("limit", limit);
         var result = new List<TemplateSummary>();
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -77,26 +80,38 @@ public sealed class PostgresTemplateStore(TenantDatabase database) : ITemplateSt
         return version is null ? new(DomainStatus.NotFound) : new(DomainStatus.Success, version);
     }
 
-    public async Task<TemplateResult> CreateAsync(MembershipActor actor, Guid templateId, string name, CancellationToken ct)
+    public async Task<TemplateResult> CreateAsync(MembershipActor actor, Guid templateId, string name, CancellationToken ct,
+        Guid? serviceId = null)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
+        switch (await ServiceAreas.StateAsync(scope, actor.TenantId, serviceId, ct))
+        {
+            case ServiceAreaState.Unknown: return new(DomainStatus.NotFound);
+            case ServiceAreaState.Archived: return new(DomainStatus.Conflict, Reason: DomainReason.ServiceArchived);
+        }
+        // Names are each service's own; the limits are the organization's.
         await using (var count = Command(scope, """
-            SELECT count(*) FILTER (WHERE NOT archived), count(*), COALESCE(bool_or(name=@name AND NOT archived), false)
+            SELECT count(*) FILTER (WHERE NOT archived), count(*), COALESCE(bool_or(name=@name AND NOT archived
+                AND service_id = COALESCE(@service, (SELECT s.id FROM organization_services s
+                    WHERE s.tenant_id=@tenant AND s.is_default))), false)
             FROM email_templates WHERE tenant_id=@tenant
             """, actor.TenantId))
         {
             count.Parameters.AddWithValue("name", name);
+            count.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
             await using var reader = await count.ExecuteReaderAsync(ct);
             await reader.ReadAsync(ct);
             if (reader.GetBoolean(2)) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
             if (reader.GetInt64(0) >= MaximumTemplates || reader.GetInt64(1) >= MaximumTemplatesEver)
                 return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
         }
-        await using (var insert = Command(scope, "INSERT INTO email_templates(tenant_id,id,name) VALUES (@tenant,@id,@name)",
+        await using (var insert = Command(scope,
+            "INSERT INTO email_templates(tenant_id,id,name,service_id) VALUES (@tenant,@id,@name,@service)",
             actor.TenantId, templateId))
         {
             insert.Parameters.AddWithValue("name", name);
+            insert.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
             await insert.ExecuteNonQueryAsync(ct);
         }
         await AuditAsync(scope, actor, templateId, null, "template.created", ct);
@@ -261,9 +276,12 @@ public sealed class PostgresTemplateStore(TenantDatabase database) : ITemplateSt
         };
         foreach (var restriction in restrictions)
         {
+            // Only those of the template's service exist for it.
             await using var known = Command(scope,
-                $"SELECT count(*) FROM {restriction.Source} WHERE tenant_id=@tenant AND id=ANY(@ids)", actor.TenantId);
+                $"SELECT count(*) FROM {restriction.Source} WHERE tenant_id=@tenant AND id=ANY(@ids) AND service_id=@service",
+                actor.TenantId);
             known.Parameters.AddWithValue("ids", restriction.Ids);
+            known.Parameters.AddWithValue("service", template.Summary.ServiceId);
             if ((long)(await known.ExecuteScalarAsync(ct))! != restriction.Ids.Length) return new(DomainStatus.NotFound);
         }
         foreach (var restriction in restrictions)
@@ -306,7 +324,7 @@ public sealed class PostgresTemplateStore(TenantDatabase database) : ITemplateSt
 
     private const string SummaryQuery = """
         SELECT t.id,t.name,t.current_version,(SELECT v.number FROM email_template_versions v
-            WHERE v.tenant_id=t.tenant_id AND v.template_id=t.id AND v.state='draft'),t.archived,t.revision
+            WHERE v.tenant_id=t.tenant_id AND v.template_id=t.id AND v.state='draft'),t.archived,t.revision,t.service_id
         FROM email_templates t
         """;
 
@@ -378,7 +396,7 @@ public sealed class PostgresTemplateStore(TenantDatabase database) : ITemplateSt
 
     private static TemplateSummary Summary(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetString(1),
         reader.IsDBNull(2) ? null : reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetInt32(3),
-        reader.GetBoolean(4), reader.GetInt64(5));
+        reader.GetBoolean(4), reader.GetInt64(5), reader.GetGuid(6));
 
     private static TemplateVersionSummary Version(NpgsqlDataReader reader) => new(reader.GetInt32(0),
         reader.GetString(1) switch

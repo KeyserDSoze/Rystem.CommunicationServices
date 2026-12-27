@@ -43,16 +43,17 @@ public static class TemplateEndpoints
         Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
 
-    private static async Task<IResult> List(Guid? after, int? limit, HttpContext http, TemplateService templates, CancellationToken ct)
+    private static async Task<IResult> List(Guid? after, int? limit, Guid? serviceId, HttpContext http, TemplateService templates,
+        CancellationToken ct)
     {
-        var result = await templates.ListAsync(Actor(http), after, limit ?? 50, ct);
+        var result = await templates.ListAsync(Actor(http), after, limit ?? 50, ct, serviceId);
         return result.Status == DomainStatus.Success
             ? Results.Ok(result.Templates!.Select(Summary)) : Refused(result.Status);
     }
 
     private static async Task<IResult> Create(CreateTemplateRequest request, HttpContext http, TemplateService templates,
         CancellationToken ct) =>
-        Detail(await templates.CreateAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
+        Detail(await templates.CreateAsync(Actor(http), request.Name, ct, request.ServiceId), StatusCodes.Status201Created);
 
     private static async Task<IResult> Get(Guid id, HttpContext http, TemplateService templates, CancellationToken ct) =>
         Detail(await templates.GetAsync(Actor(http), id, ct), StatusCodes.Status200OK);
@@ -158,6 +159,7 @@ public static class TemplateEndpoints
             case TemplateTestStatus.RecipientSuppressed: return Conflict(AdminError.RecipientSuppressed);
             case TemplateTestStatus.SendingOnHold: return Conflict(AdminError.SendingOnHold);
             case TemplateTestStatus.SubscriptionInactive: return Conflict(AdminError.SubscriptionInactive);
+            case TemplateTestStatus.ServiceArchived: return Conflict(AdminError.ServiceArchived);
             case TemplateTestStatus.LimitReached:
                 http.Response.Headers.RetryAfter = Math.Ceiling(result.RetryAfter!.Value.TotalSeconds)
                     .ToString(CultureInfo.InvariantCulture);
@@ -187,7 +189,7 @@ public static class TemplateEndpoints
     }
 
     private static TemplateDto Summary(TemplateSummary x) =>
-        new(x.Id, x.Name, x.CurrentVersion, x.DraftVersion, x.Archived, x.Revision);
+        new(x.Id, x.Name, x.CurrentVersion, x.DraftVersion, x.Archived, x.Revision, x.ServiceId);
 
     private static IResult Detail(TemplateResult result, int success)
     {
@@ -196,7 +198,7 @@ public static class TemplateEndpoints
         var x = template.Summary;
         return Results.Json(new TemplateDetailDto(x.Id, x.Name, x.CurrentVersion, x.DraftVersion, x.Archived, x.Revision,
             template.Usage, template.Versions.Select(v => new VersionSummaryDto(v.Number, State(v.State), v.Revision, v.PublishedAt))
-                .ToArray(), result.Warnings), statusCode: success);
+                .ToArray(), result.Warnings, x.ServiceId), statusCode: success);
     }
 
     private static IResult Version(TemplateVersionView view)
@@ -228,6 +230,7 @@ public static class TemplateEndpoints
             DomainReason.LimitReached => AdminError.LimitReached,
             DomainReason.AlreadyExists => AdminError.AlreadyExists,
             DomainReason.VersionConflict => AdminError.VersionConflict,
+            DomainReason.ServiceArchived => AdminError.ServiceArchived,
             _ => AdminError.Conflict
         }),
         DomainStatus.Forbidden => Results.Forbid(),
@@ -235,7 +238,7 @@ public static class TemplateEndpoints
         _ => Results.BadRequest()
     };
 
-    public sealed record CreateTemplateRequest(string? Name);
+    public sealed record CreateTemplateRequest(string? Name, Guid? ServiceId = null);
     public sealed record CreateDraftRequest(long? ExpectedRevision, int? FromVersion);
     public sealed record SaveDraftRequest(long? ExpectedRevision, string? Subject, string? HtmlBody, string? TextBody,
         JsonElement SampleVariables)
@@ -258,9 +261,11 @@ public static class TemplateEndpoints
     {
         public override string ToString() => "PreviewDto [redacted]";
     }
-    public sealed record TemplateDto(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived, long Revision);
+    public sealed record TemplateDto(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived, long Revision,
+        Guid ServiceId);
     public sealed record TemplateDetailDto(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived,
-        long Revision, TemplateUsage Usage, IReadOnlyList<VersionSummaryDto> Versions, IReadOnlyList<string>? Warnings);
+        long Revision, TemplateUsage Usage, IReadOnlyList<VersionSummaryDto> Versions, IReadOnlyList<string>? Warnings,
+        Guid ServiceId);
     public sealed record VersionSummaryDto(int Number, string State, long Revision, DateTimeOffset? PublishedAt);
     public sealed record VersionDto(int Number, string State, long Revision, DateTimeOffset? PublishedAt, string? Subject,
         string? HtmlBody, string? TextBody, bool TextGenerated, JsonElement? SampleVariables,

@@ -31,7 +31,18 @@ The 013-PD rows are proposed defaults that development uses until the owner conf
 | 013-PD-06 | What is "the related cost" the owner wants shown? (interpretation of the 2026-12-26 clarification) | The hub's PAU, per report and per day and tag; no money and no totals computed by the platform. | 013 |
 | OQ-032 | Should Licensing Hub accept usage that was accepted before a suspension or cancellation and reported after it? | The hub refuses it (`409`): on cancellation the last seconds of usage are not billed. | 013 |
 | OQ-033 | Should a cancellation reported by the hub be confirmed by a second read, or be reversible by the operator? | Final at once, as Microsoft's `Unsubscribed` is. | 013 |
-| OQ-034 | Should the plan's monthly fee be shown on its own? Hub `14d5cc0` added it to status (`fee`) and reconciliation (`feePau`), after this slice was built. | Not shown: it is inside the figure sent to Microsoft for each day. | 013 |
+
+## Open: services inside an organization (014)
+
+Proposed defaults that development uses until the owner confirms or changes them.
+
+| ID | Question | Default in the meantime | Spec |
+|---|---|---|---|
+| 014-PD-01 | What does archiving a service stop? | New sending at once; receiving and accepted mail continue; keys are kept; the first service cannot be archived. | 014 |
+| 014-PD-02 | Are mail users people of a service or of the organization? | Of the organization; an explicit grant may cross services. | 014 |
+| 014-PD-03 | Is a suppressed recipient suppressed for one service or the whole organization? | The whole organization. | 014 |
+| 014-PD-04 | Must a domain be movable to another service? | No; use a subdomain for the new service. | 014 |
+| 014-PD-05 | Is quantity per service enough, without cost? | Yes: the hub rates the subscription as a whole. | 014 |
 
 ## Open: needed after the MVP
 
@@ -73,3 +84,4 @@ OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storag
 | Azure certificates (OQ-022, 2026-12-24) | Free managed certificates (custom API name) and platform certificates; no operator-bought certificates. The portal keeps the platform host name because managed certificates do not work behind IP restrictions. |
 | Azure first release (2026-12-24) | After the DNS work, the Azure installation with relay delivery; no direct-MX yet. |
 | Administrators and app passwords (OQ-031, 2026-12-25) | A tenant administrator may create an app password for a mail user; the user is told by a message in their mailbox, and the portal says so before creating (009-FR-032). |
+| Monthly fee of the plan (OQ-034, 2026-12-26) | Shown as the hub returns it; the platform computes nothing (013-AC-23). |

@@ -45,8 +45,13 @@ Username/password admin/admin on fresh database; replace immediately. For the po
 | POST | /api/admin/auth/entra/second-factor | JSON `code`, when Microsoft did not report a second factor |
 | POST | /api/admin/auth/entra/cancel | Gives up what is left to do; it expires by itself after five minutes |
 | POST | /api/admin/organizations/current/administrators/entra | JSON `objectId` and `label`: a colleague of the organization's Microsoft directory |
-| GET | /api/admin/marketplace/subscription | The own organization's plan and state; quantities per meter; the hub's cost per day and per report (`null` is not yet rated) |
+| GET | /api/admin/marketplace/subscription | The own organization's plan and state; quantities per meter and per service; the hub's monthly fee where it gives one, and its cost per day and per report (`null` is not yet rated) |
+| GET, POST | /api/admin/organizations/current/services | The own organization's [services](../specs/014-organization-services/spec.md), or add one with JSON `name` |
+| POST | /api/admin/organizations/current/services/{id}/rename | JSON `name` and `version` |
+| POST | /api/admin/organizations/current/services/{id}/archive, /restore | JSON `version`; nothing is deleted, and the first service cannot be archived |
 | GET | /api/admin/marketplace/subscriptions | Platform admin only; every purchase with backlog per meter, the hub's quantities, the cost of its latest three days, and errors |
+
+**Services.** Lists of domains, senders, sender groups, API keys, templates, messages, receiving domains, mailboxes and aliases accept `serviceId` to show one service, and each item says its `serviceId` (last in the query of the paged email lists). Adding a domain, sender group or template takes an optional `serviceId`, the first service when omitted; a sender, alias or mailbox address has its domain's service, and an API key that of what it is granted.
 
 Send X-CSRF-TOKEN from csrf response with every POST, including login and logout. Fetch a new token after logging in/out; cookies are automatically sent by same-origin browser requests. Never store session tokens in local storage. All admin responses are no-store. Login and password changes are throttled in PostgreSQL (429 with Retry-After; see [sign-in limits](#sign-in-limits)). Password replacement requires at least 15 characters, a different password and the previous password; sign in again afterwards.
 
@@ -234,6 +239,7 @@ Every refused `/api/admin` request answers with its HTTP status and a JSON body 
 | `mfa_required` | 401 | Password accepted; send the second-factor code |
 | `mfa_invalid` | 401, 400 | Wrong, used or unreadable code: 401 at sign-in, 400 when a signed-in administrator confirms an action |
 | `subscription_inactive` | 409 | Sending a test while the organization's [Marketplace subscription](marketplace.md) is not active |
+| `service_archived` | 409 | Adding to, or sending a test from, an archived service |
 | `unauthorized` | 401 | No valid session |
 | `forbidden` | 403 | The signed-in administrator may not do this, including before the initial password is replaced or the second factor exists |
 | `not_found` | 404 | Unknown, foreign or retired item, or unknown route |

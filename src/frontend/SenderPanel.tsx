@@ -6,6 +6,7 @@ import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
+import {ServiceLabel,useServices} from "./services";
 
 export function SenderPanel({language,dark,busy,perform}:{
  language:Language;dark:boolean;busy:boolean;perform:(action:()=>Promise<void>,authenticated?:boolean)=>Promise<void>;
@@ -19,7 +20,10 @@ export function SenderPanel({language,dark,busy,perform}:{
  const [editing,setEditing]=useState("");
  const [draft,setDraft]=useState("");
  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
- const reload=async()=>{const [s,d]=await Promise.all([api.listSenders(),api.listDomains()]);
+ const services=useServices(language);
+ // A sender is of its domain's service, and an archived one takes no new sender.
+ const offered=domains.filter(x=>x.enabled&&x.verified&&!services.of(x.serviceId)?.archived);
+ const reload=async()=>{const [s,d]=await Promise.all([api.listSenders(undefined,services.filter),api.listDomains(services.filter)]);
    setEditing("");setItems(s);setDomains(d);setSelected(old=>d.some(x=>x.id===old&&x.enabled&&x.verified)?old:"");setLoaded(true);};
  const action=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
  useAutoLoad(busy,perform,reload);
@@ -29,8 +33,9 @@ export function SenderPanel({language,dark,busy,perform}:{
      <Card>
        <Subtitle>{t("addSender")}</Subtitle>
        <Paragraph fontSize={14} fontWeight="600">{t("selectDomain")}</Paragraph>
-       <Actions>{domains.filter(x=>x.enabled&&x.verified).map(x=><Action key={x.id} disabled={busy}
-         pressed={selected===x.id} onPress={()=>setSelected(x.id)}>{x.name}{selected===x.id?" ✓":""}</Action>)}</Actions>
+       {services.current?.archived&&<Paragraph fontSize={14}>{t("svcArchivedNote")}</Paragraph>}
+       <Actions>{offered.map(x=><Action key={x.id} disabled={busy}
+         pressed={selected===x.id} onPress={()=>setSelected(x.id)}>{x.name}{services.suffix(x.serviceId)}{selected===x.id?" ✓":""}</Action>)}</Actions>
        <AdminField label={t("senderAddress")} value={address} onChange={setAddress} dark={dark} busy={busy} maxLength={254}/>
        <AdminField label={t("displayName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={200}/>
        <Muted>{t("displayNameHelp")}</Muted>
@@ -39,7 +44,7 @@ export function SenderPanel({language,dark,busy,perform}:{
      {items.length===0&&<Paragraph>{t("noSenders")}</Paragraph>}
      {items.map(x=><Card key={x.id}>
        <XStack flexWrap="wrap" alignItems="center" justifyContent="space-between" gap="$2">
-         <YStack flexShrink={1}><Paragraph fontWeight="700" style={{wordBreak:"break-all"}}>{x.address}</Paragraph><Paragraph fontSize={14}>{x.displayName??t("noDisplayName")}</Paragraph><Muted>{t(x.enabled?"enabled":"disabled")}</Muted></YStack>
+         <YStack flexShrink={1}><Paragraph fontWeight="700" style={{wordBreak:"break-all"}}>{x.address}</Paragraph><Paragraph fontSize={14}>{x.displayName??t("noDisplayName")}</Paragraph><Muted>{t(x.enabled?"enabled":"disabled")}</Muted><ServiceLabel language={language} id={x.serviceId}/></YStack>
          <XStack flexWrap="wrap" gap="$2">
            <Action disabled={busy} onPress={()=>{setEditing(x.id);setDraft(x.displayName??"");}}>{t("editDisplayName")}</Action>
            <Action disabled={busy} onPress={()=>action(()=>api.enableSender(x.id,!x.enabled))}>{t(x.enabled?"disable":"enable")}</Action>
@@ -55,7 +60,7 @@ export function SenderPanel({language,dark,busy,perform}:{
          </XStack>
        </YStack>}
      </Card>)}
-     {items.length===50&&<Action disabled={busy} onPress={()=>void perform(async()=>{const next=await api.listSenders(items[49].id);setEditing("");setItems(next);},true)}>{t("nextPage")}</Action>}
+     {items.length===50&&<Action disabled={busy} onPress={()=>void perform(async()=>{const next=await api.listSenders(items[49].id,services.filter);setEditing("");setItems(next);},true)}>{t("nextPage")}</Action>}
    </>}
  </YStack>;
 }

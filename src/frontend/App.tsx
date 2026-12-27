@@ -36,8 +36,12 @@ import { UserPage } from "./UserPage";
 import { EntraSignIn, readEntraReturn } from "./EntraSignIn";
 import { SubscriptionPanel } from "./SubscriptionPanel";
 import { MarketplacePanel } from "./MarketplacePanel";
+import { ServiceContext, ServiceSelector } from "./services";
+import { ServicePanel } from "./ServicePanel";
 
 const config = createTamagui(defaultConfig);
+/** Sections whose items belong to a service. */
+const serviceSections: Section[] = ["domains","senders","groups","keys","templates","messages","mailDomains","mailboxes","aliases"];
 
 export default function App() {
   // The page of mail users is published apart from the administration and shares nothing with it.
@@ -174,6 +178,24 @@ function Portal() {
   const preferences = { language, onLanguage: () => setLanguage(language === "en" ? "it" : "en"), onTheme: () => setTheme(dark ? "light" : "dark") };
   const open = !logoutPending && !recovery && loaded && session && !session.mustChangePassword && !session.mfaEnrollmentRequired ? session : null;
   const noticeText = notice && <Paragraph accessibilityRole="alert">{t(notice)}</Paragraph>;
+  // Read without holding the page: with one service, and where it cannot be read, nothing changes.
+  const [services, setServices] = useState<api.Service[]>([]);
+  const [service, setService] = useState("");
+  const organization = open?.tenantId;
+  const current = useRef(organization);
+  current.current = organization;
+  const loadServices = async () => {
+    const asked = current.current;
+    const found = await api.listServices();
+    if (current.current === asked) setServices(found);
+  };
+  useEffect(() => {
+    setServices([]); setService("");
+    if (organization) void loadServices().catch(() => {});
+  }, [organization]);
+  // A section of a service starts again when the choice changes.
+  const scoped = serviceSections.includes(activeSection);
+  const of = (name: string) => name + open?.tenantId + (service && "-" + service);
   const scroll = useRef<ScrollView>(null);
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [activeSection]);
 
@@ -186,9 +208,11 @@ function Portal() {
           <Paragraph accessibilityRole="alert" width="100%" maxWidth={1024} alignSelf="center" fontWeight="600" color={colors.bad as never}>{t(error)}</Paragraph>
         </YStack>}
         <ScrollView ref={scroll} contentContainerStyle={{ flexGrow: 1 }}>
-          {open ? <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator, features }} section={activeSection}
+          {open ? <ServiceContext.Provider value={{ list: services, selected: service, select: setService, reload: loadServices }}>
+            <PortalShell {...preferences} account={{ username: open.username, platform: open.isPlatformAdministrator, features }} section={activeSection}
               onSelect={navigate} busy={busy} onRefresh={() => void refresh()} onSignOut={signOut}>
             {noticeText}
+            {scoped&&<ServiceSelector language={language} busy={busy}/>}
             {activeSection==="overview"&&<YStack gap="$3">
               <GettingStartedPanel key={"start-"+open.id} language={language} busy={busy} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>
               <CopyField language={language} label={t("currentTenantId")} value={open.tenantId}/></YStack>}
@@ -196,25 +220,26 @@ function Portal() {
             {activeSection==="subscription"&&<SubscriptionPanel key={"subscription-"+open.tenantId} language={language} busy={busy} perform={perform}/>}
             {activeSection==="marketplace"&&<MarketplacePanel key={"marketplace-"+open.id} language={language} busy={busy} perform={perform}/>}
             {activeSection==="membership"&&<MembershipPanel key={"membership-"+open.id} session={open} language={language} dark={dark} busy={busy} perform={perform} onSelfDisabled={()=>setSession(null)}/>}
-            {activeSection==="domains"&&<DomainPanel key={"domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="services"&&<ServicePanel key={"services-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="domains"&&<DomainPanel key={of("domains-")} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
             {activeSection==="dnsConnections"&&<DnsConnectionPanel key={"dns-connections-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="senders"&&<SenderPanel key={"senders-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="groups"&&<GroupPanel key={"groups-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="keys"&&<KeyPanel key={"keys-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="templates"&&<TemplatePanel key={"templates-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
+            {activeSection==="senders"&&<SenderPanel key={of("senders-")} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="groups"&&<GroupPanel key={of("groups-")} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="keys"&&<KeyPanel key={of("keys-")} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="templates"&&<TemplatePanel key={of("templates-")} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="mailDomains"&&<MailDomainPanel key={"mail-domains-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
-            {activeSection==="mailboxes"&&<MailboxPanel key={"mailboxes-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
-            {activeSection==="aliases"&&<AliasPanel key={"aliases-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
+            {activeSection==="mailDomains"&&<MailDomainPanel key={of("mail-domains-")} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="mailboxes"&&<MailboxPanel key={of("mailboxes-")} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
+            {activeSection==="aliases"&&<AliasPanel key={of("aliases-")} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="mailUsers"&&<MailUserPanel key={"mail-users-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="mailSettings"&&<MailSettingsPanel key={"mail-settings-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="delivery"&&<DeliveryPanel key={"delivery-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
-            {activeSection==="messages"&&<MessagesPanel key={"messages-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
+            {activeSection==="messages"&&<MessagesPanel key={of("messages-")} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}
             {activeSection==="account"&&<AccountPanel key={"account-"+open.id} external={open.provider==="entra"} language={language} dark={dark} busy={busy} perform={perform} onChanged={()=>{setSession(null);setNotice("changed");}} onFactorConfirmed={factorConfirmed}/>}
-          </PortalShell> : <EntryShell {...preferences}>
+          </PortalShell></ServiceContext.Provider> : <EntryShell {...preferences}>
             {noticeText}
             {logoutPending ? <>
               <Paragraph accessibilityRole="alert">{t("logoutUnconfirmed")}</Paragraph>

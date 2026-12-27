@@ -6,7 +6,7 @@ namespace Rystem.CommunicationServices.Business.Email;
 
 public enum DomainStatus { Success, Invalid, Forbidden, NotFound, Conflict, ProofMissing, DnsUnavailable, Throttled, InUse }
 /// <summary>Why a request was refused, where the status alone does not tell.</summary>
-public enum DomainReason { None, LimitReached, AlreadyExists, NotVerified, VersionConflict, AddressInvalid }
+public enum DomainReason { None, LimitReached, AlreadyExists, NotVerified, VersionConflict, AddressInvalid, ServiceArchived }
 public sealed record DomainResult(DomainStatus Status, DomainRegistration? Domain = null, DomainReason Reason = DomainReason.None);
 public sealed record DomainVerification(DomainRegistration Domain, long Version);
 public sealed record DomainDiagnostics(Guid DomainId, string Scope, SpfPublication Spf, DmarcPublication Dmarc);
@@ -14,8 +14,10 @@ public sealed record DomainDiagnosticsResult(DomainStatus Status, DomainDiagnost
 
 public interface IDomainRegistrationStore
 {
-    Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct);
-    Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct);
+    Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null);
+    Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct,
+        Guid? serviceId = null);
     Task<(DomainStatus Status, DomainVerification? Attempt)> BeginVerificationAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<(DomainStatus Status, DomainVerification? Attempt)> BeginDiagnosticsAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<DomainStatus> CheckDiagnosticsAsync(MembershipActor actor, DomainVerification attempt, CancellationToken ct);
@@ -27,19 +29,20 @@ public interface IDomainRegistrationStore
 public sealed class DomainRegistrationService(IDomainRegistrationStore store, IDomainDns dns, DomainAdmissionPolicy policy)
 {
     internal static readonly SemaphoreSlim QuerySlots = new(8, 8);
-    public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null)
     {
-        var domains = await store.ListAsync(tenantId, after, limit, ct);
+        var domains = await store.ListAsync(tenantId, after, limit, ct, serviceId);
         return domains.Select(domain => policy.IsAllowed(domain.Name) ? domain :
             domain with { Verified = false, VerifiedUntil = null, PolicyAllowed = false }).ToArray();
     }
 
-    public Task<DomainResult> RegisterAsync(MembershipActor actor, string? name, CancellationToken ct)
+    public Task<DomainResult> RegisterAsync(MembershipActor actor, string? name, CancellationToken ct, Guid? serviceId = null)
     {
         var normalized = DomainName.Normalize(name);
         return normalized is null || !policy.IsAllowed(normalized) ? Task.FromResult(new DomainResult(DomainStatus.Invalid)) :
             store.RegisterAsync(actor, Guid.NewGuid(), normalized,
-                "rystem-verification=" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(), ct);
+                "rystem-verification=" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(), ct, serviceId);
     }
 
     public Task<DomainStatus> SetEnabledAsync(MembershipActor actor, Guid id, bool enabled, CancellationToken ct) =>

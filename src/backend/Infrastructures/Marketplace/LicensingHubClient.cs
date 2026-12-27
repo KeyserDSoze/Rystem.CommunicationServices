@@ -52,7 +52,7 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
         var term = answer.TryGetProperty("term", out var t) && t.ValueKind == JsonValueKind.Object ? t : (JsonElement?)null;
         return new(new(Text(answer, "marketplaceStatus"), Text(answer, "licenseStatus"), Text(answer, "planId"),
             term is { } start ? Time(start, "startDate") : null, term is { } end ? Time(end, "endDate") : null,
-            Allowances(answer)));
+            Allowances(answer), Fee(answer)));
     }
 
     public async Task<ReportAnswer> ReportAsync(UsageBatch batch, CancellationToken ct)
@@ -116,7 +116,7 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
 
     private static HubMeteringEvent? Metering(JsonElement day) =>
         day.TryGetProperty("usageEvent", out var sent) && sent.ValueKind == JsonValueKind.Object
-            ? new(Amount(sent, "quantity"), Text(sent, "dimension"), Text(sent, "status")) : null;
+            ? new(Amount(sent, "quantity"), Text(sent, "dimension"), Text(sent, "status"), Amount(sent, "feePau")) : null;
 
     // "rate_limited" is one subscription's budget at the hub; any other 429 is the limit of the key.
     private static bool KeyLimited(HttpStatusCode? status, string code) =>
@@ -153,6 +153,12 @@ public sealed class LicensingHubClient : ILicensingHubClient, IDisposable
             return code;
         return "http_" + ((int)status).ToString(CultureInfo.InvariantCulture);
     }
+
+    private static HubFee? Fee(JsonElement answer) =>
+        answer.TryGetProperty("fee", out var fee) && fee.ValueKind == JsonValueKind.Object
+            ? new(Text(fee, "accrual"), Amount(fee, "monthlyPau"), Amount(fee, "accruedPau"), Time(fee, "periodStart"),
+                Time(fee, "periodEnd"))
+            : null;
 
     private static IReadOnlyList<Allowance>? Allowances(JsonElement answer)
     {

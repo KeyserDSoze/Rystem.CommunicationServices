@@ -1,4 +1,5 @@
 using Npgsql;
+using Rystem.CommunicationServices.Infrastructures.Administration;
 using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Templates;
@@ -68,6 +69,7 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         NpgsqlDataReader opened;
         try { opened = await command.ExecuteReaderAsync(ct); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(TemplatedSendStatus.SubscriptionInactive); }
+        catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(TemplatedSendStatus.ServiceArchived); }
         await using var reader = opened;
         if (!await reader.ReadAsync(ct)) return new(TemplatedSendStatus.Denied);
         Guid? message = reader.IsDBNull(1) ? null : reader.GetGuid(1);

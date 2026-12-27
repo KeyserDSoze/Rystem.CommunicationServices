@@ -29,6 +29,7 @@ Aliases cannot be used as sender yet. This is checked again just before the mess
 | The organization's send budget | `452 4.3.1` |
 | Sender not allowed (envelope / `From`) | `553 5.7.1` / `550 5.7.1` |
 | Suppressed recipient | `550 5.7.1` |
+| The sender's [service](../specs/014-organization-services/spec.md) is archived | `550 5.7.1` |
 | Sending held after bounces | `451 4.7.1` |
 | No delivery method, or domain not ready | `451 4.3.5` |
 | Virus check required and unavailable | `451 4.7.1` |

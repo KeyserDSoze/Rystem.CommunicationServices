@@ -26,6 +26,7 @@ MAXIMUM_BODY = 65536
 # Emails included, and the price of each one beyond them in PAU: the stand-in's own figures.
 INCLUDED = 1000
 PAU_PER_EMAIL = 2
+MONTHLY_PAU = 2900
 # action of the tester -> (status at Microsoft, event)
 ACTIONS = {"suspend": ("Suspended", "subscription.suspended"),
            "reinstate": ("Subscribed", "subscription.reinstated"),
@@ -127,6 +128,9 @@ class Hub:
                                 "remainingQuantity": max(0, INCLUDED - used),
                                 "billableQuantity": max(0, used - INCLUDED), "periodStart": item["start"],
                                 "periodEnd": end}],
+                # Charged when a day closes, which no run of the stack waits for.
+                "fee": {"accrual": "upfront_subscription_month", "monthlyPau": MONTHLY_PAU, "accruedPau": 0,
+                        "periodStart": item["start"], "periodEnd": end},
                 "term": {"startDate": item["start"], "endDate": end}}
 
     def consume(self, key, body):

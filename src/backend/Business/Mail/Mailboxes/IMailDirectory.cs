@@ -11,19 +11,20 @@ public enum MailOutcome
 {
     Success, Forbidden, NotFound, Invalid, AddressInvalid, AlreadyExists, AddressReserved, VersionConflict,
     LimitReached, DomainUnavailable, PostmasterRequired, MailboxInUse, Held, MxNotReady, Unavailable,
-    UserWithoutMailbox, NoticeUnavailable
+    UserWithoutMailbox, NoticeUnavailable, ServiceArchived
 }
 
 public enum InboundState { Disabled, PendingMx, Active }
 
 /// <param name="Verified">Ownership is currently proven.</param>
 public sealed record MailDomainView(Guid DomainId, string Name, bool Verified, InboundState State,
-    Guid? PostmasterMailboxId, Guid? CatchAllMailboxId, DateTimeOffset? MxCheckedAt);
+    Guid? PostmasterMailboxId, Guid? CatchAllMailboxId, DateTimeOffset? MxCheckedAt, Guid ServiceId = default);
 
 public enum MailboxKind { User = 1, Shared = 2 }
 
 public sealed record MailboxView(Guid Id, MailboxKind Kind, string Address, string DisplayName, Guid? OwnerPrincipalId,
-    bool Enabled, bool Hold, long UsedBytes, long QuotaBytes, long Messages, long QuotaMessages, int? RetentionDays);
+    bool Enabled, bool Hold, long UsedBytes, long QuotaBytes, long Messages, long QuotaMessages, int? RetentionDays,
+    Guid ServiceId = default);
 
 public sealed record MailGrantView(Guid PrincipalId, bool Read, bool Write, bool SendAs);
 
@@ -36,7 +37,8 @@ public sealed record ReceivedEntry(DateTimeOffset ReceivedAt, long Size, bool Ju
 public sealed record MailboxDetail(MailboxView Mailbox, IReadOnlyList<MailGrantView> Grants,
     IReadOnlyList<FolderCount> Folders, IReadOnlyList<ReceivedEntry> Recent);
 
-public sealed record MailAliasView(Guid Id, string Address, bool Enabled, IReadOnlyList<Guid> MailboxIds);
+public sealed record MailAliasView(Guid Id, string Address, bool Enabled, IReadOnlyList<Guid> MailboxIds,
+    Guid ServiceId = default);
 
 public sealed record MailPrincipalView(Guid Id, string Login, string DisplayName, bool Enabled);
 
@@ -64,14 +66,16 @@ public interface IMailDirectory
     Task<(MailOutcome Outcome, Guid Id, string? Password)> CreateAppPasswordAsync(MembershipActor actor, Guid principalId,
         string? name, MailScopes scopes, int? expiresInDays, CancellationToken ct);
     Task<MailOutcome> RevokeAppPasswordAsync(MembershipActor actor, Guid id, CancellationToken ct);
-    Task<(MailOutcome Outcome, IReadOnlyList<MailDomainView> Domains)> ListDomainsAsync(MembershipActor actor, CancellationToken ct);
+    Task<(MailOutcome Outcome, IReadOnlyList<MailDomainView> Domains)> ListDomainsAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null);
     /// <summary>Waiting for the MX record: nothing is received yet.</summary>
     Task<MailOutcome> EnableDomainAsync(MembershipActor actor, Guid domainId, Guid postmasterMailboxId, CancellationToken ct);
     /// <summary>Records an MX check; only a passing one makes the domain active.</summary>
     Task<MailOutcome> RecordMxCheckAsync(MembershipActor actor, Guid domainId, bool points, CancellationToken ct);
     Task<MailOutcome> DisableDomainAsync(MembershipActor actor, Guid domainId, CancellationToken ct);
     Task<MailOutcome> SetCatchAllAsync(MembershipActor actor, Guid domainId, Guid? mailboxId, CancellationToken ct);
-    Task<(MailOutcome Outcome, IReadOnlyList<MailboxView> Mailboxes)> ListMailboxesAsync(MembershipActor actor, CancellationToken ct);
+    Task<(MailOutcome Outcome, IReadOnlyList<MailboxView> Mailboxes)> ListMailboxesAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null);
     Task<(MailOutcome Outcome, MailboxDetail? Detail)> ReadMailboxAsync(MembershipActor actor, Guid id, CancellationToken ct);
     Task<(MailOutcome Outcome, Guid Id)> CreateMailboxAsync(MembershipActor actor, NewMailbox mailbox, CancellationToken ct);
     Task<MailOutcome> UpdateMailboxAsync(MembershipActor actor, Guid id, MailboxChanges changes, CancellationToken ct);
@@ -79,7 +83,8 @@ public interface IMailDirectory
     Task<MailOutcome> DeleteMailboxAsync(MembershipActor actor, Guid id, CancellationToken ct);
     /// <summary>No right removes the grant.</summary>
     Task<MailOutcome> SetGrantAsync(MembershipActor actor, Guid mailboxId, Guid principalId, MailRights rights, CancellationToken ct);
-    Task<(MailOutcome Outcome, IReadOnlyList<MailAliasView> Aliases)> ListAliasesAsync(MembershipActor actor, CancellationToken ct);
+    Task<(MailOutcome Outcome, IReadOnlyList<MailAliasView> Aliases)> ListAliasesAsync(MembershipActor actor, CancellationToken ct,
+        Guid? serviceId = null);
     Task<(MailOutcome Outcome, Guid Id)> CreateAliasAsync(MembershipActor actor, NewAlias alias, CancellationToken ct);
     Task<MailOutcome> UpdateAliasAsync(MembershipActor actor, Guid id, bool enabled, IReadOnlyList<Guid> mailboxIds, CancellationToken ct);
     Task<MailOutcome> DeleteAliasAsync(MembershipActor actor, Guid id, CancellationToken ct);

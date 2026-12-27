@@ -443,6 +443,10 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         await Execute("INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state) SELECT 'contract',tenant_id,'suspended' FROM administrators WHERE username='contract'");
         await Post(await Submit(Request(), "inactive"), HttpStatusCode.Forbidden);
         await Execute("DELETE FROM marketplace_subscriptions");
+        // The first service is never archived through the API; here the key's service only has to answer as an archived one.
+        await Execute("UPDATE organization_services SET is_default=false, archived_at=clock_timestamp()");
+        await Post(await Submit(Request(), "archived"), HttpStatusCode.Forbidden);
+        await Execute("UPDATE organization_services SET is_default=true, archived_at=NULL");
         var changed = Request();
         changed["subject"] = "Changed";
         await Post(await Submit(changed, "contract"), HttpStatusCode.Conflict);

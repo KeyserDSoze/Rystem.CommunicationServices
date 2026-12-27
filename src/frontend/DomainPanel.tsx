@@ -9,6 +9,7 @@ import {useAutoLoad} from "./useAutoLoad";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import { Language, translate } from "./i18n";
+import {ServiceLabel,useNewService,useServices} from "./services";
 import {Action,Actions,Card,Muted,Subtitle,useColors} from "./ui";
 
 export function DomainPanel({language,dark,busy,perform,onSelect}:{
@@ -24,7 +25,8 @@ export function DomainPanel({language,dark,busy,perform,onSelect}:{
   const [advanced,setAdvanced]=useState<string[]>([]);
   const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
   const c=useColors();
-  const reload=async()=>{setRevision(v=>v+1);setItems(await api.listDomains());setLoaded(true);};
+  const services=useServices(language),target=useNewService(language,busy);
+  const reload=async()=>{setRevision(v=>v+1);setItems(await api.listDomains(services.filter));setLoaded(true);};
   const action=(work:()=>Promise<void>)=>void perform(async()=>{await work();await reload();},true);
   useAutoLoad(busy,perform,reload);
   const configured=items.find(item=>item.id===setup);
@@ -35,7 +37,8 @@ export function DomainPanel({language,dark,busy,perform,onSelect}:{
     <Card>
       <Subtitle>{t("addDomain")}</Subtitle>
       <AdminField label={t("domainName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={253}/>
-      <Action kind="primary" disabled={busy||!name.trim()} onPress={()=>action(async()=>{await api.registerDomain(name.trim());setName("");})}>{t("registerDomain")}</Action>
+      {target.form}
+      <Action kind="primary" disabled={busy||!name.trim()||!target.ready} onPress={()=>action(async()=>{await api.registerDomain(name.trim(),target.id);setName("");})}>{t("registerDomain")}</Action>
     </Card>
     {loaded&&items.length===0&&<Paragraph>{t("noDomains")}</Paragraph>}
     {items.map(item=>{
@@ -47,6 +50,7 @@ export function DomainPanel({language,dark,busy,perform,onSelect}:{
           <YStack flexShrink={1} gap="$1">
             <Paragraph fontSize={18} lineHeight={26} fontWeight="700" style={{wordBreak:"break-all"}}>{item.name}</Paragraph>
             <Paragraph fontSize={14} fontWeight="600" color={(item.verified&&item.enabled?c.good:c.warn) as never}>{t(item.verified?"verified":"notVerified")} · {t(item.enabled?"enabled":"disabled")}</Paragraph>
+            <ServiceLabel language={language} id={item.serviceId}/>
             {item.verifiedUntil&&<Muted>{t(Date.parse(item.verifiedUntil)>Date.now()?"proofUntil":"proofExpired")}: {new Date(item.verifiedUntil).toLocaleString(language)}</Muted>}
           </YStack>
           <Actions>

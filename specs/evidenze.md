@@ -696,3 +696,22 @@ CI for round 1 (`f2e9afe`) on tag `test-20261226-replicas`: `CI` 51925612429, `F
 | Not tried | Entra ID (including the `amr` optional claim), the production hub, the Azure Marketplace and Microsoft's metering, any Azure deployment or upgrade of a real database, load, CI. |
 
 CI for `9a5f880` (AKS installation) on tag `test-20261226-aks`: `CI` 51971766055, `Frontend CI` 51971766072 and `Azure Terraform validation` 51971766094 passed.
+
+## Services inside an organization (014, #295), 2026-12-26
+
+| Item | Value |
+|---|---|
+| Revision | Working tree on `92cb311` (schema 71), not committed. Adds schema 72. Licensing Hub `14d5cc0` contract read, the hub not run. |
+| Built | Services of an organization, each with its own domains, senders, groups, keys, templates, mailboxes, aliases, messages and usage, the boundary enforced by the database; portal in English and Italian; usage per service as a quantity; the hub's monthly fee shown as returned ([spec](014-organization-services/spec.md), [ADR 0277](../adr/0277-services-inside-an-organization.md)). |
+| Red | Recorded: per-service usage and fee in the backend, admin edge routes (34 failures), hub stand-in fee (1), another service's sender in a template test (1), billing wording (5). For schema, services API and sending tests no red run was recorded; message list filter, cross-service template test, submission admission and the archived answer of a template test were checked by breaking the code. Portal tests of services were written before the screens but run against the old screens only afterwards (they failed). |
+| Review | Independent read-only isolation review: nothing critical, high or medium. Low: a template test answered another service's sender differently from an unknown one (fixed, test first); an archived service still allows changes to group members, alias destinations and receiving settings (kept, now said in 014-AC-08). |
+| Green, backend | `dotnet test --configuration Release -m:1` on the solution, PostgreSQL 17: Applications 1971 passed and 2 skipped, Domains 1354, MailHost 566; no warnings. |
+| Earlier runs | 37 failures, all from test setup (restricted-role grant lists, upgrade tests using the new stores on an older schema), fixed. Then 5 `out of shared memory` with the default `max_locks_per_transaction` (64) on 16 cores (a fresh migration holds about 459 relation locks, about 13 new in 072), and the grant-files test timing out in its cleanup `DROP DATABASE` while checkpoints took minutes on this disk; it passes alone. |
+| Test server of the final run | Disposable, `max_locks_per_transaction=256`, `fsync=off`, `full_page_writes=off`. CI uses the defaults on fewer cores and has not run this. |
+| Frontend | Type check, build, 272 browser tests, 8 development-server tests. |
+| Tools and smoke | `tools/azure` 131 (Helm 3.19.0), containers 68 (10 skipped), e2e 70, psl 11, dnssec 11, smtp 6, backup 2; OpenAPI check passes; `run-smoke`, `run-edge-smoke`, `run-admin-edge-smoke` and `run-user-edge-smoke` pass. `check-compose.sh` fails here as before this work (`KeyError: 'create_host_path'`). Terraform tests not rerun (no Terraform change). |
+| End to end | `./tools/e2e/run-portal-e2e.sh`: 13 of 13. New: one organization with two services, each key refused (`403`) on the other's sender, messages by service, archive (`403 service_archived`) and restore; marketplace journey shows the fee and the split by service. |
+| Screenshots | `/root/.cache/rystem-screens/srv-v1-*`, Italian, desktop and narrow, of the built portal with synthetic answers. |
+| Not tried | Upgrade of a real or large database, any Azure deployment, the real Licensing Hub with services or fee, load, CI. |
+
+CI for `1b1c68f` on tag `test-20261226-marketplace`: `CI` 52007477785 failed in one test (`Two_dispatching_replicas_send_every_message_once`: two copies in one test process share the single signing slot of ADR 0027). Fixed in `92cb311` (before: 2 failures in 8 runs on two processors; after: 0 in 25). CI on tag `test-20261226-marketplace-2`: `CI` 52011203626, `Frontend CI` 52011203597 and `Azure Terraform validation` 52011203490 passed.

@@ -22,6 +22,7 @@ export default defineConfig({
     {name:"userpage",testMatch:/user-page\.spec\.ts/,dependencies:["mail"]},
     // Sends through the platform relay the send journey saves.
     {name:"marketplace",testMatch:/marketplace\.spec\.ts/,dependencies:["send"]},
+    {name:"services",testMatch:/services\.spec\.ts/,dependencies:["send"]},
     // Last: it moves the platform organization from the relay to direct delivery.
-    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace"]}]
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace","services"]}]
 });

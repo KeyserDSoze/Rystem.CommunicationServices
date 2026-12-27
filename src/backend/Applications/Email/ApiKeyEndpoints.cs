@@ -25,10 +25,11 @@ public static class ApiKeyEndpoints
         Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
 
-    private static async Task<IResult> List(Guid? after, int? limit, HttpContext http, IApiKeyStore store, CancellationToken ct)
+    private static async Task<IResult> List(Guid? after, int? limit, Guid? serviceId, HttpContext http, IApiKeyStore store,
+        CancellationToken ct)
     {
         if (after == Guid.Empty || limit is < 1 or > 100) return Results.BadRequest();
-        var result = await store.ListAsync(Actor(http),after,limit ?? 50,ct);
+        var result = await store.ListAsync(Actor(http),after,limit ?? 50,ct,serviceId);
         return result.Status == DomainStatus.Success ? Results.Ok(result.Keys!.Select(PublicKey)) : Status(result.Status);
     }
 
@@ -63,6 +64,8 @@ public static class ApiKeyEndpoints
     {
         if (result.Reason == DomainReason.LimitReached)
             return AdminError.Result(StatusCodes.Status409Conflict, AdminError.LimitReached);
+        if (result.Reason == DomainReason.ServiceArchived)
+            return AdminError.Result(StatusCodes.Status409Conflict, AdminError.ServiceArchived);
         if (result.Status != DomainStatus.Success) return Status(result.Status);
         if (result.Key is null || result.Credential is null || result.Credential.Id!=result.Key.Id)
             return Results.StatusCode(StatusCodes.Status500InternalServerError);
@@ -77,7 +80,7 @@ public static class ApiKeyEndpoints
             GrantTarget.Sender => "sender",
             GrantTarget.Group => "group",
             _ => throw new InvalidOperationException("Unknown stored grant kind.")
-        },grant.TargetId)).ToArray());
+        },grant.TargetId)).ToArray(),key.ServiceId);
 
     private static IResult Status(DomainStatus status) => status switch
     {
@@ -96,7 +99,7 @@ public static class ApiKeyEndpoints
     public sealed record RotateRequest(int? LifetimeDays);
     public sealed record GrantDto(string Action, string Target, Guid TargetId);
     public sealed record KeyDto(Guid Id,string Name,DateTimeOffset CreatedAt,DateTimeOffset ExpiresAt,
-        DateTimeOffset? RevokedAt,Guid? ReplacedBy,IReadOnlyList<GrantDto> Grants);
+        DateTimeOffset? RevokedAt,Guid? ReplacedBy,IReadOnlyList<GrantDto> Grants,Guid ServiceId);
     public sealed record IssuedKeyDto(KeyDto Key,string Secret)
     {
         public override string ToString() => "IssuedKeyDto [redacted]";

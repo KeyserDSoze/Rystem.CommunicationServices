@@ -7,6 +7,7 @@ import {useAutoLoad,Perform} from "./useAutoLoad";
 import * as api from "./api";
 import {Language,TextKey,translate} from "./i18n";
 import {Section} from "./PortalNavigation";
+import {ServiceLabel,useNewService,useServices} from "./services";
 import {quoted} from "./GettingStartedPanel";
 import {Edits,TemplateEditor} from "./TemplateEditor";
 import {fieldsOf,fill} from "./templateContent";
@@ -74,6 +75,7 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
   onSelect:(section:Section)=>void;onSignedOut:()=>void;
 }){
   const t:T=key=>translate(language,key);
+  const services=useServices(language),target=useNewService(language,busy);
   const [loaded,setLoaded]=useState(false);
   const [off,setOff]=useState(false);
   const [list,setList]=useState<api.TemplateSummary[]>([]);
@@ -88,7 +90,7 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
 
   const load=async(after?:string)=>{
     let found:api.TemplateSummary[];
-    try{found=await api.listTemplates(after);}
+    try{found=await api.listTemplates(after,services.filter);}
     catch(failure){
       // The routes exist only where templates are switched on.
       if(!(failure instanceof api.ApiFailure&&failure.status===404))throw failure;
@@ -107,13 +109,15 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
   },true);
   const open=async(id:string)=>{
     const found=await read(await api.readTemplate(id));
-    const senders=await api.listSenders(),keys=await api.listKeys();
+    // Only the senders and keys of its service can use it.
+    const of=services.many?found.detail.serviceId:undefined;
+    const senders=await api.listSenders(undefined,of),keys=await api.listKeys(undefined,of);
     const readiness=await api.readReadiness().catch(()=>null);
     setAround({senders,keys,readiness});setOpened(found);setConflict(false);setArchiving(false);
   };
   const show=async(detail:api.TemplateDetail,number?:number)=>setOpened(await read(detail,number));
   const create=()=>run(async()=>{
-    const made=await api.createTemplate(name.trim());
+    const made=await api.createTemplate(name.trim(),target.id);
     setName("");
     setList(old=>[...old,made]);
     await api.createTemplateDraft(made.id,made.revision);
@@ -143,7 +147,8 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
       <Subtitle>{t("tplNew")}</Subtitle>
       <AdminField label={t("tplName")} value={name} onChange={setName} dark={dark} busy={busy} maxLength={80}/>
       <Muted>{t("tplNameHelp")}</Muted>
-      <Action kind="primary" disabled={busy||!api.validAdminName(name.trim())} onPress={create}>{t("tplCreate")}</Action>
+      {target.form}
+      <Action kind="primary" disabled={busy||!api.validAdminName(name.trim())||!target.ready} onPress={create}>{t("tplCreate")}</Action>
     </Card>
     {list.length===0&&<Paragraph>{t("tplNone")}</Paragraph>}
     {list.map(x=><Card key={x.id} testID={"template-"+x.id} gap="$2">
@@ -153,6 +158,7 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
       </XStack>
       <Muted>{[x.archived?t("tplArchivedState"):x.currentVersion===null?t("tplNotPublished"):t("tplInUseVersion").replace("%v",String(x.currentVersion)),
         x.draftVersion!==null&&!x.archived?t("tplHasDraft"):""].filter(Boolean).join(" · ")}</Muted>
+      <ServiceLabel language={language} id={x.serviceId}/>
     </Card>)}
     {more&&<Action disabled={busy} onPress={()=>run(()=>load(list.at(-1)!.id))}>{t("tplMore")}</Action>}
   </YStack>;
@@ -162,6 +168,7 @@ export function TemplatePanel({language,dark,busy,perform,platform,onSelect,onSi
   return <YStack gap="$3">
     <Actions><Action disabled={busy} onPress={back}>{t("tplAll")}</Action></Actions>
     <Subtitle>{detail.name}</Subtitle>
+    <ServiceLabel language={language} id={detail.serviceId}/>
     {detail.archived&&<Paragraph fontWeight="600">{t("tplArchived")}</Paragraph>}
     {conflict&&<Actions><Action kind="primary" disabled={busy} onPress={()=>reload(detail.id)}>{t("tplReload")}</Action></Actions>}
     {detail.versions.length>0&&<Card gap="$2">

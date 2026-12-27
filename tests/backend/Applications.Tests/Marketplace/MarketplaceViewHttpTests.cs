@@ -53,9 +53,10 @@ public sealed class MarketplaceViewHttpTests : PostgresHostFixture, IAsyncLifeti
 
         await Execute($"""
             INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state,plan_id,offer_id,is_test,term_start,term_end,
-                    status_checked_at,allowances,usage_days,usage_billed,usage_read_at)
+                    status_checked_at,allowances,usage_days,usage_billed,usage_read_at,fee)
                 VALUES ('sub-own','{own}','active','business','mail-offer',true,'2026-12-15Z','2027-12-15Z',clock_timestamp(),
-                    '[{Allowance("email_sent", 1000, 1015)},{Allowance("other", 1, 1)}]','{Days}',true,clock_timestamp());
+                    '[{Allowance("email_sent", 1000, 1015)},{Allowance("other", 1, 1)}]','{Days}',true,clock_timestamp(),
+                    '{Fee}');
             INSERT INTO marketplace_usage_batches(id,tenant_id,subscription_id,meter,tag_code,quantity,occurred_at,reported_at,
                     created_at,rated_pau,included_quantity,billable_quantity,remaining_quantity)
                 VALUES ('{Guid.NewGuid()}','{own}','sub-own','email','email_sent',7,clock_timestamp(),clock_timestamp(),
@@ -102,8 +103,53 @@ public sealed class MarketplaceViewHttpTests : PostgresHostFixture, IAsyncLifeti
         Assert.Equal(("124", "accepted"), (days[0].GetProperty("usageEvent").GetProperty("quantity").GetRawText(),
             days[0].GetProperty("usageEvent").GetProperty("status").GetString()));
         Assert.Equal(JsonValueKind.Null, days[1].GetProperty("usageEvent").ValueKind);
+        // The fee, as the hub gave it: what it left out stays unknown.
+        Assert.Equal("93.5483871", days[0].GetProperty("usageEvent").GetProperty("feePau").GetRawText());
+        var fee = view.GetProperty("fee");
+        Assert.Equal(("daily_prorated", "2900", "93.5483871", JsonValueKind.Null), (fee.GetProperty("accrual").GetString(),
+            fee.GetProperty("monthlyPau").GetRawText(), fee.GetProperty("accruedPau").GetRawText(),
+            fee.GetProperty("periodEnd").ValueKind));
         Assert.DoesNotContain("sub-other", text);
         Assert.DoesNotContain("500,", text);
+    }
+
+    [Fact]
+    public async Task Usage_is_counted_for_each_service_in_the_current_period_without_a_cost()
+    {
+        var (app, old, gone, sent, before) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await Execute($"""
+            INSERT INTO organization_services(tenant_id,id,name,created_at) VALUES
+                ('{own}','{app}','App',clock_timestamp()), ('{own}','{old}','Old',clock_timestamp()),
+                ('{own}','{gone}','Gone',clock_timestamp());
+            UPDATE organization_services SET archived_at=clock_timestamp() WHERE id IN ('{old}','{gone}');
+            INSERT INTO marketplace_subscriptions(subscription_id,tenant_id,state,term_start,status_checked_at,allowances)
+                VALUES ('sub-own','{own}','active',clock_timestamp()-interval '10 days',clock_timestamp(),'[]');
+            INSERT INTO marketplace_usage_batches(id,tenant_id,subscription_id,meter,tag_code,quantity,occurred_at,reported_at) VALUES
+                ('{sent}','{own}','sub-own','email','email_sent',13,clock_timestamp(),clock_timestamp()),
+                ('{before}','{own}','sub-own','email','email_sent',108,clock_timestamp()-interval '40 days',
+                    clock_timestamp()-interval '40 days');
+            INSERT INTO marketplace_usage(tenant_id,message_id,meter,quantity,batch_id,service_id) VALUES
+                ('{own}',gen_random_uuid(),'email',7,'{sent}',NULL), ('{own}',gen_random_uuid(),'email',3,NULL,NULL),
+                ('{own}',gen_random_uuid(),'email',5,NULL,'{app}'), ('{own}',gen_random_uuid(),'email',2,'{sent}','{app}'),
+                ('{own}',gen_random_uuid(),'email',100,'{before}','{app}'), ('{own}',gen_random_uuid(),'email',4,'{sent}','{old}'),
+                ('{own}',gen_random_uuid(),'email',8,'{before}','{gone}');
+            INSERT INTO marketplace_usage(tenant_id,message_id,meter,quantity) VALUES ('{other}',gen_random_uuid(),'email',500);
+            """);
+        var first = (string)(await Scalar($"SELECT name FROM organization_services WHERE tenant_id='{own}' AND is_default"))!;
+
+        using var response = await admin.GetAsync(Mine);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var services = document.RootElement.GetProperty("services").EnumerateArray().Select(x =>
+            (x.GetProperty("name").GetString(), x.GetProperty("meter").GetString(), x.GetProperty("units").GetInt64(),
+                x.GetProperty("archived").GetBoolean())).ToArray();
+        // An archived service is listed while it has something of the period to show.
+        Assert.Equal([(first, "email", 10L, false), ("App", "email", 7L, false), ("Old", "email", 4L, true)], services);
+        // What the services add up to is what the meter says.
+        var meter = Assert.Single(document.RootElement.GetProperty("meters").EnumerateArray());
+        Assert.Equal(21, meter.GetProperty("reportedUnits").GetInt64() + meter.GetProperty("pendingUnits").GetInt64());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("fee").ValueKind);
     }
 
     [Fact]
@@ -214,7 +260,12 @@ public sealed class MarketplaceViewHttpTests : PostgresHostFixture, IAsyncLifeti
         [{"date":"2026-12-24","tags":[{"tagCode":"email_sent","quantity":10,"includedQuantity":10,"billableQuantity":0,"ratedPau":0}]},
          {"date":"2026-12-25","tags":[{"tagCode":"email_sent","quantity":1015,"includedQuantity":1000,"billableQuantity":15,
              "ratedPau":30.1235},{"tagCode":"later","quantity":2}],
-           "usageEvent":{"dimension":"agic-pau","quantity":124,"status":"accepted"}}]
+           "usageEvent":{"dimension":"agic-pau","quantity":124,"feePau":93.5483871,"status":"accepted"}}]
+        """;
+
+    // A hub that says nothing about the end of the period.
+    private const string Fee = """
+        {"accrual":"daily_prorated","monthlyPau":2900,"accruedPau":93.5483871,"periodStart":"2026-12-15T00:00:00+00:00"}
         """;
 
     private static string Allowance(string tag, int included, int used) => JsonSerializer.Serialize(new

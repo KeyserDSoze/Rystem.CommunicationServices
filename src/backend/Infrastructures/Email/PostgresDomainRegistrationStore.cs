@@ -9,15 +9,19 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : IDomainRegistrationStore
 {
-    private const string Columns = "tenant_id, id, name, txt_value, COALESCE(verified_until > statement_timestamp(), false) AND enabled AND NOT retired, verified_until, enabled, claimed";
+    private const string Columns = "tenant_id, id, name, txt_value, COALESCE(verified_until > statement_timestamp(), false) AND enabled AND NOT retired, verified_until, enabled, claimed, service_id";
 
-    public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<DomainRegistration>> ListAsync(Guid tenantId, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null)
     {
         if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         await using var scope = await database.OpenAsync(tenantId, ct);
         await using var command = new NpgsqlCommand(
-            $"SELECT {Columns} FROM email_domains WHERE tenant_id = @tenant AND NOT retired AND (@after IS NULL OR id > @after) ORDER BY id LIMIT @limit",
-            scope.Connection, scope.Transaction);
+            $"""
+            SELECT {Columns} FROM email_domains WHERE tenant_id = @tenant AND NOT retired AND (@after IS NULL OR id > @after)
+                AND (@service IS NULL OR service_id = @service) ORDER BY id LIMIT @limit
+            """, scope.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
         command.Parameters.AddWithValue("tenant", tenantId);
         command.Parameters.AddWithValue("after", NpgsqlDbType.Uuid, (object?)after ?? DBNull.Value);
         command.Parameters.AddWithValue("limit", limit);
@@ -27,10 +31,16 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         return result;
     }
 
-    public async Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct)
+    public async Task<DomainResult> RegisterAsync(MembershipActor actor, Guid id, string name, string token, CancellationToken ct,
+        Guid? serviceId = null)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
+        switch (await ServiceAreas.StateAsync(scope, actor.TenantId, serviceId, ct))
+        {
+            case ServiceAreaState.Unknown: return new(DomainStatus.NotFound);
+            case ServiceAreaState.Archived: return new(DomainStatus.Conflict, Reason: DomainReason.ServiceArchived);
+        }
         await using var count = new NpgsqlCommand("SELECT count(*) FROM email_domains WHERE tenant_id = @tenant AND NOT retired", scope.Connection, scope.Transaction);
         count.Parameters.AddWithValue("tenant", actor.TenantId);
         if ((long)(await count.ExecuteScalarAsync(ct))! >= 100) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
@@ -39,18 +49,20 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         total.Parameters.AddWithValue("tenant", actor.TenantId);
         if ((long)(await total.ExecuteScalarAsync(ct))! >= 1000) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
         await using var insert = new NpgsqlCommand("""
-            INSERT INTO email_domains(tenant_id, id, name, txt_value)
-            VALUES (@tenant, @id, @name, @token)
+            INSERT INTO email_domains(tenant_id, id, name, txt_value, service_id)
+            VALUES (@tenant, @id, @name, @token, @service)
             ON CONFLICT (tenant_id, name) WHERE NOT retired DO NOTHING
             """, scope.Connection, scope.Transaction);
+        insert.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
         insert.Parameters.AddWithValue("tenant", actor.TenantId);
         insert.Parameters.AddWithValue("id", id);
         insert.Parameters.AddWithValue("name", name);
         insert.Parameters.AddWithValue("token", token);
         if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, "domain.registered", ct);
+        var registered = (await ReadDiagnosticsAsync(scope, actor.TenantId, id, ct))!.Domain;
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(actor.TenantId, id, name, token, false, null, true, false));
+        return new(DomainStatus.Success, registered);
     }
 
     public async Task<(DomainStatus Status, DomainVerification? Attempt)> BeginVerificationAsync(MembershipActor actor, Guid id, CancellationToken ct)
@@ -70,7 +82,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             if (!await reader.ReadAsync(ct)) return (DomainStatus.NotFound, null);
-            attempt = new(Read(reader), reader.GetInt64(8));
+            attempt = new(Read(reader), reader.GetInt64(9));
         }
         await scope.Transaction.CommitAsync(ct);
         return (DomainStatus.Success, attempt);
@@ -179,7 +191,7 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
         command.Parameters.AddWithValue("tenant", tenantId);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? new(Read(reader), reader.GetInt64(8)) : null;
+        return await reader.ReadAsync(ct) ? new(Read(reader), reader.GetInt64(9)) : null;
     }
 
     internal static async Task<bool> ReserveQueriesAsync(TenantTransaction scope, Guid tenantId, int count, CancellationToken ct)
@@ -249,5 +261,6 @@ public sealed class PostgresDomainRegistrationStore(TenantDatabase database) : I
 
     private static DomainRegistration Read(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetGuid(1),
         reader.GetString(2), reader.GetString(3), reader.GetBoolean(4),
-        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5), reader.GetBoolean(6), reader.GetBoolean(7));
+        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5), reader.GetBoolean(6), reader.GetBoolean(7),
+        ServiceId: reader.GetGuid(8));
 }

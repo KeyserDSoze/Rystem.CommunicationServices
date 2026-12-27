@@ -34,5 +34,6 @@ export function UsageDayLines({language,day,tagName,detailed}:{language:Language
       {" · "+cost(tag.ratedPau)}
     </Paragraph>)}
     {reported&&<Paragraph fontSize={14}>{detailed||day.tags.length?"":day.date+" · "}{reported}</Paragraph>}
+    {day.usageEvent&&day.usageEvent.feePau!==null&&<Paragraph fontSize={14}>{t("subDayFee")}: {number(day.usageEvent.feePau)} PAU</Paragraph>}
   </>;
 }

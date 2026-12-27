@@ -10,7 +10,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmissionPolicy policy) : ISenderStore
 {
     private const int MaximumSenders = 1000;
-    private const string Columns = "tenant_id,id,domain_id,address,enabled,version,display_name,profile_version";
+    private const string Columns = "tenant_id,id,domain_id,address,enabled,version,display_name,profile_version,service_id";
 
     public Task<SenderResult> CreateAsync(MembershipActor actor, Guid domainId, string? address, CancellationToken ct) =>
         CreateAsync(actor, domainId, address, null, ct);
@@ -47,10 +47,14 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         insert.Parameters.AddWithValue("domain", domainId);
         insert.Parameters.AddWithValue("address", identity.Address);
         insert.Parameters.AddWithValue("name", NpgsqlDbType.Text, (object?)name ?? DBNull.Value);
-        if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
+        int inserted;
+        try { inserted = await insert.ExecuteNonQueryAsync(ct); }
+        catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)
+        { return new(DomainStatus.Conflict, Reason: DomainReason.ServiceArchived); }
+        if (inserted != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, "sender.created", ct);
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(identity, 0, name));
+        return new(DomainStatus.Success, new(identity, 0, name, ServiceId: domain.Domain.ServiceId));
     }
 
     public async Task<SenderResult> SetEnabledAsync(MembershipActor actor, Guid senderId, bool enabled, CancellationToken ct)
@@ -110,12 +114,17 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
         return new(DomainStatus.Success, current with { DisplayName = name, ProfileVersion = current.ProfileVersion + 1 });
     }
 
-    public async Task<SenderListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct)
+    public async Task<SenderListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null)
     {
         if (actor.TenantId == Guid.Empty || limit is < 1 or > 100) return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
-        await using var command = new NpgsqlCommand($"SELECT {Columns} FROM email_senders WHERE tenant_id=@tenant AND (@after IS NULL OR id>@after) ORDER BY id LIMIT @limit", scope.Connection, scope.Transaction);
+        await using var command = new NpgsqlCommand($"""
+            SELECT {Columns} FROM email_senders WHERE tenant_id=@tenant AND (@after IS NULL OR id>@after)
+                AND (@service IS NULL OR service_id=@service) ORDER BY id LIMIT @limit
+            """, scope.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
         command.Parameters.AddWithValue("tenant", actor.TenantId);
         command.Parameters.AddWithValue("after", NpgsqlDbType.Uuid, (object?)after ?? DBNull.Value);
         command.Parameters.AddWithValue("limit", limit);
@@ -127,7 +136,7 @@ public sealed class PostgresSenderStore(TenantDatabase database, DomainAdmission
 
     private static StoredSender Read(NpgsqlDataReader reader) =>
         new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetString(3), reader.GetBoolean(4)), reader.GetInt64(5),
-            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7));
+            reader.IsDBNull(6) ? null : reader.GetString(6), reader.GetInt64(7), reader.GetGuid(8));
 
     private static async Task<StoredSender?> LockSenderAsync(TenantTransaction scope, Guid tenantId, Guid senderId, CancellationToken ct)
     {

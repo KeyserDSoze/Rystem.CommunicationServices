@@ -282,3 +282,7 @@ Both are off by default. Details: [mailboxes](mailboxes.md), [inbound mail](inbo
 - **No content in logs.** No address, subject, body or signature name is logged; covered by a test on successful and failed deliveries.
 
 The search text in PostgreSQL is message content in clear for the database: protect the database and its backups accordingly. Open: no independent security review, no open-relay or smuggling scan of `Full` mode, no load test of it, no greylisting, quarantine or ARC, and listener readiness does not check the scanner.
+
+## Services inside an organization (specification 014)
+
+[Services](../specs/014-organization-services/spec.md) (ADR 0277) separate the applications of one customer, not their administrators: row security stays by organization, and every administrator of an organization manages all of its services. The boundary between services is enforced by the database: every domain, sender, group, key, grant, template, mailbox, alias and message names its service, it cannot change, and each reference between them includes it in the foreign key, so an API key can be granted and can use only the senders of its own service. An archived service takes no new item and no new mail. Suppressions, sending limits and abuse measures are shared by the services of an organization.

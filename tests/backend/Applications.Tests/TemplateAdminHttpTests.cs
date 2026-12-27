@@ -498,14 +498,11 @@ public sealed class TemplateAdminHttpTests : PostgresHostFixture
             INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
                 VALUES ('{tenant}','{domain}','mail.test',repeat('x',84),true,clock_timestamp()+interval '1 hour');
             """);
+        // Written as schema 56 had them: the stores follow the current schema only.
+        var sender = Guid.NewGuid();
+        await Execute(db, $"INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domain}','news@mail.test')");
+        var key = (await OlderSchema.IssueKeyAsync(db, tenant, administrator, sender)).Id;
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
-        var policy = new DomainAdmissionPolicy(allowTestDomains: true);
-        var scoped = new TenantDatabase(source, null);
-        var actor = new MembershipActor(tenant, administrator, 0);
-        var sender = (await new PostgresSenderStore(scoped, policy).CreateAsync(actor, domain, "news@mail.test",
-            CancellationToken.None)).Sender!.Identity.Id;
-        var key = (await new PostgresApiKeyStore(scoped, policy).IssueAsync(actor, "Old", 30,
-            [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None)).Key!.Id;
         var submit = $"""
             SELECT e.status::text || ':' || e.message_id::text FROM rystem_api_key_send_snapshot('{tenant}','{key}','{sender}') x,
                 LATERAL rystem_api_key_outbox_enqueue('{tenant}','{key}','{sender}',x.domain_id,x.address,x.domain_name,

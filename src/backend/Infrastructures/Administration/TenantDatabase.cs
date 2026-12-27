@@ -38,11 +38,11 @@ public sealed class TenantDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("""
             SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
                 AND (
-                    SELECT count(*) = 52 AND COALESCE(bool_and(c.relrowsecurity
+                    SELECT count(*) = 53 AND COALESCE(bool_and(c.relrowsecurity
                         AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')), false)
                     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     WHERE n.nspname = current_schema()
-                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations', 'email_templates', 'email_template_versions', 'email_template_contents', 'email_template_senders', 'email_template_keys', 'email_template_audit', 'mail_settings', 'mail_principals', 'mail_mailboxes', 'mail_aliases', 'mail_alias_targets', 'mail_addresses', 'mail_grants', 'mail_inbound_domains', 'mail_audit', 'mail_app_passwords', 'mail_identity_providers', 'mail_identity_links', 'mail_user_invitations', 'marketplace_subscriptions', 'marketplace_usage', 'marketplace_usage_batches')
+                        AND c.relname IN ('tenants', 'administrators', 'admin_sessions', 'administrator_audit', 'organization_audit', 'email_domains', 'email_domain_audit', 'email_domain_query_windows', 'email_dkim_keys', 'email_dkim_audit', 'email_dkim_creation_windows', 'email_senders', 'email_sender_audit', 'email_sender_groups', 'email_sender_group_members', 'email_sender_group_audit', 'email_api_keys', 'email_api_key_grants', 'email_api_key_audit', 'email_dns_domain_settings', 'email_dns_connections', 'email_dns_consents', 'email_dns_audit', 'email_dns_provider_budget', 'email_dns_zone_grants', 'email_dns_plans', 'email_dns_operations', 'email_dns_owned_values', 'email_dns_drift_checks', 'email_dns_observations', 'email_templates', 'email_template_versions', 'email_template_contents', 'email_template_senders', 'email_template_keys', 'email_template_audit', 'mail_settings', 'mail_principals', 'mail_mailboxes', 'mail_aliases', 'mail_alias_targets', 'mail_addresses', 'mail_grants', 'mail_inbound_domains', 'mail_audit', 'mail_app_passwords', 'mail_identity_providers', 'mail_identity_links', 'mail_user_invitations', 'marketplace_subscriptions', 'marketplace_usage', 'marketplace_usage_batches', 'organization_services')
                 )
                 AND NOT has_column_privilege(current_user,'tenants','active','UPDATE')
                 AND NOT has_column_privilege(current_user,'tenants','lifecycle_version','UPDATE')
@@ -70,7 +70,7 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND (SELECT count(*) = 5 AND COALESCE(bool_and(p.prosecdef
                     AND NOT pg_has_role(current_user, p.proowner, 'MEMBER')
                     AND has_function_privilege(current_user, p.oid, 'EXECUTE')
-                    AND ((p.proname='rystem_admin_message_list' AND p.pronargs=10)
+                    AND ((p.proname='rystem_admin_message_list' AND p.pronargs=11)
                         OR (p.proname='rystem_admin_message_events' AND p.pronargs=4)
                         OR (p.proname='rystem_admin_test_sender' AND p.pronargs=4)
                         OR (p.proname='rystem_admin_outbox_test_enqueue' AND p.pronargs=10)
@@ -201,6 +201,22 @@ public sealed class TenantDatabase : IAsyncDisposable
                 AND NOT has_table_privilege(current_user, 'email_template_audit', 'UPDATE,DELETE,TRUNCATE')
                 AND NOT has_any_column_privilege(current_user, 'email_template_audit', 'UPDATE')
                 AND NOT has_column_privilege(current_user, 'email_api_keys', 'digest', 'SELECT')
+                -- A service is added, renamed and archived, never removed, and the first one stays the first.
+                AND NOT has_table_privilege(current_user, 'organization_services', 'INSERT,UPDATE,DELETE,TRUNCATE')
+                AND NOT has_column_privilege(current_user, 'organization_services', 'tenant_id', 'UPDATE')
+                AND NOT has_column_privilege(current_user, 'organization_services', 'id', 'UPDATE')
+                AND NOT has_column_privilege(current_user, 'organization_services', 'is_default', 'INSERT')
+                AND NOT has_column_privilege(current_user, 'organization_services', 'is_default', 'UPDATE')
+                -- What is created in a service needs the schema 72 grants, so a missed regrant fails at startup.
+                AND (NOT has_column_privilege(current_user, 'email_sender_groups', 'name', 'INSERT')
+                    OR (has_column_privilege(current_user, 'email_sender_groups', 'service_id', 'INSERT')
+                        AND has_table_privilege(current_user, 'organization_services', 'SELECT')))
+                AND (NOT has_column_privilege(current_user, 'email_api_keys', 'name', 'SELECT')
+                    OR has_column_privilege(current_user, 'email_api_keys', 'service_id', 'SELECT'))
+                AND (NOT has_column_privilege(current_user, 'email_templates', 'name', 'INSERT')
+                    OR has_column_privilege(current_user, 'email_templates', 'service_id', 'INSERT'))
+                AND (NOT has_column_privilege(current_user, 'mail_mailboxes', 'kind', 'INSERT')
+                    OR has_column_privilege(current_user, 'mail_mailboxes', 'service_id', 'INSERT'))
                 -- Mailbox counters and identifiers belong to the store and its triggers; nothing is erased here.
                 AND NOT has_table_privilege(current_user, 'mail_mailboxes', 'UPDATE,DELETE,TRUNCATE')
                 AND NOT has_column_privilege(current_user, 'mail_mailboxes', 'used_bytes', 'UPDATE')

@@ -29,9 +29,10 @@ public static class SenderEndpoints
         Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         long.Parse(http.User.FindFirstValue(AdminAuthentication.VersionClaim)!, CultureInfo.InvariantCulture));
 
-    private static async Task<IResult> ListSenders(Guid? after, int? limit, HttpContext http, ISenderStore store, CancellationToken ct)
+    private static async Task<IResult> ListSenders(Guid? after, int? limit, Guid? serviceId, HttpContext http, ISenderStore store,
+        CancellationToken ct)
     {
-        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct);
+        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct, serviceId);
         return result.Status == DomainStatus.Success ? Results.Ok(result.Senders!.Select(PublicSender)) : Status(result.Status);
     }
 
@@ -44,6 +45,7 @@ public static class SenderEndpoints
             DomainReason.AddressInvalid => AdminError.Result(result.Status == DomainStatus.Invalid
                 ? StatusCodes.Status400BadRequest : StatusCodes.Status409Conflict, AdminError.SenderAddressInvalid),
             DomainReason.NotVerified => AdminError.Result(StatusCodes.Status409Conflict, AdminError.DomainNotVerified),
+            DomainReason.ServiceArchived => AdminError.Result(StatusCodes.Status409Conflict, AdminError.ServiceArchived),
             _ => SenderResponse(result, StatusCodes.Status201Created)
         };
     }
@@ -75,14 +77,15 @@ public static class SenderEndpoints
             : SenderResponse(result, StatusCodes.Status200OK);
     }
 
-    private static async Task<IResult> ListGroups(Guid? after, int? limit, HttpContext http, ISenderGroupStore store, CancellationToken ct)
+    private static async Task<IResult> ListGroups(Guid? after, int? limit, Guid? serviceId, HttpContext http,
+        ISenderGroupStore store, CancellationToken ct)
     {
-        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct);
+        var result = await store.ListAsync(Actor(http), after, limit ?? 50, ct, serviceId);
         return result.Status == DomainStatus.Success ? Results.Ok(result.Groups!.Select(PublicGroup)) : Status(result.Status);
     }
 
     private static async Task<IResult> CreateGroup(CreateGroupRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct) =>
-        GroupResponse(await store.CreateAsync(Actor(http), request.Name, ct), StatusCodes.Status201Created);
+        GroupResponse(await store.CreateAsync(Actor(http), request.Name, ct, request.ServiceId), StatusCodes.Status201Created);
 
     private static async Task<IResult> EnableGroup(Guid id, EnableGroupRequest request, HttpContext http, ISenderGroupStore store, CancellationToken ct)
     {
@@ -103,10 +106,10 @@ public static class SenderEndpoints
 
     private static SenderDto PublicSender(StoredSender sender) =>
         new(sender.Identity.Id, sender.Identity.DomainId, sender.Identity.Address, sender.Identity.Enabled, sender.Version,
-            sender.DisplayName, sender.ProfileVersion);
+            sender.DisplayName, sender.ProfileVersion, sender.ServiceId);
 
     private static GroupDto PublicGroup(StoredSenderGroup group) =>
-        new(group.Id, group.Name, group.Enabled, group.Version, group.SenderIds);
+        new(group.Id, group.Name, group.Enabled, group.Version, group.SenderIds, group.ServiceId);
 
     private static IResult SenderResponse(SenderResult result, int successCode) =>
         result.Status == DomainStatus.Success ? Results.Json(PublicSender(result.Sender!), statusCode: successCode) : Status(result.Status, result.Reason);
@@ -122,6 +125,8 @@ public static class SenderEndpoints
             AdminError.Result(StatusCodes.Status409Conflict, AdminError.AlreadyExists),
         DomainStatus.Conflict when reason == DomainReason.VersionConflict =>
             AdminError.Result(StatusCodes.Status409Conflict, AdminError.VersionConflict),
+        DomainStatus.Conflict when reason == DomainReason.ServiceArchived =>
+            AdminError.Result(StatusCodes.Status409Conflict, AdminError.ServiceArchived),
         DomainStatus.Forbidden => Results.Forbid(),
         DomainStatus.NotFound => Results.NotFound(),
         DomainStatus.Conflict => Results.Conflict(),
@@ -131,10 +136,10 @@ public static class SenderEndpoints
     public sealed record CreateSenderRequest(Guid? DomainId, string? Address, string? DisplayName);
     public sealed record RenameSenderRequest(JsonElement DisplayName, long? ExpectedVersion);
     public sealed record EnableSenderRequest(bool? Enabled);
-    public sealed record CreateGroupRequest(string? Name);
+    public sealed record CreateGroupRequest(string? Name, Guid? ServiceId = null);
     public sealed record EnableGroupRequest(bool? Enabled, long? ExpectedVersion);
     public sealed record SetMemberRequest(bool? Included, long? ExpectedVersion);
     public sealed record SenderDto(Guid Id, Guid DomainId, string Address, bool Enabled, long Version,
-        string? DisplayName, long ProfileVersion);
-    public sealed record GroupDto(Guid Id, string Name, bool Enabled, long Version, IReadOnlyList<Guid> SenderIds);
+        string? DisplayName, long ProfileVersion, Guid ServiceId);
+    public sealed record GroupDto(Guid Id, string Name, bool Enabled, long Version, IReadOnlyList<Guid> SenderIds, Guid ServiceId);
 }

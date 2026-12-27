@@ -48,13 +48,20 @@ public sealed class FakeHub : IAsyncDisposable
 
     public static string Error(string code) => $$$"""{"error":{"code":"{{{code}}}","message":"refused","correlationId":"x"}}""";
 
+    /// <summary>The recurring part of the price, as the status of a hub that charges one returns it (section 4.3).</summary>
+    private const string Fee = """
+        "fee":{"accrual":"upfront_subscription_month","monthlyPau":2900,"accruedPau":0,
+          "periodStart":"2026-12-15T00:00:00+00:00","periodEnd":"2027-01-15T00:00:00+00:00"},
+        """;
+
     public static string Status(string marketplace, string license, string plan = "business", int included = 1000,
-        int used = 0) => $$$"""
+        int used = 0, bool fee = false) => $$$"""
         {"tenantId":"t","offerId":"mail-offer","planId":"{{{plan}}}","subscriptionId":"sub-1",
          "marketplaceStatus":"{{{marketplace}}}","licenseStatus":"{{{license}}}",
          "allowances":[{"tagCode":"email_sent","includedQuantity":{{{included}}},"usedQuantity":{{{used}}},
            "remainingQuantity":{{{Math.Max(0, included - used)}}},"billableQuantity":{{{Math.Max(0, used - included)}}},
            "periodStart":"2026-12-15T00:00:00+00:00","periodEnd":"2027-01-15T00:00:00+00:00"}],
+         {{{(fee ? Fee : "")}}}
          "term":{"startDate":"2026-12-15T00:00:00+00:00","endDate":"2027-12-15T00:00:00+00:00"}}
         """;
 
@@ -70,7 +77,7 @@ public sealed class FakeHub : IAsyncDisposable
                "ratedPau":30.1235},
               {"tagCode":"later","events":1,"quantity":2}],
             "usageEvent":{"dimension":"agic-pau","planId":"business","quantity":124,"dueQuantity":123.5483871,
-              "status":"accepted","microsoftUsageEventId":"m-1"}}],
+              "feePau":93.5483871,"status":"accepted","microsoftUsageEventId":"m-1"}}],
          "otherUsageEvents":[]}
         """;
 

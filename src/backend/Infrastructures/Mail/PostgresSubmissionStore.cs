@@ -59,6 +59,6 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
 
     private static SubmissionStatus Status(int value) =>
         value is >= (int)SubmissionStatus.Accepted and <= (int)SubmissionStatus.DomainNotReady
-            or (int)SubmissionStatus.SubscriptionInactive
+            or (int)SubmissionStatus.SubscriptionInactive or (int)SubmissionStatus.ServiceArchived
             ? (SubmissionStatus)value : SubmissionStatus.Unavailable;
 }

@@ -36,8 +36,8 @@ export function Action({children,onPress,kind="secondary",disabled=false,pressed
   </Button>;
 }
 
-export function Actions({children}:{children:React.ReactNode}){
-  return <XStack flexWrap="wrap" alignItems="center" gap="$2">{children}</XStack>;
+export function Actions({children,label}:{children:React.ReactNode;/** Names the choices as one group. */ label?:string}){
+  return <XStack role={label?"group":undefined} aria-label={label} flexWrap="wrap" alignItems="center" gap="$2">{children}</XStack>;
 }
 export function Card({children,...props}:YStackProps){
   const c=useColors();

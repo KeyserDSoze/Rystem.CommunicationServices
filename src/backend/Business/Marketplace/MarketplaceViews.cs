@@ -16,6 +16,10 @@ public sealed record TagUsage(string? Meter, string TagCode, decimal? Quantity, 
 
 public sealed record UsageDay(string Date, IReadOnlyList<TagUsage> Tags, HubMeteringEvent? UsageEvent);
 
+/// <summary>What one service was counted in the current period: a quantity, never a cost, which the hub gives for the
+/// subscription as a whole (014-AC-11).</summary>
+public sealed record ServiceUsage(Guid ServiceId, string Name, bool Archived, string Meter, long Units);
+
 /// <summary>What an organization sees of its subscription (013-AC-14, AC-22). Included, used, billable and cost are the
 /// hub's, as given; reported and pending are what this platform counted.</summary>
 public sealed record SubscriptionView(string SubscriptionId, string State, string? PlanId, int? Seats, bool IsTest,
@@ -23,6 +27,9 @@ public sealed record SubscriptionView(string SubscriptionId, string State, strin
     string? StatusError, IReadOnlyList<MeterUsage> Meters, bool? Billed, DateTimeOffset? UsageReadAt,
     IReadOnlyList<UsageDay> Days, IReadOnlyList<UsageReport> Reports)
 {
+    public IReadOnlyList<ServiceUsage> Services { get; init; } = [];
+    public HubFee? Fee { get; init; }
+
     public override string ToString() => "SubscriptionView";
 }
 

@@ -12,23 +12,31 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
     private const int MaximumGroups = 100;
     private const int MaximumMembers = 100;
 
-    public async Task<SenderGroupResult> CreateAsync(MembershipActor actor, string? name, CancellationToken ct)
+    public async Task<SenderGroupResult> CreateAsync(MembershipActor actor, string? name, CancellationToken ct,
+        Guid? serviceId = null)
     {
         if (actor.TenantId == Guid.Empty || !SenderGroupName.IsValid(name)) return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope, actor, ct)) return new(DomainStatus.Forbidden);
         await using var count = Command(scope, "SELECT count(*) FROM email_sender_groups WHERE tenant_id=@tenant", actor.TenantId);
         if ((long)(await count.ExecuteScalarAsync(ct))! >= MaximumGroups) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
+        switch (await ServiceAreas.StateAsync(scope, actor.TenantId, serviceId, ct))
+        {
+            case ServiceAreaState.Unknown: return new(DomainStatus.NotFound);
+            case ServiceAreaState.Archived: return new(DomainStatus.Conflict, Reason: DomainReason.ServiceArchived);
+        }
         var id = Guid.NewGuid();
         await using var insert = Command(scope, """
-            INSERT INTO email_sender_groups(tenant_id,id,name) VALUES (@tenant,@id,@name)
-            ON CONFLICT (tenant_id,name) DO NOTHING
+            INSERT INTO email_sender_groups(tenant_id,id,name,service_id) VALUES (@tenant,@id,@name,@service)
+            ON CONFLICT (tenant_id,service_id,name) DO NOTHING
             """, actor.TenantId, id);
         insert.Parameters.AddWithValue("name", name!);
+        insert.Parameters.AddWithValue("service", NpgsqlDbType.Uuid, (object?)serviceId ?? DBNull.Value);
         if (await insert.ExecuteNonQueryAsync(ct) != 1) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
         await AuditAsync(scope, actor, id, null, "group.created", ct);
+        var created = await ReadAsync(scope, actor.TenantId, id, ct);
         await scope.Transaction.CommitAsync(ct);
-        return new(DomainStatus.Success, new(actor.TenantId,id,name!,true,0,[]));
+        return new(DomainStatus.Success, created);
     }
 
     public async Task<SenderGroupResult> SetEnabledAsync(MembershipActor actor, Guid groupId, long expectedVersion, bool enabled, CancellationToken ct)
@@ -68,10 +76,13 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
             if (contains) return new(DomainStatus.Conflict, Reason: DomainReason.AlreadyExists);
             if (group.SenderIds.Count >= MaximumMembers) return new(DomainStatus.Conflict, Reason: DomainReason.LimitReached);
             SenderIdentity sender;
+            // A sender of another service is like one that does not exist.
             await using (var read = Command(scope, """
-                SELECT domain_id,address,enabled FROM email_senders WHERE tenant_id=@tenant AND id=@id FOR UPDATE
+                SELECT domain_id,address,enabled FROM email_senders WHERE tenant_id=@tenant AND id=@id AND service_id=@service
+                FOR UPDATE
                 """, actor.TenantId, senderId))
             {
+                read.Parameters.AddWithValue("service", group.ServiceId);
                 await using var reader = await read.ExecuteReaderAsync(ct);
                 if (!await reader.ReadAsync(ct)) return new(DomainStatus.NotFound);
                 sender = new(actor.TenantId,senderId,reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2));
@@ -112,17 +123,20 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
         return new(DomainStatus.Success,current);
     }
 
-    public async Task<SenderGroupListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct)
+    public async Task<SenderGroupListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null)
     {
         if (actor.TenantId == Guid.Empty || limit is < 1 or > 100) return new(DomainStatus.Invalid);
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
         if (!await PostgresDomainRegistrationStore.LockActorAsync(scope,actor,ct)) return new(DomainStatus.Forbidden);
         await using var command = Command(scope, """
             SELECT g.id,g.name,g.enabled,g.version,ARRAY(SELECT m.sender_id FROM email_sender_group_members m
-                WHERE m.tenant_id=g.tenant_id AND m.group_id=g.id ORDER BY m.sender_id)
+                WHERE m.tenant_id=g.tenant_id AND m.group_id=g.id ORDER BY m.sender_id), g.service_id
             FROM email_sender_groups g WHERE g.tenant_id=@tenant AND (@after IS NULL OR g.id>@after)
+                AND (@service IS NULL OR g.service_id=@service)
             ORDER BY g.id LIMIT @limit
             """,actor.TenantId);
+        command.Parameters.AddWithValue("service",NpgsqlDbType.Uuid,(object?)serviceId ?? DBNull.Value);
         command.Parameters.AddWithValue("after",NpgsqlDbType.Uuid,(object?)after ?? DBNull.Value);
         command.Parameters.AddWithValue("limit",limit);
         var result = new List<StoredSenderGroup>();
@@ -136,7 +150,7 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
     {
         await using var command = Command(scope, """
             SELECT g.id,g.name,g.enabled,g.version,ARRAY(SELECT m.sender_id FROM email_sender_group_members m
-                WHERE m.tenant_id=g.tenant_id AND m.group_id=g.id ORDER BY m.sender_id)
+                WHERE m.tenant_id=g.tenant_id AND m.group_id=g.id ORDER BY m.sender_id), g.service_id
             FROM email_sender_groups g WHERE g.tenant_id=@tenant AND g.id=@id FOR UPDATE OF g
             """,tenant,id);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -144,7 +158,8 @@ public sealed class PostgresSenderGroupStore(TenantDatabase database, DomainAdmi
     }
 
     private static StoredSenderGroup Read(NpgsqlDataReader reader, Guid tenant) =>
-        new(tenant,reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2),reader.GetInt64(3),reader.GetFieldValue<Guid[]>(4));
+        new(tenant,reader.GetGuid(0),reader.GetString(1),reader.GetBoolean(2),reader.GetInt64(3),reader.GetFieldValue<Guid[]>(4),
+            reader.GetGuid(5));
 
     private static NpgsqlCommand Command(TenantTransaction scope, string sql, Guid tenant, Guid? id=null)
     {

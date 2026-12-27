@@ -63,6 +63,7 @@ public static class AdminError
     public const string SenderDomainNotReady="sender_domain_not_ready";
     public const string SenderNotReady="sender_not_ready";
     public const string SendingOnHold="sending_on_hold";
+    public const string ServiceArchived="service_archived";
     public const string SubscriptionInactive="subscription_inactive";
     public const string TemplateRenderedEmpty="template_rendered_empty";
     public const string TemplateRenderedTooLarge="template_rendered_too_large";

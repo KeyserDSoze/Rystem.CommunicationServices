@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using Npgsql;
 using Rystem.CommunicationServices.Business.Mail;
@@ -5,7 +6,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Rystem.CommunicationServices.Business.Mail.Authentication;
+using Rystem.CommunicationServices.Business.Mail.Inbound;
 using Rystem.CommunicationServices.Business.Mail.Submission;
+using Rystem.CommunicationServices.Domains.Mail.Authentication;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Mail;
@@ -442,6 +446,32 @@ public sealed class SubmissionTests : PostgresHostFixture
         await lab.EnqueueAsync(message, "third@example.org", "second@example.org", "first@example.org");
 
         Assert.Equal(3L, await lab.Mail.ScalarAsync<long>("SELECT sum(quantity) FROM marketplace_usage"));
+    }
+
+    [Fact]
+    public async Task An_archived_service_refuses_submission_as_its_addresses()
+    {
+        await using var lab = await LabAsync();
+        // The lab's domain is in the first service, which nobody can archive: here it stops being the first.
+        await lab.Mail.ExecuteAsync($"""
+            UPDATE organization_services SET is_default=false, archived_at=clock_timestamp() WHERE tenant_id='{lab.Tenant}'
+            """);
+
+        var reply = (await new SubmissionMailHandler(lab.Identity, new StillSignedIn(), lab.Service(), new SemaphoreSlim(1))
+            .BeginAsync(new InboundEnvelope("session", IPAddress.Loopback, "client.test", true, SubmissionLab.Address), Ct)).Reply;
+
+        Assert.Equal((550, "5.7.1"), (reply.Code, reply.Enhanced));
+        Assert.Equal(SubmissionStatus.ServiceArchived, (await lab.SubmitAsync()).Status);
+        Assert.Equal(0L, await CountAsync(lab, "email_outbox"));
+    }
+
+    private sealed class StillSignedIn : IMailAuthenticator
+    {
+        public Task<MailAuthResult> AuthenticateAsync(string user, string secret, MailScopes scope, IPAddress source,
+            CancellationToken ct) => throw new NotSupportedException();
+        public Task<MailAuthResult> AuthenticateTokenAsync(string user, string token, MailScopes scope, IPAddress source,
+            CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> IsCurrentAsync(MailIdentity identity, MailScopes scope, CancellationToken ct) => Task.FromResult(true);
     }
 
     private sealed class BrokenStore : IContentStore

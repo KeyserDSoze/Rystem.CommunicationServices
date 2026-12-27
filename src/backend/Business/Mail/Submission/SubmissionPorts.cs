@@ -6,7 +6,7 @@ public enum SubmissionStatus
 {
     // As the database answers.
     Accepted = 0, NotAuthorized = 1, Suppressed = 2, OnHold = 3, PrincipalLimit = 4, OrganizationBusy = 5,
-    TransportUnavailable = 6, DomainNotReady = 7, SubscriptionInactive = 9,
+    TransportUnavailable = 6, DomainNotReady = 7, SubscriptionInactive = 9, ServiceArchived = 10,
     // Decided here.
     Author, Malformed, NotAscii, HeaderTooLarge, TooLarge, Infected, ScanUnavailable, Unavailable
 }

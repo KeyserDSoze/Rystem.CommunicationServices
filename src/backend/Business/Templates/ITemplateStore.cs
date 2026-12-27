@@ -5,7 +5,8 @@ namespace Rystem.CommunicationServices.Business.Templates;
 
 public enum TemplateVersionState { Draft, Published, Retired }
 
-public sealed record TemplateSummary(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived, long Revision);
+public sealed record TemplateSummary(Guid Id, string Name, int? CurrentVersion, int? DraftVersion, bool Archived, long Revision,
+    Guid ServiceId = default);
 /// <summary>Which senders and API keys may use a template. A list is meaningful only when the matching flag is off.</summary>
 public sealed record TemplateUsage(bool AllSenders, IReadOnlyList<Guid> SenderIds, bool AllKeys, IReadOnlyList<Guid> KeyIds);
 public sealed record TemplateVersionSummary(int Number, TemplateVersionState State, long Revision, DateTimeOffset? PublishedAt);
@@ -32,10 +33,12 @@ public sealed record TemplateVersionResult(DomainStatus Status, StoredTemplateVe
 /// records an audit event without content.</summary>
 public interface ITemplateStore
 {
-    Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct);
+    Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null);
     Task<TemplateResult> GetAsync(MembershipActor actor, Guid templateId, CancellationToken ct);
     Task<TemplateVersionResult> GetVersionAsync(MembershipActor actor, Guid templateId, int number, CancellationToken ct);
-    Task<TemplateResult> CreateAsync(MembershipActor actor, Guid templateId, string name, CancellationToken ct);
+    Task<TemplateResult> CreateAsync(MembershipActor actor, Guid templateId, string name, CancellationToken ct,
+        Guid? serviceId = null);
     Task<TemplateResult> CreateDraftAsync(MembershipActor actor, Guid templateId, long expectedRevision, int? fromVersion,
         CancellationToken ct);
     /// <summary>Here and in delete and publish, the expected revision is the draft's.</summary>

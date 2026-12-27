@@ -163,6 +163,8 @@ builder.Services.AddSingleton<IMembershipStore, PostgresMembershipStore>();
 builder.Services.AddSingleton<MembershipService>();
 builder.Services.AddSingleton<IOrganizationAdministrationStore, PostgresOrganizationAdministrationStore>();
 builder.Services.AddSingleton<OrganizationAdministrationService>();
+builder.Services.AddSingleton<IServiceAreaStore, PostgresServiceAreaStore>();
+builder.Services.AddSingleton<ServiceAreaService>();
 builder.Services.AddSingleton<IOrganizationLifecycleStore, PostgresOrganizationLifecycleStore>();
 builder.Services.AddSingleton<OrganizationLifecycleService>();
 builder.Services.AddSingleton<IDomainDns>(sp =>

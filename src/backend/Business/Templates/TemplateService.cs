@@ -26,9 +26,10 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
     public const int MaximumSampleVariableBytes = 16 * 1024;
     public const int MaximumRestrictionEntries = 100;
 
-    public Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct) =>
+    public Task<TemplateListResult> ListAsync(MembershipActor actor, Guid? after, int limit, CancellationToken ct,
+        Guid? serviceId = null) =>
         limit is < 1 or > 100 ? Task.FromResult(new TemplateListResult(DomainStatus.Invalid))
-            : store.ListAsync(actor, after, limit, ct);
+            : store.ListAsync(actor, after, limit, ct, serviceId);
 
     public Task<TemplateResult> GetAsync(MembershipActor actor, Guid templateId, CancellationToken ct) =>
         store.GetAsync(actor, templateId, ct);
@@ -62,8 +63,8 @@ public sealed class TemplateService(ITemplateStore store, TemplateCompiler compi
             content.TextGenerated, Warnings(compiled.Template!, content));
     }
 
-    public Task<TemplateResult> CreateAsync(MembershipActor actor, string? name, CancellationToken ct) =>
-        SenderGroupName.IsValid(name) ? store.CreateAsync(actor, Guid.NewGuid(), name!, ct) : Invalid();
+    public Task<TemplateResult> CreateAsync(MembershipActor actor, string? name, CancellationToken ct, Guid? serviceId = null) =>
+        SenderGroupName.IsValid(name) ? store.CreateAsync(actor, Guid.NewGuid(), name!, ct, serviceId) : Invalid();
 
     public Task<TemplateResult> CreateDraftAsync(MembershipActor actor, Guid templateId, long expectedRevision,
         int? fromVersion, CancellationToken ct) =>

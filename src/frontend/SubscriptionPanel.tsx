@@ -20,6 +20,9 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
   const when=(x:string)=>new Date(x).toLocaleString(language);
   const figure=(label:TextKey,x:number)=><Paragraph>{t(label)}: {number(x)}</Paragraph>;
   const help=value&&stateHelp[value.state];
+  const fee=value?.fee;
+  // With one service its figures are those above.
+  const byService=value&&new Set(value.services.map(x=>x.serviceId)).size>1?value.services:[];
   return <YStack gap="$3">
     <Action disabled={busy} onPress={()=>void perform(load,true)}>{t("subLoad")}</Action>
     {value&&<>
@@ -32,6 +35,15 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
         {value.isTest&&<Muted>{t("subTest")}</Muted>}
         {value.isFreeTrial&&<Muted>{t("subTrial")}</Muted>}
       </Card>
+      {fee&&fee.monthlyPau!==null&&<Card testID="subscription-fee">
+        <Subtitle>{t("subFee")}</Subtitle>
+        <Paragraph fontSize={16} fontWeight="700">{t("subFee")}: {number(fee.monthlyPau)} PAU</Paragraph>
+        {fee.accruedPau!==null&&<Paragraph>{t("subFeeAccrued")}: {number(fee.accruedPau)} PAU</Paragraph>}
+        {fee.periodStart&&fee.periodEnd&&<Paragraph>{t("subFeePeriod")}: {day(fee.periodStart)} – {day(fee.periodEnd)}</Paragraph>}
+        {fee.accrual==="upfront_subscription_month"&&<Muted>{t("subFeeUpfront")}</Muted>}
+        {fee.accrual==="daily_prorated"&&<Muted>{t("subFeeDaily")}</Muted>}
+        {value.billed===false?<Paragraph>{t("subFeeNotBilled")}</Paragraph>:<Muted>{t("subFeeWhen")}</Muted>}
+      </Card>}
       {value.meters.map(x=><Card key={x.tagCode??x.meter}>
         <Subtitle>{meterName(x.meter,x.tagCode)}</Subtitle>
         {x.allowance?<>
@@ -47,6 +59,15 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
         {figure("subWaiting",x.pendingUnits)}
         {x.meter==="email"&&<Muted>{t("subCounting")}</Muted>}
       </Card>)}
+      {byService.length>0&&<Card testID="usage-by-service" gap="$2">
+        <Subtitle>{t("subByService")}</Subtitle>
+        {[...new Set(byService.map(x=>x.meter))].map(meter=><YStack key={meter}>
+          {new Set(byService.map(x=>x.meter)).size>1&&<Paragraph fontWeight="700">{meterName(meter,null)}</Paragraph>}
+          {byService.filter(x=>x.meter===meter).map(x=><Paragraph key={x.serviceId}>
+            {(x.archived?t("svcArchivedName").replace("%s",x.name):x.name)+": "+number(x.units)}</Paragraph>)}
+        </YStack>)}
+        <Muted>{t("subByServiceHelp")}</Muted>
+      </Card>}
       <Card>
         <Subtitle>{t("subCostTitle")}</Subtitle>
         <Muted>{t("subCostHelp")}</Muted>

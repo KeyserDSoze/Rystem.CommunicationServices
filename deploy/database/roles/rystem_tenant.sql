@@ -6,6 +6,11 @@ GRANT SELECT, INSERT, UPDATE(enabled, version) ON rystem.administrators TO ryste
 GRANT SELECT, DELETE ON rystem.admin_sessions TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.administrator_audit, rystem.organization_audit TO rystem_tenant;
 
+-- Services (feature 014): added, renamed, archived and restored, never removed. Triggers keep the first one and keep
+-- every row in its own service.
+GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(name, archived_at, version) ON rystem.organization_services
+    TO rystem_tenant;
+
 GRANT SELECT, INSERT, UPDATE(claimed, verified_until, verification_version, enabled, retired, next_check_at, lease_id, lease_until)
     ON rystem.email_domains TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_domain_audit TO rystem_tenant;
@@ -31,12 +36,13 @@ GRANT SELECT, INSERT, UPDATE(started_at, attempts) ON rystem.email_dkim_creation
 GRANT SELECT, INSERT(tenant_id, id, domain_id, address, display_name), UPDATE(enabled, version, display_name, profile_version)
     ON rystem.email_senders TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_sender_audit TO rystem_tenant;
-GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(enabled, version) ON rystem.email_sender_groups TO rystem_tenant;
+GRANT SELECT, INSERT(tenant_id, id, name, service_id), UPDATE(enabled, version) ON rystem.email_sender_groups
+    TO rystem_tenant;
 GRANT SELECT, INSERT, DELETE ON rystem.email_sender_group_members TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_sender_group_audit TO rystem_tenant;
 
 -- Email templates (feature 011). Triggers keep published versions immutable.
-GRANT SELECT, INSERT(tenant_id, id, name), UPDATE(current_version, all_senders, all_keys, archived, revision)
+GRANT SELECT, INSERT(tenant_id, id, name, service_id), UPDATE(current_version, all_senders, all_keys, archived, revision)
     ON rystem.email_templates TO rystem_tenant;
 GRANT SELECT, INSERT(tenant_id, template_id, number, revision, sample_variables),
     UPDATE(state, revision, sample_variables, published_at, published_by), DELETE ON rystem.email_template_versions TO rystem_tenant;
@@ -45,7 +51,8 @@ GRANT SELECT, INSERT, UPDATE(subject, html_body, text_body, text_generated), DEL
 GRANT SELECT, INSERT, DELETE ON rystem.email_template_senders, rystem.email_template_keys TO rystem_tenant;
 GRANT SELECT, INSERT ON rystem.email_template_audit TO rystem_tenant;
 
-GRANT SELECT(tenant_id, id, name, created_at, expires_at, revoked_at, replaced_by) ON rystem.email_api_keys TO rystem_tenant;
+GRANT SELECT(tenant_id, id, name, created_at, expires_at, revoked_at, replaced_by, service_id) ON rystem.email_api_keys
+    TO rystem_tenant;
 GRANT SELECT ON rystem.email_api_key_grants, rystem.email_api_key_audit TO rystem_tenant;
 
 GRANT EXECUTE ON FUNCTION
@@ -56,7 +63,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_transport_secret(uuid, uuid, bigint),
     rystem.rystem_transport_selection(uuid),
     rystem.rystem_transport_test_reserve(uuid, uuid, bigint),
-    rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer),
+    rystem.rystem_admin_message_list(uuid, uuid, bigint, uuid, text, uuid, timestamptz, timestamptz, uuid, integer, uuid),
     rystem.rystem_admin_message_events(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_test_sender(uuid, uuid, bigint, uuid),
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text),
@@ -78,7 +85,7 @@ TO rystem_tenant;
 -- administrator sees counts through rystem_mail_admin_mailbox.
 GRANT SELECT, INSERT, UPDATE ON rystem.mail_settings TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(display_name, enabled) ON rystem.mail_principals TO rystem_tenant;
-GRANT SELECT, INSERT(tenant_id, id, kind, display_name, owner_principal_id, quota_bytes, quota_messages),
+GRANT SELECT, INSERT(tenant_id, id, kind, display_name, owner_principal_id, quota_bytes, quota_messages, service_id),
     UPDATE(display_name, owner_principal_id, enabled, hold, quota_bytes, quota_messages, retention_days, deleted_at)
     ON rystem.mail_mailboxes TO rystem_tenant;
 GRANT SELECT, INSERT, UPDATE(enabled), DELETE ON rystem.mail_aliases TO rystem_tenant;

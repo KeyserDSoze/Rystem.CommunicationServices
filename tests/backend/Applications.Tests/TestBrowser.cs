@@ -53,10 +53,10 @@ internal sealed class TestBrowser : IDisposable
         return moved;
     }
 
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool forged = false)
     {
         string? token = null;
-        if (method != HttpMethod.Get)
+        if (method != HttpMethod.Get && !forged)
         {
             using var csrf = await RawAsync(HttpMethod.Get, "/api/admin/auth/csrf", null, null);
             Assert.Equal(HttpStatusCode.OK, csrf.StatusCode);

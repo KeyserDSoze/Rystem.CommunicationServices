@@ -41,8 +41,12 @@ public sealed record ConfirmAnswer(bool Confirmed, string? Error = null, bool Th
 public sealed record Allowance(string TagCode, decimal IncludedQuantity, decimal UsedQuantity, decimal RemainingQuantity,
     decimal BillableQuantity, DateTimeOffset? PeriodStart, DateTimeOffset? PeriodEnd);
 
+/// <summary>The recurring part of the price, as the hub returns it. An older hub returns none.</summary>
+public sealed record HubFee(string? Accrual, decimal? MonthlyPau, decimal? AccruedPau, DateTimeOffset? PeriodStart,
+    DateTimeOffset? PeriodEnd);
+
 public sealed record HubSubscriptionStatus(string? MarketplaceStatus, string? LicenseStatus, string? PlanId,
-    DateTimeOffset? TermStart, DateTimeOffset? TermEnd, IReadOnlyList<Allowance>? Allowances);
+    DateTimeOffset? TermStart, DateTimeOffset? TermEnd, IReadOnlyList<Allowance>? Allowances, HubFee? Fee = null);
 
 public sealed record StatusAnswer(HubSubscriptionStatus? Status, string? Error = null, bool Throttled = false);
 
@@ -67,7 +71,7 @@ public sealed record HubTagUsage(string TagCode, decimal? Quantity, decimal? Inc
     decimal? RatedPau);
 
 /// <summary>What the hub sent to Microsoft for a day.</summary>
-public sealed record HubMeteringEvent(decimal? Quantity, string? Dimension, string? Status);
+public sealed record HubMeteringEvent(decimal? Quantity, string? Dimension, string? Status, decimal? FeePau = null);
 
 public sealed record HubUsageDay(string Date, IReadOnlyList<HubTagUsage> Tags, HubMeteringEvent? UsageEvent);
 public sealed record HubUsage(bool? Billed, IReadOnlyList<HubUsageDay> Days);

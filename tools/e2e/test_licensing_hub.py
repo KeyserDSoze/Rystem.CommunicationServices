@@ -76,6 +76,15 @@ class Hub(unittest.TestCase):
         self.assertEqual(("Subscribed", "active"), (answer["marketplaceStatus"], answer["licenseStatus"]))
         self.assertEqual(404, self.ask("POST", "/api/public/marketplace/licenses/unknown/confirm")[0])
 
+    def test_the_status_says_the_recurring_fee(self):
+        self.buy()
+
+        answer = self.ask("GET", "/api/public/marketplace/licenses/status?subscriptionId=sub-1")[1]
+
+        self.assertEqual({"accrual": "upfront_subscription_month", "monthlyPau": 2900, "accruedPau": 0,
+                          "periodStart": answer["term"]["startDate"], "periodEnd": answer["term"]["endDate"]},
+                         answer["fee"])
+
     def test_usage_is_counted_once_for_each_key_and_only_while_active(self):
         self.buy()
         self.ask("POST", "/api/public/marketplace/licenses/sub-1/confirm")

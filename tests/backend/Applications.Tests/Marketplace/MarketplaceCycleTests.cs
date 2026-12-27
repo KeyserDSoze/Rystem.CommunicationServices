@@ -125,6 +125,31 @@ public sealed class MarketplaceCycleTests : PostgresHostFixture, IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_fee_the_hub_returns_is_kept_as_given_and_nothing_is_made_up_without_it()
+    {
+        const string Kept = """
+            SELECT concat_ws('|', fee->>'accrual', fee->>'monthlyPau', fee->>'accruedPau', fee->>'periodStart',
+                fee->>'periodEnd') FROM marketplace_subscriptions
+            """;
+        const string Given = "upfront_subscription_month|2900|0|2026-12-15T00:00:00+00:00|2027-01-15T00:00:00+00:00";
+        hub.Always(200, FakeHub.Status("Subscribed", "active", fee: true));
+        Assert.True(await cycles.ReconcileAsync(Ct));
+        Assert.Equal(Given, await Scalar(Kept));
+
+        // A read that fails says nothing about the fee.
+        hub.Always(500, "");
+        await Due("status_due");
+        Assert.True(await cycles.ReconcileAsync(Ct));
+        Assert.Equal(Given, await Scalar(Kept));
+
+        // An older hub returns no fee.
+        hub.Always(200, FakeHub.Status("Subscribed", "active"));
+        await Due("status_due");
+        Assert.True(await cycles.ReconcileAsync(Ct));
+        Assert.Equal(true, await Scalar("SELECT fee IS NULL FROM marketplace_subscriptions"));
+    }
+
+    [Fact]
     public async Task A_status_read_before_an_event_is_discarded()
     {
         hub.Answer = async _ =>
@@ -507,9 +532,10 @@ public sealed class MarketplaceCycleTests : PostgresHostFixture, IAsyncLifetime
         var call = hub.Calls.Single();
         Assert.Equal(("GET", "/api/public/marketplace/usage/reconciliation", "?subscriptionId=sub-1"),
             (call.Method, call.Path, call.Query));
-        Assert.Equal("30.1235:124:accepted:true:true", await Scalar("""
+        Assert.Equal("30.1235:124:accepted:true:93.5483871:true", await Scalar("""
             SELECT (usage_days->1->'tags'->0->>'ratedPau')||':'||(usage_days->1->'usageEvent'->>'quantity')||':'||
                 (usage_days->1->'usageEvent'->>'status')||':'||usage_billed::text||':'||
+                (usage_days->1->'usageEvent'->>'feePau')||':'||
                 -- Not rated is not zero.
                 (usage_days->1->'tags'->1->>'ratedPau' IS NULL)::text
             FROM marketplace_subscriptions
