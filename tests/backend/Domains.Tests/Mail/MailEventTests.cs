@@ -55,6 +55,20 @@ public sealed class MailEventTests
     }
 
     [Fact]
+    public void An_address_is_written_only_when_given_and_only_for_a_recipient()
+    {
+        Assert.Contains("\"recipientIndex\":0,\"recipient\":\"anna@example.com\",\"transport\":\"direct\"",
+            Encoding.UTF8.GetString(Bounce().ToUtf8Json("anna@example.com")));
+        Assert.DoesNotContain("recipient\":\"", Encoding.UTF8.GetString(Bounce().ToUtf8Json()));
+        var accepted = new MailEvent(Id, MailEventType.Accepted, At, Tenant, Message, 1, null,
+            TransportKind.PlatformRelay, null, null, null, null);
+        Assert.DoesNotContain("anna", Encoding.UTF8.GetString(accepted.ToUtf8Json("anna@example.com")));
+        // The longest address an envelope takes, with characters that are escaped, still fits.
+        var longest = new string('é', 64) + "@" + new string('a', 250) + ".com";
+        Assert.True(Bounce().ToUtf8Json(longest).Length <= MailEvent.MaximumBytes);
+    }
+
+    [Fact]
     public void Only_values_of_the_contract_can_be_written()
     {
         // Nothing a server or a peer wrote as free text gets in (003-FR-005).

@@ -40,12 +40,12 @@ Phases 1–3 are done (schema 68); 4–9 are open. Each phase is committed only 
 
 ## Phase 4 — Signing and safe destinations (003-US-02)
 
-- [ ] T013 [P] Add the published test vector, rotation header and verification boundary tests in `tests/backend/Domains.Tests/Mail/WebhookSignatureTests.cs`.
-- [ ] T014 [P] Add URL rule and retry schedule tests in `tests/backend/Domains.Tests/Mail/WebhookUrlRulesTests.cs` and `WebhookRetryScheduleTests.cs`.
-- [ ] T015 [P] Add loopback HTTPS tests for private and mixed resolution, rebinding, redirects, proxy settings, timeout, huge body and TLS name in `tests/backend/Applications.Tests/Mail/SafeWebhookClientTests.cs` (003-AC-07).
-- [ ] T016 [P] Add secret protector round-trip and tamper tests in `tests/backend/Applications.Tests/Mail/WebhookSecretProtectorTests.cs`.
-- [ ] T017 Implement `WebhookSignature.cs`, `WebhookUrlRules.cs`, `WebhookRetrySchedule.cs` in `src/backend/Domains/Mail/`.
-- [ ] T018 Implement `Business/Mail/IWebhookSender.cs`, `IWebhookSecretProtector.cs`, `Infrastructures/Mail/SafeWebhookClient.cs`, `WebhookSecretProtector.cs`.
+- [x] T013 [P] Add the published test vector, rotation header and verification boundary tests in `tests/backend/Domains.Tests/Mail/WebhookSignatureTests.cs`.
+- [x] T014 [P] Add URL rule and retry schedule tests in `tests/backend/Domains.Tests/Mail/WebhookUrlRulesTests.cs` and `WebhookRetryScheduleTests.cs`.
+- [x] T015 [P] Add loopback HTTPS tests for private and mixed resolution, rebinding, redirects, proxy settings, timeout, huge body and TLS name in `tests/backend/Applications.Tests/Mail/SafeWebhookClientTests.cs` (003-AC-07).
+- [x] T016 [P] Add secret protector round-trip and tamper tests in `tests/backend/Applications.Tests/Mail/WebhookSecretProtectorTests.cs`.
+- [x] T017 Implement `WebhookSignature.cs`, `WebhookUrlRules.cs`, `WebhookRetrySchedule.cs` in `src/backend/Domains/Mail/`.
+- [x] T018 Implement `Business/Mail/IWebhookSender.cs`, `IWebhookSecretProtector.cs`, `Infrastructures/Mail/SafeWebhookClient.cs`, `WebhookSecretProtector.cs`.
 
 ## Phase 5 — Endpoint administration (003-US-02)
 
