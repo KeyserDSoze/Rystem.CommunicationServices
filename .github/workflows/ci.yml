@@ -95,6 +95,12 @@ jobs:
       TEST_POSTGRES: Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test
     steps:
       - uses: actions/checkout@v4
+      # Test classes run in parallel and each migrates its own schema: the default lock table is too small for that.
+      - name: Raise the lock table of the test database
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U rystem -d rystem_test -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          docker restart ${{ job.services.postgres.id }}
+          timeout 60 sh -c 'until docker exec ${{ job.services.postgres.id }} pg_isready -h 127.0.0.1 -U rystem -d rystem_test; do sleep 1; done'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
