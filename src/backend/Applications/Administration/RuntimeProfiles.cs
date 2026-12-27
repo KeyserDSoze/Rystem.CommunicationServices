@@ -1,7 +1,7 @@
 namespace Rystem.CommunicationServices.Applications.Administration;
 
 /// <summary>Explicit route/worker isolation; existing database guards are retained.</summary>
-public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, DnsProvisioning, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck, MailUser }
+public enum RuntimeProfile { Combined, Administration, EmailApi, Dispatch, DnsRefresh, Retention, DnsProvisioning, HealthOnly, DatabaseCheck, KeyRingCheck, ProxyCheck, MailUser, Webhooks }
 
 public static class RuntimeProfiles
 {
@@ -24,6 +24,7 @@ public static class RuntimeProfiles
             "KeyRingCheck"=>RuntimeProfile.KeyRingCheck,
             "ProxyCheck"=>RuntimeProfile.ProxyCheck,
             "MailUser"=>RuntimeProfile.MailUser,
+            "Webhooks"=>RuntimeProfile.Webhooks,
             _=>throw new InvalidOperationException("Unsupported runtime profile.")
         };
         if(profile==RuntimeProfile.Combined) return profile;
@@ -55,10 +56,12 @@ public static class RuntimeProfiles
         RequireFlag(config,"EmailDns:RefreshEnabled",profile==RuntimeProfile.DnsRefresh);
         RequireFlag(config,"EmailOutbox:RetentionEnabled",profile==RuntimeProfile.Retention);
         RequireFlag(config,"EmailDsn:IntakeEnabled",false);
+        RequireFlag(config,"MailEvents:WebhookDispatchEnabled",profile==RuntimeProfile.Webhooks);
         if(profile!=RuntimeProfile.Administration)
         {
             RequireFlag(config,"Mail:Enabled",false);
             RequireFlag(config,"Mail:MaintenanceEnabled",false);
+            RequireFlag(config,"MailEvents:WebhooksEnabled",false);
         }
         // The administration may offer provisioning and apply it; the dedicated profile only applies it.
         if(profile!=RuntimeProfile.Administration)
@@ -92,7 +95,8 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","Telemetry:MetricsEnabled","EmailDns:Provisioning:Enabled",
-            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","MailUser:Enabled","Marketplace:Enabled"})
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","MailUser:Enabled","Marketplace:Enabled",
+            "MailEvents:WebhooksEnabled","MailEvents:WebhookDispatchEnabled"})
             RequireFlag(config,flag,false);
     }
 
@@ -116,7 +120,8 @@ public static class RuntimeProfiles
             "EmailPublicApi:Enabled","EmailOutbox:DispatchEnabled","EmailOutbox:RetentionEnabled",
             "EmailDns:RefreshEnabled","EmailDns:RefreshDkim","EmailDns:AllowTestDomains",
             "EmailDsn:IntakeEnabled","EmailDkim:Enabled","EmailDns:Provisioning:Enabled",
-            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","Marketplace:Enabled"})
+            "DataProtection:VerifyOnStartup","Mail:Enabled","Mail:MaintenanceEnabled","Marketplace:Enabled",
+            "MailEvents:WebhooksEnabled","MailEvents:WebhookDispatchEnabled"})
             RequireFlag(config,flag,false);
     }
 

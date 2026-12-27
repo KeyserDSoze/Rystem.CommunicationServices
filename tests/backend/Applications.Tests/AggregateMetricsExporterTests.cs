@@ -43,6 +43,7 @@ public sealed class AggregateMetricsExporterTests
     [InlineData("Dispatch","dispatch",WorkerTelemetry.MeterName)]
     [InlineData("DnsRefresh","dns_refresh",WorkerTelemetry.MeterName)]
     [InlineData("Retention","retention",WorkerTelemetry.MeterName)]
+    [InlineData("Webhooks","webhooks",WorkerTelemetry.MeterName)]
     public void Isolated_profile_exports_only_its_meters(string profile,string label,params string[] meters)
     {
         var config=Settings(true,"https://collector.internal:4318/v1/metrics");

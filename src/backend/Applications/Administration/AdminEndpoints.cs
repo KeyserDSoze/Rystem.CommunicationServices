@@ -23,7 +23,8 @@ public static class AdminEndpoints
         auth.MapPost("/login", Login).AddEndpointFilter(ValidateCsrf);
         auth.MapGet("/me", async (HttpContext http, CancellationToken ct) => Results.Ok(State(http.User) with
         {
-            Marketplace = await MarketplaceAsync(http, Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!), ct)
+            Marketplace = await MarketplaceAsync(http, Guid.Parse(http.User.FindFirstValue(AdminAuthentication.TenantClaim)!), ct),
+            Webhooks = Webhooks(http)
         })).RequireAuthorization();
         auth.MapPost("/password", ChangePassword).RequireAuthorization().AddEndpointFilter(ValidateCsrf);
         auth.MapPost("/logout", Logout).RequireAuthorization().AddEndpointFilter(ValidateCsrf);
@@ -49,6 +50,7 @@ public static class AdminEndpoints
         app.MapSendingAdminEndpoints();
         app.MapDeliveryPlatformEndpoints();
         app.MapSenderReadinessEndpoints();
+        app.MapWebhookEndpoints();
         if (app.Configuration.GetValue<bool>(Mail.MailConfiguration.Enabled))
         {
             Mail.MailAdminEndpoints.MapMailAdminEndpoints(app);
@@ -87,7 +89,7 @@ public static class AdminEndpoints
         return Results.Ok(new SessionState(admin.TenantId.ToString(), admin.Id.ToString(), admin.Username,
             admin.MustChangePassword, admin.IsBootstrap,
             policy.Required && !result.SecondFactorVerified, result.SecondFactorVerified, "password",
-            await MarketplaceAsync(http, admin.TenantId, ct)));
+            await MarketplaceAsync(http, admin.TenantId, ct), Webhooks(http)));
     }
 
     private static async Task<IResult> ChangePassword(PasswordRequest request, HttpContext http,
@@ -160,11 +162,16 @@ public static class AdminEndpoints
             ? new(await http.RequestServices.GetRequiredService<IMarketplaceViewStore>().HasSubscriptionAsync(tenant, ct))
             : null;
 
+    private static bool Webhooks(HttpContext http) =>
+        WebhookConfiguration.Administers(http.RequestServices.GetRequiredService<IConfiguration>());
+
     private sealed record MarketplaceState(bool Subscription);
 
     private sealed record SessionState(string TenantId, string Id, string Username, bool MustChangePassword,
         bool IsPlatformAdministrator, bool MfaEnrollmentRequired, bool MfaVerified, string Provider,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MarketplaceState? Marketplace = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MarketplaceState? Marketplace = null,
+        // Present only where webhooks are on, for the same reason.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Webhooks = false);
 
     public sealed record CreateOrganizationRequest(string? Name, string? Username, string? InitialPassword)
     {

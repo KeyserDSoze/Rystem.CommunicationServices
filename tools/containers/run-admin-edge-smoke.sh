@@ -251,6 +251,20 @@ test "$(request -o /dev/null -w '%{http_code}' "$messages/$id?limit=1")" = 400
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages/test")" = 200
 test "$(request -o /dev/null -w '%{http_code}' "$messages/test")" = 404
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$messages")" = 404
+# Webhooks (003): the endpoints, their actions and a page of deliveries; nothing else.
+hooks="$url/api/admin/email/webhooks"
+test "$(request -o /dev/null -w '%{http_code}' "$hooks")" = 200
+test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$hooks")" = 200
+for action in '' /enabled /delete /test /rotate-secret /replay "/deliveries/$id/redeliver"; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$hooks/$id$action")" = 200
+done
+for query in '' '?limit=50' "?limit=50&state=failed&before=$id"; do
+  test "$(request -o /dev/null -w '%{http_code}' "$hooks/$id/deliveries$query")" = 200
+done
+for query in 'limit=101' 'state=failed' 'limit=50&url=https://example.test'; do
+  test "$(request -o /dev/null -w '%{http_code}' "$hooks/$id/deliveries?$query")" = 400
+done
+test "$(request -o /dev/null -w '%{http_code}' "$hooks/$id")" = 404
 # Direct delivery: platform settings, addresses, checks and pause; sender readiness of the organization.
 platform="$url/api/admin/email/delivery"
 test "$(request -o /dev/null -w '%{http_code}' "$platform/settings")" = 200

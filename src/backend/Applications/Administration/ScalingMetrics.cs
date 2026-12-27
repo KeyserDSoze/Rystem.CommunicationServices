@@ -28,6 +28,14 @@ public static class ScalingMetrics
             return Results.Text(text.ToString(), "text/plain; version=0.0.4", Encoding.UTF8);
         }).AllowAnonymous();
 
+    public static Func<CancellationToken, Task<(string Name, long Value)[]>> Together(
+        IReadOnlyList<Func<CancellationToken, Task<(string Name, long Value)[]>>> readers) => async ct =>
+    {
+        var figures = new List<(string Name, long Value)>(readers.Count);
+        foreach (var read in readers) figures.AddRange(await read(ct));
+        return [.. figures];
+    };
+
     /// <summary>A figure that is read from the database at most every five seconds, whoever asks.</summary>
     public static Func<CancellationToken, Task<(string Name, long Value)[]>> Cached(string name,
         Func<CancellationToken, Task<long>> read)

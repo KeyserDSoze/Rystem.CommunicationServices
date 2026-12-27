@@ -15,13 +15,15 @@ WORKER_METER="Rystem.CommunicationServices.Workers"
 FILTER_METER="Rystem.CommunicationServices.ContentFilter"
 API_METRICS=("rystem.email.api.requests","rystem.email.api.active","rystem.email.api.duration",
              "rystem.email.api.sending_refusals")
-WORKER_METRICS=("rystem.email.worker.cycles","rystem.email.worker.duration","rystem.sending.automatic_pauses")
+WORKER_METRICS=("rystem.email.worker.cycles","rystem.email.worker.duration","rystem.sending.automatic_pauses",
+                "rystem.webhooks.attempts")
 FILTER_METRICS=("rystem.email.content_filter.checks",)
-PROFILE_RE="^(combined|email_api|dispatch|dns_refresh|retention)$"
+PROFILE_RE="^(combined|email_api|dispatch|dns_refresh|retention|webhooks)$"
 API_OUTCOMES="^(ok|accepted|bad_request|unauthorized|forbidden|not_found|conflict|too_large|unsupported_media|throttled|unavailable|other|fault|deadline|saturated|client_cancelled)$"
 WORKER_OUTCOMES="^(idle|worked|completed|recovery_required|fault|stopped)$"
 REFUSAL_REASONS="^(paused|limit|too_many_recipients)$"
 FILTER_OUTCOMES="^(accepted|rejected|unavailable)$"
+WEBHOOK_OUTCOMES="^(succeeded|retrying|failed|disabled|postponed|lease_lost)$"
 
 def name_pattern(names):
     return "^("+"|".join(name.replace(".","[.]") for name in names)+")$"
@@ -29,11 +31,12 @@ def name_pattern(names):
 def config(azure_volume=False, mutual_tls=False):
     api=name_pattern(API_METRICS)
     worker=name_pattern(WORKER_METRICS)
-    # The last metric of each meter has labels of its own.
+    # The last metrics of each meter have labels of their own.
     calls=name_pattern(API_METRICS[:3])
     cycles=name_pattern(WORKER_METRICS[:2])
     refusals=name_pattern(API_METRICS[3:])
-    pauses=name_pattern(WORKER_METRICS[2:])
+    pauses=name_pattern(WORKER_METRICS[2:3])
+    attempts=name_pattern(WORKER_METRICS[3:])
     checks=name_pattern(FILTER_METRICS)
     # OTTL conditions: matching conditions drop data. Fail closed on an
     # evaluation error, rather than forwarding data without the review filter.
@@ -45,12 +48,14 @@ def config(azure_volume=False, mutual_tls=False):
         'IsMatch(metric.name, "'+checks+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|email_api)$")',
         'IsMatch(metric.name, "'+checks+'") and not IsMatch(datapoint.attributes["outcome"], "'+FILTER_OUTCOMES+'")',
         'IsMatch(metric.name, "'+api+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|email_api)$")',
-        'IsMatch(metric.name, "'+worker+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch|dns_refresh|retention)$")',
+        'IsMatch(metric.name, "'+worker+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch|dns_refresh|retention|webhooks)$")',
         'IsMatch(metric.name, "'+calls+'") and not IsMatch(datapoint.attributes["operation"], "^(submission|status)$")',
         'IsMatch(metric.name, "'+name_pattern((API_METRICS[0],API_METRICS[2]))+'") and not IsMatch(datapoint.attributes["outcome"], "'+API_OUTCOMES+'")',
         'IsMatch(metric.name, "'+refusals+'") and not IsMatch(datapoint.attributes["reason"], "'+REFUSAL_REASONS+'")',
         'IsMatch(metric.name, "'+pauses+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|dispatch)$")',
-        'IsMatch(metric.name, "'+cycles+'") and not IsMatch(datapoint.attributes["worker"], "^(dispatch|retention|dns_refresh|dsn_intake)$")',
+        'IsMatch(metric.name, "'+attempts+'") and not IsMatch(resource.attributes["rystem.runtime.profile"], "^(combined|webhooks)$")',
+        'IsMatch(metric.name, "'+attempts+'") and not IsMatch(datapoint.attributes["outcome"], "'+WEBHOOK_OUTCOMES+'")',
+        'IsMatch(metric.name, "'+cycles+'") and not IsMatch(datapoint.attributes["worker"], "^(dispatch|retention|dns_refresh|dsn_intake|webhooks)$")',
         'IsMatch(metric.name, "'+cycles+'") and not IsMatch(datapoint.attributes["outcome"], "'+WORKER_OUTCOMES+'")',
         'IsMatch(metric.name, "'+cycles+'") and resource.attributes["rystem.runtime.profile"] != "combined" and resource.attributes["rystem.runtime.profile"] != datapoint.attributes["worker"]'
     ]
@@ -77,6 +82,7 @@ def config(azure_volume=False, mutual_tls=False):
                 'keep_keys(datapoint.attributes, ["reason"]) where IsMatch(metric.name, "'+refusals+'")',
                 'delete_matching_keys(datapoint.attributes, ".*") where IsMatch(metric.name, "'+pauses+'")',
                 'keep_keys(datapoint.attributes, ["outcome"]) where IsMatch(metric.name, "'+checks+'")',
+                'keep_keys(datapoint.attributes, ["outcome"]) where IsMatch(metric.name, "'+attempts+'")',
                 'set(metric.description, "")'
             ]}
         },

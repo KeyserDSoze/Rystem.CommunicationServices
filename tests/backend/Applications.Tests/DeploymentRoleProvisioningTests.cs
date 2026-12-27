@@ -17,7 +17,7 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
         "rystem_dns_provisioning", "rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
-        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user", "rystem_marketplace"
+        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user", "rystem_marketplace", "rystem_webhook_dispatch"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -145,6 +145,23 @@ public sealed class DeploymentRoleProvisioningTests
                 Assert.False(await store.HasSubscriptionAsync(Guid.NewGuid(), Ct));
                 Assert.Null(await store.OverviewAsync(new(Guid.NewGuid(), Guid.NewGuid(), 0), Ct));
             }
+
+            // Webhooks (003): four functions for the dispatcher, the rest through the tenant role.
+            await using var hooks = new PostgresWebhookDeliveryStore(As("rystem_webhook_dispatch"));
+            await hooks.ValidateAsync(runtime, tenant, Ct);
+            await using var impostor = new PostgresWebhookDeliveryStore(As("rystem_marketplace"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => impostor.ValidateAsync(runtime, tenant, Ct));
+            Assert.Empty(await new PostgresWebhookEndpointStore(tenant).ListAsync(new(Guid.NewGuid(), Guid.NewGuid(), 0), Ct));
+            var organization = Guid.NewGuid();
+            await Execute(inside.ConnectionString, $"""
+                SET search_path = rystem;
+                INSERT INTO tenants(id,name) VALUES ('{organization}','Hooks');
+                INSERT INTO email_webhook_endpoints(tenant_id,id,url,state,secret_id,secret_key_id,secret_envelope)
+                    VALUES ('{organization}',gen_random_uuid(),'https://hooks.example.com/a','active',gen_random_uuid(),'k','\x01');
+                SELECT rystem_mail_event_append('{organization}','email.relayed',gen_random_uuid(),0,1::smallint,1,NULL,NULL,NULL,'one');
+                """);
+            Assert.Equal("email.relayed", Assert.Single(await hooks.ClaimAsync(TimeSpan.FromSeconds(60), 10, Ct)).Type);
+            Assert.Equal(1, await hooks.BacklogAsync(Ct));
 
             // With email templates enabled, one more file is applied on top (provision.sh grant).
             await Execute(inside.ConnectionString, await File.ReadAllTextAsync(

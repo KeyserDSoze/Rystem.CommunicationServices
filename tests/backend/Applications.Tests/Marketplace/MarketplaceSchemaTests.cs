@@ -36,8 +36,8 @@ public sealed class MarketplaceSchemaTests : PostgresHostFixture
     {
         await using var _ = await UpgradedAsync();
 
-        Assert.Equal(75, PostgresAdministratorStore.SchemaVersion);
-        Assert.Equal(75, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(76, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(76, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.Equal("owner:kept-hash:3", await Scalar("SELECT username||':'||password_hash||':'||version FROM administrators"));
         Assert.Equal("before", await Scalar("SELECT string_agg(idempotency_key,',') FROM email_outbox"));
         var sql = (string)typeof(PostgresAdministratorStore).Assembly

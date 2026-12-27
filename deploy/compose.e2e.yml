@@ -1,6 +1,7 @@
 # Disposable local stack: real backend, portal edge, public API edge, the edge of the mail settings page, a
 # synthetic identity provider, a stand-in for Licensing Hub (013), PostgreSQL, a DNS stub, a
-# simulated Azure DNS over the stub's records, a mail capture, and for direct delivery a delivery host,
+# simulated Azure DNS over the stub's records, a mail capture, a dispatcher of webhooks (003) with a lab
+# application that receives them, and for direct delivery a delivery host,
 # a receiving server and the bounce listener. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
 # reaches Azure.
 # Not for production. Start and stop it with tools/e2e/stack.py (docs/getting-started.md).
@@ -71,6 +72,7 @@ services:
       RYSTEM_MAIL_SUBMIT_PASSWORD: ${RYSTEM_MAIL_SUBMIT_PASSWORD:?}
       RYSTEM_MAIL_USER_PASSWORD: ${RYSTEM_MAIL_USER_PASSWORD:?}
       RYSTEM_MARKETPLACE_PASSWORD: ${RYSTEM_MARKETPLACE_PASSWORD:?}
+      RYSTEM_WEBHOOK_DISPATCH_PASSWORD: ${RYSTEM_WEBHOOK_DISPATCH_PASSWORD:?}
       # Off by default in a deployment; the local stack shows them.
       RYSTEM_EMAIL_TEMPLATES: "true"
       RYSTEM_INBOUND_MAIL: "true"
@@ -115,6 +117,10 @@ services:
       EmailTemplates__Enabled: "true"
       EmailPublicApi__Enabled: "true"
       EmailPublicApi__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.12
+      # Webhooks (003) are managed in the portal here and sent by the webhooks service below.
+      MailEvents__WebhooksEnabled: "true"
+      MailEvents__SecretKeyId: local-stack
+      MailEvents__SecretKey: ${WEBHOOK_KEY:?}
       Portal__PublicApiBaseUrl: https://${RYSTEM_HOST:?}:${RYSTEM_API_PORT:?}
       EmailOutbox__DispatchEnabled: "true"
       EmailDkim__Enabled: "true"
@@ -283,6 +289,55 @@ services:
     networks:
       stack:
         aliases: [hub.rystem-e2e-bounce.org]
+    restart: unless-stopped
+
+  # Sends webhooks to the lab application below. Private destinations are a test-only setting that the host
+  # refuses in Production, so this dispatcher runs in Testing, where a host checks the schema as the owner at
+  # start. Everything it sends and records goes through its own restricted role.
+  webhooks:
+    <<: *hardening
+    image: rystem-e2e-application:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Testing
+      DOTNET_ENVIRONMENT: Testing
+      HOME: /tmp
+      MailEvents__WebhookDispatchEnabled: "true"
+      MailEvents__LabAllowPrivateDestinations: "true"
+      MailEvents__SecretKeyId: local-stack
+      MailEvents__SecretKey: ${WEBHOOK_KEY:?}
+      # This run's authority, which signed the lab application's certificate.
+      SSL_CERT_FILE: /tls/ca.crt
+      ConnectionStrings__Postgres: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_owner;Password=${RYSTEM_OWNER_PASSWORD:?}"
+      ConnectionStrings__PostgresTenant: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_tenant;Password=${RYSTEM_TENANT_PASSWORD:?}"
+      ConnectionStrings__PostgresWebhookDispatch: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=8;Username=rystem_webhook_dispatch;Password=${RYSTEM_WEBHOOK_DISPATCH_PASSWORD:?}"
+    # Only this service knows where the lab application is: the portal cannot look its name up.
+    extra_hosts:
+      - "hooks.rystem.test:${RYSTEM_SUBNET:?}.19"
+    volumes:
+      - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/ca.crt:ro
+    networks: [stack]
+    restart: unless-stopped
+
+  # A customer's application that receives webhooks (tools/e2e/webhook_receiver.py) and checks each one with the
+  # script a customer can copy.
+  hooks:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/webhook_receiver.py, --cert, /tls/hooks.crt, --key, /tls/hooks.key,
+      --verifier, /tools/verify-signature.py]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports:
+      - "127.0.0.1:${RYSTEM_HOOKS_PORT:?}:8443"
+    volumes:
+      - ../tools/e2e/webhook_receiver.py:/tools/webhook_receiver.py:ro
+      - ../tools/webhooks/verify-signature.py:/tools/verify-signature.py:ro
+      - ${RYSTEM_STATE:?}/tls/hooks.crt:/tls/hooks.crt:ro
+      - ${RYSTEM_STATE:?}/tls/hooks.key:/tls/hooks.key:ro
+    networks:
+      stack:
+        ipv4_address: ${RYSTEM_SUBNET:?}.19
     restart: unless-stopped
 
   email-edge:

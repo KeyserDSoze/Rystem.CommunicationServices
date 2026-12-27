@@ -62,7 +62,8 @@ public sealed partial record MailEvent(Guid Id, MailEventType Type, DateTimeOffs
             : throw new InvalidOperationException("Mail event payload is too large.");
     }
 
-    internal static string Identifier(Guid id) => "evt_" + id.ToString("N");
+    /// <summary>The ID of an event as receivers see it.</summary>
+    public static string Identifier(Guid id) => "evt_" + id.ToString("N");
 
     internal static string Time(DateTimeOffset at) =>
         at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFF'Z'", CultureInfo.InvariantCulture);

@@ -25,7 +25,8 @@ public sealed class PostgresOrganizationAdministrationStore(TenantDatabase datab
         await using var reader = await command.ExecuteReaderAsync(ct);
         var events = new List<AdministrationAuditEvent>();
         while (await reader.ReadAsync(ct))
-            events.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3),
+            events.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                reader.IsDBNull(3) ? null : reader.GetGuid(3),
                 reader.IsDBNull(4) ? null : reader.GetGuid(4), reader.GetString(5), reader.GetFieldValue<DateTimeOffset>(6)));
         return events;
     }

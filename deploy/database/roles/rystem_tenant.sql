@@ -102,6 +102,18 @@ GRANT SELECT, INSERT ON rystem.mail_audit TO rystem_tenant;
 GRANT EXECUTE ON FUNCTION rystem.rystem_mail_admin_mailbox(uuid, uuid) TO rystem_tenant;
 -- Which return path the selected relay uses, for the DNS records of sender domains.
 GRANT EXECUTE ON FUNCTION rystem.rystem_transport_return_path(uuid, uuid, bigint) TO rystem_tenant;
+-- Webhook endpoints and their deliveries (feature 003). The tables stay out of reach; a secret is never read back.
+GRANT EXECUTE ON FUNCTION rystem.rystem_webhook_list(uuid, uuid, bigint),
+    rystem.rystem_webhook_create(uuid, uuid, bigint, uuid, text, text[], boolean, uuid, text, bytea),
+    rystem.rystem_webhook_update(uuid, uuid, bigint, uuid, text, text[], boolean, bigint),
+    rystem.rystem_webhook_set_enabled(uuid, uuid, bigint, uuid, boolean, bigint),
+    rystem.rystem_webhook_delete(uuid, uuid, bigint, uuid, bigint),
+    rystem.rystem_webhook_test(uuid, uuid, bigint, uuid, uuid),
+    rystem.rystem_webhook_rotate(uuid, uuid, bigint, uuid, uuid, text, bytea, integer, bigint),
+    rystem.rystem_webhook_deliveries(uuid, uuid, bigint, uuid, text, uuid, integer),
+    rystem.rystem_webhook_redeliver(uuid, uuid, bigint, uuid, uuid),
+    rystem.rystem_webhook_replay(uuid, uuid, bigint, uuid, timestamptz, timestamptz, text[], uuid)
+    TO rystem_tenant;
 -- The organization's unsubscribe list.
 GRANT EXECUTE ON FUNCTION rystem.rystem_unsubscribe_list(uuid, uuid, bigint, text, text, integer),
     rystem.rystem_unsubscribe_remove(uuid, uuid, bigint, text, text) TO rystem_tenant;

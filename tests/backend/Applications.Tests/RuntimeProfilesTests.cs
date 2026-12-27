@@ -21,6 +21,7 @@ public sealed class RuntimeProfilesTests
         }
         if(profile=="DnsRefresh") values["EmailDns:RefreshEnabled"]="true";
         if(profile=="Retention") values["EmailOutbox:RetentionEnabled"]="true";
+        if(profile=="Webhooks") values["MailEvents:WebhookDispatchEnabled"]="true";
         if(profile=="DnsProvisioning") values["EmailDns:Provisioning:Enabled"]="true";
         if(profile=="MailUser")
         {
@@ -38,6 +39,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("Dispatch",false)]
     [InlineData("DnsRefresh",false)]
     [InlineData("Retention",false)]
+    [InlineData("Webhooks",false)]
     [InlineData("MailUser",false)]
     public void IsolatedProfilesRequireExactFlags(string profile,bool admin)
     {
@@ -54,6 +56,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("Dispatch")]
     [InlineData("DnsRefresh")]
     [InlineData("Retention")]
+    [InlineData("Webhooks")]
     public void DnsProvisioningBelongsToTheAdministrationAndItsWorker(string profile)
     {
         var config=Config(profile);
@@ -130,6 +133,8 @@ public sealed class RuntimeProfilesTests
     [InlineData("EmailDns:AllowTestDomains","true")]
     [InlineData("EmailDsn:IntakeEnabled","true")]
     [InlineData("EmailDkim:Enabled","true")]
+    [InlineData("MailEvents:WebhooksEnabled","true")]
+    [InlineData("MailEvents:WebhookDispatchEnabled","true")]
     [InlineData("Telemetry:MetricsEnabled","true")]
     [InlineData("DataProtection:VerifyOnStartup","true")]
     [InlineData("DataProtection:Mode","AzureBlobKeyVault")]
@@ -149,6 +154,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("DnsRefresh")]
     [InlineData("Retention")]
     [InlineData("DnsProvisioning")]
+    [InlineData("Webhooks")]
     public void MailboxesBelongToTheAdministration(string profile)
     {
         foreach(var flag in new[]{"Mail:Enabled","Mail:MaintenanceEnabled"})
@@ -179,6 +185,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("DnsRefresh")]
     [InlineData("Retention")]
     [InlineData("DnsProvisioning")]
+    [InlineData("Webhooks")]
     [InlineData("HealthOnly")]
     public void TheMailSettingsPageBelongsToItsOwnProfile(string profile)
     {
@@ -202,6 +209,8 @@ public sealed class RuntimeProfilesTests
     [InlineData("KeyVaultSecrets:Mode","VersionPinned")]
     [InlineData("BackendTls:Mode","Default")]
     [InlineData("MailUser:TrustedProxyAddress",null)]
+    [InlineData("MailEvents:WebhooksEnabled","true")]
+    [InlineData("MailEvents:WebhookDispatchEnabled","true")]
     public void ThePublicPageProfileServesNothingElse(string key,string? value)
     {
         var config=Config("MailUser");
@@ -219,6 +228,7 @@ public sealed class RuntimeProfilesTests
     [InlineData("DnsRefresh",false)]
     [InlineData("Retention",false)]
     [InlineData("DnsProvisioning",false)]
+    [InlineData("Webhooks",false)]
     [InlineData("HealthOnly",false)]
     [InlineData("MailUser",false)]
     public void TheMarketplaceBelongsToThreeProfiles(string profile,bool served)
@@ -228,5 +238,29 @@ public sealed class RuntimeProfilesTests
         config["Marketplace:Enabled"]="true";
         if(served) Assert.NotEqual(RuntimeProfile.Combined,RuntimeProfiles.Read(config,true));
         else Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+    }
+
+    [Fact]
+    public void WebhooksAreSentByTheirOwnProfileAndAdministeredByTheAdministration()
+    {
+        var worker=Config("Webhooks");
+        Assert.Equal(RuntimeProfile.Webhooks,RuntimeProfiles.Read(worker,true));
+        worker["MailEvents:WebhookDispatchEnabled"]="false";
+        Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(worker,true));
+        var administration=Config("Administration");
+        administration["MailEvents:WebhooksEnabled"]="true";
+        Assert.Equal(RuntimeProfile.Administration,RuntimeProfiles.Read(administration,true));
+        foreach(var profile in new[]{"Administration","EmailApi","Dispatch","DnsRefresh","Retention","DnsProvisioning"})
+        {
+            var config=Config(profile);
+            config["MailEvents:WebhookDispatchEnabled"]="true";
+            Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+        }
+        foreach(var profile in new[]{"EmailApi","Dispatch","DnsRefresh","Retention","DnsProvisioning","Webhooks"})
+        {
+            var config=Config(profile);
+            config["MailEvents:WebhooksEnabled"]="true";
+            Assert.Throws<InvalidOperationException>(()=>RuntimeProfiles.Read(config,true));
+        }
     }
 }

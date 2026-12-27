@@ -62,6 +62,8 @@ public static class AdminError
     public const string RelayPasswordRequired="relay_password_required";
     public const string RelayPortNotAllowed="relay_port_not_allowed";
     public const string RelayRequired="relay_required";
+    public const string ReplayRunning="replay_running";
+    public const string ReplayTooLarge="replay_too_large";
     public const string RequestTooLarge="request_too_large";
     public const string ReturnPathUnavailable="return_path_unavailable";
     public const string SenderAddressInvalid="sender_address_invalid";
@@ -84,6 +86,9 @@ public static class AdminError
     public const string Unauthorized="unauthorized";
     public const string Unexpected="unexpected";
     public const string VersionConflict="version_conflict";
+    public const string WebhookDeliveryPending="webhook_delivery_pending";
+    public const string WebhookInactive="webhook_inactive";
+    public const string WebhookUrlNotAllowed="webhook_url_not_allowed";
 
     public static IResult Result(int status,string code) => Results.Json(new Body(code),statusCode:status);
 

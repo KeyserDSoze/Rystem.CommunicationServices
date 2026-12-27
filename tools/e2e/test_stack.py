@@ -86,7 +86,7 @@ class Compose(unittest.TestCase):
         cls.secrets = stack.new_secrets()
         environment = stack.environment(Path(folder.name), cls.secrets,
             {"admin": 9443, "api": 9444, "mail": 9445, "receiver": 9446, "imap": 9993, "smtps": 9465, "submission": 9587,
-             "user": 9448, "idp": 9449, "hub": 9450},
+             "user": 9448, "idp": 9449, "hub": 9450, "hooks": 9451},
             "10.213.0", "rystem.localhost")
         env = Path(folder.name) / "env"
         env.write_text("".join(f"{key}={value}\n" for key, value in environment.items()))
@@ -98,7 +98,8 @@ class Compose(unittest.TestCase):
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}
-        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission", "user-edge", "idp", "hub"},
+        self.assertEqual({"admin-portal", "email-edge", "mailpit", "receiver", "imap", "submission", "user-edge", "idp", "hub",
+                          "hooks"},
                          {name for name, ports in published.items() if ports})
         self.assertEqual({"127.0.0.1"}, {ip for ports in published.values() for ip in ports})
 
@@ -126,17 +127,49 @@ class Compose(unittest.TestCase):
     def test_serving_processes_never_get_the_owner_or_administrator_password(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "mailpit", "verify",
                      "delivery", "receiver", "egress", "mx", "bouncer", "sender", "imap", "submission", "client",
-                     "user-edge", "idp", "hub"):
+                     "user-edge", "idp", "hub", "hooks"):
             values = json.dumps(self.services[name].get("environment", {}))
             for secret in ("RYSTEM_OWNER_PASSWORD", "POSTGRES_PASSWORD", "INITIAL_PASSWORD"):
                 self.assertNotIn(self.secrets[secret], values, name)
 
     def test_long_running_services_are_hardened(self):
         for name in ("application", "admin-portal", "email-edge", "dns", "azure-dns-simulator", "verify", "delivery",
-                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client", "user-edge", "idp", "hub"):
+                     "egress", "mx", "bouncer", "sender", "imap", "submission", "client", "user-edge", "idp", "hub",
+                     "webhooks", "hooks"):
             service = self.services[name]
             self.assertEqual(["ALL"], service["cap_drop"], name)
             self.assertTrue(service["read_only"], name)
+
+    def test_webhooks_reach_a_lab_application_through_a_dispatcher_of_its_own(self):
+        application = self.services["application"]["environment"]
+        self.assertEqual(("true", self.secrets["WEBHOOK_KEY"]),
+                         (application["MailEvents__WebhooksEnabled"], application["MailEvents__SecretKey"]))
+        self.assertNotIn(application["MailEvents__SecretKey"],
+                         (application["EmailDkim__WrappingKeyBase64"], application["EmailDelivery__CredentialKey"]))
+        # The application, in Production, neither sends webhooks nor reaches private destinations.
+        for name in ("MailEvents__WebhookDispatchEnabled", "MailEvents__LabAllowPrivateDestinations"):
+            self.assertNotIn(name, application)
+        dispatcher = self.services["webhooks"]
+        settings = dispatcher["environment"]
+        self.assertEqual(self.services["application"]["image"], dispatcher["image"])
+        # Private destinations are a test-only setting that the host refuses in Production.
+        self.assertEqual(("Testing", "true", "true"), (settings["ASPNETCORE_ENVIRONMENT"],
+            settings["MailEvents__WebhookDispatchEnabled"], settings["MailEvents__LabAllowPrivateDestinations"]))
+        for name in ("MailEvents__SecretKeyId", "MailEvents__SecretKey"):
+            self.assertEqual(application[name], settings[name], name)
+        self.assertNotIn("MailEvents__WebhooksEnabled", settings)
+        self.assertIn("Username=rystem_webhook_dispatch;", settings["ConnectionStrings__PostgresWebhookDispatch"])
+        self.assertEqual("/tls/ca.crt", settings["SSL_CERT_FILE"])
+        self.assertFalse(dispatcher.get("ports"))
+        # The lab application: only the dispatcher knows where its name leads, so the application accepts the name
+        # as one it cannot check yet, and refuses every other private address.
+        lab = self.services["hooks"]
+        self.assertEqual("10.213.0.19", lab["networks"]["stack"]["ipv4_address"])
+        self.assertFalse(lab["networks"]["stack"].get("aliases"))
+        self.assertIn("hooks.rystem.test=10.213.0.19", [x.replace(":", "=", 1) for x in dispatcher["extra_hosts"]])
+        self.assertFalse(self.services["application"].get("extra_hosts"))
+        self.assertIn("/tools/verify-signature.py", [volume["target"] for volume in lab["volumes"]])
+        self.assertFalse([key for key in lab.get("environment", {}) if "KEY" in key or "SECRET" in key])
 
     def test_the_delivery_host_delivers_only_to_the_local_receiver(self):
         delivery = self.services["delivery"]

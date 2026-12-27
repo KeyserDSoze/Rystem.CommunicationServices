@@ -62,6 +62,11 @@ public static class RestoredDatabaseVerification
             await services.GetRequiredService<PostgresDkimSigningStore>().ValidateAsync(runtime,tenant,ct);
             roles+=2;
         }
+        if(WebhookConfiguration.Dispatches(configuration))
+        {
+            await services.GetRequiredService<PostgresWebhookDeliveryStore>().ValidateAsync(runtime,tenant,ct);
+            roles++;
+        }
         if(configuration.GetValue<bool>("EmailDsn:IntakeEnabled"))
         {
             await services.GetRequiredService<PostgresFeedbackCorrelationStore>().ValidateAsync(runtime,tenant,ct);

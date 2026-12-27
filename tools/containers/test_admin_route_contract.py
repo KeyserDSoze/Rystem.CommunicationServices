@@ -40,7 +40,7 @@ def ingress_rules(name="admin-nginx.conf",variable="admin_route"):
     for line in block.splitlines():
         if not line.strip() or line.strip()=="default denied;":
             continue
-        match=re.fullmatch(r'\s*"~(\*?)(\^.+\$)"\s+(read|write|list|scoped|scopedmail|audit|messages|callback|autoconfig);\s*',line)
+        match=re.fullmatch(r'\s*"~(\*?)(\^.+\$)"\s+(read|write|list|scoped|scopedmail|audit|messages|deliveries|callback|autoconfig);\s*',line)
         if not match:
             raise ValueError("Unsupported ingress map rule")
         result.append((re.compile(match[2],re.IGNORECASE if match[1] else 0),match[3]))
@@ -89,6 +89,27 @@ class AdminRouteContract(unittest.TestCase):
                      "marketplace/subscription"):
             with self.subTest(path=path):
                 self.assertFalse(admits("GET","/api/admin/"+path,service))
+
+    # What was sent to a webhook is read a page at a time, in the one order the portal asks in (003).
+    def test_webhook_deliveries_admit_their_page_and_state_and_nothing_else(self):
+        path="/api/admin/email/webhooks/"+ID+"/deliveries"
+        for args in ("","limit=50","limit=50&state=failed","limit=50&state=in_progress","limit=50&before="+ID,
+                     "limit=100&state=succeeded&before="+ID):
+            with self.subTest(args=args):
+                self.assertTrue(admits("GET",path,args))
+        for args in ("limit=101","limit=0","state=failed","limit=50&state=other","limit=50&before=1",
+                     "limit=50&before="+ID+"&state=failed","limit=50&url=https://example.test","before="+ID):
+            with self.subTest(args=args):
+                self.assertFalse(admits("GET",path,args))
+        self.assertTrue(admits("GET","/api/admin/email/webhooks"))
+        self.assertFalse(admits("GET","/api/admin/email/webhooks","limit=50"))
+        rules=ingress_rules()
+        webhooks="/api/admin/email/webhooks"
+        for route in ("DELETE:"+webhooks+"/"+ID,"GET:"+webhooks+"/"+ID,"GET:"+webhooks+"/"+ID+"/test",
+                      "POST:"+webhooks+"/"+ID+"/deliveries","POST:"+webhooks+"/"+ID+"/secret",
+                      "POST:"+webhooks+"/"+ID+"/redeliver","POST:"+webhooks+"/not-a-guid/test"):
+            with self.subTest(route=route):
+                self.assertFalse(any(pattern.fullmatch(route) for pattern,_ in rules))
 
     # Services are never deleted, so the edge has no such route either.
     def test_services_have_no_other_route(self):

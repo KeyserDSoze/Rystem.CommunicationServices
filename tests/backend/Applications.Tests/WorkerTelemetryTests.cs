@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Business.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -34,5 +35,24 @@ public sealed class WorkerTelemetryTests
         Assert.Equal(new[]{"worker=dispatch,outcome=recovery_required","worker=retention,outcome=fault",
             "worker=dns_refresh,outcome=idle","worker=dsn_intake,outcome=stopped"},counts);
         Assert.Equal(counts,durations);
+    }
+
+    [Fact]
+    public void Webhook_attempts_are_counted_by_outcome_alone()
+    {
+        using var meter=new Meter(WorkerTelemetry.MeterName);
+        using var listener=new MeterListener();
+        var counts=new List<string>();
+        listener.InstrumentPublished=(instrument,owner)=>
+        {
+            if(ReferenceEquals(instrument.Meter,meter) && instrument.Name=="rystem.webhooks.attempts") owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_,value,tags,_)=>
+            counts.Add(value+" "+string.Join(",",tags.ToArray().Select(x=>$"{x.Key}={x.Value}"))));
+        listener.Start();
+        using var telemetry=new WorkerTelemetry(meter);
+        foreach(var result in Enum.GetValues<WebhookAttemptResult>()) telemetry.Attempted(result);
+        Assert.Equal(new[]{"1 outcome=succeeded","1 outcome=retrying","1 outcome=failed","1 outcome=disabled",
+            "1 outcome=postponed","1 outcome=lease_lost"},counts);
     }
 }

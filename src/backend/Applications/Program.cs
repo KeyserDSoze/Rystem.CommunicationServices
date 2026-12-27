@@ -194,6 +194,7 @@ builder.Services.AddSingleton<IDomainDnsStore, PostgresDomainDnsStore>();
 builder.Services.AddMail();
 builder.Services.AddMailUser();
 builder.Services.AddMarketplace();
+builder.Services.AddWebhooks();
 builder.Services.AddSingleton<DnsRecordsService>();
 builder.Services.AddSingleton(sp => DnsProvisioningConfiguration.Provisioning(sp.GetRequiredService<IConfiguration>()));
 // Null without a configured key: service principal secrets are then neither saved nor used.
@@ -430,10 +431,19 @@ if (marketplace != new MarketplaceRoles(false, false, false) && !enabled)
 var developmentDefaults = app.Services.GetRequiredService<AdminHttpOptions>().Development;
 app.MapHealthChecks("/api/health");
 app.MapGet("/api/ready",ApplicationReadiness.CheckAsync).AllowAnonymous();
-if(app.Configuration.GetValue<bool>(ScalingMetrics.Setting) && app.Configuration.GetValue<bool>("EmailOutbox:DispatchEnabled"))
-    app.MapScalingMetrics(ScalingMetrics.Cached("rystem_delivery_backlog",
-        ct=>app.Services.GetRequiredService<PostgresDeliveryStore>()
-            .BacklogAsync(Rystem.CommunicationServices.Business.Mail.DeliveryService.RelayKinds,ct)));
+if(app.Configuration.GetValue<bool>(ScalingMetrics.Setting))
+{
+    // Each worker this process runs tells how much is waiting for it.
+    var figures=new List<Func<CancellationToken,Task<(string Name,long Value)[]>>>();
+    if(app.Configuration.GetValue<bool>("EmailOutbox:DispatchEnabled"))
+        figures.Add(ScalingMetrics.Cached("rystem_delivery_backlog",
+            ct=>app.Services.GetRequiredService<PostgresDeliveryStore>()
+                .BacklogAsync(Rystem.CommunicationServices.Business.Mail.DeliveryService.RelayKinds,ct)));
+    if(WebhookConfiguration.Dispatches(app.Configuration))
+        figures.Add(ScalingMetrics.Cached("rystem_webhook_backlog",
+            ct=>app.Services.GetRequiredService<PostgresWebhookDeliveryStore>().BacklogAsync(ct)));
+    if(figures.Count>0) app.MapScalingMetrics(ScalingMetrics.Together(figures));
+}
 if (enabled)
 {
     _ = app.Services.GetRequiredService<DomainAdmissionPolicy>();
@@ -475,6 +485,10 @@ if (enabled)
     _ = app.Services.GetRequiredService<RelayDestinationRules>();
     _ = app.Services.GetRequiredService<DnsProvisioningSettings>();
     _ = app.Services.GetService<IDnsCredentialProtector>();
+    // Lab webhook destinations in production, or administration without a usable secret key, stop the host here.
+    _ = app.Services.GetRequiredService<WebhookDestinationOptions>();
+    if (WebhookConfiguration.Administers(app.Configuration) && RuntimeProfiles.MapsAdministration(runtimeProfile))
+        _ = app.Services.GetRequiredService<IWebhookSecretProtector>();
 
     // An unusable Portal:PublicApiBaseUrl stops the host here, not at the first request.
     if (RuntimeProfiles.MapsAdministration(runtimeProfile))

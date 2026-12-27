@@ -258,7 +258,10 @@ public sealed class AdminErrorCodeTests : PostgresHostFixture
     private WebApplicationFactory<Program> Host(bool dkim) => MakeFactory(Initial).WithWebHostBuilder(builder =>
     {
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-        { ["EmailTemplates:Enabled"] = "true" }));
+        {
+            ["EmailTemplates:Enabled"] = "true", ["MailEvents:WebhooksEnabled"] = "true", ["MailEvents:SecretKeyId"] = "synthetic",
+            ["MailEvents:SecretKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        }));
         if (dkim)
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {

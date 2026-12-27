@@ -35,6 +35,7 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
         "Dispatch"=>"dispatch",
         "DnsRefresh"=>"dns_refresh",
         "Retention"=>"retention",
+        "Webhooks"=>"webhooks",
         _=>throw new InvalidOperationException("Unsupported metrics runtime profile.")
     };
 
@@ -42,7 +43,7 @@ public sealed class AggregateMetricsExporter(IConfiguration configuration) : IHo
     {
         "combined"=>[PublicEmailRequestBudget.MeterName,WorkerTelemetry.MeterName,RspamdContentFilter.MeterName],
         "email_api"=>[PublicEmailRequestBudget.MeterName,RspamdContentFilter.MeterName],
-        "dispatch" or "dns_refresh" or "retention"=>[WorkerTelemetry.MeterName],
+        "dispatch" or "dns_refresh" or "retention" or "webhooks"=>[WorkerTelemetry.MeterName],
         _=>throw new InvalidOperationException("No email metrics for this runtime profile.")
     };
 
