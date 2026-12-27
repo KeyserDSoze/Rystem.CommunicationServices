@@ -254,6 +254,7 @@ After installing:
 1. In the portal, an organization adds and verifies a domain, creates mailbox users and mailboxes, then turns receiving on under *Receiving domains* and publishes the `MX` record shown there ([mailboxes](mailboxes.md)).
 2. For mail programs to send, the organization also needs a delivery method (the platform relay, or direct delivery), DKIM and a sender address ([mail programs](mail-submission.md)).
 3. Test with synthetic mailboxes: receive from an outside provider, read with a mail program, send a reply.
+4. To act on [spam complaints](spam-complaints.md), set the `mx` name as the bounce host under *Platform delivery*, register `fbl@<that name>` with the mailbox providers and list them there.
 
 ### Outbound port 25 and direct delivery
 

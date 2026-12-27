@@ -804,3 +804,18 @@ CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend 
 | Recovery | Automatic database backups on, 7 days, one region (reported by the hub session). Point to restore to if needed: just before 2026-12-27 14:15:49 UTC. No restore was tried. |
 | Not done | Billing job off; infrastructure not deployed, so its alerts do not exist yet; no product, offer, bundle, plan or webhook registered. |
 | Not covered | Portal sign-in with real users, calls with a real API key, real Marketplace flows, production data and amounts. |
+
+## Spam complaints from provider feedback loops (002, 004, 015, #296), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Three commits on `28ff897` (schema 73) plus the commit of this record, not pushed. Adds schema 74. |
+| Built | ARF reports at `fbl@<bounce host>` and on return-path addresses, believed only with a DKIM signature of a provider the operator lists; suppression the organization cannot release, `email.complained`, a complaint threshold of the automatic pause; portal in English and Italian ([ADR 0279](../adr/0279-spam-complaints.md), [operator guide](../docs/spam-complaints.md)). |
+| Red | Portal: the new browser tests were written before the screens and run against the previous screens afterwards, in a copy: 7 failed. One backend case (no attempt number on a complaint that names nobody) failed before its fix. No red run was recorded for the other backend tests. |
+| Checked after the code | The code was broken on purpose three times, over the 33 complaint and signature tests: allow list not checked (2 failed), no suppression (7), no count toward the pause (8). |
+| Found by the tests | Running the schema 73 script again over schema 74 failed on the widened result of the pause announcement: 73 now drops that function first. |
+| Green, backend | `dotnet test Rystem.CommunicationServices.slnx -c Release -m:1`, PostgreSQL 17.10 (Alpine, `max_locks_per_transaction=256`): Applications 2103 passed and 2 skipped, Domains 1382, MailHost 571. |
+| Frontend | Type check, build, 296 browser tests, 8 development-server tests. |
+| Tools | `tools/azure` 131 (Helm on `PATH`), `tools/e2e` 70. No chart, installer or Terraform change. |
+| Test data | Every report and signature was made by the tests. |
+| Not tried | Any real provider report or enrollment, `run-portal-e2e.sh` and the compose smoke scripts, Terraform tests, upgrade of a real database, any deployment, load, independent review, CI. |

@@ -19,7 +19,7 @@ The sender is answered `250`, so that it does not send the report again, or `451
 
 ## Set it up
 
-1. Run the [bounce listener](bounce-listener.md) and set the **bounce host** under **Platform delivery**. This is needed also when mail leaves through a relay.
+1. Run the [bounce listener](bounce-listener.md) and set the **bounce host** under **Platform delivery**. This is needed also when mail leaves through a relay. On the [Azure installation](azure-install.md#mail-server-optional) the listener comes with `mail.enabled`: the bounce host is the `mx` name, whose `A` record the installer creates or prints, and nothing in the installer or the chart has to change.
 2. Publish `MX 10 <bounce host>.` on the bounce host. Without an `MX` record the `A` record is used, so this only makes it explicit.
 3. Give the listener a DNS resolver you trust, `EmailDns__ResolverAddress` (and `__ResolverPort`), to check signatures. The Kubernetes chart already does; with `deploy/compose.mx.yml` add it to the private environment file. Without it every report is ignored, and the listener warns at start.
 4. Register with the providers below, giving `fbl@<bounce host>` as the address for reports. **Platform delivery → Spam complaint reports from providers** shows it.

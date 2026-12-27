@@ -42,6 +42,7 @@ A report is an e-mail anybody can write. Everything a report needs to name a mes
 - Not every provider sends reports: Gmail does not. The share is computed over all answered recipients, so mail to providers without a loop lowers it.
 - A complaint that arrives after the complaint window suppresses the address but no longer counts toward a pause; after 30 days it does nothing.
 - A report that hides the recipient, about a message with several recipients, counts and suppresses nobody.
+- The status endpoint keeps the delivery state of a complained recipient; the complaint is in the events. The `complained` state reserved by specification 003 is not returned.
 - Mail submitted over SMTP keeps the `Message-ID` of the sending program, so only a report that quotes the return path is matched to it.
 - Listing a signer without `from@address` when its users send with that domain lets those users report mail they received: they can suppress their own address and count complaints against the sender.
 - The listener needs a DNS resolver (`EmailDns__ResolverAddress`); without one it believes no report.
