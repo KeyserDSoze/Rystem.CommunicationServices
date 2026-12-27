@@ -44,8 +44,8 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
         <Paragraph fontSize={16} fontWeight="700">{t("subFee")}: {number(fee.monthlyPau)} PAU</Paragraph>
         {fee.accruedPau!==null&&value.state!=="unsubscribed"&&<Paragraph>{t("subFeeAccrued")}: {number(fee.accruedPau)} PAU</Paragraph>}
         {fee.periodStart&&fee.periodEnd&&<Paragraph>{t("subFeePeriod")}: {day(fee.periodStart)} – {day(fee.periodEnd)}</Paragraph>}
-        {fee.accrual==="upfront_subscription_month"&&<Muted>{t("subFeeUpfront")}</Muted>}
-        {fee.accrual==="daily_prorated"&&<Muted>{t("subFeeDaily")}</Muted>}
+        {fee.monthlyPau>0&&fee.accrual==="upfront_subscription_month"&&<Muted>{t("subFeeUpfront")}</Muted>}
+        {fee.monthlyPau>0&&fee.accrual==="daily_prorated"&&<Muted>{t("subFeeDaily")}</Muted>}
         {/* The status of a cancelled subscription is read no more: what it says was charged is out of date. */}
         {value.billed===false?<Paragraph>{t("subFeeNotBilled")}</Paragraph>:<Muted>{t(value.state==="unsubscribed"?"subFeeEnded":"subFeeWhen")}</Muted>}
       </Card>}

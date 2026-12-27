@@ -206,6 +206,16 @@ test("the platform operator sees no figures of a plan that are out of date",asyn
   await expect(main.getByText("Remaining: ",{exact:false})).toHaveCount(0);
 });
 
+// After moving to a plan billed on consumption, what the month already owed is still shown; no fee accrues (013-AC-29).
+test("a plan without a fee does not say how a fee is charged",async({page})=>{
+  await portal(page,shows({isTest:false,fee:{accrual:"daily_prorated",monthlyPau:0,accruedPau:2900,
+    periodStart:allowance.periodStart,periodEnd:allowance.periodEnd}}));
+  await button(page,"Subscription section").click();
+  const card=page.getByTestId("subscription-fee");
+  await expect(card.getByText("Charged so far in this period: 2,900 PAU",{exact:true})).toBeVisible();
+  await expect(card.getByText("The fee is charged day by day.",{exact:true})).toHaveCount(0);
+});
+
 test("before the billing service has rated anything the portal says so",async({page})=>{
   await portal(page,shows({days:[],usageReadAt:null,reports:[],billed:null}));
   await button(page,"Subscription section").click();

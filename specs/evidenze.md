@@ -780,3 +780,14 @@ CI for `a53528e` on tag `test-20261227-hubtrial`: `CI` 52068119977, `Frontend CI
 | Not covered | Real Microsoft, Entra ID or Azure; the emulator accepts any usage event. A real midnight or month rollover, a second subscription month, the 4 hour window, fees charged by day, seat changes, lost webhooks. |
 
 CI for `44a0227` on tag `test-20261227-hubfinal`: `CI` 52104386181, `Frontend CI` 52104386149 and `Azure Terraform validation` 52104386173 passed.
+
+## Final check of the Licensing Hub branch before publishing (013), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Platform `75d0249` (schema 73). Licensing Hub `feat/marketplace-saas-metering` `7db5792` merged with `fix/e2e-portal-navigation` `7788b70` in a private clone; upgrade from production `main` `14e6cf5`. |
+| Plan changes | PAU sent for the day: fee plan to consumption on the purchase day 2,916; consumption to fee plan 2,916; change right after activation 2,918; there and back the same day 2,914 (fee once); then cancel 2,912. Regression: purchase 2,908, cancel 2,902. Buyer license page matches; hub, emulator and platform reconcile for 8 subscriptions. |
+| Upgrade | 7 subscriptions seeded on `main`, then the merged build on the same volume: migrations 79 to 85 without errors, no existing figure changed, nothing billed twice. A subscription suspended during the upgrade had 10 PAU of that day held and sent on reinstatement (`main` would not have billed them). |
+| Hub end-to-end tests | 168/168. |
+| Display | A plan without a fee no longer says how a fee is charged (`013-AC-29`): 1 browser test red, then 290 passed, type check, web build. |
+| Not covered | Real Microsoft, Entra ID or Azure; a real midnight or month rollover; a second subscription month; fees charged on the 1st; operator correction; trial ended by a plan change; bundle taken on the cancellation day. The upgrade used a small data set. |
