@@ -115,7 +115,7 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy) : IEmailM
 /// <summary>An accepted request as it would be sent now. Its Message-ID and date are not the ones it will get.</summary>
 public sealed class MimeKitContentDraft : IContentDraft
 {
-    public byte[] Write(EmailSubmission submission) => MimeKitEmailComposer.Write(submission.From,null,
+    public byte[] Write(EmailSubmission submission) => MimeKitEmailComposer.Write(submission.From,submission.SenderName,
         submission.Recipients,submission.Cc,submission.ReplyTo,submission,
         UnsubscribeHeaders.Value(submission.UnsubscribeUrl,submission.Unsubscribe?.Mailto),
         submission.UnsubscribeUrl is not null,DateTimeOffset.UtcNow,

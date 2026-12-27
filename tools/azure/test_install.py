@@ -92,6 +92,8 @@ class Cloud:
         self.job_failure = False
         self.mail = False
         self.direct = False
+        self.cluster_secrets = {}
+        self.secret_writes = 0
 
     def __call__(self, args, cwd=None, capture=True):
         self.calls.append(list(args))
@@ -204,8 +206,18 @@ class Cloud:
         if "delete" in args and "service" in args:
             self.events.append("release addresses")
             self.exposed = False
+        if "get" in args and "secret" in args:
+            name = args[args.index("secret") + 1]
+            return f"secret/{name}" if name in self.cluster_secrets else ""
+        if "rollout" in args:
+            self.events.append("restart " + " ".join(a for a in args if a.startswith("deployment/")))
         if "apply" in args:
             text = Path(args[args.index("-f") + 1]).read_text(encoding="utf-8")
+            if '"Secret"' in text:
+                document = json.loads(text)
+                self.cluster_secrets[document["metadata"]["name"]] = document["stringData"]["value"]
+                self.secret_writes += 1
+                self.events.append("secret")
             if "kind: Job" in text:
                 self.events.append("seed")
                 self.secrets.update(install.SECRETS)
@@ -377,8 +389,69 @@ class ContentFilterSettings(Installation):
         self.assertEqual(4, values["services"]["rspamd"]["maxReplicas"])
         self.assertFalse(self.chart(content_filter={"enabled": False})["contentFilter"]["enabled"])
 
+    ELSEWHERE = {"url": "https://filter.example.net", "secret_header": "Password"}
+    SECRET = "s3cret of the rspamd controller"
+
+    def test_the_secret_of_an_rspamd_elsewhere_is_asked_once_and_kept_in_the_cluster(self):
+        self.write_settings(content_filter=self.ELSEWHERE)
+
+        def key(name):
+            self.asked.append(name)
+            return self.SECRET
+
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            output = self.install(key=key)
+
+        self.assertEqual({"content-filter-header": self.SECRET}, self.cloud.cluster_secrets)
+        self.assertIn("content-filter-header", self.asked)
+        self.assertEqual({"name": "Password", "secret": "content-filter-header", "key": "value"},
+                         self.cloud.releases[-1]["contentFilter"]["secretHeader"])
+        # Never in the values, the output or a command line, and applied without keeping a copy on the object.
+        self.assertNotIn(self.SECRET, json.dumps(self.cloud.releases) + output + json.dumps(self.cloud.calls))
+        written, = [call for call in self.commands("kubectl") if "--server-side" in call]
+        self.assertIn("rystem", written)
+        self.assertLess(self.cloud.events.index("secret"), self.cloud.events.index("release"))
+
+        self.asked, self.cloud.events = [], []
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            self.install(key=key)
+        self.assertNotIn("content-filter-header", self.asked)
+        self.assertEqual(1, self.cloud.secret_writes)
+        self.assertFalse([event for event in self.cloud.events if event.startswith("restart")])
+
+    def test_a_new_secret_of_an_rspamd_elsewhere_restarts_the_pods_that_send_it(self):
+        self.write_settings(content_filter=self.ELSEWHERE)
+        self.install(key=lambda name: self.SECRET)
+        self.cloud.events = []
+
+        with unittest.mock.patch.dict(os.environ, {"RYSTEM_CONTENT_FILTER_SECRET": "another one"}):
+            self.install(key=install.ask_key)
+
+        self.assertEqual({"content-filter-header": "another one"}, self.cloud.cluster_secrets)
+        self.assertEqual("restart deployment/portal deployment/api", self.cloud.events[-1])
+
+    def test_a_secret_that_cannot_be_a_header_stops_before_the_release(self):
+        self.write_settings(content_filter=self.ELSEWHERE)
+        for value in ("", "two\nlines", " padded", "perch\u00e9", "x" * 513):
+            with self.subTest(value=value), self.assertRaisesRegex(install.InstallError, "content-filter-header"):
+                self.install(key=lambda name: value)
+        self.assertEqual({}, self.cloud.cluster_secrets)
+        self.assertEqual([], self.cloud.releases)
+
+    def test_the_secret_comes_from_its_environment_variable_or_is_typed_without_echo(self):
+        with unittest.mock.patch.dict(os.environ, {"RYSTEM_CONTENT_FILTER_SECRET": "s3cret"}):
+            self.assertEqual("s3cret", install.ask_key("content-filter-header"))
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+                unittest.mock.patch.object(install.getpass, "getpass", return_value="typed") as typed:
+            self.assertEqual("typed", install.ask_key("content-filter-header"))
+        self.assertIn("RYSTEM_CONTENT_FILTER_SECRET", typed.call_args[0][0])
+
     def test_impossible_settings_of_the_filter_are_refused(self):
         for given, expected in (({"enable": True}, "content_filter.enable"), ({"enabled": "no"}, "enabled"),
+                                ({"secret_header": "Password"}, "content_filter.secret_header"),
+                                ({"url": "https://filter.example.net", "secret_header": "User"}, "secret_header"),
+                                ({"url": "https://filter.example.net", "secret_header": "a b"}, "secret_header"),
+                                ({"url": "https://filter.example.net", "secret_header": 5}, "secret_header"),
                                 ({"url": "http://filter.example.net"}, "content_filter.url"),
                                 ({"url": "https://filter.example.net:8443"}, "content_filter.url"),
                                 ({"enabled": False, "url": "https://filter.example.net"}, "content_filter.enabled"),

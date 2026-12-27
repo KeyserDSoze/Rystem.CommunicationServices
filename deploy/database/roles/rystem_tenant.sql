@@ -70,6 +70,7 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_admin_outbox_test_enqueue(uuid, uuid, bigint, uuid, text, text, bytea, text, text, text),
     rystem.rystem_admin_outbox_test_replay(uuid, uuid, bigint, text, bytea),
     rystem.rystem_admin_content_refused(uuid, uuid, bigint),
+    rystem.rystem_admin_content_precheck(uuid, uuid, bigint, uuid, integer),
     rystem.rystem_transport_direct_dns(uuid, uuid, bigint),
     rystem.rystem_transport_readiness(uuid, uuid, bigint),
     rystem.rystem_transport_readiness_save(uuid, uuid, bigint, uuid, text[]),

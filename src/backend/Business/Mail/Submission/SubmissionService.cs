@@ -51,9 +51,13 @@ public sealed class SubmissionService(ISubmissionStore store, IContentStore cont
                 return Refused(outcome == ContentScanOutcome.Infected ? SubmissionStatus.Infected : SubmissionStatus.ScanUnavailable);
         }
         // Before anything is stored: a refused message leaves only its count.
+        var notJudged = false;
         if (filter is not null)
             switch (await filter.CheckAsync(identity.TenantId, message, ct))
             {
+                case ContentDecision.AcceptedUnchecked:
+                    notJudged = true;
+                    break;
                 case ContentDecision.Rejected:
                     await store.ContentRefusedAsync(identity.TenantId, identity.PrincipalId, ct);
                     return Refused(SubmissionStatus.ContentRejected);
@@ -72,7 +76,7 @@ public sealed class SubmissionService(ISubmissionStore store, IContentStore cont
         }
         catch (ContentUnavailableException) { return Refused(SubmissionStatus.Unavailable); }
         var (status, id) = await store.EnqueueAsync(identity.TenantId, identity.PrincipalId,
-            new(contentId, reference.Length, reference.Sha256, reference.Envelope, sender, roles), ct);
+            new(contentId, reference.Length, reference.Sha256, reference.Envelope, sender, roles, notJudged), ct);
         return new(status, id);
     }
 

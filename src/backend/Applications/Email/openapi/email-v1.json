@@ -144,7 +144,7 @@
             "$ref": "#/components/responses/Unexpected"
           },
           "503": {
-            "description": "Busy, deadline reached, message capacity reached or delivery held after bounces (no body), or the message could not be checked by the content filter and this deployment does not accept it unchecked (`content_check_unavailable`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
+            "description": "Busy, deadline reached, message capacity reached or delivery held after bounces (no body), or the content filter gave no verdict on the message (`content_check_unavailable`): it did not answer in time, or it cannot be reached and this deployment does not accept mail unchecked. Retry after `Retry-After` seconds with the same Idempotency-Key.",
             "headers": {
               "Retry-After": {
                 "$ref": "#/components/headers/RetryAfter"

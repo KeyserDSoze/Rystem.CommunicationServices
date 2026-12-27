@@ -1673,7 +1673,8 @@ export type SendingSettingName=typeof sendingSettingNames[number];
 export type SendingSettings=Record<SendingSettingName,number>&{autoPause:boolean;version:number};
 export interface SendingOrganization {organizationId:string;organizationName:string;level:SendingLevel;perHour:number;perDay:number;
   ownPerHour:number|null;ownPerDay:number|null;used:SendingUse;failures:{answered:number;permanent:number};
-  complaints:ComplaintFigures;contentRefused:{lastDay:number;lastMonth:number};paused:SendingPause|null;version:number}
+  complaints:ComplaintFigures;contentRefused:{lastDay:number;lastMonth:number};
+  contentUnchecked:{lastDay:number;lastMonth:number};paused:SendingPause|null;version:number}
 export interface SendingChange extends SendingEvent {organizationId:string|null;organizationName:string|null;by:string|null}
 export interface SendingOverview {settings:SendingSettings;organizations:SendingOrganization[];history:SendingChange[]}
 function level(x:unknown):SendingLevel{if(x!=="starting"&&x!=="standard")throw new ApiFailure(0);return x;}
@@ -1712,12 +1713,13 @@ export async function readSendingOverview():Promise<SendingOverview>{
   for(const name of sendingSettingNames)settings[name]=quantity(s[name]);
   return {settings,
     organizations:items(x.organizations,500).map(o=>{
-      const failures=entry(o.failures),refused=entry(o.contentRefused);
+      const failures=entry(o.failures),refused=entry(o.contentRefused),unchecked=entry(o.contentUnchecked);
       return {organizationId:required(o.organizationId),organizationName:required(o.organizationName),level:level(o.level),
         perHour:quantity(o.perHour),perDay:quantity(o.perDay),ownPerHour:amount(o.ownPerHour),ownPerDay:amount(o.ownPerDay),
         used:used(o.used),failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent)},
         complaints:complaintFigures(entry(o.complaints)),
         contentRefused:{lastDay:quantity(refused.lastDay),lastMonth:quantity(refused.lastMonth)},
+        contentUnchecked:{lastDay:quantity(unchecked.lastDay),lastMonth:quantity(unchecked.lastMonth)},
         paused:pause(o.paused),version:quantity(o.version)};
     }),
     history:items(x.history,100).map(h=>({...sendingEvent(h),organizationId:shortText(h.organizationId,40),

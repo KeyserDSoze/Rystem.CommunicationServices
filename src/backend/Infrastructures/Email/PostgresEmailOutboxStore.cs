@@ -18,9 +18,9 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
     // With templates enabled the same login also holds the three template functions, and never otherwise.
     private readonly string[] functions = templates
         ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
-            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
         : ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
-            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused"];
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck"];
 
     public PostgresEmailOutboxStore(string connectionString, bool templates = false)
         : this(NpgsqlDataSource.Create(connectionString), templates) { }
@@ -55,7 +55,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
                     AND p.pronargs=CASE p.proname WHEN 'rystem_api_key_outbox_enqueue' THEN 25
                         WHEN 'rystem_api_key_outbox_template_enqueue' THEN 28 WHEN 'rystem_api_key_unsubscribe_base' THEN 0
                         WHEN 'rystem_api_key_unsubscribe' THEN 1 WHEN 'rystem_api_key_outbox_replay' THEN 14
-                        WHEN 'rystem_api_key_content_refused' THEN 2 ELSE 13 END),false)
+                        WHEN 'rystem_api_key_content_refused' THEN 2
+                        WHEN 'rystem_api_key_content_precheck' THEN 4 ELSE 13 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname=ANY(@functions))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -81,7 +82,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             """);
         Bind(command,fence,submission);
         NpgsqlDataReader opened;
-        try { opened = await command.ExecuteReaderAsync(ct); }
+        try { opened = await ContentSql.ExecuteAsync(command,submission,ct); }
+        catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed) { return new(OutboxEnqueueStatus.ContentUnchecked); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(OutboxEnqueueStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(OutboxEnqueueStatus.ServiceArchived); }
         catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
@@ -124,6 +126,18 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             3 => new(OutboxEnqueueStatus.Conflict),
             _ => new(OutboxEnqueueStatus.Denied)
         };
+    }
+
+    public async Task<SendingPrecheck?> PrecheckAsync(ApiKeySendFence fence,int recipients,CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand(
+            "SELECT * FROM rystem_api_key_content_precheck(@tenant,@key,@sender,@recipients)");
+        command.Parameters.AddWithValue("tenant",fence.TenantId);
+        command.Parameters.AddWithValue("key",fence.KeyId);
+        command.Parameters.AddWithValue("sender",fence.SenderId);
+        command.Parameters.AddWithValue("recipients",recipients);
+        return await ContentSql.PrecheckAsync(command,ct);
     }
 
     public async Task ContentRefusedAsync(ApiKeySendFence fence,CancellationToken ct)

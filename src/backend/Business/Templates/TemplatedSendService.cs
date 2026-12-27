@@ -78,7 +78,12 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
             return new(TemplatedSendStatus.InvalidSubject);
         if (hosted is not null) submission = submission.WithUnsubscribeLink(hosted);
         if (content is not null)
-            switch (await content.CheckAsync(fence.TenantId, submission, ct))
+        {
+            if (await store.PrecheckAsync(fence, submission.EnvelopeRecipients.Count, ct) is not { } allowed)
+                return new(TemplatedSendStatus.Denied);
+            if (allowed.Refusal is { } refusal) return new(TemplatedSendStatus.SendingRefused, Refusal: refusal);
+            var judged = await content.JudgeAsync(fence.TenantId, submission, allowed.SenderName, ct);
+            switch (judged.Decision)
             {
                 case ContentDecision.Rejected:
                     await store.ContentRefusedAsync(fence, ct);
@@ -86,6 +91,8 @@ public sealed class TemplatedSendService(ITemplateSendStore store, TemplateCompi
                 case ContentDecision.Unavailable:
                     return new(TemplatedSendStatus.ContentUnchecked);
             }
+            submission = judged.Submission;
+        }
         return await store.EnqueueAsync(fence, submission, request.TemplateId, published.Version, fingerprint, ct);
     }
 }

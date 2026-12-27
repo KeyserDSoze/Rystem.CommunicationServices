@@ -71,8 +71,15 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- if $v.features.emailTemplates }}{{ $templates = dict "EmailTemplates__Enabled" "true" }}{{ end -}}
 {{- /* The pods that accept mail are the only ones that judge its content. */ -}}
 {{- $filter := dict -}}
+{{- $filterSecrets := dict -}}
 {{- if $v.contentFilter.enabled -}}
 {{- $filter = dict "ContentFilter__Rspamd__Url" (default "http://rspamd:11333" $v.contentFilter.url) "ContentFilter__Rspamd__TimeoutSeconds" (toString $v.contentFilter.timeoutSeconds) "ContentFilter__RefuseWhenUnavailable" (toString $v.contentFilter.refuseWhenUnavailable) -}}
+{{- with $v.contentFilter.secretHeader -}}
+{{- if .name -}}
+{{- $_ := set $filter "ContentFilter__Rspamd__SecretHeader__Name" .name -}}
+{{- $_ := set $filterSecrets "ContentFilter__Rspamd__SecretHeader__Value" (dict "name" .secret "key" .key) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $model := dict -}}
 
@@ -102,7 +109,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $secretEnv "Marketplace__Entra__ClientSecret" "marketplace-entra-client-secret" -}}
 {{- $_ := set $env "Marketplace__Tags__Email" $v.marketplace.emailTag -}}
 {{- end -}}
-{{- $_ := set $model "portal" (dict "image" "application" "profile" "Administration" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.portal "edge" "portalEdge" "unbound" true) -}}
+{{- $_ := set $model "portal" (dict "image" "application" "profile" "Administration" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.portal "edge" "portalEdge" "unbound" true "secretRefs" $filterSecrets) -}}
 
 {{- /* Public sending API. */ -}}
 {{- $env = merge (dict "EmailPublicApi__Enabled" "true" "EmailPublicApi__TrustedProxyAddress" "127.0.0.1") (deepCopy $edgeEnv) (deepCopy $templates) (deepCopy $filter) -}}
@@ -115,7 +122,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $secretEnv "Marketplace__WebhookKey" "marketplace-webhook-key" -}}
 {{- $_ := set $secretEnv "Marketplace__SigningSecret" "marketplace-signing-secret" -}}
 {{- end -}}
-{{- $_ := set $model "api" (dict "image" "application" "profile" "EmailApi" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.api "edge" "apiEdge") -}}
+{{- $_ := set $model "api" (dict "image" "application" "profile" "EmailApi" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.api "edge" "apiEdge" "secretRefs" $filterSecrets) -}}
 
 {{- /* Settings page of mail users. */ -}}
 {{- if $mail -}}
@@ -146,9 +153,10 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $host := include "rystem.host" (dict "root" $root "name" $role) -}}
 {{- $env := merge (dict "MailHost__Role" $role "ASPNETCORE_HTTP_PORTS" "" "Scaling__MetricsEnabled" "true" (printf "%s__Enabled" $usage) "true" (printf "%s__BufferDirectory" $usage) "/buffer" (printf "MailPlatform__%sHostName" $usage) $host "ContentScanner__Clamd__Host" "clamav" "Certificates__Enabled" "true" "Certificates__Hosts__0__HostName" $host "Certificates__Hosts__0__Usages" $usage "Certificates__Hosts__0__DefaultFor" $usage "Certificates__Hosts__0__CertificatePath" "/certificates/tls.crt" "Certificates__Hosts__0__KeyPath" "/certificates/tls.key") (deepCopy $content) -}}
 {{- if eq $role "mx" }}{{ $_ := set $env "Mx__Mode" "Full" }}{{ end -}}
-{{- if eq $role "submission" }}{{ $env = merge $env (deepCopy $filter) }}{{ end -}}
+{{- $secretRefs := dict -}}
+{{- if eq $role "submission" }}{{ $env = merge $env (deepCopy $filter) }}{{ $secretRefs = $filterSecrets }}{{ end -}}
 {{- /* mx opens two pools of the same capability (docs/scaling.md); imap also listens for notifications. */ -}}
-{{- $_ := set $model $role (dict "image" "mailhost" "capabilities" (uniq $listener.capabilities) "pools" (len $listener.capabilities) "extraConnections" (ternary 1 0 (eq $role "imap")) "env" $env "secretEnv" (deepCopy $contentSecret) "secretFiles" (dict) "reader" $ids.secrets.mail "unbound" (eq $role "mx") "drain" $listener.drain "metricsPort" 8081 "ports" $listener.ports "mailHost" true) -}}
+{{- $_ := set $model $role (dict "image" "mailhost" "capabilities" (uniq $listener.capabilities) "pools" (len $listener.capabilities) "extraConnections" (ternary 1 0 (eq $role "imap")) "env" $env "secretEnv" (deepCopy $contentSecret) "secretFiles" (dict) "reader" $ids.secrets.mail "unbound" (eq $role "mx") "drain" $listener.drain "metricsPort" 8081 "ports" $listener.ports "mailHost" true "secretRefs" $secretRefs) -}}
 {{- end -}}
 {{- if $direct -}}
 {{- $env := merge (dict "MailHost__Role" "delivery" "ASPNETCORE_URLS" "http://0.0.0.0:8081" "Scaling__MetricsEnabled" "true" "EmailDelivery__Enabled" "true" "EmailDelivery__Kinds" "direct" "EmailDelivery__TranslatedEgress" "true" "EmailDelivery__EgressCheckUrl" (required "mail.egressCheckUrl is required for direct delivery" $v.mail.egressCheckUrl) "EmailDkim__Enabled" "true" "EmailDkim__WrappingKeyId" "azure-1") (deepCopy $content) -}}

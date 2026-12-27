@@ -2,6 +2,7 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using Rystem.CommunicationServices.Business.Administration;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
@@ -41,6 +42,18 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         };
     }
 
+    public async Task<SendingPrecheck?> PrecheckAsync(MembershipActor actor, Guid senderId, CancellationToken ct)
+    {
+        await using var scope = await database.OpenAsync(actor.TenantId, ct);
+        // A portal test has one recipient.
+        await using var command = new NpgsqlCommand(
+            "SELECT * FROM rystem_admin_content_precheck(@tenant, @actor, @version, @sender, 1)",
+            scope.Connection, scope.Transaction);
+        TransportSql.AddActor(command, actor);
+        command.Parameters.AddWithValue("sender", senderId);
+        return await ContentSql.PrecheckAsync(command, ct);
+    }
+
     public async Task ContentRefusedAsync(MembershipActor actor, CancellationToken ct)
     {
         await using var scope = await database.OpenAsync(actor.TenantId, ct);
@@ -70,7 +83,9 @@ public sealed class PostgresMessageQueryStore(TenantDatabase database) : IMessag
         Guid? message = null;
         TimeSpan? retry = null;
         NpgsqlDataReader opened;
-        try { opened = await command.ExecuteReaderAsync(ct); }
+        try { opened = await ContentSql.ExecuteAsync(command, submission, ct); }
+        catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed)
+        { return new(TestSendStatus.ContentUnchecked); }
         catch (PostgresException ex) when (ex.SqlState == PostgresEmailOutboxStore.SubscriptionInactive)
         { return new(TestSendStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)

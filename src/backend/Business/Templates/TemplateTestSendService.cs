@@ -74,7 +74,11 @@ public sealed class TemplateTestSendService(TemplateService templates, IPortalTe
         if (content is not null)
         {
             if (await store.ReplayAsync(actor, submission, fingerprint, ct) is { } replay) return replay;
-            switch (await content.CheckAsync(actor.TenantId, submission, ct))
+            if (await senders.PrecheckAsync(actor, senderId, ct) is not { } allowed)
+                return new(TemplateTestStatus.Forbidden);
+            if (allowed.Refusal is { } refusal) return new(TemplateTestStatus.SendingRefused, Refusal: refusal);
+            var judged = await content.JudgeAsync(actor.TenantId, submission, allowed.SenderName, ct);
+            switch (judged.Decision)
             {
                 case ContentDecision.Rejected:
                     await senders.ContentRefusedAsync(actor, ct);
@@ -82,6 +86,7 @@ public sealed class TemplateTestSendService(TemplateService templates, IPortalTe
                 case ContentDecision.Unavailable:
                     return new(TemplateTestStatus.ContentUnchecked);
             }
+            submission = judged.Submission;
         }
         return await store.EnqueueAsync(actor, submission,
             new(templateId, version, preview.Version!.Version.Revision, fingerprint), ct);

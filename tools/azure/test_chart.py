@@ -578,7 +578,8 @@ class ContentFilter(ChartTest):
             self.assertEqual("/ping", container[probe]["httpGet"]["path"], probe)
         self.assertIn("memory", container["resources"]["requests"])
         self.assertIn("cpu", container["resources"]["requests"])
-        self.assertIn("memory", container["resources"]["limits"])
+        # The largest messages, several at once, were measured at more than 512Mi.
+        self.assertEqual("1536Mi", container["resources"]["limits"]["memory"])
         mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
         self.assertLessEqual({"/tmp", "/var/lib/rspamd", "/var/run/rspamd", "/etc/rspamd/override.d"}, set(mounts))
         self.assertTrue(mounts["/etc/rspamd/override.d"]["readOnly"])
@@ -636,10 +637,39 @@ class ContentFilter(ChartTest):
         self.assertEqual({self.ELSEWHERE},
                          {env["ContentFilter__Rspamd__Url"] for env in self.settings_of(objects).values()})
 
+    def test_a_header_the_filter_elsewhere_asks_for_comes_from_a_kubernetes_secret(self):
+        header = {"name": "Password", "secret": "content-filter-header"}
+        objects = self.render(self.filtering(direct=True,
+                                             contentFilter={"url": self.ELSEWHERE, "secretHeader": header}))
+        asking = self.settings_of(objects)
+        self.assertEqual({"portal", "api", "submission"}, set(asking))
+        for name in asking:
+            entries = {item["name"]: item for item in
+                       self.containers(self.workloads(objects)[name])["application"]["env"]}
+            self.assertEqual("Password", entries["ContentFilter__Rspamd__SecretHeader__Name"]["value"], name)
+            self.assertEqual({"name": "ContentFilter__Rspamd__SecretHeader__Value",
+                              "valueFrom": {"secretKeyRef": {"name": "content-filter-header", "key": "value"}}},
+                             entries["ContentFilter__Rspamd__SecretHeader__Value"], name)
+        without = self.render(self.filtering(direct=True, contentFilter={"url": self.ELSEWHERE}))
+        for env in self.settings_of(without).values():
+            self.assertFalse([key for key in env if "SecretHeader" in key])
+
     def test_impossible_settings_of_the_filter_are_refused(self):
         self.refused(values(contentFilter={"url": self.ELSEWHERE}), "contentFilter.enabled")
+        header = {"name": "Password", "secret": "content-filter-header"}
+        # A secret is for an rspamd elsewhere only, and both its names are needed.
+        self.refused(self.filtering(contentFilter={"secretHeader": header}), "contentFilter.url")
+        for half in ({"name": "Password"}, {"secret": "content-filter-header"}):
+            self.refused(self.filtering(contentFilter={"url": self.ELSEWHERE, "secretHeader": half}),
+                         "secretHeader")
+        for name in ("User", "host", "Content-Type", "Pass word", "a:b"):
+            with self.subTest(header=name):
+                self.refused(self.filtering(contentFilter={"url": self.ELSEWHERE,
+                                                           "secretHeader": {**header, "name": name}}), "schema")
+        self.refused(self.filtering(contentFilter={"url": self.ELSEWHERE,
+                                                   "secretHeader": {**header, "value": "s3cret"}}), "schema")
         for settings in ({"url": "http://filter.example.net"}, {"url": "https://filter.example.net:8443"},
-                         {"rejectScore": 0}, {"timeoutSeconds": 31}, {"enabled": "yes"}, {"reject": 5},
+                         {"rejectScore": 0}, {"timeoutSeconds": 16}, {"enabled": "yes"}, {"reject": 5},
                          {"overrides": {"actions.conf": 1}}, {"overrides": {"../x": "y"}}):
             with self.subTest(settings=settings):
                 self.refused(self.filtering(contentFilter=settings), "schema")

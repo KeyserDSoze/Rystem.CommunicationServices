@@ -17,11 +17,12 @@ const settings={startingPerHour:100,startingPerDay:500,standardPerHour:2000,stan
   version:3};
 const organization=(changes:object)=>({organizationId:calm,organizationName:"Calm Ltd",level:"standard",perHour:2000,perDay:10000,
   ownPerHour:null,ownPerDay:null,used:{lastHour:10,lastDay:40},failures:{answered:40,permanent:1},
-  complaints:{answered:2000,complaints:5},contentRefused:{lastDay:0,lastMonth:0},paused:null,version:2,...changes});
+  complaints:{answered:2000,complaints:5},contentRefused:{lastDay:0,lastMonth:0},contentUnchecked:{lastDay:0,lastMonth:0},
+  paused:null,version:2,...changes});
 const overview=()=>({settings,organizations:[
   organization({organizationId:held,organizationName:"Held Ltd",level:"starting",perHour:100,perDay:500,
     used:{lastHour:100,lastDay:300},failures:{answered:200,permanent:30},paused:automatic,version:5,
-    contentRefused:{lastDay:3,lastMonth:1200}}),
+    contentRefused:{lastDay:3,lastMonth:1200},contentUnchecked:{lastDay:2,lastMonth:1500}}),
   organization({})],
   history:[{at:"2026-12-27T08:00:00Z",action:"paused_automatically",organizationId:held,organizationName:"Held Ltd",by:null,
     reason:null,details:{answered:200,failures:30}}]});
@@ -122,6 +123,16 @@ test("the operator sees how many messages the content check refused",async({page
   await expect(page.getByTestId("sending-org-"+calm)).toContainText("Refused as spam or abuse: 0 in the last 24 hours, 0 in the last 30 days");
   await page.getByRole("button",{name:"Italiano",exact:true}).click();
   await expect(page.getByTestId("sending-org-"+held)).toContainText("Rifiutati come spam o abuso: 3 nelle ultime 24 ore, 1.200 negli ultimi 30 giorni");
+});
+
+test("the operator sees how many messages were accepted without the content check",async({page})=>{
+  await portal(page,{platform:true});
+  await section(page,"Platform sending section");
+  await expect(page.getByTestId("sending-org-"+held)).toContainText("Accepted without the content check, which could not be reached: 2 in the last 24 hours, 1,500 in the last 30 days");
+  // Where nothing went unchecked, or nothing is checked at all, the line is not shown.
+  await expect(page.getByTestId("sending-org-"+calm)).not.toContainText("without the content check");
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(page.getByTestId("sending-org-"+held)).toContainText("Accettati senza il controllo dei contenuti, che non era raggiungibile: 2 nelle ultime 24 ore, 1.500 negli ultimi 30 giorni");
 });
 
 test("a pause by the operator shows the reason given",async({page})=>{

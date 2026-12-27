@@ -59,7 +59,9 @@ public sealed class PostgresTemplateTestSendStore(TenantDatabase database) : ITe
         Guid? message = null;
         TimeSpan? retry = null;
         NpgsqlDataReader opened;
-        try { opened = await command.ExecuteReaderAsync(ct); }
+        try { opened = await ContentSql.ExecuteAsync(command, submission, ct); }
+        catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed)
+        { return new(TemplateTestStatus.ContentUnchecked); }
         catch (PostgresException ex) when (ex.SqlState == PostgresEmailOutboxStore.SubscriptionInactive)
         { return new(TemplateTestStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived)

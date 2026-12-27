@@ -32,4 +32,7 @@ public interface ITemplateSendStore
 
     /// <summary>Counts a message the content filter refused.</summary>
     Task ContentRefusedAsync(ApiKeySendFence fence, CancellationToken ct);
+
+    /// <returns>Null when the key or the sender no longer exists.</returns>
+    Task<SendingPrecheck?> PrecheckAsync(ApiKeySendFence fence, int recipients, CancellationToken ct);
 }

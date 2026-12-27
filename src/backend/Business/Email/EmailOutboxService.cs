@@ -16,6 +16,9 @@ public interface IEmailOutboxStore
     /// <returns>Null when this request was not seen.</returns>
     Task<OutboxEnqueueResult?> ReplayAsync(ApiKeySendFence fence, EmailSubmission submission, CancellationToken ct);
 
+    /// <returns>Null when the key or the sender no longer exists.</returns>
+    Task<SendingPrecheck?> PrecheckAsync(ApiKeySendFence fence, int recipients, CancellationToken ct);
+
     /// <summary>Counts a message the content filter refused.</summary>
     Task ContentRefusedAsync(ApiKeySendFence fence, CancellationToken ct);
 }
@@ -36,7 +39,12 @@ public sealed class EmailOutboxService(IEmailOutboxStore store, DomainAdmissionP
         if (submission.Unsubscribe?.Mode==UnsubscribeMode.Hosted && links is not null &&
             await links.CreateAsync(ct) is { } link) submission=submission.WithUnsubscribeLink(link);
         if (content is not null)
-            switch (await content.CheckAsync(fence.TenantId,submission,ct))
+        {
+            if (await store.PrecheckAsync(fence,submission.EnvelopeRecipients.Count,ct) is not { } allowed)
+                return new(OutboxEnqueueStatus.Denied);
+            if (allowed.Refusal is { } refusal) return new(OutboxEnqueueStatus.SendingRefused,Refusal: refusal);
+            var judged = await content.JudgeAsync(fence.TenantId,submission,allowed.SenderName,ct);
+            switch (judged.Decision)
             {
                 case ContentDecision.Rejected:
                     await store.ContentRefusedAsync(fence,ct);
@@ -44,6 +52,8 @@ public sealed class EmailOutboxService(IEmailOutboxStore store, DomainAdmissionP
                 case ContentDecision.Unavailable:
                     return new(OutboxEnqueueStatus.ContentUnchecked);
             }
+            submission = judged.Submission;
+        }
         return await store.EnqueueAsync(fence,submission,ct);
     }
 }

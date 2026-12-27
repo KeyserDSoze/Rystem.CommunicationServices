@@ -143,7 +143,7 @@ public sealed class PortalTestSendTests : PostgresHostFixture
     {
         await using var lab = await LabAsync();
         var connection = await lab.RoleAsync("rystem_admin_message_list(uuid,uuid,bigint,uuid,text,uuid,timestamptz,timestamptz,uuid,integer,uuid), "
-            + "rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_test_replay(uuid,uuid,bigint,text,bytea), rystem_admin_content_refused(uuid,uuid,bigint)");
+            + "rystem_admin_test_sender(uuid,uuid,bigint,uuid), rystem_admin_outbox_test_enqueue(uuid,uuid,bigint,uuid,text,text,bytea,text,text,text), rystem_admin_outbox_test_replay(uuid,uuid,bigint,text,bytea), rystem_admin_content_refused(uuid,uuid,bigint), rystem_admin_content_precheck(uuid,uuid,bigint,uuid,integer)");
         await using var restricted = TenantDatabase.FromDedicatedSource(NpgsqlDataSource.Create(connection));
         var store = new PostgresMessageQueryStore(restricted);
         var result = await new PortalTestSendService(store, new DomainAdmissionPolicy(allowTestDomains: true), TimeProvider.System)

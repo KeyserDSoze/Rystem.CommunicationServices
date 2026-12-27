@@ -29,6 +29,8 @@ public interface IPortalTestSendStore
     Task<TestSendResult> EnqueueAsync(MembershipActor actor, EmailSubmission submission, CancellationToken ct);
     /// <summary>Counts a test message the content filter refused.</summary>
     Task ContentRefusedAsync(MembershipActor actor, CancellationToken ct);
+    /// <returns>Null when the actor no longer administers the organization or the sender is gone.</returns>
+    Task<SendingPrecheck?> PrecheckAsync(MembershipActor actor, Guid senderId, CancellationToken ct);
 }
 
 /// <summary>
@@ -58,7 +60,11 @@ public sealed class PortalTestSendService(IPortalTestSendStore store, DomainAdmi
             "portal-test-" + Guid.NewGuid().ToString("N"));
         if (submission is null) return new(TestSendStatus.RecipientInvalid);
         if (content is not null)
-            switch (await content.CheckAsync(actor.TenantId, submission, ct))
+        {
+            if (await store.PrecheckAsync(actor, senderId, ct) is not { } allowed) return new(TestSendStatus.Forbidden);
+            if (allowed.Refusal is { } refusal) return new(TestSendStatus.SendingRefused, Refusal: refusal);
+            var judged = await content.JudgeAsync(actor.TenantId, submission, allowed.SenderName, ct);
+            switch (judged.Decision)
             {
                 case ContentDecision.Rejected:
                     await store.ContentRefusedAsync(actor, ct);
@@ -66,6 +72,8 @@ public sealed class PortalTestSendService(IPortalTestSendStore store, DomainAdmi
                 case ContentDecision.Unavailable:
                     return new(TestSendStatus.ContentUnchecked);
             }
+            submission = judged.Submission;
+        }
         return await store.EnqueueAsync(actor, submission, ct);
     }
 }

@@ -36,7 +36,8 @@ public sealed class TemplateDispatchTests : PostgresHostFixture
             WHERE n.nspname='{schema}' AND p.proname LIKE 'rystem_api_key_outbox\_%enqueue'
                 OR n.nspname='{schema}' AND p.proname LIKE 'rystem_api_key_outbox_template\_%'
                 OR n.nspname='{schema}' AND p.proname LIKE 'rystem_api_key_unsubscribe%'
-                OR n.nspname='{schema}' AND p.proname IN ('rystem_api_key_outbox_replay', 'rystem_api_key_content_refused')
+                OR n.nspname='{schema}' AND p.proname IN ('rystem_api_key_outbox_replay', 'rystem_api_key_content_refused',
+                    'rystem_api_key_content_precheck')
             """);
         var sendRole = await lab.RoleAsync("rystem_api_key_send_snapshot(uuid,uuid,uuid), rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint)");
         await using var authorization = new PostgresApiKeySendAuthorizationStore(sendRole);

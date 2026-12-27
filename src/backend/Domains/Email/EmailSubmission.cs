@@ -6,6 +6,9 @@ using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Domains.Email;
 
+/// <summary>What the content filter saw of a message about to be accepted (015).</summary>
+public enum ContentCheck { None, Judged, NotJudged }
+
 /// <summary>Validated immutable email content; not a transport permit or persistent idempotency record.</summary>
 public sealed class EmailSubmission
 {
@@ -86,6 +89,25 @@ public sealed class EmailSubmission
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
+
+    /// <summary>The sender's name as the content filter is shown it. It is not part of what the caller sent.</summary>
+    [JsonIgnore] public string? SenderName { get; private set; }
+    /// <summary>Judged: it is queued only under that name. NotJudged: no filter could be reached, and it is counted.</summary>
+    [JsonIgnore] public ContentCheck ContentCheck { get; private set; }
+
+    public EmailSubmission WithSenderName(string? name)
+    {
+        var copy=(EmailSubmission)MemberwiseClone();
+        copy.SenderName=name;
+        return copy;
+    }
+
+    public EmailSubmission Checked(ContentCheck check)
+    {
+        var copy=(EmailSubmission)MemberwiseClone();
+        copy.ContentCheck=check;
+        return copy;
+    }
 
     /// <summary>The server-issued link of a hosted option. It is not part of what the caller sent, so not of the fingerprint.</summary>
     public EmailSubmission WithUnsubscribeLink(string url) =>

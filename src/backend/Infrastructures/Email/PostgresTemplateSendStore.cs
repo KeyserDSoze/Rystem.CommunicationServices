@@ -52,7 +52,7 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         command.Parameters.AddWithValue("template", templateId);
         command.Parameters.AddWithValue("version", version);
         command.Parameters.AddWithValue("request", requestFingerprint);
-        return await ResultAsync(command, ct);
+        return await ResultAsync(command, ct, submission);
     }
 
     private NpgsqlCommand Templated(string sql, ApiKeySendFence? fence = null)
@@ -64,10 +64,17 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         return command;
     }
 
-    private static async Task<TemplatedSendResult> ResultAsync(NpgsqlCommand command, CancellationToken ct)
+    private static async Task<TemplatedSendResult> ResultAsync(NpgsqlCommand command, CancellationToken ct,
+        EmailSubmission? submission = null)
     {
         NpgsqlDataReader opened;
-        try { opened = await command.ExecuteReaderAsync(ct); }
+        try
+        {
+            opened = submission is null ? await command.ExecuteReaderAsync(ct)
+                : await ContentSql.ExecuteAsync(command, submission, ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed)
+        { return new(TemplatedSendStatus.ContentUnchecked); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(TemplatedSendStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(TemplatedSendStatus.ServiceArchived); }
         catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)

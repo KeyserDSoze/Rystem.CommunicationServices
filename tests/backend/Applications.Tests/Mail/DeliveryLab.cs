@@ -28,7 +28,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb), "
         + "rystem_delivery_direct_ready(text,text[])";
     public const string EnqueueFunctions = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), "
-        + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid)";
+        + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer)";
     public const string RelayPassword = "synthetic-relay-password";
     private readonly List<string> roles = [];
     private readonly List<IAsyncDisposable> stores = [];

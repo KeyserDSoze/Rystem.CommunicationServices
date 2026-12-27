@@ -81,6 +81,11 @@ spec:
             - name: {{ $key }}
               value: {{ $value | toString | quote }}
             {{- end }}
+            {{- range $key, $secret := $workload.secretRefs }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: {name: {{ $secret.name | quote }}, key: {{ $secret.key | quote }}}
+            {{- end }}
             {{- range $capability := $workload.capabilities }}
             {{- $role := index (include "rystem.capabilities" $root | fromYaml) $capability }}
             - name: ConnectionStrings__{{ $capability }}

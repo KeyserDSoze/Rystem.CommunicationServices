@@ -52,8 +52,12 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
     public async Task<(SubmissionStatus Status, Guid? MessageId)> EnqueueAsync(Guid tenantId, Guid principalId,
         StoredSubmission message, CancellationToken ct)
     {
-        await using var command = source.CreateCommand(
-            "SELECT * FROM rystem_submit_enqueue($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)");
+        // One batch is one transaction: the setting holds for the acceptance only.
+        await using var batch = source.CreateBatch();
+        if (message.NotJudged)
+            batch.BatchCommands.Add(new("SELECT set_config('rystem.content_unchecked', 'true', true)"));
+        var command = new NpgsqlBatchCommand("SELECT * FROM rystem_submit_enqueue($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)");
+        batch.BatchCommands.Add(command);
         var roles = message.Recipients;
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = tenantId });
         command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = principalId });
@@ -65,8 +69,12 @@ public sealed class PostgresSubmissionStore(NpgsqlDataSource source) : ISubmissi
         command.Parameters.Add(Addresses([.. roles.To, .. roles.Cc, .. roles.Bcc]));
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.To.Count });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = roles.Cc.Count });
-        NpgsqlDataReader opened;
-        try { opened = await command.ExecuteReaderAsync(ct); }
+        NpgsqlDataReader? opened = null;
+        try
+        {
+            opened = await batch.ExecuteReaderAsync(ct);
+            if (message.NotJudged) await ContentSql.PassSettingsAsync(opened, ct);
+        }
         catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
         {
             return (refusal.Reason switch

@@ -27,8 +27,9 @@ public sealed record RecipientRoles(IReadOnlyList<string> To, IReadOnlyList<stri
 }
 
 /// <summary>A message whose bytes are already in the content store.</summary>
+/// <param name="NotJudged">No content filter could be reached about it: acceptance counts it (015).</param>
 public sealed record StoredSubmission(Guid ContentId, long Length, string Sha256, byte[] Envelope, string From,
-    RecipientRoles Recipients)
+    RecipientRoles Recipients, bool NotJudged = false)
 {
     public override string ToString() => "StoredSubmission [redacted]";
 }

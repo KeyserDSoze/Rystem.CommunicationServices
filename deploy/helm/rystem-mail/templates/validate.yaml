@@ -16,3 +16,13 @@
 {{- if and $v.contentFilter.url (not $v.contentFilter.enabled) -}}
 {{- fail "contentFilter.url needs contentFilter.enabled." -}}
 {{- end -}}
+{{- with $v.contentFilter.secretHeader -}}
+{{- if or .name .secret -}}
+{{- if not (and .name .secret) -}}
+{{- fail "contentFilter.secretHeader needs both name and secret." -}}
+{{- end -}}
+{{- if not $v.contentFilter.url -}}
+{{- fail "contentFilter.secretHeader is for an rspamd elsewhere: set contentFilter.url." -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using MimeKit;
 using Rystem.CommunicationServices.Tests.Mail;
 using Xunit;
 
@@ -36,7 +38,7 @@ public sealed partial class TemplateSendHttpTests
     }
 
     private async Task<long> Refused() => (long)(await Scalar(
-        $"SELECT COALESCE(sum(refused),0)::bigint FROM email_content_refusals WHERE tenant_id='{actor.TenantId}'"))!;
+        $"SELECT COALESCE(sum(refused),0)::bigint FROM email_content_counts WHERE tenant_id='{actor.TenantId}'"))!;
 
     [Fact]
     public async Task A_rejected_message_is_answered_content_rejected_and_is_neither_stored_counted_nor_billed()
@@ -110,14 +112,25 @@ public sealed partial class TemplateSendHttpTests
         Assert.Equal(0L, await Refused());
     }
 
-    [Theory]
-    [InlineData(FakeRspamd.Behaviour.Fail)]
-    [InlineData(FakeRspamd.Behaviour.Garbage)]
-    [InlineData(FakeRspamd.Behaviour.Silent)]
-    public async Task A_filter_that_cannot_answer_lets_mail_through_and_is_counted(FakeRspamd.Behaviour fault)
+    private Task<long> Unchecked() => Count(
+        $"SELECT COALESCE(sum(unchecked),0)::bigint FROM email_content_counts WHERE tenant_id='{actor.TenantId}'");
+
+    private async Task<long> Count(string sql) => (long)(await Scalar(sql))!;
+
+    /// <summary>An address nothing listens on.</summary>
+    private static string Nowhere()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return $"http://127.0.0.1:{port}";
+    }
+
+    private ConcurrentQueue<string> Outcomes(out MeterListener listener)
     {
         var outcomes = new ConcurrentQueue<string>();
-        using var listener = new MeterListener
+        listener = new MeterListener
         {
             InstrumentPublished = (instrument, meters) =>
             {
@@ -127,23 +140,66 @@ public sealed partial class TemplateSendHttpTests
         listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
             outcomes.Enqueue(string.Join(',', tags.ToArray().Select(x => $"{x.Key}={x.Value}"))));
         listener.Start();
-        await using var filter = await Filtered(("ContentFilter:Rspamd:TimeoutSeconds", "1"));
-        filter.Answer = fault;
-
-        Assert.Equal(HttpStatusCode.Accepted, (await Send(Marked("A private sentence"), "open", secretA)).Status);
-
-        Assert.Equal(1L, await Scalar("SELECT count(*) FROM email_outbox"));
-        Assert.Contains("outcome=unavailable", outcomes);
-        Assert.Contains(logs.Notable, x => x.Contains("content filter", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(logs.Lines, x => x.Contains("A private sentence", StringComparison.Ordinal));
+        return outcomes;
     }
 
     [Fact]
-    public async Task Where_asked_a_filter_that_cannot_answer_refuses_temporarily()
+    public async Task A_filter_that_cannot_be_reached_lets_mail_through_and_counts_it_unchecked()
     {
-        await using var filter = await Filtered(("ContentFilter:RefuseWhenUnavailable", "true"));
+        var outcomes = Outcomes(out var listener);
+        using var meters = listener;
+        await using var filter = await Filtered(("ContentFilter:Rspamd:Url", Nowhere()));
+        var template = await Order();
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Marked("A private sentence"), "open", secretA)).Status);
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(OrderRequest(template), "templated", secretA)).Status);
+
+        Assert.Equal(2L, await Scalar("SELECT count(*) FROM email_outbox"));
+        Assert.Equal(2L, await Unchecked());
+        Assert.Equal(0L, await Refused());
+        Assert.Contains("outcome=unavailable", outcomes);
+        Assert.Contains(logs.Notable, x => x.Contains("content filter", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(logs.Lines, x => x.Contains("A private sentence", StringComparison.Ordinal));
+        // Neither a repeat nor a message that is not accepted counts.
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Marked("A private sentence"), "open", secretA)).Status);
+        await Allow(1, 1);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Send(Inline(), "over", secretA)).Status);
+        Assert.Equal(2L, await Unchecked());
+    }
+
+    [Theory]
+    [InlineData(FakeRspamd.Behaviour.Fail)]
+    [InlineData(FakeRspamd.Behaviour.Garbage)]
+    [InlineData(FakeRspamd.Behaviour.Silent)]
+    [InlineData(FakeRspamd.Behaviour.Dropped)]
+    public async Task A_filter_that_has_the_message_and_gives_no_verdict_refuses_it_for_now(FakeRspamd.Behaviour fault)
+    {
+        var outcomes = Outcomes(out var listener);
+        using var meters = listener;
+        await using var filter = await Filtered(("ContentFilter:Rspamd:TimeoutSeconds", "1"));
+        filter.Answer = fault;
+
+        using var response = await Post(Marked("A private sentence"), "unjudged", secretA);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(NotChecked, await response.Content.ReadAsStringAsync());
+        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM email_outbox"));
+        Assert.Equal(0L, await Unchecked());
+        Assert.Equal(0L, await Refused());
+        Assert.Contains("outcome=unanswered", outcomes);
+        Assert.DoesNotContain(logs.Lines, x => x.Contains("A private sentence", StringComparison.Ordinal));
+        // The sender retries.
+        filter.Answer = FakeRspamd.Behaviour.Judge;
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Marked("A private sentence"), "unjudged", secretA)).Status);
+    }
+
+    [Fact]
+    public async Task Where_asked_a_filter_that_cannot_be_reached_refuses_temporarily()
+    {
+        var filter = await Filtered(("ContentFilter:RefuseWhenUnavailable", "true"));
         Assert.Equal(HttpStatusCode.Accepted, (await Send(Inline(), "before", secretA)).Status);
-        filter.Answer = FakeRspamd.Behaviour.Fail;
+        await filter.DisposeAsync();
         await Execute("DELETE FROM email_api_key_ingress_budget");
 
         using var response = await Post(Inline(), "during", secretA);
@@ -152,8 +208,81 @@ public sealed partial class TemplateSendHttpTests
         Assert.Equal(NotChecked, await response.Content.ReadAsStringAsync());
         Assert.NotNull(response.Headers.RetryAfter);
         Assert.Equal(1L, await Scalar("SELECT count(*) FROM email_outbox"));
-        Assert.Equal(0L, await Refused());
+        Assert.Equal(0L, await Unchecked());
         Assert.Equal(HttpStatusCode.Accepted, (await Send(Inline(), "before", secretA)).Status);
+    }
+
+    private Task Rename(string? name) => Execute($"""
+        UPDATE email_senders SET display_name={(name is null ? "NULL" : $"'{name}'")}, profile_version=profile_version+1
+        WHERE tenant_id='{actor.TenantId}' AND id='{news}'
+        """);
+
+    [Fact]
+    public async Task The_name_of_the_sender_is_judged_with_the_message()
+    {
+        await using var filter = await Filtered();
+        var template = await Order();
+        await Rename(FakeRspamd.Gtube);
+
+        foreach (var (request, idempotency) in new[] { (Inline(), "inline"), (OrderRequest(template), "templated") })
+            Assert.Equal((HttpStatusCode.UnprocessableEntity, Rejected), await Send(request, idempotency, secretA));
+
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM email_outbox"));
+        Assert.Equal(2L, await Refused());
+    }
+
+    [Theory]
+    [InlineData("Old name", "New name")]
+    [InlineData(null, "New name")]
+    [InlineData("Old name", null)]
+    public async Task A_message_whose_sender_is_renamed_while_it_is_judged_is_not_queued(string? judged, string? renamed)
+    {
+        await using var filter = await Filtered();
+        var template = await Order();
+        foreach (var (request, idempotency) in new[] { (Inline(), "inline"), (OrderRequest(template), "templated") })
+        {
+            await Rename(judged);
+            filter.Meanwhile = _ => Rename(renamed);
+
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, NotChecked), await Send(request, idempotency, secretA));
+
+            Assert.Equal(0L, await Scalar($"SELECT count(*) FROM email_outbox WHERE idempotency_key='{idempotency}'"));
+            // The retry is judged, and queued, with the name now in force.
+            filter.Meanwhile = null;
+            Assert.Equal(HttpStatusCode.Accepted, (await Send(request, idempotency, secretA)).Status);
+            Assert.Equal(renamed, await Scalar(
+                $"SELECT from_display_name FROM email_outbox WHERE idempotency_key='{idempotency}'"));
+            var last = filter.Checks.Last().Message;
+            using var sent = MimeMessage.Load(new MemoryStream(last));
+            Assert.Equal(renamed ?? "", sent.From.Mailboxes.Single().Name ?? "");
+        }
+        // The refused attempts used up nothing of the allowance.
+        Assert.Equal(2L, await Scalar("SELECT COALESCE(sum(recipients),0)::bigint FROM email_sending_usage"));
+    }
+
+    [Fact]
+    public async Task A_paused_or_exhausted_organization_does_not_load_the_filter()
+    {
+        await using var filter = await Filtered();
+        var template = await Order();
+        var two = Inline();
+        two["recipients"] = new JsonArray("ada@example.org", "bo@example.org");
+        await Execute("UPDATE email_sending_settings SET per_message=1");
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Send(two, "two", secretA)).Status);
+        Assert.Empty(filter.Checks);
+        await Allow(1, 100);
+        Assert.Equal(HttpStatusCode.Accepted, (await Send(Inline(), "first", secretA)).Status);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Send(Inline(), "inline", secretA)).Status);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Send(OrderRequest(template), "templated", secretA)).Status);
+        await Execute($"""
+            UPDATE email_sending_controls SET paused_at=clock_timestamp(), pause_automatic=false, pause_reason='Synthetic'
+            WHERE tenant_id='{actor.TenantId}'
+            """);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(Inline(), "paused", secretA)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(OrderRequest(template), "paused-template", secretA)).Status);
+
+        Assert.Single(filter.Checks);
     }
 
     [Fact]

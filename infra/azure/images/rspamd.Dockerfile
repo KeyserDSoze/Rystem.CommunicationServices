@@ -6,6 +6,7 @@ ARG RSPAMD_IMAGE=rspamd/rspamd:4.3@sha256:54e7e8355c077345fccc12ddf0175bba4c73fe
 FROM ${RSPAMD_IMAGE}
 USER 0
 COPY local.d/ /etc/rspamd/local.d/
+COPY lua.local.d/ /etc/rspamd/lua.local.d/
 COPY rspamd.conf.local.override /etc/rspamd/
 COPY disabled-modules /tmp/disabled-modules
 RUN set -eu; \

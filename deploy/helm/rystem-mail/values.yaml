@@ -74,7 +74,13 @@ contentFilter:
   enabled: false
   # An rspamd run elsewhere (https on port 443, public address). Empty: rspamd runs in this release.
   url: ""
-  # Seconds the pods that accept mail wait for the filter.
+  # A header an rspamd elsewhere asks for, such as its password: name is the header, secret a Kubernetes Secret of
+  # this namespace that holds the value under key. The chart never takes the value itself.
+  secretHeader:
+    name: ""
+    secret: ""
+    key: value
+  # Seconds the pods that accept mail wait for the filter, 15 at most (API requests end at 20).
   timeoutSeconds: 5
   # When the filter cannot answer: false accepts the message, true refuses it for now (503, SMTP 451).
   refuseWhenUnavailable: false
@@ -163,7 +169,7 @@ resources:
   submission: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1536Mi}}
   delivery: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1Gi}}
   clamav: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 4Gi}}
-  rspamd: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+  rspamd: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1536Mi}}
   edge: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
   unbound: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}
   job: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

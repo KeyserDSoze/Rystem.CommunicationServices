@@ -74,6 +74,10 @@ MARKETPLACE_SECRETS = {
     "marketplace-entra-client-secret": ("RYSTEM_MARKETPLACE_ENTRA_CLIENT_SECRET", 8,
                                         "Client secret of the app registration customers sign in with"),
 }
+# The value of the header an rspamd elsewhere asks for: a secret of the cluster, not of the vault, and the question
+# asked for it.
+FILTER_SECRET = "content-filter-header"
+FILTER_SECRET_QUESTION = ("RYSTEM_CONTENT_FILTER_SECRET", 1, "Value of the header your rspamd asks for")
 SECRET_API = "?api-version=2023-07-01"
 CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
 CERT_MANAGER_VERSION = "v1.22.0"
@@ -118,7 +122,8 @@ SHAPE = {
              "dns_providers", "dns_provisioning_zone_ids", "log_daily_quota_gb", "tags"),
     "hostnames": _shape(*HOSTS),
     "mail": _shape("enabled", "direct_delivery", "egress_check_url"),
-    "content_filter": _shape("enabled", "url", "reject_score", "refuse_when_unavailable", "overrides"),
+    "content_filter": _shape("enabled", "url", "secret_header", "reject_score", "refuse_when_unavailable",
+                             "overrides"),
     "marketplace": _shape("enabled", "hub_url", "entra_client_id", "webhook_key_header", "email_tag"),
     "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
                 "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
@@ -159,7 +164,7 @@ IMAGES = {
     "mailhost": _image("mailhost", "deploy/Dockerfile", {".": "."}, "mailhost"),
     "clamav": _image("clamav", "infra/azure/images/clamav.Dockerfile", {}),
     "rspamd": _image("rspamd", "infra/azure/images/rspamd.Dockerfile",
-                     {name: f"deploy/rspamd/{name}" for name in ("local.d", "disabled-modules",
+                     {name: f"deploy/rspamd/{name}" for name in ("local.d", "lua.local.d", "disabled-modules",
                                                                  "rspamd.conf.local.override")}),
 }
 # Built only for an installation with mail.
@@ -229,7 +234,7 @@ def stage_contexts(commit, directory):
 
 
 def ask_key(name):
-    variable, _, prompt = MARKETPLACE_SECRETS[name]
+    variable, _, prompt = MARKETPLACE_SECRETS.get(name) or FILTER_SECRET_QUESTION
     value = os.environ.get(variable)
     return value if value is not None else getpass.getpass(f"{prompt} ({variable}): ")
 
@@ -321,8 +326,8 @@ def filter_installed(settings):
 
 
 def _content_filter(given):
-    content = merge({"enabled": True, "url": None, "reject_score": 15, "refuse_when_unavailable": False,
-                     "overrides": {}}, given or {})
+    content = merge({"enabled": True, "url": None, "secret_header": None, "reject_score": 15,
+                     "refuse_when_unavailable": False, "overrides": {}}, given or {})
     for key in ("enabled", "refuse_when_unavailable"):
         if not isinstance(content[key], bool):
             raise InstallError(f"content_filter.{key} is true or false, without quotes.")
@@ -331,6 +336,14 @@ def _content_filter(given):
             raise InstallError("content_filter.url is the public HTTPS address (port 443) of an rspamd you run.")
         if not content["enabled"]:
             raise InstallError("content_filter.url needs content_filter.enabled.")
+    header = content["secret_header"]
+    if header is not None:
+        if not content["url"]:
+            raise InstallError("content_filter.secret_header is for an rspamd you run: set content_filter.url.")
+        if not isinstance(header, str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", header) or re.fullmatch(
+                r"(?i)user|host|connection|expect|transfer-encoding|content-.*", header):
+            raise InstallError("content_filter.secret_header is the name of the header your rspamd asks for, such "
+                               "as Password.")
     score = content["reject_score"]
     if isinstance(score, bool) or not isinstance(score, (int, float)) or not 1 <= score <= 1000:
         raise InstallError("content_filter.reject_score is a number from 1 to 1000; 15 by default.")
@@ -461,6 +474,8 @@ def chart_values(settings, outputs, registry, digests):
                           "refuseWhenUnavailable": settings["content_filter"]["refuse_when_unavailable"],
                           "overrides": settings["content_filter"]["overrides"]},
     }
+    if header := settings["content_filter"]["secret_header"]:
+        values["contentFilter"]["secretHeader"] = {"name": header, "secret": FILTER_SECRET, "key": "value"}
     if settings.get("resources"):
         values["resources"] = settings["resources"]
     return merge(outputs, values)
@@ -673,6 +688,24 @@ class Installer:
             raise InstallError("The initial password needs 20 to 128 characters.")
         self.write_secret(vault_id, PASSWORD_SECRET, value)
 
+    def ensure_filter_secret(self):
+        """The value of the header an rspamd elsewhere asks for, kept in a secret of the cluster. Asked when there
+        is none yet; the environment variable replaces it. Returns whether it was written."""
+        if not self.settings["content_filter"]["secret_header"]:
+            return False
+        if not os.environ.get(FILTER_SECRET_QUESTION[0]) and self.kubectl(
+                "-n", NAMESPACE, "get", "secret", FILTER_SECRET, "--ignore-not-found", "--output", "name"):
+            return False
+        value = self.key(FILTER_SECRET)
+        if not 1 <= len(value) <= 512 or value != value.strip() or not all(" " <= c <= "~" for c in value):
+            raise InstallError(f"{FILTER_SECRET} needs 1 to 512 printable ASCII characters, without spaces around.")
+        document = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+                    "metadata": {"name": FILTER_SECRET, "namespace": NAMESPACE}, "stringData": {"value": value}}
+        # Server side, so that the object keeps no second copy of the value.
+        self.with_values(document, lambda path: self.kubectl("apply", "--server-side", "-n", NAMESPACE, "-f",
+                                                             str(path)))
+        return True
+
     def ensure_marketplace_keys(self, vault_id):
         if not self.settings["marketplace"]["enabled"]:
             return
@@ -863,6 +896,7 @@ class Installer:
                          "--timeout=10m")
         print("Releasing...")
         self.upgrade(values)
+        return current is not None
 
     # Names ---------------------------------------------------------------------------------------------------
 
@@ -974,7 +1008,11 @@ class Installer:
 
         if not self.publish_records(outputs):
             return
-        self.deploy(values)
+        renewed = self.ensure_filter_secret()
+        if self.deploy(values) and renewed:
+            print("Restarting the pods that send the new secret...")
+            self.kubectl("-n", NAMESPACE, "rollout", "restart", "deployment/portal", "deployment/api",
+                         *(["deployment/submission"] if mail["enabled"] else []))
 
         hosts = hostnames(self.settings)
         if mail["direct_delivery"] and not reverse_dns:

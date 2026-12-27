@@ -19,7 +19,9 @@ public sealed class FakeRspamd : IAsyncDisposable
     /// <summary>The standard test string every spam filter rejects.</summary>
     public const string Gtube = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X";
 
-    public enum Behaviour { Judge, RejectAll, Suspicious, SoftReject, Fail, Garbage, Silent }
+    /// <remarks>Dropped reads the message and closes the connection. LongReply rejects with more than 1 MiB of
+    /// symbols after the action; Unfinished stops in the middle of them and never ends.</remarks>
+    public enum Behaviour { Judge, RejectAll, Suspicious, SoftReject, Fail, Garbage, Silent, Dropped, LongReply, Unfinished }
 
     public sealed record Check(string Path, Dictionary<string, string> Headers, byte[] Message);
 
@@ -29,6 +31,8 @@ public sealed class FakeRspamd : IAsyncDisposable
 
     public Behaviour Answer { get; set; }
     public ConcurrentQueue<Check> Checks { get; } = new();
+    /// <summary>Runs after the message has arrived and before it is answered.</summary>
+    public Func<Check, Task>? Meanwhile { get; set; }
     public string Url { get; private set; } = "";
 
     public static async Task<FakeRspamd> StartAsync()
@@ -48,8 +52,10 @@ public sealed class FakeRspamd : IAsyncDisposable
         using var body = new MemoryStream();
         await http.Request.Body.CopyToAsync(body, http.RequestAborted);
         var message = body.ToArray();
-        Checks.Enqueue(new(http.Request.Path,
-            http.Request.Headers.ToDictionary(x => x.Key, x => x.Value.ToString(), StringComparer.OrdinalIgnoreCase), message));
+        var check = new Check(http.Request.Path,
+            http.Request.Headers.ToDictionary(x => x.Key, x => x.Value.ToString(), StringComparer.OrdinalIgnoreCase), message);
+        Checks.Enqueue(check);
+        if (Meanwhile is { } meanwhile) await meanwhile(check);
         switch (Answer)
         {
             case Behaviour.Fail:
@@ -57,6 +63,22 @@ public sealed class FakeRspamd : IAsyncDisposable
                 return;
             case Behaviour.Garbage:
                 await http.Response.WriteAsync("<html>not rspamd</html>");
+                return;
+            case Behaviour.Dropped:
+                http.Abort();
+                return;
+            case Behaviour.LongReply or Behaviour.Unfinished:
+                http.Response.ContentType = "application/json";
+                await http.Response.WriteAsync(
+                    """{"is_skipped":false,"score":1000.0,"required_score":15.0,"action":"reject","symbols":{""");
+                await http.Response.WriteAsync("\"LONG\":{\"options\":[\"" + new string('a', 3 * 1024 * 1024));
+                await http.Response.Body.FlushAsync();
+                if (Answer == Behaviour.LongReply) await http.Response.WriteAsync("\"]}}}");
+                else
+                {
+                    try { await Task.Delay(Timeout.Infinite, http.RequestAborted); }
+                    catch (OperationCanceledException) { }
+                }
                 return;
             case Behaviour.Silent:
                 try { await Task.Delay(Timeout.Infinite, http.RequestAborted); }
@@ -82,6 +104,7 @@ public sealed class FakeRspamd : IAsyncDisposable
     {
         using var parsed = MimeMessage.Load(new MemoryStream(message));
         return (parsed.Subject ?? "").Contains(Gtube, StringComparison.Ordinal) ||
+            parsed.From.Mailboxes.Any(x => (x.Name ?? "").Contains(Gtube, StringComparison.Ordinal)) ||
             parsed.BodyParts.OfType<TextPart>().Any(x => x.Text.Contains(Gtube, StringComparison.Ordinal));
     }
 
