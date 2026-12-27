@@ -763,3 +763,18 @@ CI for `d42413a` on tag `test-20261227-limits-2`: `CI` 52059760612, `Frontend CI
 | Not covered | Real Partner Center offer, Fulfillment and Metering APIs, Entra ID, public webhook delivery, natural day and month rollover, the 4 hour window, SMTP submission (mail hosts not started). |
 
 CI for `a53528e` on tag `test-20261227-hubtrial`: `CI` 52068119977, `Frontend CI` 52068120061 and `Azure Terraform validation` 52068119976 passed.
+
+## Second rehearsal with the Licensing Hub and display fixes (013), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Platform `93fb16f` (schema 73) for the rehearsal. Licensing Hub `feat/marketplace-saas-metering` `a5c2108` merged with `fix/e2e-portal-navigation` `7788b70` in a private clone. The display fixes below are on `93fb16f`. |
+| Setup | As the first rehearsal, both stacks on Docker with Microsoft and Entra emulated and no route out. Scripts in `/root/.cache/mkt-rehearsal/`. |
+| Results | PAU sent for the day: purchase with 9 recipients and 5 included 2,908; cancel the same day 2,902; suspend and reinstate 2,916 (8 late); cancel and report within the window 2,902, after it 2,900; right after activation 2,904; trial then renewal 2,906, nothing for the trial day. Emulator totals equal the hub's usage events for 11 subscriptions. Hub end-to-end tests 168/168. |
+| Hub defect found | Changing from the plan with a fee to the consumption plan on the day the month is charged loses the fee (16 PAU sent instead of 2,916). Sent to the Licensing Hub to fix. |
+| Plan without a bundle | Reports get `404 subscription_not_found`, are kept and retried, and are accepted once the plan has a bundle again. Every plan must have a bundle. |
+| Platform defects found and fixed | Old fee and quantities stayed after `license_not_found`; stale used and remaining quantities after a cancellation; "not yet rated" on a report that is never billed. |
+| Red, then green | 4 browser tests failed before the fixes. After: 289 browser tests, type check, web build. Backend not changed and not run. |
+| Left as is | The operator page does not mark free trials and the cost of a trial day is shown without a "not billed" mark: no free trial is offered for now. |
+| Screenshots | `/root/.cache/rystem-screens/mkt-e2e2-*`. |
+| Not covered | Real Microsoft, Entra ID or Azure; the emulator accepts any usage event. A real midnight or month rollover, a second subscription month, the 4 hour window, fees charged by day, seat changes, lost webhooks. |

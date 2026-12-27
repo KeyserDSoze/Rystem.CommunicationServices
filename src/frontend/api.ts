@@ -1587,7 +1587,7 @@ export interface ServiceUsage {serviceId:string;name:string;archived:boolean;met
 /** The recurring fee as the billing service gave it. An older one gives none. */
 export interface Fee {accrual:string|null;monthlyPau:number|null;accruedPau:number|null;periodStart:string|null;periodEnd:string|null}
 export interface Subscription {subscriptionId:string;state:SubscriptionState;planId:string|null;seats:number|null;isTest:boolean;
-  isFreeTrial:boolean;termStart:string|null;termEnd:string|null;statusCheckedAt:string|null;
+  isFreeTrial:boolean;termStart:string|null;termEnd:string|null;statusCheckedAt:string|null;statusError:string|null;
   meters:MeterUsage[];billed:boolean|null;usageReadAt:string|null;days:UsageDay[];reports:UsageReport[];services:ServiceUsage[];fee:Fee|null}
 export interface ListedSubscription {subscriptionId:string;organizationName:string|null;state:SubscriptionState;planId:string|null;
   isTest:boolean;problem:string|null;confirmError:string|null;statusError:string|null;statusCheckedAt:string|null;reportError:string|null;
@@ -1630,6 +1630,7 @@ export async function readSubscription():Promise<Subscription>{
   return {subscriptionId:x.subscriptionId,state:state(x.state),planId:shortText(x.planId),
     seats:typeof x.seats==="number"?x.seats:null,isTest:x.isTest===true,isFreeTrial:x.isFreeTrial===true,
     termStart:moment(x.termStart),termEnd:moment(x.termEnd),statusCheckedAt:moment(x.statusCheckedAt),
+    statusError:shortText(x.statusError,100),
     meters:items(x.meters,20).map(m=>({meter:shortText(m.meter,40),tagCode:shortText(m.tagCode),
       allowance:m.allowance?allowanceOf(m.allowance as Item):null,
       reportedUnits:quantity(m.reportedUnits),pendingUnits:quantity(m.pendingUnits)})),

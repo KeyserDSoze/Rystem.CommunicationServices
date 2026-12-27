@@ -67,7 +67,7 @@ The hub's own guide is *Selling a SaaS product through the Licensing Hub APIs*. 
 |---|---|
 | IP and API key | scopes `license.status.read`, `usage.consumption.write`, `license.confirm.write`; `allowedTags: ["email_sent"]` |
 | Consumption tag | `email_sent`, unit `recipient`, billable, enabled for API. Set no `maxPauPerDay`. Set no `maxPauPerEvent`, or one of at least 1000 × the price of one recipient: the platform reports up to 1000 recipients in one call |
-| Bundles, offer and plans | one bundle per plan, with `offerId` equal to the offer; the offer keeps **requires customer login** on. Prices, included quantities and any monthly fee are set there, never here; the hub's guide recommends `wholePauOnly` bundles |
+| Bundles, offer and plans | one bundle for **every** plan (without one the hub bills nothing for it and does not refuse a stopped subscription), with `offerId` equal to the offer; the offer keeps **requires customer login** on. Prices, included quantities and any monthly fee are set there, never here; the hub's guide recommends `wholePauOnly` bundles |
 | Partner Center | the same plan IDs, pricing model *flat rate* at price 0, and in each plan the metered dimension `agic-pau` at EUR 0.01 (the hub's guide, section 2.2) |
 | Webhook | URL `https://api.<domain>/api/marketplace/webhook`, API key header (default `X-API-Key`), a key and a signing secret you generate (at least 32 characters each, no spaces) |
 | Events | `landing.submitted`, `subscription.activated`, `subscription.plan_changed`, `subscription.quantity_changed`, `subscription.renewed`, `subscription.suspended`, `subscription.reinstated`, `subscription.unsubscribed` |
@@ -159,6 +159,7 @@ The [local stack](getting-started.md#try-it-on-your-machine) includes a stand-in
 ## Limits of this release
 
 - Sending limits per customer or per service, and automatic abuse suspension, are not there yet.
+- Do not offer a free trial yet. The hub starts billing from the renewal Microsoft sends when a trial ends; a change to a paid plan before that may leave the first paid month unbilled, and none of this has been tried with Microsoft.
 - Each purchase is its own organization. A person who administers two with the same company name sees two identical names in the organization chooser.
 - The portal shows the plan's period as the hub gives it. For a plan with no included emails, when the hub has no subscription term, it shows the emails reported so far instead of those of a period.
 - The hub allows 300 requests a minute for the key. All replicas share at most 270: when busy, usage is sent less often in larger reports, never lost. Status reads take about 22 a minute per 100 subscriptions, so beyond about 1,000 subscriptions they no longer keep to five minutes. Reading the cost by day takes about 2 a minute per 100 idle subscriptions, at most 20 per 100 that are sending, and waits when the calls are needed for usage.

@@ -167,6 +167,45 @@ test("a cancelled subscription shows no charged amount that is no longer read",a
   await expect(card.getByText("Addebitato finora",{exact:false})).toHaveCount(0);
 });
 
+// The figures of the plan are read no more after a cancellation: kept ones can miss the last emails (013-AC-29).
+test("a cancelled subscription shows no included or remaining figures",async({page})=>{
+  await portal(page,shows({state:"unsubscribed"}));
+  await button(page,"Subscription section").click();
+  const main=page.getByRole("main");
+  await expect(main.getByText("The figures of the plan are not updated after a cancellation. See Cost by day.",{exact:true})).toBeVisible();
+  await expect(main.getByText("Reported for billing in this period: 1,012",{exact:true})).toBeVisible();
+  for(const text of ["Included in the plan: ","Used: ","Remaining: ","Period of these figures"])
+    await expect(main.getByText(new RegExp("^"+text))).toHaveCount(0);
+  await button(page,"Italiano").click();
+  await expect(main.getByText("Dopo l’annullamento i dati del piano non vengono più aggiornati. Vedi Costo per giorno.",{exact:true})).toBeVisible();
+  await expect(main.getByText(/^Rimanenti: /)).toHaveCount(0);
+});
+
+// The billing service has no bundle for the plan: what was read for the previous plan no longer holds.
+test("figures of a previous plan are not shown when the billing service has none for this one",async({page})=>{
+  await portal(page,shows({planId:"other",statusError:"license_not_found",
+    fee:{accrual:"upfront_subscription_month",monthlyPau:2900,accruedPau:0,periodStart:allowance.periodStart,periodEnd:allowance.periodEnd}}));
+  await button(page,"Subscription section").click();
+  const main=page.getByRole("main");
+  await expect(main.getByText("The figures of the plan are not available yet.",{exact:true})).toBeVisible();
+  await expect(page.getByTestId("subscription-fee")).toHaveCount(0);
+  await expect(main.getByText(/^Remaining: /)).toHaveCount(0);
+});
+
+test("the platform operator sees no figures of a plan that are out of date",async({page})=>{
+  const listed={organizationId:other,planId:"business",isTest:false,problem:null,confirmError:null,statusCheckedAt:null,reportError:null,
+    usageReadError:null,billed:true,usageReadAt:null,pending:[],lost:[],allowances:[allowance],days:[]};
+  await portal(page,{me:{...identity,isPlatformAdministrator:true,marketplace:{subscription:false}},
+    get:path=>path==="marketplace/subscriptions"?[
+      {...listed,subscriptionId:"sub-1",organizationName:"Fabrikam",state:"unsubscribed",statusError:null},
+      {...listed,subscriptionId:"sub-2",organizationName:"Contoso",state:"active",statusError:"license_not_found"}]:undefined});
+  await button(page,"Marketplace section").click();
+  const main=page.getByRole("main");
+  await expect(main.getByText("license_not_found",{exact:false})).toBeVisible();
+  await expect(main.getByText("Contoso",{exact:true})).toBeVisible();
+  await expect(main.getByText("Remaining: ",{exact:false})).toHaveCount(0);
+});
+
 test("before the billing service has rated anything the portal says so",async({page})=>{
   await portal(page,shows({days:[],usageReadAt:null,reports:[],billed:null}));
   await button(page,"Subscription section").click();
@@ -191,6 +230,8 @@ test("an organization sees what will not be billed and what was billed late",asy
   await button(page,"Subscription section").click();
   const main=page.getByRole("main");
   await expect(main.getByText(/· 2 · not billed: reported too late/)).toBeVisible();
+  // What is never billed has no cost to wait for.
+  await expect(main.getByText("reported too late · Cost",{exact:false})).toHaveCount(0);
   await expect(main.getByText("Includes usage reported late: 12.5 PAU",{exact:true})).toBeVisible();
   await expect(main.getByText("reported late: 0 PAU",{exact:false})).toHaveCount(0);
   await button(page,"Italiano").click();

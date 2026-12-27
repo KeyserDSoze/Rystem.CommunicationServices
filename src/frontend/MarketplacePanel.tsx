@@ -35,7 +35,7 @@ export function MarketplacePanel({language,busy,perform}:{language:Language;busy
       {x.lost.map(p=><Paragraph key={p.meter} color={c.bad as never}>
         {p.meter==="email"?t("mktLost"):meterName(p.meter,null)+" "+t("mktLostOther")}: {number(p.units)}
         {p.oldestAt?" · "+t("mktOldest")+" "+when(p.oldestAt):""}</Paragraph>)}
-      {x.allowances.map(a=><Paragraph key={a.tagCode}>
+      {x.state!=="unsubscribed"&&x.statusError!=="license_not_found"&&x.allowances.map(a=><Paragraph key={a.tagCode}>
         {a.tagCode}: {t("subBillable")}: {number(a.billableQuantity)} · {t("subRemaining")}: {number(a.remainingQuantity)}</Paragraph>)}
       {x.days.length===0&&<Paragraph>{cost(null)}</Paragraph>}
       {x.days.map(d=><UsageDayLines key={d.date} language={language} day={d} tagName={tag=>tag.tagCode} detailed={false}/>)}

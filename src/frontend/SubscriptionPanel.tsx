@@ -20,7 +20,11 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
   const when=(x:string)=>new Date(x).toLocaleString(language);
   const figure=(label:TextKey,x:number)=><Paragraph>{t(label)}: {number(x)}</Paragraph>;
   const help=value&&stateHelp[value.state];
-  const fee=value?.fee;
+  // The billing service has no bundle for this plan: what it said of the previous one no longer holds.
+  const stale=value?.statusError==="license_not_found";
+  // Its status is read no more after a cancellation.
+  const ended=value?.state==="unsubscribed";
+  const fee=stale?null:value?.fee;
   // With one service its figures are those above.
   const byService=value&&new Set(value.services.map(x=>x.serviceId)).size>1?value.services:[];
   return <YStack gap="$3">
@@ -47,7 +51,7 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
       </Card>}
       {value.meters.map(x=><Card key={x.tagCode??x.meter}>
         <Subtitle>{meterName(x.meter,x.tagCode)}</Subtitle>
-        {x.allowance?<>
+        {x.allowance&&ended?<Muted>{t("subEndedFigures")}</Muted>:x.allowance&&!stale?<>
           {x.allowance.periodStart&&x.allowance.periodEnd&&
             <Paragraph>{t("subPeriod")}: {day(x.allowance.periodStart)} – {day(x.allowance.periodEnd)}</Paragraph>}
           {figure("subIncluded",x.allowance.includedQuantity)}
@@ -55,7 +59,7 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
           {figure("subRemaining",x.allowance.remainingQuantity)}
           {figure("subBillable",x.allowance.billableQuantity)}
           {value.statusCheckedAt&&<Muted>{t("subFigures")}: {when(value.statusCheckedAt)}</Muted>}
-        </>:<Muted>{t(value.statusCheckedAt?"subNoIncluded":"subNoAllowance")}</Muted>}
+        </>:<Muted>{t(value.statusCheckedAt&&!stale?"subNoIncluded":"subNoAllowance")}</Muted>}
         {figure(x.allowance?.periodStart||value.termStart?"subReported":"subReportedSoFar",x.reportedUnits)}
         {figure("subWaiting",x.pendingUnits)}
         {x.meter==="email"&&<Muted>{t("subCounting")}</Muted>}
@@ -84,7 +88,7 @@ export function SubscriptionPanel({language,busy,perform}:{language:Language;bus
       {value.reports.length>0&&<Card>
         <Subtitle>{t("subReports")}</Subtitle>
         {value.reports.map((x,index)=><Paragraph key={index} fontSize={14}>
-          {when(x.createdAt)} · {number(x.quantity)}{value.meters.length>1?" "+meterName(x.meter,x.tagCode):""} · {t(x.reportedAt?"subReportSent":x.lost?"subReportLost":x.error?"subReportFailed":"subReportWaiting")} · {cost(x.rating?.ratedPau)}
+          {when(x.createdAt)} · {number(x.quantity)}{value.meters.length>1?" "+meterName(x.meter,x.tagCode):""} · {t(x.reportedAt?"subReportSent":x.lost?"subReportLost":x.error?"subReportFailed":"subReportWaiting")}{x.lost?"":" · "+cost(x.rating?.ratedPau)}
         </Paragraph>)}
       </Card>}
     </>}
