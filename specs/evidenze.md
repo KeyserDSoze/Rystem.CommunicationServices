@@ -837,3 +837,19 @@ CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend 
 | Not tried | Any AKS or other cluster (network policies are only rendered), `az acr build`, an upgrade of a real database, load and memory under load, any external blocklist, false-positive rate on real mail, Terraform tests (no Terraform change), compose smoke scripts, independent review, CI. |
 
 CI for `3810a15` (spam complaint ingestion) on tag `test-20261227-complaints-2`: `Frontend CI` 52144901804 and `Azure Terraform validation` 52144901859 passed; `CI` 52144901833 passed on a rerun of `container-packaging`, whose admin edge smoke had failed once without a message and passes locally.
+
+## Complaint ingestion after the security review (002, 004, 008, 015, #296), 2026-12-27
+
+| Item | Value |
+|---|---|
+| Revision | Two commits on `9cdb4d5` (schema 75) plus the commit of this record, not pushed. No new schema version: 074 corrected in place, since no deployment has it and 075 redefines none of the changed objects. A database already migrated with the earlier 074 has to be recreated. |
+| Found by | An independent security review of the ingestion recorded above: seven defects. |
+| Built | A report counts only when its signed `To` is `fbl@<bounce host>` or a report address the operator lists (new list, portal in English and Italian); identifiers come from signed content only, never from the delivery address; SMTP submission replaces a `Message-ID` of the platform's form; an ambiguous reported author is refused; a named recipient is never replaced by another; complaints count only for mail answered since they are counted; a report that could count and cannot be checked for lack of a resolver is answered `451` ([ADR 0279](../adr/0279-spam-complaints.md), [operator guide](../docs/spam-complaints.md)). |
+| Red | Before the fixes, with only empty members added so that the tests compile: 11 of 149 selected `Domains.Tests` failed, 36 of 92 selected `Applications.Tests`, 2 of 3 browser tests of the panel. Each finding had failing tests. The upgrade test first failed on its own test data; corrected, it failed on the finding, a complaint counted against no answered recipient. |
+| Green, backend | `dotnet test Rystem.CommunicationServices.slnx -c Release -m:1`, the whole suite on the final code, no build warnings: Applications 2177 passed and 2 skipped, Domains 1402, MailHost 580. |
+| Database used | PostgreSQL 17 (Alpine), `max_locks_per_transaction=256`, and `fsync=off`, `full_page_writes=off`, `max_wal_size=4GB`, `checkpoint_timeout=30min`. With the default settings a 256 s checkpoint on this disk had made the `DROP DATABASE` of `DeploymentRoleProvisioningTests` pass its 30 s command timeout in a partial run. |
+| Frontend | Type check, build, 301 browser tests, 8 development-server tests. |
+| Tools | `tools/azure` 145 (Helm on `PATH`), `tools/e2e` 70, `tools/containers` 69 with 10 skipped, `run-admin-edge-smoke.sh`. No new route, chart or installer change. |
+| End to end | `tools/e2e/run-portal-e2e.sh` on the code committed: 14 passed. Those journeys do not include complaints. |
+| Test data | Every report and signature was made by the tests. |
+| Not tried | Any real provider report or enrollment, including the redirect through a mailbox; upgrade of a real database; Terraform tests and the other compose smoke scripts (nothing of theirs changed); any deployment; load; CI; a second review. |
