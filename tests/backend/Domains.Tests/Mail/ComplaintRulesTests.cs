@@ -28,6 +28,20 @@ public sealed class ComplaintRulesTests
     }
 
     [Theory]
+    [InlineData("fbl@mx.platform.test", "mx.platform.test", true)]
+    [InlineData("FBL@MX.Platform.Test", "mx.platform.test", true)]
+    [InlineData("reports@operator.test", "mx.platform.test", true)]
+    [InlineData("Reports@Operator.TEST", null, true)]
+    [InlineData("fbl@mx.other.test", "mx.platform.test", false)]
+    [InlineData("fbl@mx.platform.test", null, false)]
+    [InlineData("other@operator.test", "mx.platform.test", false)]
+    [InlineData("b+0123456789abcdef0123456789abcdef@bounce.mail.test", "mx.platform.test", false)]
+    [InlineData(null, "mx.platform.test", false)]
+    public void A_report_is_for_the_platform_at_its_fbl_or_at_a_listed_address(string? addressee, string? bounceHost,
+        bool expected) =>
+        Assert.Equal(expected, ComplaintAddress.IsDestination(addressee, bounceHost, ["reports@operator.test"]));
+
+    [Theory]
     [InlineData("arf.mail.yahoo.com", "arf.mail.yahoo.com")]
     [InlineData("  ARF.Mail.Yahoo.COM  ", "arf.mail.yahoo.com")]
     [InlineData("hotmail.com staff@hotmail.com", "hotmail.com staff@hotmail.com")]

@@ -1,3 +1,4 @@
+using System.Buffers;
 using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Domains.Mail;
@@ -17,6 +18,13 @@ public static class ComplaintAddress
         host = name;
         return true;
     }
+
+    /// <summary>Whether a report written to this address is written to the platform: fbl@ the bounce host, or an
+    /// address the operator listed. A provider signs whom it wrote to, so a report written to anybody else was sent on
+    /// to the platform by whoever received it.</summary>
+    public static bool IsDestination(string? addressee, string? bounceHost, IReadOnlyList<string> listed) =>
+        TryRead(addressee, out var host) && host == bounceHost ||
+        addressee is not null && listed.Contains(addressee.ToLowerInvariant());
 }
 
 /// <summary>A signer the operator believes about complaints: the d= domain of its DKIM signature and, for a provider
@@ -46,10 +54,25 @@ public sealed record FeedbackProvider(string Domain, string? From)
 /// <param name="ReturnPaths">Original-Mail-From and Return-Path of the reported message.</param>
 /// <param name="MessageId">Without angle brackets, when the reported header has exactly one.</param>
 /// <param name="FromDomain">Of the reported message, when it is shown.</param>
+/// <param name="AmbiguousAuthor">The reported message shows an author, and not one that can be told.</param>
 public sealed record AbuseReport(IReadOnlyList<string> Recipients, IReadOnlyList<string> ReturnPaths, string? MessageId,
-    string? FromDomain)
+    string? FromDomain, bool AmbiguousAuthor = false)
 {
     public const int MaximumRecipients = 20;
+
+    private static readonly SearchValues<char> Hexadecimal = SearchValues.Create("0123456789abcdefABCDEF");
+
+    /// <summary>Whether a header field could be read as a Message-ID the platform writes, however it is folded,
+    /// commented or encoded. Only the platform may write one.</summary>
+    public static bool MayClaimMessageId(string field)
+    {
+        var compact = string.Concat(field.Where(x => !char.IsWhiteSpace(x)));
+        // An encoded word hides what a reader will decode; it has no place in an identifier (RFC 2047).
+        if (compact.Contains("=?", StringComparison.Ordinal)) return true;
+        for (var at = compact.IndexOf('@'); at >= 0; at = compact.IndexOf('@', at + 1))
+            if (at >= 32 && !compact.AsSpan(at - 32, 32).ContainsAnyExcept(Hexadecimal)) return true;
+        return false;
+    }
 
     /// <summary>The message and sender domain of a Message-ID the platform writes: 32 hexadecimal digits.</summary>
     public static bool TryReadMessageId(string? value, out Guid message, out string domain)

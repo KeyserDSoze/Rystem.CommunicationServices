@@ -17,13 +17,14 @@ public sealed class PostgresFeedbackProviderStore(NpgsqlDataSource dataSource) :
             ? JsonSerializer.Deserialize<FeedbackProviderList>(text, Json) : null;
     }
 
-    public async Task<DirectOutcome> SaveAsync(MembershipActor actor, IReadOnlyList<string> providers, long expectedVersion,
-        CancellationToken ct)
+    public async Task<DirectOutcome> SaveAsync(MembershipActor actor, IReadOnlyList<string> providers,
+        IReadOnlyList<string> addresses, long expectedVersion, CancellationToken ct)
     {
         await using var command = Command(
-            "SELECT rystem_platform_feedback_save(@tenant,@actor,@version,@expected,@providers)", actor);
+            "SELECT rystem_platform_feedback_save(@tenant,@actor,@version,@expected,@providers,@addresses)", actor);
         command.Parameters.AddWithValue("expected", expectedVersion);
         command.Parameters.AddWithValue("providers", providers.ToArray());
+        command.Parameters.AddWithValue("addresses", addresses.ToArray());
         return await command.ExecuteScalarAsync(ct) switch
         {
             0 => DirectOutcome.Success,

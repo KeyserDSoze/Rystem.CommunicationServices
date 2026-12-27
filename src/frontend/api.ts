@@ -1737,16 +1737,17 @@ export async function releaseSending(id:string,reason:string,version:number){
   await request(sendingOrganization(id)+"/release","POST",{reason,version},await token());
 }
 // The feedback providers whose spam complaint reports are believed, for the operator.
-export interface FeedbackProviders {providers:string[];bounceHost:string|null;version:number}
+export interface FeedbackProviders {providers:string[];addresses:string[];bounceHost:string|null;version:number}
 const feedbackProviders="/api/admin/email/delivery/feedback-providers";
 function feedbackList(value:unknown):FeedbackProviders{
   const x=entry(value);
-  if(!Array.isArray(x.providers)||x.providers.length>20)throw new ApiFailure(0);
-  return {providers:x.providers.map(required),bounceHost:shortText(x.bounceHost,253),version:quantity(x.version)};
+  const list=(value:unknown)=>{if(!Array.isArray(value)||value.length>20)throw new ApiFailure(0);return value.map(required);};
+  return {providers:list(x.providers),addresses:list(x.addresses),bounceHost:shortText(x.bounceHost,253),
+    version:quantity(x.version)};
 }
 export async function readFeedbackProviders():Promise<FeedbackProviders>{
   return feedbackList(await request(feedbackProviders,"GET"));
 }
-export async function saveFeedbackProviders(providers:string[],expectedVersion:number):Promise<FeedbackProviders>{
-  return feedbackList(await request(feedbackProviders,"POST",{providers,expectedVersion},await token()));
+export async function saveFeedbackProviders(providers:string[],addresses:string[],expectedVersion:number):Promise<FeedbackProviders>{
+  return feedbackList(await request(feedbackProviders,"POST",{providers,addresses,expectedVersion},await token()));
 }

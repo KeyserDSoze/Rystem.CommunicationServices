@@ -130,12 +130,13 @@ public static class DeliveryPlatformEndpoints
     private static async Task<IResult> SaveFeedbackProviders(FeedbackProvidersRequest request, HttpContext http,
         FeedbackProviderService service, CancellationToken ct)
     {
-        var outcome = await service.SaveAsync(TransportEndpoints.Actor(http), request.Providers, request.ExpectedVersion, ct);
+        var outcome = await service.SaveAsync(TransportEndpoints.Actor(http), request.Providers, request.Addresses,
+            request.ExpectedVersion, ct);
         return outcome == DirectOutcome.Success ? await ReadFeedbackProviders(http, service, ct) : Failure(outcome);
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    public sealed record FeedbackProvidersRequest(string?[]? Providers, long? ExpectedVersion);
+    public sealed record FeedbackProvidersRequest(string?[]? Providers, string?[]? Addresses, long? ExpectedVersion);
 
     private static IResult Failure(DirectOutcome outcome) => outcome switch
     {

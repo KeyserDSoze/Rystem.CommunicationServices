@@ -6,10 +6,12 @@ internal static class AdministrationMigration074
         -- Spam complaints of mailbox providers (002-FR-052, ADR 0279).
 
         -- The providers the operator believes: "signing.domain" or "signing.domain reports@address". Nobody until
-        -- listed.
+        -- listed. And the addresses, besides fbl@ the bounce host, their reports may be written to.
         ALTER TABLE __SCHEMA__.email_direct_settings
             ADD COLUMN IF NOT EXISTS feedback_providers text[] NOT NULL DEFAULT '{}'
                 CHECK (cardinality(feedback_providers) <= 20),
+            ADD COLUMN IF NOT EXISTS feedback_addresses text[] NOT NULL DEFAULT '{}'
+                CHECK (cardinality(feedback_addresses) <= 20),
             ADD COLUMN IF NOT EXISTS feedback_version bigint NOT NULL DEFAULT 0;
 
         -- One row for each message and recipient complained about; 0 when the report does not say who it was.
@@ -36,7 +38,10 @@ internal static class AdministrationMigration074
             ADD COLUMN IF NOT EXISTS minimum_complaints integer NOT NULL DEFAULT 5
                 CHECK (minimum_complaints BETWEEN 2 AND 1000000),
             ADD COLUMN IF NOT EXISTS complaint_per_mille integer NOT NULL DEFAULT 3
-                CHECK (complaint_per_mille BETWEEN 1 AND 100);
+                CHECK (complaint_per_mille BETWEEN 1 AND 100),
+            -- Answers given before this have no answered recipients to compare a complaint with: an upgrade from
+            -- schema 72 or earlier counted none.
+            ADD COLUMN IF NOT EXISTS complaints_since timestamptz NOT NULL DEFAULT clock_timestamp();
         ALTER TABLE __SCHEMA__.email_sending_outcomes
             ADD COLUMN IF NOT EXISTS complaints integer NOT NULL DEFAULT 0 CHECK (complaints >= 0);
         ALTER TABLE __SCHEMA__.email_sending_controls ADD COLUMN IF NOT EXISTS pause_complaints integer;
@@ -156,7 +161,7 @@ internal static class AdministrationMigration074
                 SELECT * INTO control FROM __SCHEMA__.email_sending_controls c WHERE c.tenant_id = $1 FOR UPDATE;
                 IF NOT FOUND OR $2 < control.evaluate_from THEN RETURN; END IF;
                 SELECT * INTO settings FROM __SCHEMA__.email_sending_settings;
-                IF date_bin('1 hour', $2, epoch) <= date_bin('1 hour',
+                IF $2 < settings.complaints_since OR date_bin('1 hour', $2, epoch) <= date_bin('1 hour',
                     instant - make_interval(hours => settings.complaint_window_hours), epoch) THEN RETURN; END IF;
                 INSERT INTO __SCHEMA__.email_sending_outcomes AS o (tenant_id, hour, sample, hard, complaints)
                     VALUES ($1, date_bin('1 hour', $2, epoch), $3, 0, 1)
@@ -180,26 +185,28 @@ internal static class AdministrationMigration074
 
         -- What the listener needs to take a complaint report: nothing of it is secret.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_feedback_complaint_policy()
-            RETURNS TABLE (bounce_host text, providers text[])
+            RETURNS TABLE (bounce_host text, providers text[], addresses text[])
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
-            SELECT s.bounce_host, s.feedback_providers FROM __SCHEMA__.email_direct_settings s
+            SELECT s.bounce_host, s.feedback_providers, s.feedback_addresses FROM __SCHEMA__.email_direct_settings s
             $function$;
         REVOKE ALL ON FUNCTION __SCHEMA__.rystem_feedback_complaint_policy() FROM PUBLIC;
 
         -- return-path token, the name it was written under, message of a Message-ID of ours, the domain of that
         -- Message-ID, lower-case recipients the report names, domain of the reported From, the signer whose DKIM
-        -- signature the listener checked. 0 nothing matches, 1 recorded, 2 already known, 3 the delivery has not
+        -- signature the listener checked. All of them from what that signature covers. 0 nothing matches, 1 recorded, 2 already known, 3 the delivery has not
         -- finished: ask again later.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_feedback_complaint(uuid, text, uuid, text, text[], text, text)
             RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
             DECLARE item __SCHEMA__.email_outbox%ROWTYPE; organization uuid; message uuid; unit uuid; named integer[];
-                handed integer[]; running boolean; target integer; answer record; recorded boolean := false;
+                handed integer[]; own integer[]; running boolean; own_running boolean; target integer; answer record;
+                recorded boolean := false;
             BEGIN
                 IF $5 IS NULL OR cardinality($5) > 20 OR array_position($5, NULL) IS NOT NULL OR $7 IS NULL
                     OR length($7) NOT BETWEEN 1 AND 253 THEN RETURN 0; END IF;
-                -- The token first: a secret of the platform, written in the envelope of one delivery.
+                -- The token first: a secret of the platform, written in the envelope of one delivery and quoted by the
+                -- signed report.
                 IF $1 IS NOT NULL AND length($2) <= 253 THEN
                     SELECT d.tenant_id, d.message_id, d.id INTO organization, message, unit
                         FROM __SCHEMA__.email_outbox_deliveries d
@@ -220,23 +227,34 @@ internal static class AdministrationMigration074
                 IF NOT FOUND OR item.payload_purged_at IS NOT NULL OR item.recipients IS NULL
                     OR $6 IS NOT NULL AND $6 <> item.domain_name THEN RETURN 0; END IF;
 
-                SELECT COALESCE(array_agg(r.ordinal ORDER BY r.ordinal) FILTER (WHERE r.state IN ('accepted', 'uncertain')
-                            AND COALESCE(item.completed_at, d.completed_at, clock_timestamp())
-                                > clock_timestamp() - interval '720 hours'), '{}'),
-                        COALESCE(bool_or(d.state = 'handing_off'), false)
-                    INTO handed, running
+                -- Who of the message has it, and who of the delivery the token names.
+                SELECT COALESCE(array_agg(r.ordinal ORDER BY r.ordinal) FILTER (WHERE x.has_it), '{}'),
+                        COALESCE(array_agg(r.ordinal ORDER BY r.ordinal) FILTER (WHERE x.has_it
+                            AND (unit IS NULL OR d.id = unit)), '{}'),
+                        COALESCE(bool_or(d.state = 'handing_off'), false),
+                        COALESCE(bool_or(d.state = 'handing_off' AND (unit IS NULL OR d.id = unit)), false)
+                    INTO handed, own, running, own_running
                     FROM __SCHEMA__.email_outbox_recipients r
                     JOIN __SCHEMA__.email_outbox_deliveries d ON d.tenant_id = r.tenant_id
                         AND d.message_id = r.message_id AND d.id = r.delivery_id
-                    WHERE r.tenant_id = organization AND r.message_id = message AND (unit IS NULL OR d.id = unit);
-                named := ARRAY(SELECT o FROM unnest(handed) o
-                    WHERE lower(item.recipients[o] COLLATE "C") = ANY($5) ORDER BY o);
-                IF cardinality(named) = 0 THEN
-                    -- A report may overtake the end of the session that sent the message.
-                    IF running THEN RETURN 3; END IF;
-                    IF cardinality(handed) = 0 THEN RETURN 0; END IF;
+                    CROSS JOIN LATERAL (SELECT r.state IN ('accepted', 'uncertain')
+                        AND COALESCE(item.completed_at, d.completed_at, clock_timestamp())
+                            > clock_timestamp() - interval '720 hours' AS has_it) x
+                    WHERE r.tenant_id = organization AND r.message_id = message;
+                IF EXISTS (SELECT 1 FROM unnest(item.recipients) a(address)
+                        WHERE lower(a.address COLLATE "C") = ANY($5)) THEN
+                    -- The report says who: that one, or nobody.
+                    named := ARRAY(SELECT o FROM unnest(handed) o
+                        WHERE lower(item.recipients[o] COLLATE "C") = ANY($5) ORDER BY o);
+                    IF cardinality(named) = 0 THEN
+                        -- A report may overtake the end of the session that sent the message.
+                        RETURN CASE WHEN running THEN 3 ELSE 0 END;
+                    END IF;
+                ELSE
+                    IF own_running THEN RETURN 3; END IF;
+                    IF cardinality(own) = 0 THEN RETURN 0; END IF;
                     -- The only one who got it; among several nobody in particular.
-                    named := CASE WHEN cardinality(handed) = 1 THEN handed ELSE ARRAY[0] END;
+                    named := CASE WHEN cardinality(own) = 1 THEN own ELSE ARRAY[0] END;
                 END IF;
 
                 FOREACH target IN ARRAY named LOOP
@@ -254,7 +272,7 @@ internal static class AdministrationMigration074
                         JOIN __SCHEMA__.email_outbox_deliveries d ON d.tenant_id = r.tenant_id
                             AND d.message_id = r.message_id AND d.id = r.delivery_id
                         WHERE r.tenant_id = organization AND r.message_id = message
-                            AND r.ordinal = ANY(CASE WHEN target = 0 THEN handed ELSE ARRAY[target] END)
+                            AND r.ordinal = ANY(CASE WHEN target = 0 THEN own ELSE ARRAY[target] END)
                         ORDER BY 5 DESC, r.ordinal LIMIT 1;
                     IF target > 0 THEN
                         PERFORM __SCHEMA__.rystem_suppression_complaint(organization,
@@ -275,12 +293,13 @@ internal static class AdministrationMigration074
         REVOKE ALL ON FUNCTION __SCHEMA__.rystem_feedback_complaint(uuid, text, uuid, text, text[], text, text)
             FROM PUBLIC;
 
-        -- actor organization, actor, credential version. The listed providers and where their reports arrive.
+        -- actor organization, actor, credential version. The listed providers, the listed report addresses and the
+        -- host of fbl@.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_platform_feedback_read(uuid, uuid, bigint) RETURNS jsonb
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
-            SELECT jsonb_build_object('providers', s.feedback_providers, 'bounceHost', s.bounce_host,
-                    'version', s.feedback_version)
+            SELECT jsonb_build_object('providers', s.feedback_providers, 'addresses', s.feedback_addresses,
+                    'bounceHost', s.bounce_host, 'version', s.feedback_version)
             FROM __SCHEMA__.email_direct_settings s WHERE __SCHEMA__.rystem_platform_admin($1, $2, $3)
             $function$;
         REVOKE ALL ON FUNCTION __SCHEMA__.rystem_platform_feedback_read(uuid, uuid, bigint) FROM PUBLIC;
@@ -293,9 +312,9 @@ internal static class AdministrationMigration074
                 'direct.preflight_requested', 'direct.paused', 'direct.resumed',
                 'unsubscribe.removed', 'unsubscribe.settings_saved', 'feedback.providers_saved'));
 
-        -- actor organization, actor, credential version, expected version, providers. 0 saved, 1 forbidden,
-        -- 2 conflict, 5 invalid.
-        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_platform_feedback_save(uuid, uuid, bigint, bigint, text[])
+        -- actor organization, actor, credential version, expected version, providers, report addresses. 0 saved,
+        -- 1 forbidden, 2 conflict, 5 invalid.
+        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_platform_feedback_save(uuid, uuid, bigint, bigint, text[], text[])
             RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
             DECLARE known bigint;
@@ -303,17 +322,20 @@ internal static class AdministrationMigration074
                 IF NOT __SCHEMA__.rystem_platform_admin($1, $2, $3) THEN RETURN 1; END IF;
                 IF $4 IS NULL OR $5 IS NULL OR cardinality($5) > 20 OR array_position($5, NULL) IS NOT NULL
                     OR EXISTS (SELECT 1 FROM unnest($5) v(entry) WHERE length(v.entry) NOT BETWEEN 3 AND 508)
+                    OR $6 IS NULL OR cardinality($6) > 20 OR array_position($6, NULL) IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM unnest($6) v(entry) WHERE length(v.entry) NOT BETWEEN 3 AND 254)
                     THEN RETURN 5; END IF;
                 SELECT s.feedback_version INTO known FROM __SCHEMA__.email_direct_settings s FOR UPDATE;
                 IF known <> $4 THEN RETURN 2; END IF;
-                UPDATE __SCHEMA__.email_direct_settings s SET feedback_providers = $5,
+                UPDATE __SCHEMA__.email_direct_settings s SET feedback_providers = $5, feedback_addresses = $6,
                     feedback_version = s.feedback_version + 1;
                 INSERT INTO __SCHEMA__.email_transport_audit (actor_tenant_id, actor_administrator_id, action)
                     VALUES ($1, $2, 'feedback.providers_saved');
                 RETURN 0;
             END
             $function$;
-        REVOKE ALL ON FUNCTION __SCHEMA__.rystem_platform_feedback_save(uuid, uuid, bigint, bigint, text[]) FROM PUBLIC;
+        REVOKE ALL ON FUNCTION __SCHEMA__.rystem_platform_feedback_save(uuid, uuid, bigint, bigint, text[], text[])
+            FROM PUBLIC;
 
         -- The result shape grows: the role scripts grant the function again.
         DROP FUNCTION IF EXISTS __SCHEMA__.rystem_delivery_sending_announce(integer);

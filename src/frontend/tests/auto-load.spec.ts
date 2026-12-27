@@ -18,7 +18,7 @@ async function portal(page:Page,platform=false){
     if(path.endsWith("/suppressions/hold"))return json({held:false,hold:null});
     if(path.endsWith("/unsubscribes/list"))return json({entries:[],nextAfter:null});
     if(path.endsWith("/delivery/unsubscribe"))return json({publicBaseUrl:null});
-    if(path.endsWith("/delivery/feedback-providers"))return json({providers:[],bounceHost:null,version:0});
+    if(path.endsWith("/delivery/feedback-providers"))return json({providers:[],addresses:[],bounceHost:null,version:0});
     if(path.endsWith("/email/sending"))return json({level:"standard",limits:{perHour:2000,perDay:10000,perMessage:20},used:{lastHour:1,lastDay:2},
       failures:{answered:0,permanent:0,windowHours:24,minimumAnswered:100,minimumFailures:20,percent:10,automaticPause:true},
       complaints:{answered:0,complaints:0,windowHours:168,minimumComplaints:5,perMille:3},paused:null,history:[]});

@@ -1,5 +1,6 @@
 using System.Text;
 using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Domains.Mail.Submission;
 using Rystem.CommunicationServices.Infrastructures.Mail;
 using Xunit;
 
@@ -67,6 +68,51 @@ public sealed class AbuseReportReaderTests
         // Not one of the platform's: nothing to look up, and the author still says which domain sent it.
         Assert.Equal(" |  |  | mail.test", Text(await ReadAsync(SyntheticArf.Report(To,
             SyntheticArf.Original(Message, messageId: "<abc.def@mail.test>")))));
+    }
+
+    [Theory]
+    // Shown: a domain to compare.
+    [InlineData("From: Sender <sender@mail.test>", "mail.test", false)]
+    // Hidden or left out by the provider.
+    [InlineData("From: <X>", null, false)]
+    [InlineData("From: redacted", null, false)]
+    [InlineData("From: xxxx@xxxx", null, false)]
+    [InlineData("X-Original-From: a@mail.test", null, false)]
+    // Present and impossible to tell.
+    [InlineData("From: a@mail.test, b@other.test", null, true)]
+    [InlineData("From: a@mail.test\nFrom: b@other.test", null, true)]
+    [InlineData("From: Team: a@mail.test;", null, true)]
+    [InlineData("From: a@mail.test <b@other.test> c@third.test", null, true)]
+    [InlineData("From: a@[192.0.2.1]", null, true)]
+    public async Task A_hidden_author_is_told_apart_from_an_ambiguous_one(string from, string? domain, bool ambiguous)
+    {
+        var report = await ReadAsync(SyntheticArf.Report(To,
+            SyntheticArf.Original(Message).Replace("From: Sender <sender@mail.test>", from, StringComparison.Ordinal)));
+        Assert.Equal((domain, ambiguous), (report!.FromDomain, report.AmbiguousAuthor));
+    }
+
+    // What the platform sends for a submitted message is what a provider later quotes.
+    [Theory]
+    [InlineData("Message-ID: <{id}>")]
+    [InlineData("message-id:<{id}>")]
+    [InlineData("Message-ID:\r\n <{id}>")]
+    [InlineData("Message-ID: (a) <{id}>")]
+    [InlineData("Message-ID: =?us-ascii?q?<{id}>?=")]
+    [InlineData("Message-ID: =?us-ascii?b?{base64}?=")]
+    public async Task A_submitted_message_cannot_carry_an_identifier_of_another(string header)
+    {
+        header = header.Replace("{id}", Id, StringComparison.Ordinal).Replace("{base64}",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes($"<{Id}>")), StringComparison.Ordinal);
+        var submitted = SubmissionHeaders.Prepare(Encoding.ASCII.GetBytes(
+            $"From: sender@mail.test\r\nTo: first@example.org\r\n{header}\r\n\r\nHi\r\n"), "sender@mail.test",
+            DateTimeOffset.UnixEpoch);
+        var sent = Encoding.ASCII.GetString(submitted.Message!);
+
+        var report = await ReadAsync(SyntheticArf.Report(To,
+            sent[..sent.IndexOf("\r\n\r\n", StringComparison.Ordinal)].Replace("\r\n", "\n", StringComparison.Ordinal),
+            originalType: "message/rfc822-headers"));
+        Assert.Equal("mail.test", report!.FromDomain);
+        Assert.NotEqual(Id, report.MessageId);
     }
 
     [Fact]

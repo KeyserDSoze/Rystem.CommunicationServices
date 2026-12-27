@@ -48,9 +48,10 @@ public sealed class PostgresReturnPathStore(NpgsqlDataSource source, bool inboun
         EnsureValidated();
         await using var command = source.CreateCommand("SELECT * FROM rystem_feedback_complaint_policy()");
         await using var reader = await command.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) return new(null, []);
+        if (!await reader.ReadAsync(ct)) return new(null, [], []);
         return new(reader.IsDBNull(0) ? null : reader.GetString(0),
-            reader.GetFieldValue<string[]>(1).Select(FeedbackProvider.Parse).OfType<FeedbackProvider>().ToArray());
+            reader.GetFieldValue<string[]>(1).Select(FeedbackProvider.Parse).OfType<FeedbackProvider>().ToArray(),
+            reader.GetFieldValue<string[]>(2));
     }
 
     public async Task<FeedbackRecordStatus> RecordComplaintAsync(ComplaintCorrelation complaint, CancellationToken ct)

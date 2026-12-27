@@ -114,7 +114,7 @@ public static class MxApplication
             allowSystemResolver);
 
     /// <summary>Complaint reports (002-FR-052) need the DNS for the providers' keys. Without a resolver the listener
-    /// still takes delivery reports, and believes no complaint.</summary>
+    /// still takes delivery reports, and asks for signed complaints again later.</summary>
     private static void AddComplaints(WebApplicationBuilder builder)
     {
         var configuration = builder.Configuration;
@@ -157,7 +157,7 @@ public static class MxApplication
             if (!Directory.Exists(options.BufferDirectory))
                 throw new InvalidOperationException("Mx:BufferDirectory does not exist.");
             if (!resolves && (await store.ReadPolicyAsync(cancellationToken)).Providers.Count > 0)
-                log.LogWarning("Spam complaint reports are ignored: set EmailDns:ResolverAddress so that the signatures of " +
+                log.LogWarning("Spam complaint reports are deferred: set EmailDns:ResolverAddress so that the signatures of " +
                     "the listed feedback providers can be checked.");
         }
 

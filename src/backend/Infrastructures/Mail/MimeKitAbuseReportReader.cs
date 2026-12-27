@@ -37,8 +37,8 @@ public sealed class MimeKitAbuseReportReader : IAbuseReportReader
             var paths = Values(fields, "Original-Mail-From").Take(1)
                 .Concat(original is null ? [] : Values(original, "Return-Path").Take(1))
                 .Select(Address).OfType<string>().Distinct().Take(MaximumReturnPaths).ToArray();
-            return new(recipients, paths, original is null ? null : MessageId(original),
-                original is null ? null : FromDomain(options, original));
+            var (domain, ambiguous) = original is null ? default : Author(options, original);
+            return new(recipients, paths, original is null ? null : MessageId(original), domain, ambiguous);
         }
         catch (FormatException) { return null; }
     }
@@ -77,12 +77,19 @@ public sealed class MimeKitAbuseReportReader : IAbuseReportReader
         return AbuseReport.TryReadMessageId(id, out _, out _) ? id : null;
     }
 
-    private static string? FromDomain(ParserOptions options, HeaderList headers)
+    /// <summary>The domain of the reported From. A provider may hide it or leave it out; one that shows it and leaves
+    /// no single answer is another matter.</summary>
+    private static (string? Domain, bool Ambiguous) Author(ParserOptions options, HeaderList headers)
     {
         var from = headers.Where(x => x.Id == HeaderId.From).Take(2).ToArray();
-        if (from.Length != 1 || !InternetAddressList.TryParse(options, from[0].RawValue, out var addresses) ||
-            addresses.Count != 1 || addresses[0] is not MailboxAddress mailbox) return null;
+        if (from.Length != 1) return (null, from.Length > 1);
+        if (!InternetAddressList.TryParse(options, from[0].RawValue, out var addresses) || addresses.Count == 0)
+            return (null, from[0].Value.Contains('@'));
+        if (addresses.Count != 1 || addresses[0] is not MailboxAddress mailbox) return (null, true);
         var at = mailbox.Address.LastIndexOf('@');
-        return at > 0 ? HostName.Normalize(mailbox.Address[(at + 1)..]) : null;
+        if (at < 0) return (null, false);
+        var domain = mailbox.Address[(at + 1)..];
+        // A single label stands for something hidden; anything else that is no host name cannot be compared.
+        return HostName.Normalize(domain) is { } name ? (name, false) : (null, domain.Contains('.'));
     }
 }

@@ -75,19 +75,20 @@ public sealed class FeedbackSignatureTests : IDisposable
     }
 
     [Theory]
-    // What is signed must be what is read: the author and the shape of the report.
+    // What is signed must be what is read: the author, who it is written to and the shape of the report.
     [InlineData("from:to:subject:date:mime-version", "")]
     [InlineData("to:subject:date:mime-version:content-type", "")]
+    [InlineData("from:subject:date:mime-version:content-type", "")]
     // A length tag leaves the rest of the body unsigned.
-    [InlineData("from:content-type", "l=10; ")]
+    [InlineData("from:to:content-type", "l=10; ")]
     // Expired.
-    [InlineData("from:content-type", "x=1000000000; ")]
+    [InlineData("from:to:content-type", "x=1000000000; ")]
     public async Task A_signature_that_covers_too_little_is_refused(string fields, string tags) =>
         Assert.Equal(Refused, await VerifyAsync(yahoo.Sign(Report, fields, tags)));
 
     [Fact]
     public async Task A_signature_that_has_not_expired_counts() =>
-        Assert.Equal(Trusted, await VerifyAsync(yahoo.Sign(Report, "from:content-type", "x=99999999999; ")));
+        Assert.Equal(Trusted, await VerifyAsync(yahoo.Sign(Report, "from:to:content-type", "x=99999999999; ")));
 
     [Theory]
     [InlineData("From: \"X\" <x@elsewhere.test>\r\n")]
@@ -96,6 +97,43 @@ public sealed class FeedbackSignatureTests : IDisposable
     {
         // Added above the signature: an added field is not covered, and a reader could prefer it.
         Assert.Equal(Refused, await VerifyAsync(Edited(yahoo.Sign(Report), x => header + x)));
+    }
+
+    [Fact]
+    public async Task The_address_the_report_is_written_to_is_read_from_what_is_signed()
+    {
+        async Task<string?> AddresseeAsync(string to) => (await new MimeKitFeedbackSignatures(dns, TimeProvider.System)
+            .VerifyAsync(new MemoryStream(yahoo.Sign(SyntheticArf.Named(to, SyntheticArf.Original(Guid.NewGuid())))),
+                [FeedbackProvider.Parse(SyntheticArf.Yahoo)!], CancellationToken.None)).Addressee;
+
+        Assert.Equal(To, await AddresseeAsync(To));
+        Assert.Equal(To, await AddresseeAsync("\"Reports\" <FBL@MX.Platform.Test>"));
+    }
+
+    [Theory]
+    [InlineData("fbl@mx.platform.test, somebody@isp.test")]
+    [InlineData("Reports: fbl@mx.platform.test;")]
+    [InlineData("undisclosed-recipients:;")]
+    [InlineData("nobody")]
+    public async Task A_report_not_written_to_exactly_one_address_is_refused(string to) => Assert.Equal(Refused,
+        await VerifyAsync(yahoo.Sign(SyntheticArf.Named(to, SyntheticArf.Original(Guid.NewGuid())))));
+
+    [Fact]
+    public async Task A_second_To_added_later_is_refused() => Assert.Equal(Refused,
+        await VerifyAsync(Edited(yahoo.Sign(Report), x => "To: fbl@mx.platform.test\r\n" + x)));
+
+    [Fact]
+    public async Task Without_a_resolver_a_report_that_could_count_waits()
+    {
+        async Task<FeedbackSignature> StatusAsync(byte[] message, params string[] allowed) =>
+            (await new MimeKitFeedbackSignatures(null, TimeProvider.System).VerifyAsync(new MemoryStream(message),
+                allowed.Select(x => FeedbackProvider.Parse(x)!).ToArray(), CancellationToken.None)).Status;
+
+        Assert.Equal(FeedbackSignature.Unavailable, await StatusAsync(yahoo.Sign(Report), SyntheticArf.Yahoo));
+        // What no key could make count is not worth another attempt.
+        Assert.Equal(FeedbackSignature.Untrusted, await StatusAsync(Report, SyntheticArf.Yahoo));
+        Assert.Equal(FeedbackSignature.Untrusted, await StatusAsync(stranger.Sign(Report), SyntheticArf.Yahoo));
+        Assert.Equal(FeedbackSignature.Untrusted, await StatusAsync(yahoo.Sign(Report)));
     }
 
     [Fact]

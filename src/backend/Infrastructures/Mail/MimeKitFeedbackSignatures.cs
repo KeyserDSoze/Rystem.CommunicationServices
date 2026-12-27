@@ -4,14 +4,16 @@ using MimeKit.Cryptography;
 using Org.BouncyCastle.Crypto;
 using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Business.Mail.Dns;
+using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Mail.Mailboxes;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-/// <summary>The DKIM signature of a listed provider, over what is read: one author and one content type, both signed,
-/// and the whole body. Only listed domains are asked of the DNS.</summary>
-/// <param name="dns">Null when the listener has no resolver: then nothing is believed.</param>
+/// <summary>The DKIM signature of a listed provider, over what is read: one author, one addressee and one content
+/// type, all signed, and the whole body. Only listed domains are asked of the DNS.</summary>
+/// <param name="dns">Null when the listener has no resolver: then nothing is believed, and a report that could count
+/// waits.</param>
 public sealed class MimeKitFeedbackSignatures(IDnsLookup? dns, TimeProvider time) : IFeedbackSignatureVerifier
 {
     private const int MaximumSignatures = 5;
@@ -33,20 +35,26 @@ public sealed class MimeKitFeedbackSignatures(IDnsLookup? dns, TimeProvider time
                 .Select(header => (Header: header, Tags: Tags(header.Value))).ToArray();
             var claimed = signatures.Select(x => x.Tags.TryGetValue("d", out var d) ? HostName.Normalize(d) : null)
                 .OfType<string>().Distinct().ToArray();
-            if (dns is null || allowed.Count == 0 || Author(options, parsed) is not { } author) return Refused(claimed);
+            if (allowed.Count == 0 || Author(options, parsed) is not { } author ||
+                Addressee(options, parsed) is not { } addressee) return Refused(claimed);
 
             var unavailable = false;
-            var verifier = new DkimVerifier(new DkimDnsKeys(dns));
+            var verifier = dns is null ? null : new DkimVerifier(new DkimDnsKeys(dns));
             // RFC 8301.
-            verifier.Disable(DkimSignatureAlgorithm.RsaSha1);
+            verifier?.Disable(DkimSignatureAlgorithm.RsaSha1);
             foreach (var (header, tags) in signatures)
             {
                 if (!tags.TryGetValue("d", out var d) || HostName.Normalize(d) is not { } domain ||
                     !allowed.Any(x => x.Matches(domain, author)) || !Covers(tags)) continue;
+                if (verifier is null)
+                {
+                    unavailable = true;
+                    break;
+                }
                 try
                 {
                     if (await verifier.VerifyAsync(parsed, header, ct))
-                        return new(FeedbackSignature.Trusted, domain, claimed);
+                        return new(FeedbackSignature.Trusted, domain, claimed, addressee);
                 }
                 catch (DkimKeyUnavailableException) { unavailable = true; }
                 catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException
@@ -73,12 +81,20 @@ public sealed class MimeKitFeedbackSignatures(IDnsLookup? dns, TimeProvider time
         return mailbox.Address;
     }
 
+    private static string? Addressee(ParserOptions options, MimeMessage message)
+    {
+        var to = message.Headers.Where(x => x.Id == HeaderId.To).Take(2).ToArray();
+        if (to.Length != 1 || !InternetAddressList.TryParse(options, to[0].RawValue, out var addresses) ||
+            addresses.Count != 1 || addresses[0] is not MailboxAddress mailbox) return null;
+        return SenderAddress.Normalize(mailbox.Address)?.ToLowerInvariant();
+    }
+
     private bool Covers(Dictionary<string, string> tags)
     {
         // A length tag leaves the rest of the body unsigned.
         if (tags.ContainsKey("l") || !tags.TryGetValue("h", out var fields)) return false;
         var signed = fields.Split(':').Select(x => x.Trim().ToLowerInvariant()).ToArray();
-        if (!signed.Contains("from") || !signed.Contains("content-type")) return false;
+        if (!signed.Contains("from") || !signed.Contains("to") || !signed.Contains("content-type")) return false;
         return !tags.TryGetValue("x", out var expiry) ||
             long.TryParse(expiry, NumberStyles.None, CultureInfo.InvariantCulture, out var until) &&
             until > time.GetUtcNow().ToUnixTimeSeconds();

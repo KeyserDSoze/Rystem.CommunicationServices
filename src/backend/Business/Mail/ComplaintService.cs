@@ -13,7 +13,9 @@ public enum FeedbackSignature { Trusted, Untrusted, Unavailable }
 
 /// <param name="Signer">The listed domain whose signature is valid.</param>
 /// <param name="Claimed">The domains the message names as signers, valid or not.</param>
-public sealed record FeedbackSignatureResult(FeedbackSignature Status, string? Signer, IReadOnlyList<string> Claimed);
+/// <param name="Addressee">The one address of the signed To, lower case.</param>
+public sealed record FeedbackSignatureResult(FeedbackSignature Status, string? Signer, IReadOnlyList<string> Claimed,
+    string? Addressee = null);
 
 /// <summary>Whether a report carries a valid signature of one of the providers the operator named.</summary>
 public interface IFeedbackSignatureVerifier
@@ -23,7 +25,9 @@ public interface IFeedbackSignatureVerifier
 }
 
 /// <param name="BounceHost">Null until the platform has one.</param>
-public sealed record ComplaintPolicy(string? BounceHost, IReadOnlyList<FeedbackProvider> Providers);
+/// <param name="ReportAddresses">Besides fbl@, the addresses reports may be written to.</param>
+public sealed record ComplaintPolicy(string? BounceHost, IReadOnlyList<FeedbackProvider> Providers,
+    IReadOnlyList<string> ReportAddresses);
 
 /// <summary>What identifies the reported message and recipient. The database decides what may change.</summary>
 public sealed record ComplaintCorrelation(Guid? Token, string? TokenHost, Guid? MessageId, string? MessageDomain,
@@ -38,7 +42,7 @@ public interface IComplaintStore
     Task<FeedbackRecordStatus> RecordComplaintAsync(ComplaintCorrelation complaint, CancellationToken ct);
 }
 
-public enum ComplaintAnswer { Recorded, Repeated, NoMatch, NotSigned, NotAReport }
+public enum ComplaintAnswer { Recorded, Repeated, NoMatch, NotSigned, NotAReport, NotAddressed, Deferred }
 
 /// <summary>Told what happened to each complaint report, for logs and counters: never an address or content.</summary>
 public interface IComplaintObserver
@@ -47,7 +51,8 @@ public interface IComplaintObserver
 }
 
 /// <summary>Spam complaints of mailbox providers (002-FR-052). A report changes something only when a provider the
-/// operator named signed it, and only about mail the platform itself handed over.</summary>
+/// operator named signed it and wrote it to the platform, and only about mail the platform itself handed over. What it
+/// changes follows from its signed content alone, whatever address it was delivered to.</summary>
 public sealed class ComplaintService(IComplaintStore store, IAbuseReportReader reader,
     IFeedbackSignatureVerifier signatures, IComplaintObserver observer)
 {
@@ -57,9 +62,8 @@ public sealed class ComplaintService(IComplaintStore store, IAbuseReportReader r
     public async Task<bool> AcceptsHostAsync(string host, CancellationToken ct) =>
         (await store.ReadPolicyAsync(ct)).BounceHost == host;
 
-    /// <param name="token">The return-path token the report was addressed to, when it came there.</param>
     /// <param name="message">Readable and seekable.</param>
-    public async Task<FeedbackResult> HandleAsync(Guid? token, string? tokenHost, Stream message, CancellationToken ct)
+    public async Task<FeedbackResult> HandleAsync(Stream message, CancellationToken ct)
     {
         message.Position = 0;
         if (message.Length > MaximumBytes || await reader.ReadAsync(message, ct) is not { } report)
@@ -67,18 +71,27 @@ public sealed class ComplaintService(IComplaintStore store, IAbuseReportReader r
         var policy = await store.ReadPolicyAsync(ct);
         message.Position = 0;
         var signature = await signatures.VerifyAsync(message, policy.Providers, ct);
-        if (signature.Status == FeedbackSignature.Unavailable) return FeedbackResult.Retry;
+        if (signature.Status == FeedbackSignature.Unavailable)
+        {
+            observer.Answered(ComplaintAnswer.Deferred, signature.Claimed);
+            return FeedbackResult.Retry;
+        }
         if (signature.Status != FeedbackSignature.Trusted || signature.Signer is not { } signer)
             return Answer(ComplaintAnswer.NotSigned, signature.Claimed);
+        if (!ComplaintAddress.IsDestination(signature.Addressee, policy.BounceHost, policy.ReportAddresses))
+            return Answer(ComplaintAnswer.NotAddressed, [signer]);
+        if (report.AmbiguousAuthor) return Answer(ComplaintAnswer.NoMatch, [signer]);
 
-        // The address the report came to is the most reliable: then what the report quotes of the envelope.
-        if (token is null)
-            foreach (var path in report.ReturnPaths)
-                if (ReturnPathAddress.TryRead(path, out var found, out var host) && found != Guid.Empty)
-                {
-                    (token, tokenHost) = (found, host);
-                    break;
-                }
+        // Never the address the report was delivered to: whoever delivers it chooses that, and could otherwise apply
+        // one report to one message after another.
+        Guid? token = null;
+        string? tokenHost = null;
+        foreach (var path in report.ReturnPaths)
+            if (ReturnPathAddress.TryRead(path, out var found, out var host) && found != Guid.Empty)
+            {
+                (token, tokenHost) = (found, host);
+                break;
+            }
         Guid? id = null;
         string? domain = null;
         if (AbuseReport.TryReadMessageId(report.MessageId, out var messageId, out var messageDomain))

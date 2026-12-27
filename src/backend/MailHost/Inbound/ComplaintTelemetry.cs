@@ -15,7 +15,8 @@ internal sealed class ComplaintTelemetry(ILogger<ComplaintTelemetry> logger) : I
         var result = answer switch
         {
             ComplaintAnswer.Recorded => "recorded", ComplaintAnswer.Repeated => "repeated",
-            ComplaintAnswer.NoMatch => "no_match", ComplaintAnswer.NotSigned => "not_signed", _ => "not_report"
+            ComplaintAnswer.NoMatch => "no_match", ComplaintAnswer.NotSigned => "not_signed",
+            ComplaintAnswer.NotAddressed => "not_addressed", ComplaintAnswer.Deferred => "deferred", _ => "not_report"
         };
         Reports.Add(1, new KeyValuePair<string, object?>("result", result));
         // Domain names only, already reduced to letters, digits, hyphens and dots.

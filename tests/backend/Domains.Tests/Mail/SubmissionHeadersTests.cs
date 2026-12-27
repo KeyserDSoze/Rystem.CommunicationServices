@@ -226,4 +226,36 @@ public sealed class SubmissionHeadersTests
         var result = SubmissionHeaders.Prepare(message, Sender, Now);
         Assert.Equal(Encoding.ASCII.GetBytes(Minimal + "\r\n").Concat(body).ToArray(), result.Message);
     }
+
+    // Complaints are correlated by the identifier the platform writes (002-FR-052): no client may bring one.
+    [Theory]
+    [InlineData("<0123456789abcdef0123456789abcdef@other.test>")]
+    [InlineData("<0123456789ABCDEF0123456789ABCDEF@mail.test>")]
+    [InlineData("0123456789abcdef0123456789abcdef@mail.test")]
+    [InlineData("\r\n <0123456789abcdef0123456789abcdef@mail.test>")]
+    [InlineData("<0123456789abcdef\r\n 0123456789abcdef@mail.test>")]
+    [InlineData("(mine) <0123456789abcdef0123456789abcdef@mail.test>")]
+    [InlineData("=?us-ascii?q?<0123456789abcdef0123456789abcdef@mail.test>?=")]
+    public void An_identifier_of_the_platforms_form_is_replaced(string identifier)
+    {
+        var text = Text(Prepare(Minimal.Replace("<own@client.test>", identifier, StringComparison.Ordinal) + "\r\nHi\r\n"));
+        Assert.DoesNotContain("=?", text);
+        Assert.DoesNotContain("0123456789abcdef", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Matches("\r\nMessage-ID: <[0-9a-f]{32}@mail\\.test>\r\n", text);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "(?i)message-id:"));
+    }
+
+    [Theory]
+    [InlineData("<CAF=abc+def.0123456789abcdef@mail.gmail.test>")]
+    [InlineData("<8a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9@client.test>")]
+    [InlineData("<0123456789abcdef0123456789abcde@client.test>")]
+    public void Any_other_identifier_is_the_clients(string identifier) => Assert.Contains(
+        "Message-ID: " + identifier + "\r\n",
+        Text(Prepare(Minimal.Replace("<own@client.test>", identifier, StringComparison.Ordinal) + "\r\nHi\r\n")));
+
+    [Fact]
+    public void Replacing_an_identifier_does_not_let_a_second_one_through() => Assert.Equal(SubmissionRefusal.Malformed,
+        Prepare(Minimal.Replace("<own@client.test>", "<0123456789abcdef0123456789abcdef@mail.test>",
+            StringComparison.Ordinal) + "Message-ID: <own@client.test>\r\n\r\nHi\r\n").Refusal);
+
 }

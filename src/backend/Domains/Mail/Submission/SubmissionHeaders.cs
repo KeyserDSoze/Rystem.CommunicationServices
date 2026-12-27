@@ -80,6 +80,7 @@ public static class SubmissionHeaders
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var from = false;
+        var claimed = false;
         using var output = new MemoryStream(message.Length + 256);
         var written = 0;
         foreach (var field in fields)
@@ -91,6 +92,13 @@ public static class SubmissionHeaders
             if (Single.Contains(field.Name) && !seen.Add(field.Name))
                 return new(author || agent ? SubmissionRefusal.Author : SubmissionRefusal.Malformed);
             var bytes = header.Slice(field.Start, field.Length);
+            // Complaints are correlated by the identifiers the platform writes (002-FR-052): no client brings one.
+            if (field.Name.Equals("Message-ID", StringComparison.OrdinalIgnoreCase) &&
+                AbuseReport.MayClaimMessageId(Encoding.ASCII.GetString(bytes[(field.Name.Length + 1)..])))
+            {
+                claimed = true;
+                continue;
+            }
             if (author || agent)
             {
                 var value = Encoding.ASCII.GetString(bytes[(field.Name.Length + 1)..]).Replace("\r\n", "", StringComparison.Ordinal);
@@ -111,6 +119,8 @@ public static class SubmissionHeaders
             output.Write(Encoding.ASCII.GetBytes($"{name}: {value}\r\n"));
             written++;
         }
+        // Written anew below.
+        if (claimed) seen.Remove("Message-ID");
         Add("Date", now.UtcDateTime.ToString("ddd, dd MMM yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture));
         Add("Message-ID", $"<{Guid.NewGuid():N}@{sender[(sender.LastIndexOf('@') + 1)..].ToLowerInvariant()}>");
         // Without it the MIME library adds one while signing, and what leaves would not be what was stored.

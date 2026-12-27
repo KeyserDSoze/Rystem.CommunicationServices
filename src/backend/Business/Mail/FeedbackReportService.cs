@@ -26,7 +26,7 @@ public interface IDeliveryReportReader
 /// <summary>The lower-trust path of reports that come from the Internet (004-FR-032 keeps the private channel apart).
 /// For a delivery report the return-path token is the only evidence: it proves that the reporter saw the envelope, so a
 /// report can change only the recipients of that token, and only "no such mailbox" suppresses one (002-FR-033).
-/// Complaint reports are trusted by their signature instead.</summary>
+/// Complaint reports are trusted by their signature instead, and the address they arrive at plays no part.</summary>
 public sealed class FeedbackReportService(IReturnPathStore store, IDeliveryReportReader reader, ComplaintService complaints)
     : IFeedbackReportHandler
 {
@@ -55,7 +55,7 @@ public sealed class FeedbackReportService(IReturnPathStore store, IDeliveryRepor
         {
             if (token is { } path && await reader.ReadAsync(message, ct) is { } recipients)
                 return await DeliveryAsync(path, host!, recipients, ct);
-            return await complaints.HandleAsync(token, host, message, ct);
+            return await complaints.HandleAsync(message, ct);
         }
         // Each record is durable and repeating it changes nothing, so the whole report can come again.
         catch (Exception) when (!ct.IsCancellationRequested) { return FeedbackResult.Retry; }

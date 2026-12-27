@@ -259,26 +259,148 @@ public sealed class ComplaintTests : PostgresHostFixture
             """));
     }
 
+    private static async Task<string> PathAsync(Mailbox box, Guid message, int recipient = 1) =>
+        ReturnPathAddress.Format(await box.Lab.ScalarAsync<Guid>($"""
+            SELECT d.return_path_token FROM email_outbox_recipients r JOIN email_outbox_deliveries d
+                ON d.message_id = r.message_id AND d.id = r.delivery_id
+            WHERE r.message_id = '{message}' AND r.ordinal = {recipient}
+            """), "bounce", "mail.test");
+
     [Fact]
-    public async Task The_return_path_correlates_when_the_message_id_is_not_ours()
+    public async Task The_return_path_the_report_quotes_correlates_when_the_message_id_is_not_ours()
     {
         await using var box = await CreateAsync();
         var message = await box.SendAsync(First);
-        var path = ReturnPathAddress.Format(await box.Lab.ScalarAsync<Guid>(
-            $"SELECT return_path_token FROM email_outbox_deliveries WHERE message_id='{message}'"), "bounce", "mail.test");
-        // Submitted over SMTP, the message keeps the Message-ID of the client.
-        var original = SyntheticArf.Original(message, messageId: "<own-id@client.test>");
+        var path = await PathAsync(box, message);
+        // Submitted over SMTP with an identifier of the client.
+        const string Own = "<own-id@client.test>";
 
+        // The address a report is delivered to is chosen by whoever delivers it: it says nothing.
+        Assert.Equal(FeedbackResult.Ignored, await box.HandleAsync(box.Signer.Sign(
+            SyntheticArf.Report(Fbl, SyntheticArf.Original(message, messageId: Own))), path));
+        Assert.Equal("0/1", await box.StateAsync());
         Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(box.Signer.Sign(
-            SyntheticArf.Report(path, original)), path));
+            SyntheticArf.Report(Fbl, SyntheticArf.Original(message, path, messageId: Own))), path));
         Assert.Equal("first@example.org:false:true 1/1", await box.StateAsync());
 
         var second = await box.SendAsync(Second);
-        var other = ReturnPathAddress.Format(await box.Lab.ScalarAsync<Guid>(
-            $"SELECT return_path_token FROM email_outbox_deliveries WHERE message_id='{second}'"), "bounce", "mail.test");
         Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(box.Signer.Sign(SyntheticArf.Named(Fbl,
-            SyntheticArf.Original(second, messageId: "<own-id@client.test>"), Second, other))));
+            SyntheticArf.Original(second, messageId: Own), Second, await PathAsync(box, second)))));
         Assert.Equal("first@example.org:false:true,second@example.net:false:true 2/2", await box.StateAsync());
+    }
+
+    [Fact]
+    public async Task A_report_says_the_same_to_whatever_address_it_is_sent()
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First);
+        var other = await box.SendAsync(Second);
+        var report = box.Signer.Sign(SyntheticArf.Named(Fbl, SyntheticArf.Original(message)));
+
+        foreach (var address in new[] { await PathAsync(box, other), await PathAsync(box, message), Fbl })
+            Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(report, address));
+        Assert.Equal("first@example.org:false:true 1/2", await box.StateAsync());
+        Assert.Equal(1L, await box.Lab.ScalarAsync<long>(
+            "SELECT count(*) FROM email_events WHERE type = 'email.complained'"));
+    }
+
+    [Theory]
+    [InlineData("abuse@isp.test")]
+    [InlineData("fbl@mx.other.test")]
+    [InlineData("fbl@bounce.mail.test")]
+    [InlineData("b+0123456789abcdef0123456789abcdef@bounce.mail.test")]
+    public async Task A_report_written_to_somebody_else_changes_nothing(string to)
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First);
+        // Genuinely signed, about mail somebody wrote with our identifier and then sent on to us.
+        var report = box.Signer.Sign(SyntheticArf.Named(to, SyntheticArf.Original(message), "writer@isp.test"));
+
+        Assert.Equal(FeedbackResult.Ignored, await box.HandleAsync(report));
+        Assert.Equal("0/1", await box.StateAsync());
+        Assert.Null(await box.EventsAsync());
+        Assert.Equal(["NotAddressed:arf.mail.yahoo.com"], box.Observed.Answers);
+    }
+
+    [Fact]
+    public async Task A_report_written_to_an_address_the_operator_lists_counts()
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First);
+        var report = box.Signer.Sign(SyntheticArf.Named("Loops <Reports@Operator.test>", SyntheticArf.Original(message)));
+
+        Assert.Equal(FeedbackResult.Ignored, await box.HandleAsync(report));
+        await box.Lab.ExecuteAsync("UPDATE email_direct_settings SET feedback_addresses = ARRAY['reports@operator.test']");
+        Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(report));
+        Assert.Equal("first@example.org:false:true 1/1", await box.StateAsync());
+    }
+
+    [Theory]
+    [InlineData("From: sender@mail.test, other@elsewhere.test")]
+    [InlineData("From: other@elsewhere.test, sender@mail.test")]
+    [InlineData("From: sender@mail.test\nFrom: other@elsewhere.test")]
+    [InlineData("From: Team: sender@mail.test;")]
+    [InlineData("From: <sender@mail.test> <other@elsewhere.test>")]
+    public async Task An_author_that_cannot_be_told_apart_changes_nothing(string author)
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First);
+        var original = SyntheticArf.Original(message).Replace("From: Sender <sender@mail.test>", author,
+            StringComparison.Ordinal);
+        Assert.Contains(author, original);
+
+        Assert.Equal(FeedbackResult.Ignored,
+            await box.HandleAsync(box.Signer.Sign(SyntheticArf.Named(Fbl, original))));
+        Assert.Equal("0/1", await box.StateAsync());
+        Assert.Null(await box.EventsAsync());
+    }
+
+    [Fact]
+    public async Task A_report_naming_one_recipient_suppresses_no_other()
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First, Second);
+        // It quotes the return path of the first delivery and names the recipient of the second.
+        Assert.Equal(FeedbackResult.Applied, await box.HandleAsync(box.Signer.Sign(SyntheticArf.Named(Fbl,
+            SyntheticArf.Original(message, await PathAsync(box, message)), Second))));
+        Assert.Equal("second@example.net:false:true 1/2", await box.StateAsync());
+    }
+
+    [Fact]
+    public async Task A_report_naming_a_recipient_not_yet_sent_to_suppresses_nobody()
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First, Second);
+        var report = box.Signer.Sign(SyntheticArf.Named(Fbl, SyntheticArf.Original(message), Second));
+        await box.Lab.ExecuteAsync("""
+            UPDATE email_outbox_deliveries SET state='pending', completed_at=NULL
+                WHERE id = (SELECT delivery_id FROM email_outbox_recipients WHERE ordinal = 2);
+            UPDATE email_outbox_recipients SET state='pending' WHERE ordinal = 2
+            """);
+
+        Assert.Equal(FeedbackResult.Ignored, await box.HandleAsync(report));
+        await box.Lab.ExecuteAsync("""
+            UPDATE email_outbox_deliveries SET state='handing_off', lease_id=gen_random_uuid(),
+                lease_until=clock_timestamp()+interval '1 minute'
+                WHERE id = (SELECT delivery_id FROM email_outbox_recipients WHERE ordinal = 2)
+            """);
+        Assert.Equal(FeedbackResult.Retry, await box.HandleAsync(report));
+        Assert.Equal("0/2", await box.StateAsync());
+        Assert.Null(await box.EventsAsync());
+    }
+
+    [Fact]
+    public async Task Without_a_resolver_a_signed_report_is_asked_for_again()
+    {
+        await using var box = await CreateAsync();
+        var message = await box.SendAsync(First);
+        var service = new FeedbackReportService(box.Store, new InternetDeliveryReportReader(), new(box.Store,
+            new MimeKitAbuseReportReader(), new MimeKitFeedbackSignatures(null, TimeProvider.System), box.Observed));
+
+        Assert.Equal(FeedbackResult.Retry, await service.HandleAsync(Fbl,
+            new MemoryStream(box.Signer.Sign(SyntheticArf.Named(Fbl, SyntheticArf.Original(message)))), Ct));
+        Assert.Equal("0/1", await box.StateAsync());
+        Assert.Equal(["Deferred:arf.mail.yahoo.com"], box.Observed.Answers);
     }
 
     [Fact]
@@ -418,7 +540,9 @@ public sealed class ComplaintTests : PostgresHostFixture
     public async Task Old_answers_and_a_pause_turned_off_do_not_pause()
     {
         await using var box = await CreateAsync(direct: false);
-        await box.Lab.ExecuteAsync("UPDATE email_sending_settings SET minimum_complaints=2, complaint_window_hours=48");
+        await box.Lab.ExecuteAsync("""
+            UPDATE email_sending_settings SET minimum_complaints=2, complaint_window_hours=48, complaints_since='-infinity'
+            """);
         var old = await box.SendAsync(Recipients(10));
         await box.Lab.ExecuteAsync($"""
             UPDATE email_outbox_recipients SET updated_at = clock_timestamp() - interval '50 hours' WHERE message_id='{old}'
