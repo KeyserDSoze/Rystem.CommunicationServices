@@ -25,7 +25,7 @@ Where the installation runs a [content filter](content-filtering.md), a message 
 | Answer | Body | Meaning |
 | --- | --- | --- |
 | 422 | `{"code":"content_rejected"}` | judged spam or abuse: nothing is stored or counted; do not retry unchanged |
-| 503 with `Retry-After` | `{"code":"content_check_unavailable"}` | it cannot be checked now and this installation does not take it unchecked: retry with the same `Idempotency-Key` |
+| 503 with `Retry-After` | `{"code":"content_check_unavailable"}` | no verdict on its content: the filter did not answer in time, or cannot be reached and this installation does not take mail unchecked. Retry with the same `Idempotency-Key` |
 
 Capacity is 10,000 unfinished messages per tenant; finished messages do not count. A host that serves this API and its workers (the `Combined` profile) runs retention and DNS refresh by default, so it also needs `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and a resolver, or an explicit `false` for the worker ([ADR 0254](../adr/0254-continuity-of-sending.md); read the data erasure note in [database runtime](database-runtime.md#schema-41-outbox-capacity-and-worker-defaults-adr-0254) before upgrading).
 

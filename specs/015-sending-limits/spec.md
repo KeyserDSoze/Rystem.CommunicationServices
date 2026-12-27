@@ -59,14 +59,17 @@ No price, plan or quantity of the marketplace takes part: these are technical li
 
 **Content filtering**
 
-- **015-AC-22** Where a content filter is configured, it judges every message before it is accepted: public API (inline, and templates as rendered), both portal test sends and SMTP submission. Only its verdict "reject" refuses. A refused message is not stored, not counted against the limits and not billed. Without a configured filter nothing is judged. Inbound mail and IMAP are never judged.
+- **015-AC-22** Where a content filter is configured, it judges every message, with the sender's name, before it is accepted: public API (inline, and templates as rendered), both portal test sends and SMTP submission. Only its verdict "reject" refuses. A message is queued only under the name that was judged: when the sender is renamed in between, it is refused temporarily. A refused message is not stored, not counted against the limits and not billed. Without a configured filter nothing is judged. Inbound mail and IMAP are never judged.
 - **015-AC-23** A refusal is answered `422 content_rejected` by the API, `554 5.7.1` by SMTP and with a clear message by the portal. No answer holds content or says which rule matched.
 - **015-AC-24** A repeat of an accepted API request or template test is answered as before, without being judged again.
-- **015-AC-25** When the filter does not answer in time or not as expected, the message is accepted, counted in a metric and warned about. A setting refuses it temporarily instead: `503 content_check_unavailable` with `Retry-After`, or SMTP `451 4.7.1`. A wrong setting stops the process at start.
-- **015-AC-26** SMTP submission asks the filter last: not about a message that is already refused for its sender, by the organization's sending limit or pause, or by the virus scan.
+- **015-AC-25** When the filter cannot be reached, the message is accepted, counted for the organization and warned about. A message the filter was reached about and gave no verdict on (too slow, too busy, the connection dropped, an answer that is none) is refused temporarily: `503 content_check_unavailable` with `Retry-After`, or SMTP `451 4.7.1`. A setting refuses also while the filter cannot be reached. The platform waits 5 seconds for a verdict, 15 at most. A wrong setting stops the process at start.
+- **015-AC-26** A message that is refused anyway is not judged: its sender, the organization's pause and sending limits are checked first, and SMTP submission also scans for viruses first. Acceptance checks them again.
 - **015-AC-27** The filter is told the message and the organization identifier, nothing about the client or the envelope. It keeps no message; neither it nor the platform logs content, subjects or addresses. Checks of the submitting server or domain and external lists are off in the shipped settings.
-- **015-AC-28** The operator sees, for each organization, how many messages were refused by content in the last 24 hours and 30 days, in English and Italian. The count pauses nobody.
-- **015-AC-29** On AKS the filter is an optional component that holds no data, scales by itself, needs no internet and is reached only by the pods that accept mail. The operator can set the score, what happens without an answer, more rules of their own, or name an rspamd elsewhere. The chart leaves it off; the installer runs it unless the settings say otherwise.
+- **015-AC-28** The operator sees, for each organization, how many messages were refused by content, and how many were accepted while the filter could not be reached, in the last 24 hours and 30 days, in English and Italian. The counts pause nobody.
+- **015-AC-29** On AKS the filter is an optional component that holds no data, scales by itself, needs no internet and is reached only by the pods that accept mail. The operator can set the score, what happens when the filter cannot be reached, more rules of their own, or name an rspamd elsewhere, with a header it asks for kept in a Kubernetes Secret. The chart leaves it off; the installer runs it unless the settings say otherwise.
+- **015-AC-30** A verdict is of the whole message. The shipped rspamd does not answer with part of its checks while the platform still waits, the platform reads the verdict of a reply of any size, and no link is left unread: a message with more than 100,000 different links is refused.
+- **015-AC-31** A process has at most 8 checks in progress, 2 of them of one organization. The others wait within the same time and are refused temporarily when no place frees.
+- **015-AC-32** A message with more than 500 MIME parts, more than 16 levels of multipart and attached messages, or more than 100,000 occurrences of links is refused as content without asking the filter. So is one the platform does not parse: more than 100 multipart containers, 20,000 header lines or 2 MiB of headers in all, or a header block of more than 1,000 lines or 256 KiB.
 
 **Screens**
 
@@ -91,7 +94,7 @@ All are settings of the operator, validated by the database; recorded as 015-PD 
 | 015-PD-10 | Minimum spam complaints | 5 | 2–1,000,000 |
 | 015-PD-11 | Threshold share of complaints, per 1,000 | 3 (0.3 %) | 1–100 |
 | 015-PD-12 | Content score from which a message is refused | 15 | 1–1,000 |
-| 015-PD-13 | When the content filter cannot answer | accept | accept, refuse for now |
+| 015-PD-13 | When the content filter cannot be reached | accept | accept, refuse for now |
 
 Raising a customer is a decision of the operator: nothing raises it by itself.
 
@@ -99,7 +102,7 @@ Raising a customer is a decision of the operator: nothing raises it by itself.
 
 - Complaints come only from the providers whose [feedback loop](../../docs/spam-complaints.md) the operator registered; Gmail sends none. The share is over all answered recipients, so it is lower than a single provider's figure.
 - Loops that go by DKIM domain need each sending domain enrolled (OQ-035).
-- The [content filter](../../docs/content-filtering.md) has no learned classifier and no external list: with the shipped settings only its test string and extreme cases are refused. Mail it cannot judge in time passes unless the operator chose otherwise. Inbound mail is not judged.
+- The [content filter](../../docs/content-filtering.md) has no learned classifier and no external list: with the shipped settings only its test string and extreme cases are refused. Mail passes unjudged while it cannot be reached, unless the operator chose otherwise. Inbound mail is not judged.
 - Failures are seen only where the platform gets them: direct delivery, a relay that refuses at once, aligned relays and the attested report channel. A relay that accepts everything and reports nothing leaves the rate at zero; only the allowance protects there.
 - A sender can dilute the rate with mail to mailboxes it controls elsewhere; the allowance bounds how much.
 - An organization that sends through its own relay is never paused automatically; the operator can pause it.

@@ -166,7 +166,7 @@ Required: `subscription_id`, `location`, `name` (3–20 lowercase letters, digit
 | `portal_ip_ranges` | Addresses that may open the portal. Default: everyone. |
 | `mail` | `{"enabled": true}` adds the [mail server](#mail-server-optional); `direct_delivery` and `egress_check_url` add [direct delivery](#outbound-port-25-and-direct-delivery). |
 | `email_templates` | `true` offers [email templates](#email-templates). |
-| `content_filter` | Outgoing mail is [checked for spam and abuse](content-filtering.md) by rspamd, on by default: `enabled`, `reject_score`, `refuse_when_unavailable`, `url`, `overrides`. |
+| `content_filter` | Outgoing mail is [checked for spam and abuse](content-filtering.md) by rspamd, on by default: `enabled`, `reject_score`, `refuse_when_unavailable`, `url`, `secret_header`, `overrides`. |
 | `marketplace` | `{"enabled": true, "hub_url": ..., "entra_client_id": ...}` [sells the installation on the Azure Marketplace](#sell-on-the-azure-marketplace); `webhook_key_header` only if the hub does not use `X-API-Key`; `email_tag` only if the hub does not call sent e-mail `email_sent`. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. |
