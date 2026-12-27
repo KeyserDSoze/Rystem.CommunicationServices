@@ -93,6 +93,7 @@ export function SendingPlatformPanel({language,dark,busy,perform}:{language:Lang
             percent:percent(x.failures.permanent,x.failures.answered)})}</Paragraph>
           <Paragraph>{t("sendOpComplaints",{complaints:x.complaints.complaints,answered:x.complaints.answered,
             percent:complaintRate(x.complaints.complaints,x.complaints.answered)})}</Paragraph>
+          <Paragraph>{t("sendOpContent",{day:x.contentRefused.lastDay,month:x.contentRefused.lastMonth})}</Paragraph>
           {x.paused&&<Paragraph color={c.bad as never} fontWeight="600">
             {t(x.paused.automatic?"sendEvAuto":"sendEvPaused")} · {when(x.paused.since)}{x.paused.reason?": "+x.paused.reason:""}</Paragraph>}
           {now&&editor(x,now)}

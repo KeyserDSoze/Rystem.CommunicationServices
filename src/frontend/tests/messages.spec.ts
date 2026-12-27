@@ -123,6 +123,18 @@ test("only the platform operator can repair the platform relay",async({page})=>{
   await expect(status.getByRole("button",{name:"Open Delivery",exact:true})).toHaveCount(0);
 });
 
+test("a test message the content check refuses or cannot make is said on the form",async({page})=>{
+  const server=await portal(page,{refusal:{status:422,code:"content_rejected"}});
+  const refused=page.getByTestId("test-refusal");
+  await send(page);
+  await expect(refused).toContainText("This message was not sent: it looks like spam or abuse. Change its content and try again.");
+  server.refusal={status:503,code:"content_check_unavailable"};
+  await button(page,"Send test email").click();
+  await expect(refused).toContainText("This message was not sent: it could not be checked for spam and abuse. Try again in a few minutes.");
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(refused).toContainText("Il messaggio non è stato inviato: non è stato possibile controllare che non sia spam o un abuso. Riprova tra qualche minuto.");
+});
+
 test("a refused test says why and where to solve it",async({page})=>{
   const server=await portal(page,{refusal:{status:409,code:"recipient_suppressed"}});
   const refused=page.getByTestId("test-refusal");

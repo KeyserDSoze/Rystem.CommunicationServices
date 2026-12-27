@@ -50,7 +50,8 @@ function refusalOf(failure:unknown,t:T):Refusal|null{
   if(!(failure instanceof api.ApiFailure))return null;
   const said=(links:Refusal["links"]=[])=>({text:t(errorKey(failure)),links});
   switch(failure.code){
-    case "recipient_invalid": case "template_sender_not_allowed": case "template_unavailable": case "idempotency_conflict": return said();
+    case "recipient_invalid": case "template_sender_not_allowed": case "template_unavailable": case "idempotency_conflict":
+    case "content_rejected": case "content_check_unavailable": return said();
     case "recipient_suppressed": case "sending_on_hold": return said([{section:"suppressions",label:"openSuppressions"}]);
     case "sender_not_ready": case "sender_domain_not_ready": return said([{section:"domains",label:"openDomains"}]);
     case "transport_not_configured": return said([{section:"delivery",label:"openDelivery"}]);

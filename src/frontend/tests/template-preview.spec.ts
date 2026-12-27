@@ -123,7 +123,9 @@ test("a refused test says why in plain words",async({page})=>{
     [409,"template_unavailable","This version can no longer be sent."],
     [409,"recipient_suppressed","This address is on the suppression list"],
     [409,"sender_not_ready","This sender cannot send yet"],
-    [400,"recipient_invalid","Enter one complete email address."]] as const){
+    [400,"recipient_invalid","Enter one complete email address."],
+    [422,"content_rejected","This message was not sent: it looks like spam or abuse. Change its content and try again."],
+    [503,"content_check_unavailable","This message was not sent: it could not be checked for spam and abuse. Try again in a few minutes."]] as const){
     server.refuse.test={status,body:{code}};
     await test_.getByRole("button",{name:"Send test email",exact:true}).click();
     await expect(page.getByRole("alert")).toContainText(text);

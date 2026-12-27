@@ -197,7 +197,7 @@ type Refusal={text:TextKey;minutes?:number;links:Link[]};
 function refusalOf(failure:unknown):Refusal|null{
   if(!(failure instanceof api.ApiFailure))return null;
   switch(failure.code){
-    case "recipient_invalid": return {text:errorKey(failure),links:[]};
+    case "recipient_invalid": case "content_rejected": case "content_check_unavailable": return {text:errorKey(failure),links:[]};
     case "recipient_suppressed": case "sending_on_hold": return {text:errorKey(failure),links:[suppressions]};
     case "sender_not_ready": return {text:errorKey(failure),links:[domains,guide]};
     case "sender_domain_not_ready": return {text:errorKey(failure),links:[domains,delivery]};

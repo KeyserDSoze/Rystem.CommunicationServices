@@ -3,6 +3,7 @@ import { TextKey } from "./i18n";
 
 const messages: Record<ErrorCode, TextKey> = {
   already_exists: "alreadyExists", conflict: "conflict", consent_required: "consentRequired", csrf_invalid: "csrfInvalid",
+  content_check_unavailable: "errContentUnchecked", content_rejected: "errContentRejected",
   dns_account_credential: "dnsAccountCredential",
   dns_zone_not_assigned: "dnsZoneNotAssigned", dns_zone_unrelated: "dnsZoneUnrelated",
   dns_apply_blocked: "dnsApplyBlocked", dns_connection_unusable: "dnsConnectionUnusable",

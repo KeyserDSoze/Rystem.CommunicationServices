@@ -9,6 +9,8 @@ const domain=(n:number)=>({id:id(n),name:`d${n}.example.test`,txtName:`_rystem-v
 // code: status, English, Italian
 const codes:Record<string,[number,string,string]>={
  already_exists:[409,"That name or address is already in use. Reload the list or choose another one.","Nome o indirizzo già in uso. Ricarica l’elenco o scegline un altro."],
+ content_check_unavailable:[503,"This message was not sent: it could not be checked for spam and abuse. Try again in a few minutes.","Il messaggio non è stato inviato: non è stato possibile controllare che non sia spam o un abuso. Riprova tra qualche minuto."],
+ content_rejected:[422,"This message was not sent: it looks like spam or abuse. Change its content and try again.","Il messaggio non è stato inviato: sembra spam o un abuso. Cambiane il contenuto e riprova."],
  conflict:[409,"The state changed or the operation is not allowed. Reload before trying again.","Lo stato è cambiato o l’operazione non è consentita. Ricarica prima di riprovare."],
  csrf_invalid:[400,"This page is out of date. Refresh the session and try again.","La pagina non è aggiornata. Aggiorna la sessione e riprova."],
  dns_record_missing:[422,"DNS record not found. Publish the TXT name and value shown for this item, wait for DNS propagation, then retry.","Record DNS non trovato. Pubblica il nome e il valore TXT mostrati per questo elemento, attendi la propagazione DNS e riprova."],

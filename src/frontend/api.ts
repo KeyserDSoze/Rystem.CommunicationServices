@@ -12,7 +12,7 @@ export interface Session {
   marketplace?: { subscription: boolean };
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
-export const errorCodes = ["already_exists","conflict","consent_required","csrf_invalid","direct_preflight_required","direct_unavailable","dns_record_missing","dns_unavailable",
+export const errorCodes = ["already_exists","conflict","consent_required","content_check_unavailable","content_rejected","csrf_invalid","direct_preflight_required","direct_unavailable","dns_record_missing","dns_unavailable",
   "dns_account_credential","dns_apply_blocked","dns_connection_unusable","dns_plan_expired","dns_not_reversible","dns_provider_unavailable","dns_zone_not_assigned","dns_zone_unrelated",
   "domain_not_allowed","domain_not_verified","domain_unavailable","feature_disabled","forbidden","idempotency_conflict","invalid_credentials",
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
@@ -1673,7 +1673,7 @@ export type SendingSettingName=typeof sendingSettingNames[number];
 export type SendingSettings=Record<SendingSettingName,number>&{autoPause:boolean;version:number};
 export interface SendingOrganization {organizationId:string;organizationName:string;level:SendingLevel;perHour:number;perDay:number;
   ownPerHour:number|null;ownPerDay:number|null;used:SendingUse;failures:{answered:number;permanent:number};
-  complaints:ComplaintFigures;paused:SendingPause|null;version:number}
+  complaints:ComplaintFigures;contentRefused:{lastDay:number;lastMonth:number};paused:SendingPause|null;version:number}
 export interface SendingChange extends SendingEvent {organizationId:string|null;organizationName:string|null;by:string|null}
 export interface SendingOverview {settings:SendingSettings;organizations:SendingOrganization[];history:SendingChange[]}
 function level(x:unknown):SendingLevel{if(x!=="starting"&&x!=="standard")throw new ApiFailure(0);return x;}
@@ -1712,11 +1712,13 @@ export async function readSendingOverview():Promise<SendingOverview>{
   for(const name of sendingSettingNames)settings[name]=quantity(s[name]);
   return {settings,
     organizations:items(x.organizations,500).map(o=>{
-      const failures=entry(o.failures);
+      const failures=entry(o.failures),refused=entry(o.contentRefused);
       return {organizationId:required(o.organizationId),organizationName:required(o.organizationName),level:level(o.level),
         perHour:quantity(o.perHour),perDay:quantity(o.perDay),ownPerHour:amount(o.ownPerHour),ownPerDay:amount(o.ownPerDay),
         used:used(o.used),failures:{answered:quantity(failures.answered),permanent:quantity(failures.permanent)},
-        complaints:complaintFigures(entry(o.complaints)),paused:pause(o.paused),version:quantity(o.version)};
+        complaints:complaintFigures(entry(o.complaints)),
+        contentRefused:{lastDay:quantity(refused.lastDay),lastMonth:quantity(refused.lastMonth)},
+        paused:pause(o.paused),version:quantity(o.version)};
     }),
     history:items(x.history,100).map(h=>({...sendingEvent(h),organizationId:shortText(h.organizationId,40),
       organizationName:shortText(h.organizationName),by:shortText(h.by,254)}))};
