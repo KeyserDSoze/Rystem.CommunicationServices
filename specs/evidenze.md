@@ -761,3 +761,5 @@ CI for `d42413a` on tag `test-20261227-limits-2`: `CI` 52059760612, `Frontend CI
 | Left as is | Once cancelled, included/used figures stay at the last status read and the days are read once a day. A consumption-only plan shows "Monthly fee: 0 PAU". |
 | Screenshots | `/root/.cache/rystem-screens/mkt-e2e-*`. |
 | Not covered | Real Partner Center offer, Fulfillment and Metering APIs, Entra ID, public webhook delivery, natural day and month rollover, the 4 hour window, SMTP submission (mail hosts not started). |
+
+CI for `a53528e` on tag `test-20261227-hubtrial`: `CI` 52068119977, `Frontend CI` 52068120061 and `Azure Terraform validation` 52068119976 passed.
