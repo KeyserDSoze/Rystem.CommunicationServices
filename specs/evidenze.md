@@ -835,3 +835,5 @@ CI for `db50045` on tag `test-20261227-hubfinal-2`: `CI` 52111863830, `Frontend 
 | End to end | `tools/e2e/run-portal-e2e.sh` on the committed code: 14 passed. That stack runs no content filter. |
 | Test data | Synthetic messages only; nothing was sent and no external list was queried. |
 | Not tried | Any AKS or other cluster (network policies are only rendered), `az acr build`, an upgrade of a real database, load and memory under load, any external blocklist, false-positive rate on real mail, Terraform tests (no Terraform change), compose smoke scripts, independent review, CI. |
+
+CI for `3810a15` (spam complaint ingestion) on tag `test-20261227-complaints-2`: `Frontend CI` 52144901804 and `Azure Terraform validation` 52144901859 passed; `CI` 52144901833 passed on a rerun of `container-packaging`, whose admin edge smoke had failed once without a message and passes locally.
