@@ -29,6 +29,13 @@ jobs:
           name: dns-acceptance-lab-reports
           path: ${{ runner.temp }}/dns-acceptance/
           if-no-files-found: warn
+  webhook-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # An independent implementation of the request format agrees with the published test vector (003-SC-002).
+      - run: python3 -m unittest discover -s tools/webhooks -v
+      - run: python3 tools/webhooks/verify-signature.py --test-vector
   psl:
     runs-on: ubuntu-latest
     steps:
