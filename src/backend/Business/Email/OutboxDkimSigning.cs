@@ -15,7 +15,23 @@ public sealed record SignedOutboundEmail([property:JsonIgnore] OutboundEmail Ema
     public override string ToString() => "SignedOutboundEmail [redacted]";
 }
 
+/// <summary>The turn of a signer that signs one message at a time; disposing it gives the turn to the next.</summary>
+public interface ISigningTurn : IDisposable
+{
+    Task<SignedOutboundEmail?> SignAsync(OutboxLease lease,OutboundEmail unsignedEmail,CancellationToken ct);
+}
+
 public interface IOutboxDkimSigner
 {
     Task<SignedOutboundEmail?> SignAsync(OutboxLease lease,OutboundEmail unsignedEmail,CancellationToken ct);
+
+    /// <summary>Waits for the turn to sign. A signer without a queue gives one at once.</summary>
+    Task<ISigningTurn> TurnAsync(CancellationToken ct) => Task.FromResult<ISigningTurn>(new OwnTurn(this));
+
+    private sealed class OwnTurn(IOutboxDkimSigner signer) : ISigningTurn
+    {
+        public Task<SignedOutboundEmail?> SignAsync(OutboxLease lease,OutboundEmail unsignedEmail,CancellationToken ct) =>
+            signer.SignAsync(lease,unsignedEmail,ct);
+        public void Dispose() { }
+    }
 }

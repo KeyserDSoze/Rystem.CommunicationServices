@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
@@ -27,9 +26,14 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CompletionBudget = TimeSpan.FromSeconds(10);
     /// <summary>Direct delivery may try several hosts before the fence, and waits longer for their answers after it
-    /// (RFC 5321 asks minutes). Both stay inside the leases of the claim and of the handoff.</summary>
+    /// (RFC 5321 asks minutes). The first is shortened to what is left of the claim's lease, the second stays inside that
+    /// of the handoff.</summary>
     public static readonly TimeSpan DirectFenceBudget = TimeSpan.FromSeconds(80);
     public static readonly TimeSpan DirectSessionBudget = TimeSpan.FromMinutes(6);
+    /// <summary>How long the database holds a claim for a message with this many bytes of attachments.</summary>
+    public static TimeSpan ClaimLease(long attachmentBytes) =>
+        TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(attachmentBytes / 262144d);
+
     /// <summary>What a dispatcher that is not a delivery host claims.</summary>
     public static readonly IReadOnlyList<TransportKind> RelayKinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
     private readonly RelayDestinationRules rules = destinations ?? new();
@@ -42,6 +46,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     {
         stoppingToken.ThrowIfCancellationRequested();
         DeliveryLease? lease;
+        // Read before the claim: its lease starts later, so what is left of it is never overestimated.
+        var claimedAt = clock.GetTimestamp();
         using (var claim = Linked(PreparationBudget, stoppingToken))
         {
             try
@@ -52,16 +58,33 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
             catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
         }
         if (lease is null) return DispatchCycleResult.Idle;
-        try { return await DeliverAsync(lease, stoppingToken); }
+        try { return await DeliverAsync(lease, claimedAt, stoppingToken); }
         finally { shares?.Done(lease.Reference.TenantId); }
     }
 
-    private async Task<DispatchCycleResult> DeliverAsync(DeliveryLease lease, CancellationToken stoppingToken)
+    /// <summary>What is left of the claim's lease for what comes before the handoff, keeping the time to write back.</summary>
+    private TimeSpan Left(DeliveryLease lease, long claimedAt) =>
+        ClaimLease(lease.Attachments.Sum(x => x.Descriptor.Length)) - clock.GetElapsedTime(claimedAt) - CompletionBudget;
+
+    /// <summary>A step before the handoff takes its budget, but no more than the claim has left.</summary>
+    private TimeSpan Within(TimeSpan budget, DeliveryLease lease, long claimedAt)
     {
-        if (lease.Attachments.Count == 0) return await SendAsync(lease, stoppingToken);
+        var left = Left(lease, claimedAt);
+        return left >= budget ? budget : left > TimeSpan.Zero ? left : TimeSpan.Zero;
+    }
+
+    private TimeSpan FenceBudget(DeliveryLease lease) =>
+        lease.Kind == TransportKind.Direct ? DirectFenceBudget : handoffBudget ?? HandoffBudget;
+
+    /// <summary>Waiting left too little of the claim to try: the unit is to go back without an attempt counted.</summary>
+    private bool OutOfTime(DeliveryLease lease, long claimedAt) => Left(lease, claimedAt) < FenceBudget(lease) / 2;
+
+    private async Task<DispatchCycleResult> DeliverAsync(DeliveryLease lease, long claimedAt, CancellationToken stoppingToken)
+    {
+        if (lease.Attachments.Count == 0) return await SendAsync(lease, claimedAt, stoppingToken);
         // Room on disk for the files comes first: nothing of the attempt is used up while waiting for it.
         IDisposable? room;
-        using (var waiting = Linked(roomWait, stoppingToken))
+        using (var waiting = Linked(Within(roomWait, lease, claimedAt), stoppingToken))
         {
             try { room = await composer.RoomAsync(lease.Attachments.Select(x => x.Descriptor).ToArray(), waiting.Token); }
             catch (Exception)
@@ -69,17 +92,17 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 return await ReleaseAsync(lease, stoppingToken.IsCancellationRequested ? TimeSpan.Zero : RoomDelay);
             }
         }
-        using (room) return await SendAsync(lease, stoppingToken);
+        using (room) return await SendAsync(lease, claimedAt, stoppingToken);
     }
 
-    private async Task<DispatchCycleResult> SendAsync(DeliveryLease lease, CancellationToken stoppingToken)
+    private async Task<DispatchCycleResult> SendAsync(DeliveryLease lease, long claimedAt, CancellationToken stoppingToken)
     {
-        if (lease.Kind != TransportKind.Direct) return await AttemptAsync(lease, null, stoppingToken);
+        if (lease.Kind != TransportKind.Direct) return await AttemptAsync(lease, claimedAt, null, stoppingToken);
         if (direct is null || node is null)
             return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "not_configured");
 
         DirectReservation? reservation;
-        using (var reserving = Linked(PreparationBudget, stoppingToken))
+        using (var reserving = Linked(Within(PreparationBudget, lease, claimedAt), stoppingToken))
         {
             try { reservation = await direct.ReserveAsync(lease.Reference, node, reserving.Token); }
             catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
@@ -87,7 +110,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         // Without an address the unit was given back to wait: nothing was attempted.
         if (reservation?.Route is not { } sending) return DispatchCycleResult.NotStarted;
         var session = new SessionReport();
-        try { return await AttemptAsync(lease, sending, stoppingToken, session); }
+        try { return await AttemptAsync(lease, claimedAt, sending, stoppingToken, session); }
         finally { await ReleaseAddressAsync(lease, session); }
     }
 
@@ -105,7 +128,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         catch (Exception) { }
     }
 
-    private async Task<DispatchCycleResult> AttemptAsync(DeliveryLease lease, DirectRoute? sending,
+    private async Task<DispatchCycleResult> AttemptAsync(DeliveryLease lease, long claimedAt, DirectRoute? sending,
         CancellationToken stoppingToken, SessionReport? session = null)
     {
         DeliveryRoute route;
@@ -117,7 +140,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         var files = expected is { Stored: false, Attachments.Count: > 0 };
         // Reading, scanning and signing large content takes what its size takes: a second more for each MiB.
         var allowed = PreparationBudget + TimeSpan.FromSeconds((expected?.Attachments.Sum(x => x.Length) ?? 0) / (1024 * 1024));
-        using (var preparation = Linked(allowed, stoppingToken))
+        using (var preparation = Linked(Within(allowed, lease, claimedAt), stoppingToken))
         {
             // A directly delivered message keeps the date of its acceptance at every attempt.
             var date = sending?.AcceptedAt ?? clock.GetUtcNow();
@@ -161,7 +184,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 }
                 catch (Exception) { content = new(null); }
                 if (emails.Unsigned is null)
-                    return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, content.Failure);
+                    return OutOfTime(lease, claimedAt) ? await ReleaseAsync(lease, RoomDelay)
+                        : await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, content.Failure);
             }
             // Read after the route too: it costs a scan and the whole content.
             else if (files)
@@ -169,17 +193,34 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 var (composed, state, reason) = await ComposeFilesAsync(lease, date, preparation.Token);
                 if (composed is null)
                     return stoppingToken.IsCancellationRequested ? await ReleaseAsync(lease)
+                        : state == RecipientState.Deferred && OutOfTime(lease, claimedAt)
+                            ? await ReleaseAsync(lease, RoomDelay)
                         : await FinishAsync(lease, lease.Ordinals, state, reason);
                 emails.Unsigned = composed;
                 if (!expected.Matches(composed.Envelope))
                     return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
             }
 
+        }
+        // A signer that signs one message at a time is waited for; a unit that does not get its turn was not attempted.
+        ISigningTurn turn;
+        using (var waiting = Linked(Within(roomWait, lease, claimedAt), stoppingToken))
+        {
+            try { turn = await signer.TurnAsync(waiting.Token); }
+            catch (Exception)
+            {
+                return await ReleaseAsync(lease, stoppingToken.IsCancellationRequested ? TimeSpan.Zero : RoomDelay);
+            }
+        }
+        // The signature has its own time, however long the wait for the turn was.
+        using (turn)
+        using (var signing = Linked(Within(allowed, lease, claimedAt), stoppingToken))
+        {
             try
             {
-                preparation.Token.ThrowIfCancellationRequested();
-                emails.Signed = await signer.SignAsync(lease.Message, emails.Unsigned!, preparation.Token);
-                preparation.Token.ThrowIfCancellationRequested();
+                signing.Token.ThrowIfCancellationRequested();
+                emails.Signed = await turn.SignAsync(lease.Message, emails.Unsigned!, signing.Token);
+                signing.Token.ThrowIfCancellationRequested();
                 if (emails.Signed is { } produced)
                 {
                     if (!produced.Revision.Matches(lease.Message.Fence) || !expected.Matches(produced.Email.Envelope))
@@ -192,6 +233,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         }
         // Nothing has left and nothing was attempted: the next worker takes it without losing an attempt.
         if (stoppingToken.IsCancellationRequested) return await ReleaseAsync(lease);
+        if (OutOfTime(lease, claimedAt)) return await ReleaseAsync(lease, RoomDelay);
         if (emails.Signed is not { } signed)
             return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "signing_unavailable");
 
@@ -202,15 +244,17 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         BegunHandoff? begun = null;
         var refused = false;
         var ambiguous = false;
-        // The monotonic budget starts before the fence and is shorter than the lease it renews.
-        var started = Stopwatch.GetTimestamp();
-        var budget = sending is null ? handoffBudget ?? HandoffBudget : DirectFenceBudget;
-        using var handoff = Linked(budget, stoppingToken);
+        // The monotonic budget starts before the fence, ends within the lease of the claim and is shorter than the lease
+        // the fence renews.
+        var budget = FenceBudget(lease);
+        var fence = Within(budget, lease, claimedAt);
+        var started = clock.GetTimestamp();
+        using var handoff = Linked(fence, stoppingToken);
 
         async Task<HandoffGrant?> BeginAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (Stopwatch.GetElapsedTime(started) >= budget || !IsEligible(lease, current.Revision))
+            if (clock.GetElapsedTime(started) >= fence || !IsEligible(lease, current.Revision))
             {
                 refused = true;
                 return null;
@@ -230,6 +274,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                     : DirectSessionBudget + OutboundEmail.ExtraSendTime(current.Email.Length));
             else if (OutboundEmail.ExtraSendTime(current.Email.Length) is var extra && extra > TimeSpan.Zero)
                 handoff.CancelAfter(budget + extra);
+            // The session keeps its usual time: only the way to the fence was shortened.
+            else if (fence < budget) handoff.CancelAfter(budget - clock.GetElapsedTime(started));
             return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
         }
 
@@ -247,6 +293,11 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         }
         // Never send or ask for a retry on an ambiguous fence; lease recovery decides from the durable state.
         if (ambiguous) return DispatchCycleResult.RecoveryRequired;
+
+        // Cut short by the end of the claim and not by the server: nothing left and nothing is to be counted.
+        if (begun is null && fence < budget && clock.GetElapsedTime(started) >= fence &&
+            (refused || result is null || result.Recipients.All(x => x.State == RecipientState.Deferred)))
+            return await ReleaseAsync(lease, RoomDelay);
 
         var attempted = begun is not null && !refused ? begun.Ordinals : lease.Ordinals;
         if (refused)

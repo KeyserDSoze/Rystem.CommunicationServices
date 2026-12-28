@@ -67,6 +67,17 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 | The staged quota was per organization only: one key could fill it and stop the other keys for up to 72 hours. | One key may hold half of it: 100 files and 512 MiB not yet used by a message (`503 storage_capacity_exceeded`, as for the organization). Two keys can still fill it together. The 10 GiB of stored files stays per organization: it is content of accepted messages, not something a key can hold back by not sending. |
 | From the client SDK review: the public edge refused a fifth upload from one address with `429` without `Retry-After`. | The public edge adds `Retry-After: 5` to every `429` and `503` it makes itself, and to one of the application that lacks it, without doubling one that is there. The application already sent it on every refusal of an upload. |
 
+## After the delivery review
+
+The race between a claim and its commit is in [ADR 0261](0261-relay-delivery-units.md).
+
+| Finding | Decision |
+| --- | --- |
+| Eight stored messages of 10 MiB at once under a 768 MiB limit; a process killed during a handoff leaves messages `uncertain`. | Measured in a test harness with the real reader, signer and transport: a message in progress takes some 40 to 50 MiB; 8 at once add about 350 MiB with a 576 MiB heap limit (what 768 MiB gives) and 600 MiB without a limit. All were sent, but with little room. The chart now gives the dispatcher 1536 MiB. No cap on the bytes in progress: the limit is enough for the default of 8, and whoever raises the concurrency raises it too. |
+| Waiting for the spool, a sending address and preparation, with 80 seconds up to the fence, could outlast the claim's lease of about two minutes: an attempt was consumed. | No renewal, which would need a database function: every step before the handoff is bounded by what is left of the lease, less 10 seconds to write back. With less than half the fence's usual time left (30 seconds for a relay, 40 direct), or when that end cuts the way to the fence short, the unit goes back without an attempt counted and waits 30 seconds. After the fence the session has the time it had before. The service repeats the database's lease rule (2 minutes and a second for each 256 KiB of files); a test holds the two together. |
+| A unit waiting behind other signatures used its preparation time and was recorded as `signing_unavailable`, consuming an attempt. | The turn at the signer is taken first, waiting at most 30 seconds; without it the unit goes back without an attempt counted. The signature then has its own preparation time. |
+| Attempts already waiting for their turn to claim could claim and send after the stop had begun. | They look at the stop when they get their turn and claim nothing. A claim already being made finishes and is delivered within the drain time. |
+
 ## Rejected
 
 - Files as base64 in the send request: the whole message would be in memory and the JSON limit would have to be 70 MiB.

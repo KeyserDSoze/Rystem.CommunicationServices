@@ -8,6 +8,7 @@ public sealed class DeliveryShares(int perOrganization) : IDisposable
 {
     private readonly SemaphoreSlim claiming = new(1, 1);
     private readonly Dictionary<Guid, int> held = [];
+    private volatile bool stopped;
 
     /// <summary>Claims a unit of an organization that has room, counted until <see cref="Done"/>.</summary>
     public async Task<DeliveryLease?> ClaimAsync(IDeliveryStore store, IReadOnlyCollection<TransportKind> kinds,
@@ -17,6 +18,8 @@ public sealed class DeliveryShares(int perOrganization) : IDisposable
         await claiming.WaitAsync(ct);
         try
         {
+            // Asked here, at the turn: the stop may have begun while waiting for it.
+            if (stopped) return null;
             Guid[] full;
             lock (held) full = held.Where(x => x.Value >= perOrganization).Select(x => x.Key).ToArray();
             if (await store.ClaimAsync(kinds, full, ct) is not { } lease) return null;
@@ -26,6 +29,9 @@ public sealed class DeliveryShares(int perOrganization) : IDisposable
         }
         finally { claiming.Release(); }
     }
+
+    /// <summary>Nothing more is claimed, also by an attempt already waiting for its turn to claim.</summary>
+    public void StopClaiming() => stopped = true;
 
     public void Done(Guid organization)
     {

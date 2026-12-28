@@ -155,6 +155,7 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
     {
         if(dispatcher is null) return;
         // Ends the waiting between cycles; nothing more is claimed.
+        shares!.StopClaiming();
         var stopped=base.StopAsync(CancellationToken.None);
         try { await stopped.WaitAsync(DrainTimeout(configuration),cancellationToken); }
         catch(Exception ex) when(ex is TimeoutException or OperationCanceledException)

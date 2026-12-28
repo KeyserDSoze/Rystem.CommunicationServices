@@ -240,6 +240,35 @@ public sealed class DeliveryHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Once_the_host_stops_the_workers_waiting_to_claim_claim_nothing()
+    {
+        await using var world = await WorldAsync();
+        await world.Lab.SaveTenantRelayAsync(world.Peer.Port);
+        for (var i = 0; i < 3; i++) await world.Lab.EnqueueAsync("stop-" + i, $"person{i}@example.org");
+        // The first claim waits on this lock, and the other workers wait for their turn behind it.
+        await using var database = new NpgsqlConnection(Scoped);
+        await database.OpenAsync();
+        await using var block = await database.BeginTransactionAsync();
+        await using (var command = new NpgsqlCommand("LOCK TABLE email_outbox_deliveries IN EXCLUSIVE MODE", database, block))
+            await command.ExecuteNonQueryAsync();
+        await using var host = world.Host(kinds: "tenant_relay");
+        using var client = host.CreateClient();
+        await UntilAsync(async () => await world.Lab.ScalarAsync<long>("SELECT count(*) FROM pg_stat_activity " +
+            "WHERE wait_event_type = 'Lock' AND query LIKE '%rystem_delivery_claim%'") == 1);
+        await Task.Delay(500);
+
+        var stopping = host.Services.GetServices<IHostedService>().OfType<DeliveryHostedService>().Single()
+            .StopAsync(CancellationToken.None);
+        await Task.Delay(500);
+        await block.CommitAsync();
+        await stopping;
+
+        // Only the claim that had started before the stop.
+        Assert.Single(world.Peer.Messages);
+        Assert.Equal("accepted:1 pending:0 pending:0", await UnitsAsync(world));
+    }
+
+    [Fact]
     public async Task A_host_for_relays_delivers_them_and_leaves_direct_mail_queued()
     {
         await using var world = await WorldAsync();

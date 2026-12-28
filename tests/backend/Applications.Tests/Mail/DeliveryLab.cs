@@ -233,9 +233,10 @@ internal sealed class DeliveryLab : IAsyncDisposable
         return result.MessageId!.Value;
     }
 
-    public DeliveryService Service(IDeliveryTransport transport, IOutboxDkimSigner? signing = null) =>
-        new(Store, new MimeKitEmailComposer(policy), signing ?? signer, transport, policy, TimeProvider.System, Credentials,
-            new RelayDestinationRules(true, true), () => 0.5);
+    public DeliveryService Service(IDeliveryTransport transport, IOutboxDkimSigner? signing = null, TimeProvider? clock = null,
+        TimeSpan? roomBudget = null) =>
+        new(Store, new MimeKitEmailComposer(policy), signing ?? signer, transport, policy, clock ?? TimeProvider.System,
+            Credentials, new RelayDestinationRules(true, true), () => 0.5, roomBudget: roomBudget);
 
     /// <summary>Another organization with its own domain, sender and key, delivering through the platform relay.</summary>
     public async Task<Organization> AddOrganizationAsync(string domain)
@@ -294,9 +295,11 @@ internal sealed class DeliveryLab : IAsyncDisposable
         await ScalarAsync<long>($"SELECT publication_version FROM email_dkim_keys WHERE id='{DkimKeyId}'"));
 
     /// <summary>The real transport against a fake relay configured as the deployment's relay.</summary>
-    public DeliveryService Deployment(FakeSmtpPeer peer, string? dsnReturnPath = null) => Service(new MailKitEmailTransport(
+    public static MailKitEmailTransport Transport(FakeSmtpPeer peer, string? dsnReturnPath = null) => new(
         new SmtpRelayOptions("localhost", peer.Port, SmtpRelayTls.StartTls, "relay-user", "synthetic-password", dsnReturnPath),
-        new SafeSocketConnector(new FakeHostResolver()), peer.Trust));
+        new SafeSocketConnector(new FakeHostResolver()), peer.Trust);
+
+    public DeliveryService Deployment(FakeSmtpPeer peer, string? dsnReturnPath = null) => Service(Transport(peer, dsnReturnPath));
 
     public async Task<(string State, string? Failure, int Attempts)> MessageAsync(Guid message)
     {

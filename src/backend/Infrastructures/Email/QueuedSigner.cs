@@ -12,9 +12,24 @@ public sealed class QueuedSigner(CurrentDkimSigner signer) : IOutboxDkimSigner, 
 
     public async Task<SignedOutboundEmail?> SignAsync(OutboxLease lease, OutboundEmail unsignedEmail, CancellationToken ct)
     {
+        using var mine = await TurnAsync(ct);
+        return await mine.SignAsync(lease, unsignedEmail, ct);
+    }
+
+    public async Task<ISigningTurn> TurnAsync(CancellationToken ct)
+    {
         await turn.WaitAsync(ct);
-        try { return await signer.SignAsync(lease, unsignedEmail, ct); }
-        finally { turn.Release(); }
+        return new Turn(this, signer);
+    }
+
+    private sealed class Turn(QueuedSigner queue, CurrentDkimSigner signer) : ISigningTurn
+    {
+        private QueuedSigner? held = queue;
+
+        public Task<SignedOutboundEmail?> SignAsync(OutboxLease lease, OutboundEmail unsignedEmail, CancellationToken ct) =>
+            signer.SignAsync(lease, unsignedEmail, ct);
+
+        public void Dispose() => Interlocked.Exchange(ref held, null)?.turn.Release();
     }
 
     public async Task<bool> CanSignAsync(SigningSample sample, CancellationToken ct)

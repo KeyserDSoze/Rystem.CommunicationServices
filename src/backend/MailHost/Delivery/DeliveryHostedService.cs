@@ -120,6 +120,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (stopping.IsCancellationRequested) return;
+        shares?.StopClaiming();
         await stopping.CancelAsync();
         var all = Task.WhenAll(running);
         try { await all.WaitAsync(options.Drain, cancellationToken); }
