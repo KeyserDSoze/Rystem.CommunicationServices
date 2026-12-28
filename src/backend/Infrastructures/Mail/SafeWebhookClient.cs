@@ -15,13 +15,15 @@ namespace Rystem.CommunicationServices.Infrastructures.Mail;
 public sealed record WebhookDestinationOptions(bool AllowPrivate = false, bool AllowAnyPort = false)
 {
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(10);
+    public RefusedDestinations? Refused { get; init; }
     /// <summary>Tests only: an authority of their own. The name of the certificate is checked in any case.</summary>
     internal X509ChainPolicy? TrustPolicy { get; init; }
 }
 
 /// <summary>Sends one signed request to a customer's URL (003-FR-018): the name is resolved, every address must be
-/// public, the connection goes to a checked address with the usual certificate and name validation, and nothing is
-/// followed, stored or sent through a proxy. Each attempt has a connection of its own.</summary>
+/// public and none of the installation's own, the connection goes to a checked address with the usual certificate and
+/// name validation, and nothing is followed, stored or sent through a proxy. Each attempt has a connection of its
+/// own.</summary>
 public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestinationOptions options) : IWebhookSender
 {
     private const int MaximumResponseBytes = 4096;
@@ -36,7 +38,7 @@ public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestination
             MaxResponseHeadersLength = 16, MaxResponseDrainSize = 0,
             // The addresses are checked and then connected to, so a name cannot change in between.
             ConnectCallback = async (context, ct) => new NetworkStream(await connector.ConnectAsync(
-                context.DnsEndPoint.Host, context.DnsEndPoint.Port, options.AllowPrivate, ct), ownsSocket: true)
+                context.DnsEndPoint.Host, context.DnsEndPoint.Port, options.AllowPrivate, ct, options.Refused), ownsSocket: true)
         };
         handler.SslOptions.EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
         if (options.TrustPolicy is { } trust) handler.SslOptions.CertificateChainPolicy = trust;
@@ -47,8 +49,8 @@ public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestination
     {
         var started = Stopwatch.GetTimestamp();
         WebhookSendResult Failed(WebhookFailure failure) => new(null, failure, null, Stopwatch.GetElapsedTime(started));
-        if (WebhookUrlRules.Parse(request.Url, options.AllowAnyPort, options.AllowPrivate) is not { } url)
-            return Failed(WebhookFailure.Url);
+        if (WebhookUrlRules.Parse(request.Url, options.AllowAnyPort, options.AllowPrivate) is not { } url ||
+            options.Refused?.Name(url.IdnHost) == true) return Failed(WebhookFailure.Url);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(options.Timeout);
         try
@@ -109,6 +111,7 @@ public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestination
                 return destination.Failure switch
                 {
                     DestinationFailure.Dns => WebhookFailure.Dns, DestinationFailure.Address => WebhookFailure.Address,
+                    DestinationFailure.Refused => WebhookFailure.Url,
                     _ => WebhookFailure.Connect
                 };
             if (inner is AuthenticationException) return WebhookFailure.Tls;

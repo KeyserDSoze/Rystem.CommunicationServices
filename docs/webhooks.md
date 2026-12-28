@@ -10,7 +10,7 @@ In the portal, under **Webhooks** (an organization's administrator):
 2. **Copy the signing secret.** It is shown once. Your application needs it to check that a notification comes from this service.
 3. **Send test.** The webhook becomes active when your application answers the test with success. A test is tried once.
 
-The address starts with `https://`, uses a name (not an IP address) and port 443 or 8443, and leads to a server reachable from the Internet with a valid certificate. Names of a cluster or a local network (`.svc`, `.local`, `.internal`, `.localhost`, `.home.arpa`) are refused. Redirects are not followed. A new address has to answer a test again.
+The address starts with `https://`, uses a name (not an IP address) and port 443 or 8443, and leads to a server reachable from the Internet with a valid certificate. Names of a cluster or a local network (`.svc`, `.local`, `.internal`, `.localhost`, `.home.arpa`) are refused, and so are the names and addresses of this installation. Redirects are not followed. A new address has to answer a test again.
 
 While a webhook is not active, nothing is queued for it. Afterwards, **Send past events again** recovers what happened meanwhile.
 
@@ -93,10 +93,12 @@ Webhooks are off until the deployment turns them on. The Azure installation turn
 | `MailEvents__WebhooksEnabled` | Portal | Organizations manage webhooks. |
 | `MailEvents__WebhookDispatchEnabled` | Dispatcher (`HostRuntime__Profile=Webhooks`, or a combined host) | Sends what is due. |
 | `MailEvents__SecretKeyId`, `MailEvents__SecretKey` | Both | Identifier and base64 of 32 random bytes that encrypt signing secrets. A key of its own. |
+| `MailEvents__RefusedDestinations` | Both | The installation's own public host names, IP addresses and ranges (CIDR), separated by commas. No webhook may lead there; a value that is none of these stops the process. |
 | `ConnectionStrings__PostgresWebhookDispatch` | Dispatcher | The `rystem_webhook_dispatch` [database role](database-isolation.md). |
 | `MailEvents__LabAllowPrivateDestinations` | Tests only | Private destinations and any port; refused outside `Development` and `Testing`. |
 
 - **Network.** The dispatcher needs TCP 443 and 8443 to public addresses, and nothing private. It checks every address it connects to itself; restrict egress as well.
+- **The installation itself.** Its public addresses are public, so list them in `MailEvents__RefusedDestinations`: a listed name is refused, as is a listed address and whatever a listed name leads to (looked up at most once a minute). On Azure the chart lists the names under `hostnames` and `webhooks.refusedDestinations`, and the installer puts there the public addresses, the name mail leaves from and the API server of the cluster.
 - **Scaling.** Any number of dispatchers can run; each sends up to 32 requests at once, 4 at once to one webhook, taking turns between organizations. With `Metrics` scaling enabled it reports `rystem_webhook_backlog` ([scaling](scaling.md)).
 - **Telemetry.** `rystem.webhooks.attempts` counts attempts by outcome alone. No address, URL, secret or message is logged; an automatic disable logs the organization's identifier.
 - **The key.** Keep it with the other secrets and include it in backups. If it is replaced, stored secrets can no longer be read: deliveries wait without using attempts until each webhook gets a new secret with **Change secret** and 0 hours of overlap.

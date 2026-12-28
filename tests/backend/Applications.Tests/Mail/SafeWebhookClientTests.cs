@@ -124,6 +124,22 @@ public sealed class SafeWebhookClientTests : IAsyncLifetime
         Assert.Equal(0, names.Calls);
     }
 
+    [Theory]
+    // Listed by name, listed by address, and another name that leads where a listed one does.
+    [InlineData("receiver.test", "receiver.test")]
+    [InlineData("receiver.test", "127.0.0.1")]
+    [InlineData("other.test", "receiver.test")]
+    public async Task Nothing_is_sent_to_the_installation_itself(string host, string listed)
+    {
+        var client = new SafeWebhookClient(resolver, new WebhookDestinationOptions(AllowPrivate: true, AllowAnyPort: true)
+        {
+            TrustPolicy = receiver.Trust, Refused = RefusedDestinations.Parse(listed, resolver)
+        });
+
+        Assert.Equal(WebhookFailure.Url, (await client.SendAsync(Request(receiver.Url(host)), Ct)).Failure);
+        Assert.Equal(0, receiver.Connections);
+    }
+
     [Fact]
     public async Task Without_the_lab_settings_other_ports_are_refused()
     {

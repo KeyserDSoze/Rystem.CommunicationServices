@@ -447,7 +447,14 @@ def terraform_variables(settings, existing_secrets, reverse_dns):
     return variables
 
 
-def chart_values(settings, outputs, registry, digests):
+def own_destinations(settings, outputs):
+    """What of the installation the chart cannot know and no webhook may lead to: its public addresses, the name
+    mail leaves from, and the API server, which lets the address of the pods in."""
+    egress = hostnames(settings).get("egress")
+    return [*sorted(outputs["addresses"].values()), *([egress] if egress else []), outputs["cluster"]["fqdn"]]
+
+
+def chart_values(settings, outputs, registry, digests, own=()):
     mail, database, market = settings["mail"], settings["database"], settings["marketplace"]
     providers = set(settings.get("dns_providers") or [])
     if settings.get("dns_provisioning_zone_ids"):
@@ -466,7 +473,7 @@ def chart_values(settings, outputs, registry, digests):
         "marketplace": {"enabled": market["enabled"], "hubUrl": market["hub_url"] or "",
                         "webhookKeyHeader": market["webhook_key_header"],
                         "entraClientId": market["entra_client_id"] or "", "emailTag": market["email_tag"]},
-        "webhooks": {"enabled": settings["webhooks"]["enabled"]},
+        "webhooks": {"enabled": settings["webhooks"]["enabled"], "refusedDestinations": list(own)},
         "features": {"emailTemplates": settings.get("email_templates", False),
                      "spfInclude": settings.get("spf_include") or "", "dnsProviders": sorted(providers)},
         "certificates": {"issuer": {"email": settings["acme_email"],
@@ -1003,7 +1010,8 @@ class Installer:
         self.prepare_namespace()
         self.install_cert_manager()
         self.install_keda()
-        values = chart_values(self.settings, outputs["helm_values"], outputs["registry"]["login_server"], digests)
+        values = chart_values(self.settings, outputs["helm_values"], outputs["registry"]["login_server"], digests,
+                              own_destinations(self.settings, outputs))
         self.run_seed_job(values)
         existing = self.existing_secrets(outputs["vault_id"])
         missing = sorted(set(SECRETS) - set(existing))

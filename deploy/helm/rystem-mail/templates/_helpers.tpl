@@ -59,6 +59,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $market := $v.marketplace.enabled -}}
 {{- /* Webhooks to customers (003): the portal encrypts signing secrets, one worker reads them and sends. */ -}}
 {{- $webhooks := $v.webhooks.enabled -}}
+{{- $refused := join "," (sortAlpha (uniq (compact (concat (values $v.hostnames) $v.webhooks.refusedDestinations)))) -}}
 {{- $azure := $v.azure -}}
 {{- $ids := $azure.identities -}}
 {{- $root := . -}}
@@ -115,6 +116,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- if $webhooks -}}
 {{- $_ := set $env "MailEvents__WebhooksEnabled" "true" -}}
 {{- $_ := set $env "MailEvents__SecretKeyId" "azure-1" -}}
+{{- $_ := set $env "MailEvents__RefusedDestinations" $refused -}}
 {{- $_ := set $secretEnv "MailEvents__SecretKey" "webhook-secret-key" -}}
 {{- end -}}
 {{- $_ := set $model "portal" (dict "image" "application" "profile" "Administration" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.portal "edge" "portalEdge" "unbound" true "secretRefs" $filterSecrets) -}}
@@ -154,7 +156,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $model "retention" (dict "image" "application" "profile" "Retention" "capabilities" (list "Postgres" "PostgresTenant" "PostgresOutboxRetention") "env" (dict "EmailOutbox__RetentionEnabled" "true") "secretEnv" (dict) "secretFiles" (dict)) -}}
 
 {{- if $webhooks -}}
-{{- $_ := set $model "webhooks" (dict "image" "application" "profile" "Webhooks" "capabilities" (list "Postgres" "PostgresTenant" "PostgresWebhookDispatch") "env" (dict "MailEvents__WebhookDispatchEnabled" "true" "MailEvents__SecretKeyId" "azure-1" "Scaling__MetricsEnabled" "true") "secretEnv" (dict "MailEvents__SecretKey" "webhook-secret-key") "secretFiles" (dict) "reader" $ids.secrets.webhooks "metricsPort" 8080 "backlogMetric" "rystem_webhook_backlog") -}}
+{{- $_ := set $model "webhooks" (dict "image" "application" "profile" "Webhooks" "capabilities" (list "Postgres" "PostgresTenant" "PostgresWebhookDispatch") "env" (dict "MailEvents__WebhookDispatchEnabled" "true" "MailEvents__SecretKeyId" "azure-1" "MailEvents__RefusedDestinations" $refused "Scaling__MetricsEnabled" "true") "secretEnv" (dict "MailEvents__SecretKey" "webhook-secret-key") "secretFiles" (dict) "reader" $ids.secrets.webhooks "metricsPort" 8080 "backlogMetric" "rystem_webhook_backlog") -}}
 {{- end -}}
 
 {{- /* Mail hosts. */ -}}

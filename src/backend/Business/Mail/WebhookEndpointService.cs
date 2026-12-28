@@ -10,7 +10,8 @@ public sealed record WebhookInput(string? Url, IReadOnlyList<string>? Types, boo
 }
 
 /// <param name="Lab">Lab only: private destinations and any port.</param>
-public sealed record WebhookRules(bool Lab);
+/// <param name="Refused">The installation's own names and addresses.</param>
+public sealed record WebhookRules(bool Lab, RefusedDestinations? Refused = null);
 
 /// <param name="Secret">The signing secret, returned this once; null unless the outcome is Done.</param>
 public sealed record WebhookSecretResult(WebhookOutcome Outcome, Guid Id, string? Secret)
@@ -71,8 +72,11 @@ public sealed class WebhookEndpointService(IWebhookEndpointStore store, IWebhook
     // Advisory: every attempt resolves and checks again. A name without an address yet is accepted, the test tells.
     private async Task<string?> AllowedAsync(string? text, CancellationToken ct)
     {
-        if (WebhookUrlRules.Parse(text, rules.Lab, rules.Lab) is not { } url) return null;
-        if (!rules.Lab && !(await resolver.ResolveAsync(url.IdnHost, ct)).All(PublicAddressPolicy.IsPublic)) return null;
+        if (WebhookUrlRules.Parse(text, rules.Lab, rules.Lab) is not { } url || rules.Refused?.Name(url.IdnHost) == true)
+            return null;
+        var addresses = await resolver.ResolveAsync(url.IdnHost, ct);
+        if (!rules.Lab && !addresses.All(PublicAddressPolicy.IsPublic)) return null;
+        if (rules.Refused is { } refused && await refused.AnyAsync(addresses, ct)) return null;
         return url.AbsoluteUri;
     }
 

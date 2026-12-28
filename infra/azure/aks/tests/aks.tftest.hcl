@@ -114,7 +114,7 @@ run "economy_without_mail" {
   }
 
   assert {
-    condition     = output.cluster.name == "acme-mail-aks" && output.helm_values.database.host == "server.postgres.database.azure.com" && output.helm_values.azure.dataProtectionKeyVersion == "cccccccccccccccccccccccccccccccc"
+    condition     = output.cluster.fqdn == "acme-mail-1a2b3c4d.hcp.westeurope.azmk8s.io" && output.cluster.name == "acme-mail-aks" && output.helm_values.database.host == "server.postgres.database.azure.com" && output.helm_values.azure.dataProtectionKeyVersion == "cccccccccccccccccccccccccccccccc"
     error_message = "The installer gets what the chart needs."
   }
 }

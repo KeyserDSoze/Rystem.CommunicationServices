@@ -1,8 +1,11 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Rystem.CommunicationServices.Applications.Email;
+using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Infrastructures.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
@@ -53,6 +56,27 @@ public sealed class WebhookConfigurationTests
     public void The_secret_key_is_a_key_of_its_own(string other) =>
         Assert.Throws<InvalidOperationException>(() => WebhookConfiguration.Protector(Config(
             (WebhookConfiguration.KeyId, "current"), (WebhookConfiguration.Key, Key), (other, Key))));
+
+    [Fact]
+    public void The_installations_own_names_reach_both_halves_and_a_list_that_cannot_be_read_stops_the_host()
+    {
+        static ServiceProvider Services(string listed)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(Config((WebhookConfiguration.Refused, listed)));
+            services.AddSingleton<IHostEnvironment>(new Environment("Production"));
+            services.AddSingleton<IHostResolver>(new FakeHostResolver());
+            services.AddSingleton(TimeProvider.System);
+            services.AddWebhooks();
+            return services.BuildServiceProvider();
+        }
+
+        using var provider = Services("portal.example.com,203.0.114.7");
+        Assert.True(provider.GetRequiredService<WebhookDestinationOptions>().Refused?.Name("portal.example.com"));
+        Assert.True(provider.GetRequiredService<WebhookRules>().Refused?.Name("portal.example.com"));
+        using var broken = Services("https://portal.example.com");
+        Assert.Throws<InvalidOperationException>(() => broken.GetRequiredService<WebhookDestinationOptions>());
+    }
 
     [Fact]
     public void Lab_destinations_are_refused_in_production()

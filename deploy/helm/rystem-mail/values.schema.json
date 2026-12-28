@@ -328,6 +328,13 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "refusedDestinations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^, ]+$"
+          }
         }
       }
     },

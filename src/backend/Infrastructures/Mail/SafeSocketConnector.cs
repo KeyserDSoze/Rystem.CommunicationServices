@@ -5,7 +5,7 @@ using Rystem.CommunicationServices.Domains.Mail;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
-public enum DestinationFailure { Dns, Address, Connect }
+public enum DestinationFailure { Dns, Address, Connect, Refused }
 
 public sealed class DestinationException(DestinationFailure failure) : Exception("The relay destination could not be used.")
 {
@@ -18,13 +18,16 @@ public sealed class SafeSocketConnector(IHostResolver resolver)
 {
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(10);
 
-    public async Task<Socket> ConnectAsync(string host, int port, bool allowPrivate, CancellationToken ct)
+    public async Task<Socket> ConnectAsync(string host, int port, bool allowPrivate, CancellationToken ct,
+        RefusedDestinations? refused = null)
     {
         IReadOnlyList<IPAddress> addresses = IPAddress.TryParse(host, out var literal)
             ? [literal] : await resolver.ResolveAsync(host, ct);
         if (addresses.Count == 0) throw new DestinationException(DestinationFailure.Dns);
         if (!allowPrivate && !addresses.All(PublicAddressPolicy.IsPublic))
             throw new DestinationException(DestinationFailure.Address);
+        if (refused is not null && await refused.AnyAsync(addresses, ct))
+            throw new DestinationException(DestinationFailure.Refused);
         foreach (var address in addresses.Take(4))
         {
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };

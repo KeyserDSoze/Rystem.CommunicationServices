@@ -116,7 +116,7 @@ As a sending application without a webhook receiver, I want the status API to sh
 **Destination safety**
 
 - **003-FR-017**: URLs MUST be absolute `https` with a DNS host name (no IP literal), no user information and no fragment, at most 2048 characters. **Proposed default (review)**: ports 443 and 8443 only. Names under `.svc`, `.local`, `.internal`, `.localhost` and `.home.arpa` are refused without being resolved.
-- **003-FR-018**: Before each request the host MUST be resolved; if any resolved address is not publicly routable the request is refused; the connection is made to a validated address with normal certificate and name validation; redirects, proxies and cookies are disabled; the response read is bounded and discarded. Azure's platform address `168.63.129.16` counts as not publicly routable.
+- **003-FR-018**: Before each request the host MUST be resolved; if any resolved address is not publicly routable the request is refused; the connection is made to a validated address with normal certificate and name validation; redirects, proxies and cookies are disabled; the response read is bounded and discarded. Azure's platform address `168.63.129.16` counts as not publicly routable. The installation's own public names, addresses and ranges, configured by the deployment, MUST be refused too, also under another name.
 - **003-FR-019**: Private destinations MAY be allowed only by an explicit lab setting that production startup rejects.
 
 **Redelivery, retention and access**

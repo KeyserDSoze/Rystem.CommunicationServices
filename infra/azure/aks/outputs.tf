@@ -2,6 +2,7 @@ output "cluster" {
   value = {
     name           = azurerm_kubernetes_cluster.this.name
     resource_group = azurerm_resource_group.this.name
+    fqdn           = azurerm_kubernetes_cluster.this.fqdn
   }
 }
 

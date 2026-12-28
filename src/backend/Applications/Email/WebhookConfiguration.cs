@@ -12,6 +12,7 @@ public static class WebhookConfiguration
 {
     public const string Enabled = "MailEvents:WebhooksEnabled", DispatchEnabled = "MailEvents:WebhookDispatchEnabled",
         KeyId = "MailEvents:SecretKeyId", Key = "MailEvents:SecretKey", Lab = "MailEvents:LabAllowPrivateDestinations",
+        Refused = "MailEvents:RefusedDestinations",
         Connection = "PostgresWebhookDispatch";
 
     public static bool Administers(IConfiguration configuration) => configuration.GetValue<bool>(Enabled);
@@ -50,10 +51,13 @@ public static class WebhookConfiguration
 
     public static IServiceCollection AddWebhooks(this IServiceCollection services)
     {
+        services.AddSingleton(sp => RefusedDestinations.Parse(sp.GetRequiredService<IConfiguration>()[Refused],
+            sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(sp => Destinations(sp.GetRequiredService<IConfiguration>(),
-            sp.GetRequiredService<IHostEnvironment>()));
+            sp.GetRequiredService<IHostEnvironment>()) with { Refused = sp.GetRequiredService<RefusedDestinations>() });
         services.AddSingleton<IWebhookSecretProtector>(sp => Protector(sp.GetRequiredService<IConfiguration>()));
-        services.AddSingleton(sp => new WebhookRules(sp.GetRequiredService<WebhookDestinationOptions>().AllowPrivate));
+        services.AddSingleton(sp => new WebhookRules(sp.GetRequiredService<WebhookDestinationOptions>().AllowPrivate,
+            sp.GetRequiredService<RefusedDestinations>()));
         services.AddSingleton<IWebhookEndpointStore, PostgresWebhookEndpointStore>();
         services.AddSingleton<WebhookEndpointService>();
         services.AddSingleton(sp => new PostgresWebhookDeliveryStore(DatabaseSources.Create(sp, Connection)));

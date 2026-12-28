@@ -93,6 +93,7 @@ mock_resource "azurerm_kubernetes_cluster" {
   defaults = {
     id              = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/mail-rg/providers/Microsoft.ContainerService/managedClusters/cluster"
     oidc_issuer_url = "https://westeurope.oic.prod-aks.azure.com/tenant/issuer/"
+    fqdn            = "acme-mail-1a2b3c4d.hcp.westeurope.azmk8s.io"
   }
 }
 

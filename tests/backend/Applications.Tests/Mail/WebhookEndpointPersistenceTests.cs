@@ -203,6 +203,24 @@ public sealed class WebhookEndpointPersistenceTests : PostgresHostFixture
         Assert.DoesNotContain(new Uri(url).Host, hooks.Resolver.Asked);
     }
 
+    [Theory]
+    [InlineData("portal.example.com")]
+    [InlineData("alias.example.com")]
+    [InlineData("direct.example.com")]
+    public async Task A_destination_that_is_the_installation_itself_is_not_saved(string host)
+    {
+        await using var hooks = await LabAsync();
+        hooks.Resolver.Records["portal.example.com"] = ["93.184.215.20"];
+        hooks.Resolver.Records["alias.example.com"] = ["93.184.215.20"];
+        hooks.Resolver.Records["direct.example.com"] = ["93.184.215.21"];
+        var service = new WebhookEndpointService(hooks.Endpoints, hooks.Protector, hooks.Resolver,
+            new WebhookRules(false, RefusedDestinations.Parse("portal.example.com,93.184.215.21", hooks.Resolver)));
+
+        var created = await service.CreateAsync(hooks.Actor, new($"https://{host}/a", null, false), Ct);
+
+        Assert.Equal(WebhookOutcome.UrlNotAllowed, created.Outcome);
+    }
+
     [Fact]
     public async Task Only_types_of_the_catalog_can_be_asked_for_and_a_name_without_an_address_yet_is_saved()
     {

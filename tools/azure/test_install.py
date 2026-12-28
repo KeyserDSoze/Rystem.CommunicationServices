@@ -138,7 +138,8 @@ class Cloud:
             return json.dumps({"terraform_version": "1.12.2"})
         if "output" in args:
             outputs = {
-                "cluster": {"name": "mail-aks", "resource_group": "mail-rg"},
+                "cluster": {"name": "mail-aks", "resource_group": "mail-rg",
+                            "fqdn": "mail-aks-1a2b.hcp.westeurope.azmk8s.io"},
                 "registry": {"name": "mailacr", "login_server": "mailacr.azurecr.io"},
                 "vault_id": VAULT_ID,
                 "addresses": {"portal": "203.0.113.1", "api": "203.0.113.2", "egress": "203.0.113.9",
@@ -488,12 +489,12 @@ class WebhookSettings(Installation):
     def test_webhooks_are_sent_unless_the_settings_say_otherwise(self):
         settings, values = self.settings_and_values()
         self.assertTrue(install.terraform_variables(settings, [], False)["webhooks"])
-        self.assertEqual({"enabled": True}, values["webhooks"])
+        self.assertEqual({"enabled": True, "refusedDestinations": []}, values["webhooks"])
         self.assertEqual({"autoscaling": True, "minReplicas": 1, "maxReplicas": 2}, values["services"]["webhooks"])
         self.write_settings(webhooks={"enabled": False})
         settings, values = self.settings_and_values()
         self.assertFalse(install.terraform_variables(settings, [], False)["webhooks"])
-        self.assertEqual({"enabled": False}, values["webhooks"])
+        self.assertEqual({"enabled": False, "refusedDestinations": []}, values["webhooks"])
 
     def test_the_setting_is_a_switch_and_holds_no_key(self):
         for given, expected in (({"enabled": "no"}, "webhooks.enabled"), ({"secret_key": "x" * 44}, "Unknown")):
@@ -509,6 +510,19 @@ class WebhookSettings(Installation):
         self.assertTrue(second["webhooks"])
         self.assertNotIn("webhook-secret-key", self.asked)
         self.assertTrue(self.cloud.releases[-1]["webhooks"]["enabled"], output)
+
+    def test_no_webhook_may_lead_to_the_installation_itself(self):
+        # The names under hostnames are the chart's own; the addresses, the egress name and the API server, which
+        # lets the address of the pods in, only the installer knows.
+        api_server = "mail-aks-1a2b.hcp.westeurope.azmk8s.io"
+        self.install()
+        self.assertEqual(["203.0.113.1", "203.0.113.2", "203.0.113.9", api_server],
+                         self.cloud.releases[-1]["webhooks"]["refusedDestinations"])
+        self.write_settings(mail={"enabled": True, "direct_delivery": True, "egress_check_url": "https://ip.example"})
+        self.install()
+        self.assertEqual(["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4", "203.0.113.9",
+                          "out.example.com", api_server],
+                         self.cloud.releases[-1]["webhooks"]["refusedDestinations"])
 
 
 class SellingSettings(Installation):

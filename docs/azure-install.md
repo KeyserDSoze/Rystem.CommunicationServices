@@ -209,7 +209,7 @@ First register the product at Licensing Hub and the sign-in app in Entra ID ([ma
 
 ### Webhooks
 
-Webhooks are on by default. A `webhooks` service sends them, one replica scaling up with the deliveries waiting; it may connect only to public addresses on TCP 443 and 8443. The key that encrypts signing secrets (`webhook-secret-key`) is created once in the Key Vault and read by the portal and that service alone. `{"webhooks": {"enabled": false}}` removes the service and hides the portal page; recorded events and stored webhooks stay. See [webhooks](webhooks.md).
+Webhooks are on by default. A `webhooks` service sends them, one replica scaling up with the deliveries waiting; it may connect only to public addresses on TCP 443 and 8443, and no webhook may lead to the installation itself (its names, its public addresses or the API server of the cluster). The key that encrypts signing secrets (`webhook-secret-key`) is created once in the Key Vault and read by the portal and that service alone. `{"webhooks": {"enabled": false}}` removes the service and hides the portal page; recorded events and stored webhooks stay. See [webhooks](webhooks.md).
 
 ### One-click DNS records
 

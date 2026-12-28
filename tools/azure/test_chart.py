@@ -800,10 +800,12 @@ class Webhooks(ChartTest):
 
     def test_the_portal_administers_and_one_worker_sends_each_with_its_own_part(self):
         objects = self.render(webhooked(mail=True, direct=True))
-        self.assertEqual(({"MailEvents__WebhooksEnabled": "true", "MailEvents__SecretKeyId": "azure-1"},
-                          self.KEY, False), self.settings(objects, "portal"))
-        self.assertEqual(({"MailEvents__WebhookDispatchEnabled": "true", "MailEvents__SecretKeyId": "azure-1"},
-                          self.KEY, True), self.settings(objects, "webhooks"))
+        own = ("api.example.com,imap.example.com,mx.example.com,portal.example.com,smtp.example.com,"
+               "user.example.com")
+        self.assertEqual(({"MailEvents__WebhooksEnabled": "true", "MailEvents__SecretKeyId": "azure-1",
+                           "MailEvents__RefusedDestinations": own}, self.KEY, False), self.settings(objects, "portal"))
+        self.assertEqual(({"MailEvents__WebhookDispatchEnabled": "true", "MailEvents__SecretKeyId": "azure-1",
+                           "MailEvents__RefusedDestinations": own}, self.KEY, True), self.settings(objects, "webhooks"))
         for name in ("api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery"):
             self.assertEqual(({}, {}, False), self.settings(objects, name), name)
         env = self.env(self.containers(self.workloads(objects)["webhooks"])["application"])
@@ -829,6 +831,17 @@ class Webhooks(ChartTest):
         for name, policy in policies.items():
             if name not in ("webhooks", "default-deny", "cluster-dns"):
                 self.assertNotIn(8443, self.internet_ports(policy), name)
+
+    def test_both_halves_refuse_the_names_and_addresses_of_the_installation(self):
+        document = webhooked(mail=True, webhooks={"enabled": True, "refusedDestinations":
+                                                  ["203.0.113.1", "cluster.example.azmk8s.io", "api.example.com"]})
+        objects = self.render(document)
+        expected = ",".join(sorted([
+            "portal.example.com", "api.example.com", "user.example.com", "mx.example.com", "imap.example.com",
+            "smtp.example.com", "203.0.113.1", "cluster.example.azmk8s.io"]))
+        for name in ("portal", "webhooks"):
+            env = self.env(self.containers(self.workloads(objects)[name])["application"])
+            self.assertEqual(expected, env["MailEvents__RefusedDestinations"], name)
 
     def test_the_sender_scales_on_its_own_backlog(self):
         objects = self.render(webhooked())

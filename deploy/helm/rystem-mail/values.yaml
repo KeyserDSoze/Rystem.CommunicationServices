@@ -111,6 +111,9 @@ marketplace:
 # Signed webhooks that tell customers' applications what happens to their messages (docs/webhooks.md).
 webhooks:
   enabled: false
+  # Public names, addresses and ranges of the installation itself that no webhook may lead to, besides the names
+  # under hostnames. The installer adds its public addresses and the name of the API server.
+  refusedDestinations: []
 
 certificates:
   issuer:
