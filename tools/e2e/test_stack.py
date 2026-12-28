@@ -1,4 +1,5 @@
 """Static checks of the local stack: per-run secrets, loopback only, private files."""
+import ipaddress
 import json
 import shutil
 import socket
@@ -94,7 +95,17 @@ class Compose(unittest.TestCase):
             "--profile", "tools", "config", "--format", "json"], capture_output=True, text=True)
         if output.returncode:
             raise AssertionError(output.stderr)
-        cls.services = json.loads(output.stdout)["services"]
+        configuration = json.loads(output.stdout)
+        cls.services, cls.networks = configuration["services"], configuration["networks"]
+
+    def test_an_address_docker_chooses_is_never_one_a_service_was_given(self):
+        # A service that runs only now and then must find its address free.
+        [ipam] = self.networks["stack"]["ipam"]["config"]
+        chosen = ipaddress.ip_network(ipam["ip_range"])
+        given = [service["networks"]["stack"]["ipv4_address"] for service in self.services.values()
+                 if (service.get("networks", {}).get("stack") or {}).get("ipv4_address")]
+        self.assertIn("10.213.0.17", given)
+        self.assertEqual([], [address for address in given if ipaddress.ip_address(address) in chosen])
 
     def test_ports_are_published_on_loopback_only(self):
         published = {name: [port["host_ip"] for port in service.get("ports", [])] for name, service in self.services.items()}

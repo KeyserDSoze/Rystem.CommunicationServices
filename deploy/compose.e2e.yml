@@ -682,6 +682,8 @@ networks:
     ipam:
       config:
         - subnet: ${RYSTEM_SUBNET:?}.0/24
+          # Docker chooses from the upper half, so that it never takes an address a service was given above.
+          ip_range: ${RYSTEM_SUBNET:?}.128/25
 
 volumes:
   database:
