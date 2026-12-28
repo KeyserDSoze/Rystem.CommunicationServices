@@ -6,6 +6,7 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Scanning;
 using Rystem.CommunicationServices.Infrastructures.Storage;
 using Rystem.CommunicationServices.MailHost.Hosting;
 
@@ -75,7 +76,11 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         await signing.ValidateHostAsync(database, cancellationToken);
 
         var policy = services.GetRequiredService<DomainAdmissionPolicy>();
-        signer = new QueuedSigner(new CurrentDkimSigner(signing, new DkimMimeSigner(protector), policy));
+        // Without content storage, submitted messages and those with attachments wait for a host that has it.
+        var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction());
+        var spool = content is null ? null : OutboundSpoolConfiguration.Create(configuration);
+        var scanner = ContentScannerConfiguration.Create(configuration);
+        signer = new QueuedSigner(new CurrentDkimSigner(signing, new DkimMimeSigner(protector), policy, spool));
         var lookup = services.GetRequiredService<IDnsLookup>();
         var own = new OwnAddresses(options.LocalAddresses);
         var network = new DirectNetwork(options.Port, options.Lab, own, DirectTimeouts.Default);
@@ -83,12 +88,10 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         var transport = new Router(Relay(configuration, environment, trust), new DirectDeliveryTransport(lookup, network, trust));
         var credentials = EmailDeliveryConfiguration.CreateProtector(configuration);
         var node = new DeliveryNode(options.NodeName, options.LocalAddresses);
-        // Without content storage, submitted messages wait for a host that has it.
-        var content = ContentStorageConfiguration.Create(configuration, environment.IsProduction());
-        DeliveryService Service(IReadOnlyCollection<TransportKind> kinds) => new(store, new MimeKitEmailComposer(policy),
+        DeliveryService Service(IReadOnlyCollection<TransportKind> kinds) => new(store, new MimeKitEmailComposer(policy, spool),
             signer, transport, policy, TimeProvider.System, credentials,
             EmailDeliveryConfiguration.Destinations(configuration, environment), null, store, node, kinds,
-            new PostgresSubmittedContentReader(store, content));
+            new PostgresSubmittedContentReader(store, content), content: content, scanner: scanner);
         var direct = options.Kinds.Contains(TransportKind.Direct);
         var delivery = Service(options.Kinds);
         // What it claims while another host can send direct mail and this one cannot.

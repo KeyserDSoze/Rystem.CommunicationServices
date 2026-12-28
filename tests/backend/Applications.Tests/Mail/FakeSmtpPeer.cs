@@ -46,6 +46,8 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
     public PeerDrop Stall { get; set; }
     public long? Size { get; set; }
     public TimeSpan FinalReplyDelay { get; set; }
+    /// <summary>A message too large to keep in the test: it is written to this file and not listed.</summary>
+    public string? SaveTo { get; set; }
     /// <summary>Who connected, one for each connection.</summary>
     public IReadOnlyList<IPEndPoint> Clients { get { lock (clients) return clients.ToArray(); } }
     /// <summary>Replies by verb (GREETING, EHLO, AUTH, MAIL, RCPT, DATA, END) or "RCPT:address".</summary>
@@ -141,6 +143,14 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
                         await WriteAsync(stream, ready);
                         if (!ready.StartsWith('3')) break;
                         if (Drop == PeerDrop.DuringData) { await ReadLineAsync(stream); return; }
+                        if (SaveTo is { } path)
+                        {
+                            await SaveAsync(stream, path);
+                            if (Drop == PeerDrop.FinalReply) return;
+                            await HoldAsync(PeerDrop.FinalReply);
+                            await WriteAsync(stream, Replies.GetValueOrDefault("END", "250 2.0.0 Ok: queued"));
+                            break;
+                        }
                         var data = new MemoryStream();
                         while (await ReadLineAsync(stream) is { } body && body != ".")
                             data.Write(Encoding.Latin1.GetBytes((body.StartsWith("..", StringComparison.Ordinal) ? body[1..] : body) + "\r\n"));
@@ -166,6 +176,44 @@ public sealed class FakeSmtpPeer : IAsyncDisposable
         }
         // A client that refuses the certificate or gives up closes the connection.
         catch (Exception ex) when (ex is IOException or AuthenticationException or SocketException or OperationCanceledException) { }
+    }
+
+    // The message in the file as it was before dot stuffing. Without pipelining nothing follows its end.
+    private async Task SaveAsync(Stream stream, string path)
+    {
+        await using var file = File.Create(path);
+        var buffer = new byte[64 * 1024];
+        var output = new byte[64 * 1024];
+        bool lineStart = true, dotted = false, ending = false;
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, stopping.Token);
+            if (read == 0) throw new IOException("The message did not end.");
+            var length = 0;
+            foreach (var value in buffer.AsSpan(0, read))
+            {
+                if (ending && value == '\n')
+                {
+                    await file.WriteAsync(output.AsMemory(0, length), stopping.Token);
+                    return;
+                }
+                if (ending) throw new IOException("A dot on its own line was not followed by its end.");
+                if (lineStart && !dotted && value == '.')
+                {
+                    dotted = true;
+                    continue;
+                }
+                if (dotted && lineStart && value == '\r')
+                {
+                    ending = true;
+                    continue;
+                }
+                output[length++] = value;
+                lineStart = value == '\n';
+                dotted = false;
+            }
+            await file.WriteAsync(output.AsMemory(0, length), stopping.Token);
+        }
     }
 
     private Task HoldAsync(PeerDrop phase) =>

@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using System.Security.Cryptography;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -62,23 +61,16 @@ public sealed class DirectDeliveryTransport(IDnsLookup lookup, DirectNetwork net
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(beginHandoff);
         if (request.Direct is not { } route) return Unsent(request, RecipientState.Deferred, "not_configured");
-        var bytes = request.Email.CopyMime();
-        try
-        {
-            var format = FormatOptions.Default.Clone();
-            format.NewLineFormat = NewLineFormat.Dos;
-            format.EnsureNewLine = true;
-            using var message = MailKitEmailTransport.Load(bytes, format, request);
-            var domains = request.Recipients.Select(x => x[(x.LastIndexOf('@') + 1)..].ToLowerInvariant()).Distinct().ToArray();
-            if (message is null || domains.Length != 1)
-                return Unsent(request, RecipientState.Failed, "invalid_message");
-            return await DeliverAsync(new Outgoing(request, route, message, format, bytes.Length), domains[0], beginHandoff, ct);
-        }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        var format = StoredMime.Format();
+        using var wire = await MailKitEmailTransport.LoadAsync(request, format, CancellationToken.None);
+        var domains = request.Recipients.Select(x => x[(x.LastIndexOf('@') + 1)..].ToLowerInvariant()).Distinct().ToArray();
+        if (wire is null || domains.Length != 1)
+            return Unsent(request, RecipientState.Failed, "invalid_message");
+        return await DeliverAsync(new Outgoing(request, route, wire.Message, format, wire.Length), domains[0], beginHandoff, ct);
     }
 
     private sealed record Outgoing(DeliveryRequest Request, DirectRoute Route, MimeMessage Message, FormatOptions Format,
-        int Size);
+        long Size);
 
     /// <param name="Final">No other host or address is tried.</param>
     /// <param name="Plain">The upgrade to TLS failed: one session in clear text follows.</param>

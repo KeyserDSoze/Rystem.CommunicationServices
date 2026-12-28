@@ -45,7 +45,34 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
         return signed;
     }
 
+    /// <summary>A composed message with attachments is parsed where it is in the spool, signed, and written into the
+    /// spool again, so that it is never held whole (001-FR-015).</summary>
+    public async Task<IOutboundMime> SignSpooledAsync(Stream mime, OutboundSpool spool, DkimProtectedKey key,
+        DkimKeyIdentity expectedIdentity, string expectedFrom, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(mime);
+        ArgumentNullException.ThrowIfNull(spool);
+        ArgumentNullException.ThrowIfNull(expectedIdentity);
+        if (mime.Length is 0 or > OutboundEmail.MaximumAttachmentMimeBytes || !expectedIdentity.IsValid())
+            throw new ArgumentException("Invalid MIME input or signing identity.");
+        using var message = await MimeMessage.LoadAsync(mime, persistent: true, ct);
+        ValidateMessage(message, expectedIdentity, expectedFrom);
+        AddSignature(message, key, expectedIdentity, () => message.Prepare(EncodingConstraint.SevenBit));
+        return await spool.WriteAsync((target, token) => message.WriteToAsync(StoredMime.Format(), target, token),
+            OutboundEmail.MaximumAttachmentMimeBytes, ct);
+    }
+
     private byte[] Sign(MimeMessage message, DkimProtectedKey key, DkimKeyIdentity expectedIdentity, Action prepare, int maximum)
+    {
+        AddSignature(message, key, expectedIdentity, prepare);
+        using var output = new MemoryStream();
+        message.WriteTo(StoredMime.Format(), output);
+        if (output.Length > maximum)
+            throw new ArgumentException("Signed MIME exceeds the configured bound.");
+        return output.ToArray();
+    }
+
+    private void AddSignature(MimeMessage message, DkimProtectedKey key, DkimKeyIdentity expectedIdentity, Action prepare)
     {
         using var rsa = protector.Open(key, expectedIdentity);
         var privateBytes = rsa.ExportPkcs8PrivateKey();
@@ -58,14 +85,8 @@ public sealed class DkimMimeSigner(DkimKeyProtector protector)
                 BodyCanonicalizationAlgorithm = DkimCanonicalizationAlgorithm.Relaxed,
                 QueryMethod = "dns/txt"
             };
-            var options = StoredMime.Format();
             prepare();
-            signer.Sign(options, message, SignedHeaders);
-            using var output = new MemoryStream();
-            message.WriteTo(options, output);
-            if (output.Length > maximum)
-                throw new ArgumentException("Signed MIME exceeds the configured bound.");
-            return output.ToArray();
+            signer.Sign(StoredMime.Format(), message, SignedHeaders);
         }
         finally { CryptographicOperations.ZeroMemory(privateBytes); }
     }

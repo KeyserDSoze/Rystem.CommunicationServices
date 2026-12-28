@@ -5,6 +5,7 @@ using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Infrastructures.Administration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Infrastructures.Mail;
+using Rystem.CommunicationServices.Infrastructures.Scanning;
 using Rystem.CommunicationServices.Infrastructures.Storage;
 
 namespace Rystem.CommunicationServices.Applications.Email;
@@ -55,12 +56,15 @@ public sealed class OutboxDispatchHostedService(IConfiguration configuration,ISe
         var policy=services.GetRequiredService<DomainAdmissionPolicy>();
         // Without content storage, messages submitted over SMTP wait for a dispatcher that has it.
         var content=ContentStorageConfiguration.Create(configuration,environment.IsProduction());
-        dispatcher=new DeliveryService(store,new MimeKitEmailComposer(policy),
-            new CurrentDkimSigner(signing,new DkimMimeSigner(protector),policy),
+        // Messages with attachments are written and signed on disk, never held whole.
+        var spool=content is null?null:OutboundSpoolConfiguration.Create(configuration);
+        dispatcher=new DeliveryService(store,new MimeKitEmailComposer(policy,spool),
+            new CurrentDkimSigner(signing,new DkimMimeSigner(protector),policy,spool),
             new MailKitEmailTransport(relay,services.GetRequiredService<SafeSocketConnector>(),
                 services.GetService<SmtpAdditionalTrust>()),
             policy,TimeProvider.System,credentials,services.GetRequiredService<RelayDestinationRules>(),
-            submitted:new PostgresSubmittedContentReader(store,content));
+            submitted:new PostgresSubmittedContentReader(store,content),content:content,
+            scanner:ContentScannerConfiguration.Create(configuration));
         await base.StartAsync(cancellationToken);
     }
 

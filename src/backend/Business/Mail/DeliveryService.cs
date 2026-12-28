@@ -20,7 +20,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     IDeliveryTransport transport, DomainAdmissionPolicy policy, TimeProvider clock,
     ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null,
     IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null,
-    ISubmittedContentReader? submitted = null, TimeSpan? handoffBudget = null)
+    ISubmittedContentReader? submitted = null, TimeSpan? handoffBudget = null, IContentStore? content = null,
+    IContentScanner? scanner = null)
 {
     public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
@@ -81,19 +82,24 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         DeliveryRoute route;
         RelayEndpoint? relay;
         string? returnPath = null;
-        SignedOutboundEmail? signed = null;
-        using (var preparation = Linked(PreparationBudget, stoppingToken))
+        // A message with attachments is spooled; both are released when the attempt ends.
+        using var emails = new Emails();
+        var expected = OutboundEnvelope.TryCreate(lease.Message, policy);
+        var files = expected is { Stored: false, Attachments.Count: > 0 };
+        // Reading, scanning and signing large content takes what its size takes: a second more for each MiB.
+        var allowed = PreparationBudget + TimeSpan.FromSeconds((expected?.Attachments.Sum(x => x.Length) ?? 0) / (1024 * 1024));
+        using (var preparation = Linked(allowed, stoppingToken))
         {
-            var expected = OutboundEnvelope.TryCreate(lease.Message, policy);
-            OutboundEmail? unsigned = null;
             // A directly delivered message keeps the date of its acceptance at every attempt.
+            var date = sending?.AcceptedAt ?? clock.GetUtcNow();
             try
             {
-                unsigned = expected is null or { Stored: true } ? null
-                    : composer.Compose(lease.Message, sending?.AcceptedAt ?? clock.GetUtcNow());
+                emails.Unsigned = expected is null or { Stored: true } || files ? null
+                    : composer.Compose(lease.Message, date);
             }
             catch (Exception) { }
-            if (expected is null || !expected.Stored && (unsigned is null || !expected.Matches(unsigned.Envelope)))
+            if (expected is null || !lease.Attachments.Select(x => x.Descriptor).SequenceEqual(expected.Attachments) ||
+                !expected.Stored && !files && (emails.Unsigned is null || !expected.Matches(emails.Unsigned.Envelope)))
                 return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
 
             try
@@ -122,26 +128,43 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 try
                 {
                     content = submitted is null ? new(null) : await submitted.ReadAsync(lease.Reference, preparation.Token);
-                    if (content.Mime is { } mime) unsigned = new OutboundEmail(expected, mime);
+                    if (content.Mime is { } mime) emails.Unsigned = new OutboundEmail(expected, mime);
                 }
                 catch (Exception) { content = new(null); }
-                if (unsigned is null)
+                if (emails.Unsigned is null)
                     return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, content.Failure);
+            }
+            // Read after the route too: it costs a scan and the whole content.
+            else if (files)
+            {
+                var (composed, state, reason) = await ComposeFilesAsync(lease, date, preparation.Token);
+                if (composed is null)
+                    return stoppingToken.IsCancellationRequested ? await ReleaseAsync(lease)
+                        : await FinishAsync(lease, lease.Ordinals, state, reason);
+                emails.Unsigned = composed;
+                if (!expected.Matches(composed.Envelope))
+                    return await FinishAsync(lease, lease.Ordinals, RecipientState.Failed, "permanent_failure");
             }
 
             try
             {
                 preparation.Token.ThrowIfCancellationRequested();
-                signed = await signer.SignAsync(lease.Message, unsigned!, preparation.Token);
+                emails.Signed = await signer.SignAsync(lease.Message, emails.Unsigned!, preparation.Token);
                 preparation.Token.ThrowIfCancellationRequested();
-                if (signed is not null && (!signed.Revision.Matches(lease.Message.Fence) ||
-                    !expected.Matches(signed.Email.Envelope))) signed = null;
+                if (emails.Signed is { } produced)
+                {
+                    if (!produced.Revision.Matches(lease.Message.Fence) || !expected.Matches(produced.Email.Envelope))
+                        emails.Discard();
+                    // The unsigned copy of a spooled message is not kept while it is sent.
+                    else if (!ReferenceEquals(produced.Email, emails.Unsigned)) emails.Unsigned!.Dispose();
+                }
             }
-            catch (Exception) { signed = null; }
+            catch (Exception) { emails.Discard(); }
         }
         // Nothing has left and nothing was attempted: the next worker takes it without losing an attempt.
         if (stoppingToken.IsCancellationRequested) return await ReleaseAsync(lease);
-        if (signed is null) return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "signing_unavailable");
+        if (emails.Signed is not { } signed)
+            return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "signing_unavailable");
 
         var recipients = signed.Email.Envelope.Recipients;
         if (lease.Ordinals.Any(x => x > recipients.Count))
@@ -172,8 +195,10 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 refused = true;
                 return null;
             }
-            // The fence renewed the lease for seven minutes, which outlasts either budget and the recording of the result.
-            if (sending is not null) handoff.CancelAfter(DirectSessionBudget);
+            // The fence renewed the lease, which outlasts either budget and the recording of the result.
+            if (sending is not null)
+                handoff.CancelAfter(current.Email.Envelope.Attachments.Count == 0 ? DirectSessionBudget
+                    : DirectSessionBudget + OutboundEmail.ExtraSendTime(current.Email.Length));
             else if (OutboundEmail.ExtraSendTime(current.Email.Length) is var extra && extra > TimeSpan.Zero)
                 handoff.CancelAfter(budget + extra);
             return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
@@ -212,6 +237,53 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         }).ToArray();
         return await RecordAsync(lease, outcomes, result?.Reason ?? (result is null ? "connection_lost" : null),
             DispatchCycleResult.RecoveryRequired);
+    }
+
+    /// <summary>Scans what still owes a scan and writes the message from its stored content (001-FR-018).</summary>
+    private async Task<(OutboundEmail? Email, RecipientState State, string Reason)> ComposeFilesAsync(DeliveryLease lease,
+        DateTimeOffset date, CancellationToken ct)
+    {
+        (OutboundEmail?, RecipientState, string) Waits(string reason) => (null, RecipientState.Deferred, reason);
+        if (content is null) return Waits("content_unavailable");
+        try
+        {
+            foreach (var file in lease.Attachments.Where(x => x.ScanPending))
+            {
+                var outcome = ContentScanOutcome.Unavailable;
+                if (scanner is not null)
+                    await using (var stored = await content.OpenReadAsync(file.Content, 0, ct))
+                        outcome = await scanner.ScanAsync(stored, ct);
+                if (outcome == ContentScanOutcome.Unavailable) return Waits("scanner_unavailable");
+                var infected = outcome == ContentScanOutcome.Infected;
+                await store.RecordScanAsync(lease.Reference, file.UploadId, infected, ct);
+                if (infected) return (null, RecipientState.Failed, "attachment_rejected");
+            }
+            var email = await composer.ComposeAsync(lease.Message, date, lease.Attachments
+                .Select(x => new AttachmentContent(x.Descriptor, token => content.OpenReadAsync(x.Content, 0, token)))
+                .ToArray(), ct);
+            return email is null ? (null, RecipientState.Failed, "permanent_failure") : (email, default, "");
+        }
+        catch (ContentIntegrityException) { return Waits("content_unreadable"); }
+        // The store, the disk of the spool or the time: none of them says anything about the message.
+        catch (Exception) { return Waits("content_unavailable"); }
+    }
+
+    private sealed class Emails : IDisposable
+    {
+        public OutboundEmail? Unsigned { get; set; }
+        public SignedOutboundEmail? Signed { get; set; }
+
+        public void Discard()
+        {
+            Signed?.Email.Dispose();
+            Signed = null;
+        }
+
+        public void Dispose()
+        {
+            Discard();
+            Unsigned?.Dispose();
+        }
     }
 
     private bool IsEligible(DeliveryLease lease, DkimHandoffRevision revision) =>

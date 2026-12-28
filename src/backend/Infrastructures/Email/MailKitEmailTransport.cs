@@ -29,90 +29,87 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
         ArgumentNullException.ThrowIfNull(beginHandoff);
         // A unit reserved for direct delivery is never handed to a relay.
         if(request.Direct is not null) return Unsent(request,RecipientState.Deferred,"not_configured");
-        var bytes=request.Email.CopyMime();
+        var format=StoredMime.Format();
+        // Local work only: a cancelled attempt is answered below, after it.
+        using var wire=await LoadAsync(request,format,CancellationToken.None);
+        if(wire is null) return Unsent(request,RecipientState.Failed,"invalid_message");
+        var message=wire.Message;
+        // A saved relay is never replaced by the deployment relay.
+        var deployment=request.Relay is null?options:null;
+        if(request.Relay is null && deployment is null) return Unsent(request,RecipientState.Deferred,"not_configured");
+        var dsn=deployment?.DsnReturnPath is not null;
+
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(handoffTimeout??HandoffTimeout);
+        using var boundary=new DataBoundary();
+        using var client=new SessionClient(boundary)
+        {
+            Timeout=(int)(handoffTimeout??HandoffTimeout).TotalMilliseconds,
+            SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
+            CheckCertificateRevocation=true,
+            DeliveryStatusNotificationType=dsn?DeliveryStatusNotificationType.HeadersOnly:DeliveryStatusNotificationType.Unspecified
+        };
+        SmtpAdditionalTrust.Apply(client,trust);
+        Socket? socket=null;
         try
         {
-            var format=FormatOptions.Default.Clone();
-            format.NewLineFormat=NewLineFormat.Dos;
-            format.EnsureNewLine=true;
-            using var message=Load(bytes,format,request);
-            if(message is null) return Unsent(request,RecipientState.Failed,"invalid_message");
-            // A saved relay is never replaced by the deployment relay.
-            var deployment=request.Relay is null?options:null;
-            if(request.Relay is null && deployment is null) return Unsent(request,RecipientState.Deferred,"not_configured");
-            var dsn=deployment?.DsnReturnPath is not null;
-
-            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(handoffTimeout??HandoffTimeout);
-            using var boundary=new DataBoundary();
-            using var client=new SessionClient(boundary)
-            {
-                Timeout=(int)(handoffTimeout??HandoffTimeout).TotalMilliseconds,
-                SslProtocols=SslProtocols.Tls12 | SslProtocols.Tls13,
-                CheckCertificateRevocation=true,
-                DeliveryStatusNotificationType=dsn?DeliveryStatusNotificationType.HeadersOnly:DeliveryStatusNotificationType.Unspecified
-            };
-            SmtpAdditionalTrust.Apply(client,trust);
-            Socket? socket=null;
+            var authenticating=false;
             try
             {
-                var authenticating=false;
-                try
+                ct.ThrowIfCancellationRequested();
+                if(request.Relay is { } relay)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if(request.Relay is { } relay)
-                    {
-                        if(connector is null) return Unsent(request,RecipientState.Deferred,"not_configured");
-                        // Every resolved address is checked, and the connection goes to the checked one.
-                        socket=await connector.ConnectAsync(relay.Host,relay.Port,relay.AllowPrivate,deadline.Token);
-                        await client.ConnectAsync(socket,relay.Host,relay.Port,
-                            relay.Tls==RelayTlsMode.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
-                            deadline.Token);
-                    }
-                    else
-                    {
-                        await client.ConnectAsync(deployment!.Host,deployment.Port,
-                            deployment.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
-                            deadline.Token);
-                    }
-                    if(!client.IsSecure) return Unsent(request,RecipientState.Deferred,"tls_failed");
-                    authenticating=true;
-                    if(request.Relay is { } saved) await client.AuthenticateAsync(saved.Username,saved.Password,deadline.Token);
-                    else if(deployment!.Username is not null)
-                        await client.AuthenticateAsync(deployment.Username,deployment.Password!,deadline.Token);
-                    // Check the final capability set after TLS and optional authentication.
-                    if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn))
-                        return Unsent(request,RecipientState.Deferred,"dsn_unsupported");
-                    if(!CanCarry(client,message))
-                        return Unsent(request,RecipientState.Failed,"encoding_unsupported");
+                    if(connector is null) return Unsent(request,RecipientState.Deferred,"not_configured");
+                    // Every resolved address is checked, and the connection goes to the checked one.
+                    socket=await connector.ConnectAsync(relay.Host,relay.Port,relay.AllowPrivate,deadline.Token);
+                    await client.ConnectAsync(socket,relay.Host,relay.Port,
+                        relay.Tls==RelayTlsMode.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
+                        deadline.Token);
                 }
-                // Nothing has been offered yet, so even a permanent reply here is worth another attempt.
-                catch(Exception ex)
+                else
                 {
-                    var reply=ex as SmtpCommandException;
-                    return Unsent(request,RecipientState.Deferred,SetupReason(ex,authenticating),
-                        reply is null?null:(int)reply.StatusCode,SmtpReplyClassifier.EnhancedStatus(reply?.Message));
+                    await client.ConnectAsync(deployment!.Host,deployment.Port,
+                        deployment.Tls==SmtpRelayTls.StartTls?SecureSocketOptions.StartTls:SecureSocketOptions.SslOnConnect,
+                        deadline.Token);
                 }
-
-                // The durable fence; its failure belongs to the caller.
-                var grant=await beginHandoff(ct);
-                // Connecting and signing in had their time; a large message now gets what its size takes.
-                if(grant is not null && OutboundEmail.ExtraSendTime(bytes.Length) is var extra && extra>TimeSpan.Zero)
-                {
-                    var sending=(handoffTimeout??HandoffTimeout)+extra;
-                    client.Timeout=(int)sending.TotalMilliseconds;
-                    deadline.CancelAfter(sending);
-                }
-                var result=grant is null?new DeliveryResult(false,[],"not_started")
-                    :await TransmitAsync(client,boundary,format,message,request,deployment,grant,deadline.Token);
-                // A final reply is already recorded; a failing QUIT cannot undo it.
-                try { if(client.IsConnected) await client.DisconnectAsync(true,deadline.Token); }
-                catch(Exception) { }
-                return result;
+                if(!client.IsSecure) return Unsent(request,RecipientState.Deferred,"tls_failed");
+                authenticating=true;
+                if(request.Relay is { } saved) await client.AuthenticateAsync(saved.Username,saved.Password,deadline.Token);
+                else if(deployment!.Username is not null)
+                    await client.AuthenticateAsync(deployment.Username,deployment.Password!,deadline.Token);
+                // Check the final capability set after TLS and optional authentication.
+                if(dsn && !client.Capabilities.HasFlag(SmtpCapabilities.Dsn))
+                    return Unsent(request,RecipientState.Deferred,"dsn_unsupported");
+                if(!CanCarry(client,message))
+                    return Unsent(request,RecipientState.Failed,"encoding_unsupported");
+                if(client.MaxSize>0 && wire.Length>client.MaxSize)
+                    return Unsent(request,RecipientState.Rejected,"message_too_large",552,"5.3.4");
             }
-            finally { socket?.Dispose(); }
+            // Nothing has been offered yet, so even a permanent reply here is worth another attempt.
+            catch(Exception ex)
+            {
+                var reply=ex as SmtpCommandException;
+                return Unsent(request,RecipientState.Deferred,SetupReason(ex,authenticating),
+                    reply is null?null:(int)reply.StatusCode,SmtpReplyClassifier.EnhancedStatus(reply?.Message));
+            }
+
+            // The durable fence; its failure belongs to the caller.
+            var grant=await beginHandoff(ct);
+            // Connecting and signing in had their time; a large message now gets what its size takes.
+            if(grant is not null && OutboundEmail.ExtraSendTime(wire.Length) is var extra && extra>TimeSpan.Zero)
+            {
+                var sending=(handoffTimeout??HandoffTimeout)+extra;
+                client.Timeout=(int)sending.TotalMilliseconds;
+                deadline.CancelAfter(sending);
+            }
+            var result=grant is null?new DeliveryResult(false,[],"not_started")
+                :await TransmitAsync(client,boundary,format,message,request,deployment,grant,deadline.Token);
+            // A final reply is already recorded; a failing QUIT cannot undo it.
+            try { if(client.IsConnected) await client.DisconnectAsync(true,deadline.Token); }
+            catch(Exception) { }
+            return result;
         }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        finally { socket?.Dispose(); }
     }
 
     private static async Task<DeliveryResult> TransmitAsync(SessionClient client,DataBoundary boundary,FormatOptions format,
@@ -184,30 +181,60 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
     internal static bool CanCarry(SmtpClient client,MimeMessage message) =>
         message is not StoredMimeMessage { EightBit: true } || client.Capabilities.HasFlag(SmtpCapabilities.EightBitMime);
 
+    /// <summary>A message as MailKit sends it. It reads what it was loaded from, so both end together.</summary>
+    internal sealed class Wire(MimeMessage message,long length,Stream? view,byte[]? copy) : IDisposable
+    {
+        public MimeMessage Message => message;
+        public long Length => length;
+
+        public void Dispose()
+        {
+            message.Dispose();
+            view?.Dispose();
+            if(copy is not null) CryptographicOperations.ZeroMemory(copy);
+        }
+    }
+
     // Only the exact composed or stored representation, signed, is offered to a relay.
-    internal static MimeMessage? Load(byte[] bytes,FormatOptions format,DeliveryRequest request)
+    internal static async Task<Wire?> LoadAsync(DeliveryRequest request,FormatOptions format,CancellationToken ct)
     {
         var envelope=request.Email.Envelope;
         if(request.Recipients.Count==0 || request.Recipients.Any(x=>!envelope.Recipients.Contains(x,StringComparer.Ordinal)))
             return null;
-        if(envelope.Stored) return LoadStored(bytes,envelope);
-        if(!IsSevenBitWire(bytes)) return null;
+        if(envelope.Stored)
+        {
+            var bytes=request.Email.CopyMime();
+            if(LoadStored(bytes,envelope) is { } stored) return new(stored,bytes.Length,null,bytes);
+            CryptographicOperations.ZeroMemory(bytes);
+            return null;
+        }
+        // Parsed where it is: a large message is never held whole.
+        var view=request.Email.Open();
         MimeMessage? message=null;
+        var loaded=false;
         try
         {
-            using var input=new MemoryStream(bytes,writable:false);
-            message=MimeMessage.Load(input);
-            if(MatchesEnvelope(message,envelope))
+            if(!await IsSevenBitWireAsync(view,ct)) return null;
+            view.Position=0;
+            message=await MimeMessage.LoadAsync(view,persistent:true,ct);
+            if(!MatchesEnvelope(message,envelope) || !await MatchesBodyAsync(message.Body,envelope,ct)) return null;
+            // Do not hand a representation to SMTP that already changed during parsing.
+            using var expected=request.Email.Open();
+            using var comparison=new Comparison(expected);
+            await message.WriteToAsync(format,comparison,ct);
+            if(!comparison.Same) return null;
+            loaded=true;
+            return new(message,view.Length,view,null);
+        }
+        catch(FormatException) { return null; }
+        finally
+        {
+            if(!loaded)
             {
-                // Do not hand a representation to SMTP that already changed during parsing.
-                using var roundtrip=new MemoryStream();
-                message.WriteTo(format,roundtrip);
-                if(roundtrip.ToArray().AsSpan().SequenceEqual(bytes)) return message;
+                message?.Dispose();
+                view.Dispose();
             }
         }
-        catch(FormatException) { }
-        message?.Dispose();
-        return null;
     }
 
     // The submitted header was checked at acceptance; here only what a signature, one author and no Bcc require.
@@ -278,26 +305,146 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
         }
     }
 
-    private static bool IsSevenBitWire(byte[] bytes)
+    private static async Task<bool> IsSevenBitWireAsync(Stream wire,CancellationToken ct)
     {
-        if(bytes.Length<2 || bytes[^2]!=13 || bytes[^1]!=10) return false;
+        var buffer=new byte[64*1024];
         var lineLength=0;
-        for(var i=0;i<bytes.Length;i++)
+        bool carriage=false,ended=false;
+        int read;
+        while((read=await wire.ReadAsync(buffer,ct))>0)
         {
-            var b=bytes[i];
-            if(b==13)
+            for(var i=0;i<read;i++)
             {
-                if(i+1>=bytes.Length || bytes[i+1]!=10 || lineLength>998) return false;
-                lineLength=0;
-                i++;
-            }
-            else
-            {
-                if(b!=9 && b is <32 or >126) return false;
-                lineLength++;
+                var b=buffer[i];
+                if(carriage)
+                {
+                    if(b!=10) return false;
+                    carriage=false;
+                    ended=true;
+                    lineLength=0;
+                    continue;
+                }
+                ended=false;
+                if(b==13)
+                {
+                    if(lineLength>998) return false;
+                    carriage=true;
+                }
+                else
+                {
+                    if(b!=9 && b is <32 or >126) return false;
+                    lineLength++;
+                }
             }
         }
+        return ended;
+    }
+
+    // What is written must be the message, byte for byte.
+    private sealed class Comparison(Stream expected) : Stream
+    {
+        private readonly byte[] scratch=new byte[64*1024];
+        private bool differs;
+
+        public bool Same => !differs && expected.Position==expected.Length;
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => expected.Position;
+        public override long Position { get => expected.Position; set => throw new NotSupportedException(); }
+
+        public override void Write(ReadOnlySpan<byte> written)
+        {
+            while(!differs && !written.IsEmpty)
+            {
+                var count=expected.Read(scratch,0,Math.Min(scratch.Length,written.Length));
+                if(count==0 || !written[..count].SequenceEqual(scratch.AsSpan(0,count))) differs=true;
+                else written=written[count..];
+            }
+        }
+
+        public override void Write(byte[] buffer,int offset,int count) => Write(buffer.AsSpan(offset,count));
+        public override Task WriteAsync(byte[] buffer,int offset,int count,CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset,count),cancellationToken).AsTask();
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken cancellationToken=default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer,int offset,int count) => throw new NotSupportedException();
+        public override long Seek(long offset,SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    // The composed body alone, or in multipart/mixed followed by exactly the accepted files.
+    private static async Task<bool> MatchesBodyAsync(MimeEntity? body,OutboundEnvelope envelope,CancellationToken ct)
+    {
+        if(envelope.Attachments.Count==0) return IsComposedBody(body);
+        if(body is not Multipart mixed || !mixed.ContentType.IsMimeType("multipart","mixed") || !IsPlainContainer(mixed) ||
+            mixed.Count!=envelope.Attachments.Count+1 || !IsComposedBody(mixed[0])) return false;
+        for(var i=0;i<envelope.Attachments.Count;i++)
+            if(mixed[i+1] is not MimePart part || !await IsAttachmentAsync(part,envelope.Attachments[i],ct)) return false;
         return true;
+    }
+
+    private static bool IsPlainContainer(Multipart parts) =>
+        string.IsNullOrEmpty(parts.Preamble) && string.IsNullOrEmpty(parts.Epilogue) &&
+        parts.Headers.Count==1 && parts.Headers[0].Id==HeaderId.ContentType;
+
+    // The declared name and type, and the content itself: what is decoded has the accepted length and digest.
+    private static async Task<bool> IsAttachmentAsync(MimePart part,AttachmentDescriptor descriptor,CancellationToken ct)
+    {
+        if(part.Headers.Count!=3 || part.ContentTransferEncoding!=ContentEncoding.Base64 || part.Content is null ||
+            part.Headers.Count(h=>h.Id==HeaderId.ContentType)!=1 ||
+            part.Headers.Count(h=>h.Id==HeaderId.ContentTransferEncoding)!=1 ||
+            !string.Equals(part.ContentType.MimeType,descriptor.MediaType,StringComparison.OrdinalIgnoreCase) ||
+            part.ContentType.Parameters.Count!=0 ||
+            part.ContentDisposition is not { Disposition: ContentDisposition.Attachment, Parameters.Count: 1 } disposition ||
+            !string.Equals(disposition.FileName,descriptor.FileName,StringComparison.Ordinal)) return false;
+        using var digest=new DigestStream();
+        await part.Content.DecodeToAsync(digest,ct);
+        return digest.Length==descriptor.Length && digest.Hex()==descriptor.Sha256;
+    }
+
+    private sealed class DigestStream : Stream
+    {
+        private readonly IncrementalHash hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private long length;
+
+        public string Hex() => Convert.ToHexStringLower(hash.GetCurrentHash());
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => length;
+        public override long Position { get => length; set => throw new NotSupportedException(); }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            hash.AppendData(buffer);
+            length+=buffer.Length;
+        }
+
+        public override void Write(byte[] buffer,int offset,int count) => Write(buffer.AsSpan(offset,count));
+        public override Task WriteAsync(byte[] buffer,int offset,int count,CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset,count),cancellationToken).AsTask();
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken cancellationToken=default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer,int offset,int count) => throw new NotSupportedException();
+        public override long Seek(long offset,SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing) hash.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     private static bool MatchesEnvelope(MimeMessage message,OutboundEnvelope envelope)
@@ -325,7 +472,7 @@ public sealed class MailKitEmailTransport(SmtpRelayOptions? options, SafeSocketC
             envelope.OneClick && !string.Equals(message.Headers[HeaderId.ListUnsubscribePost]?.Trim(),
                 UnsubscribeHeaders.OneClick,StringComparison.Ordinal))
             return false;
-        return IsComposedBody(message.Body);
+        return true;
     }
 
     // Bare mailboxes only, so no display name or group can carry another address.

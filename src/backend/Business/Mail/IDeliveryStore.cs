@@ -10,9 +10,19 @@ public sealed record DeliveryReference(Guid TenantId, Guid MessageId, Guid Deliv
 }
 
 /// <param name="Ordinals">Positions, from 1, of the envelope recipients still waiting for a result.</param>
+/// <param name="ScanPending">The organization requires a malware scan and this content has not passed one.</param>
+public sealed record DeliveryAttachment(Guid UploadId, AttachmentDescriptor Descriptor, ContentReference Content,
+    bool ScanPending)
+{
+    public override string ToString() => "DeliveryAttachment [redacted]";
+}
+
 public sealed record DeliveryLease(DeliveryReference Reference, TransportKind Kind, int Attempts,
     IReadOnlyList<int> Ordinals, [property: JsonIgnore] OutboxLease Message)
 {
+    /// <summary>The files of the message, in the order they were accepted.</summary>
+    [JsonIgnore] public IReadOnlyList<DeliveryAttachment> Attachments { get; init; } = [];
+
     public override string ToString() => "DeliveryLease [redacted]";
 }
 
@@ -32,6 +42,9 @@ public interface IDeliveryStore
     Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct);
     /// <returns>Null when the lease no longer holds.</returns>
     Task<DeliveryRoute?> RouteAsync(DeliveryReference reference, CancellationToken ct);
+    /// <summary>Records the scan of one attachment of the leased message.</summary>
+    Task<bool> RecordScanAsync(DeliveryReference reference, Guid uploadId, bool infected, CancellationToken ct) =>
+        Task.FromResult(false);
     /// <returns>The return-path label when the unit's relay sends an aligned envelope sender, otherwise null.</returns>
     Task<string?> ReturnPathLabelAsync(DeliveryReference reference, CancellationToken ct);
     /// <returns>Null when nothing may be handed off; the store may already have finished the unit.</returns>
