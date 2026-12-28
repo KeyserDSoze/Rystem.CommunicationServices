@@ -255,6 +255,12 @@ namespace Rystem.CommunicationServices.Client
         ContentStorageUnavailable = 32,
         StorageCapacityExceeded = 33,
     }
+    public sealed class RystemOperationCanceledException : System.OperationCanceledException
+    {
+        public RystemOperationCanceledException(System.Threading.CancellationToken cancellationToken = default) { }
+        public string? IdempotencyKey { get; init; }
+        public bool MayHaveBeenAccepted { get; init; }
+    }
     public sealed class SendReceipt
     {
         public SendReceipt() { }

@@ -41,13 +41,24 @@ public sealed class RystemEmailClient : IRystemEmailClient, IDisposable
         ArgumentNullException.ThrowIfNull(message);
         var idempotencyKey = message.IdempotencyKey is { } chosen ? IdempotencyKey.Require(chosen) : IdempotencyKey.New();
         var body = RequestJson.Message(message);
-        var apiKey = await settings.KeyAsync(cancellationToken).ConfigureAwait(false);
-        return await transport.ExecuteAsync(new ServiceCall<SendReceipt>
+        var outcome = new Outcome();
+        try
         {
-            Method = HttpMethod.Post, Path = Messages, ApiKey = apiKey, IdempotencyKey = idempotencyKey,
-            Content = () => Json(body), Succeeded = status => status == HttpStatusCode.Accepted,
-            Read = root => ResponseJson.Receipt(root, idempotencyKey)
-        }, new Outcome(), cancellationToken).ConfigureAwait(false);
+            var apiKey = await settings.KeyAsync(cancellationToken).ConfigureAwait(false);
+            return await transport.ExecuteAsync(new ServiceCall<SendReceipt>
+            {
+                Method = HttpMethod.Post, Path = Messages, ApiKey = apiKey, IdempotencyKey = idempotencyKey,
+                Content = () => Json(body), Succeeded = status => status == HttpStatusCode.Accepted,
+                Read = root => ResponseJson.Receipt(root, idempotencyKey)
+            }, outcome, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new RystemOperationCanceledException(cancellationToken)
+            {
+                IdempotencyKey = idempotencyKey, MayHaveBeenAccepted = outcome.MayHaveBeenAccepted
+            };
+        }
     }
 
     /// <inheritdoc/>

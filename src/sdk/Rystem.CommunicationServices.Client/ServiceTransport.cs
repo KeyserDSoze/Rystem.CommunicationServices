@@ -33,9 +33,35 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
     // A page of 100 events of at most 8 KiB each.
     private const int MaximumAnswerBytes = 1024 * 1024;
 
-    public Task<T> ExecuteAsync<T>(ServiceCall<T> call, Outcome outcome, CancellationToken ct) => AttemptAsync(call, outcome, ct);
+    /// <summary>Repeats a call that failed temporarily: the same key and bytes, after the longer of the backoff and
+    /// what the service asks, as long as the next attempt can start before the deadline.</summary>
+    public async Task<T> ExecuteAsync<T>(ServiceCall<T> call, Outcome outcome, CancellationToken ct)
+    {
+        var started = settings.Time.GetTimestamp();
+        for (var attempt = 1; ; attempt++)
+        {
+            var remaining = settings.OperationTimeout - settings.Time.GetElapsedTime(started);
+            var timeout = call.Timeout ?? settings.RequestTimeout;
+            try
+            {
+                return await AttemptAsync(call, outcome, remaining < timeout ? remaining : timeout, ct).ConfigureAwait(false);
+            }
+            catch (RystemApiException error) when (error.Transient && attempt < settings.MaxAttempts)
+            {
+                if (error.RetryAfter > settings.MaxRetryAfter) throw;
+                var delay = Backoff(attempt);
+                if (error.RetryAfter is { } asked && asked > delay) delay = asked;
+                if (settings.Time.GetElapsedTime(started) + delay >= settings.OperationTimeout) throw;
+                await Task.Delay(delay, settings.Time, ct).ConfigureAwait(false);
+            }
+        }
+    }
 
-    private async Task<T> AttemptAsync<T>(ServiceCall<T> call, Outcome outcome, CancellationToken ct)
+    // About 1, 2, 4 seconds, spread so that clients that failed together do not return together.
+    private static TimeSpan Backoff(int attempt) =>
+        TimeSpan.FromSeconds((1 << (attempt - 1)) * (0.8 + Random.Shared.NextDouble() * 0.4));
+
+    private async Task<T> AttemptAsync<T>(ServiceCall<T> call, Outcome outcome, TimeSpan limit, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(call.Method, new Uri(settings.BaseAddress, call.Path));
         request.Headers.Authorization = new("Bearer", call.ApiKey);
@@ -43,8 +69,9 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
         call.Headers?.Invoke(request.Headers);
         request.Content = call.Content?.Invoke();
         var sent = request.RequestUri!;
-        using var timeout = new CancellationTokenSource(call.Timeout ?? settings.RequestTimeout, settings.Time);
+        using var timeout = new CancellationTokenSource(limit > TimeSpan.Zero ? limit : TimeSpan.Zero, settings.Time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        ct.ThrowIfCancellationRequested();
         var before = outcome.MayHaveBeenAccepted;
         // Until an answer says otherwise, what left may have arrived.
         outcome.MayHaveBeenAccepted = true;
@@ -56,7 +83,8 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             status = response.StatusCode;
             if (response.RequestMessage?.RequestUri is { } reached && reached != sent)
                 throw Unreadable(call, outcome, status,
-                    "The Rystem email client was redirected: the HttpClient it was given must not follow redirects.");
+                    "The Rystem email client was redirected: the HttpClient it was given must not follow redirects.",
+                    transient: false);
             var succeeded = call.Succeeded(response.StatusCode);
             var body = await ReadAsync(response.Content, succeeded ? MaximumAnswerBytes : MaximumErrorBytes, linked.Token)
                 .ConfigureAwait(false);
@@ -101,16 +129,16 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
                 : "The Rystem email API could not be reached.", ex)
             {
                 StatusCode = status, IdempotencyKey = call.IdempotencyKey,
-                MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted
+                MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted, Transient = true
             };
         }
     }
 
-    private static RystemApiException Unreadable<T>(ServiceCall<T> call, Outcome outcome, HttpStatusCode? status, string message) =>
-        new(message)
+    private static RystemApiException Unreadable<T>(ServiceCall<T> call, Outcome outcome, HttpStatusCode? status, string message,
+        bool transient = true) => new(message)
         {
             StatusCode = status, IdempotencyKey = call.IdempotencyKey,
-            MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted
+            MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted, Transient = transient
         };
 
     /// <summary>A refusal with one of these codes stored nothing; any other timeout or server failure may have.</summary>
@@ -126,7 +154,10 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             IdempotencyKey = call.IdempotencyKey,
             MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted,
             Variable = refusal.Variable, MaximumRecipients = refusal.MaximumRecipients, Window = refusal.Window,
-            RawWindow = refusal.RawWindow
+            RawWindow = refusal.RawWindow,
+            Transient = refusal.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.GatewayTimeout || refusal.ErrorCode == RystemErrorCode.UploadInProgress
         };
 
     private RystemApiException Refusal<T>(ServiceCall<T> call, HttpResponseMessage response, byte[]? body)

@@ -130,4 +130,22 @@ public sealed class RystemApiException : Exception
 
     /// <summary>The window as the service wrote it.</summary>
     public string? RawWindow { get; init; }
+
+    /// <summary>Whether the same request may succeed later.</summary>
+    internal bool Transient { get; init; }
+}
+
+/// <summary>The caller cancelled a send. It says whether the message may have been accepted meanwhile and which key
+/// sends it again without a duplicate.</summary>
+public sealed class RystemOperationCanceledException : OperationCanceledException
+{
+    /// <summary>A cancellation without details.</summary>
+    public RystemOperationCanceledException(CancellationToken cancellationToken = default)
+        : base("The send was cancelled.", cancellationToken) { }
+
+    /// <summary>The idempotency key of the send.</summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>True when some attempt may have reached the service without a definitive refusal.</summary>
+    public bool MayHaveBeenAccepted { get; init; }
 }

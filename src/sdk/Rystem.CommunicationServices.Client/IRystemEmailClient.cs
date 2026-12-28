@@ -3,9 +3,12 @@ namespace Rystem.CommunicationServices.Client;
 /// <summary>Sends email and follows it through the public API of Rystem Communication Services. Thread safe.</summary>
 public interface IRystemEmailClient
 {
-    /// <summary>Submits a message. Success means the service accepted it for delivery, not that it was delivered.</summary>
+    /// <summary>Submits a message. Success means the service accepted it for delivery, not that it was delivered.
+    /// Temporary failures are retried with the same idempotency key and the same bytes. The client never sends a message
+    /// again because of its status.</summary>
     /// <exception cref="ArgumentException">The message cannot be sent as it is; nothing was sent.</exception>
     /// <exception cref="RystemApiException">The service refused it, or could not be reached.</exception>
+    /// <exception cref="RystemOperationCanceledException">The token was cancelled.</exception>
     Task<SendReceipt> SendAsync(EmailMessage message, CancellationToken cancellationToken = default);
 
     /// <summary>The status of a message sent with this API key. An unknown one is a 404
