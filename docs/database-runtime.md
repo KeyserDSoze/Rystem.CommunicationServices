@@ -805,7 +805,7 @@ The two new logins have no table privilege. `rystem_content_retention` can do no
 | --- | --- |
 | `EmailAttachments:Enabled` | uploads and `attachments` in send requests, on the public API host; the portal reads it too. Needs `ContentStorage:Mode`, a content key and `ConnectionStrings:PostgresEmailUpload` |
 | `EmailAttachments:UploadLifetimeHours` | how long an upload can be named, 1 to 72, default 24 |
-| `ContentStorage:*` | [where content is kept and its key](mailboxes.md), the same for every process that reads it |
+| `ContentStorage:*` | [where content is kept and its key](content-storage.md), the same for every process that reads it |
 | `ContentScanner:Clamd:Host` and `Port`, or `SocketPath` | clamd, on the public API host, the dispatcher and the delivery hosts |
 | `ContentScanner:Clamd:TimeoutSeconds` | one scan, default 60 |
 | `EmailOutbox:SpoolDirectory` | an absolute private folder for messages with files while they are sent; default below the temporary folder. Allow 150 MiB for each message dispatched at once |

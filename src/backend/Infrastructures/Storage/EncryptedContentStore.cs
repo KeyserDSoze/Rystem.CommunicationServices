@@ -1,5 +1,8 @@
 using Rystem.CommunicationServices.Infrastructures.Cloud;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using Amazon.Runtime;
+using Amazon.S3;
 using Azure.Storage.Blobs;
 using Microsoft.Extensions.Configuration;
 using Rystem.CommunicationServices.Business.Mail;
@@ -246,8 +249,34 @@ public static class ContentStorageConfiguration
                 .Credential(configuration["ContentStorage:Azure:ManagedIdentityClientId"]);
             return new AzureBlobContentBackend(new BlobContainerClient(uri, credential));
         }
-        throw new InvalidOperationException("ContentStorage:Mode is Local or AzureManagedIdentity.");
+        if (mode.Equals("S3Compatible", StringComparison.Ordinal)) return S3(configuration);
+        throw new InvalidOperationException("ContentStorage:Mode is Local, AzureManagedIdentity or S3Compatible.");
     }
+
+    /// <summary>An endpoint and credentials the operator names: no ambient credential chain.</summary>
+    private static S3ContentBackend S3(IConfiguration configuration)
+    {
+        var region = configuration["ContentStorage:S3:Region"];
+        var bucket = configuration["ContentStorage:S3:Bucket"];
+        var access = configuration["ContentStorage:S3:AccessKey"];
+        var secret = configuration["ContentStorage:S3:SecretKey"];
+        if (!Uri.TryCreate(configuration["ContentStorage:S3:Endpoint"], UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != Uri.UriSchemeHttps || endpoint.HostNameType != UriHostNameType.Dns || endpoint.IsLoopback ||
+            endpoint.UserInfo.Length > 0 || endpoint.AbsolutePath != "/" || endpoint.Query.Length > 0 ||
+            endpoint.Fragment.Length > 0 || !Matches(region, @"\A[a-z0-9][a-z0-9-]{0,62}\z") ||
+            !Matches(bucket, @"\A[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z") || !Matches(access, @"\A[!-~]{3,128}\z") ||
+            !Matches(secret, @"\A[!-~]{8,256}\z"))
+            throw new InvalidOperationException(
+                "ContentStorage:S3 needs an HTTPS Endpoint by name, a Region, a Bucket, an AccessKey and a SecretKey.");
+        return new S3ContentBackend(new AmazonS3Client(new BasicAWSCredentials(access, secret), new AmazonS3Config
+        {
+            ServiceURL = endpoint.AbsoluteUri, AuthenticationRegion = region, ForcePathStyle = true,
+            MaxErrorRetry = 2, Timeout = TimeSpan.FromMinutes(2)
+        }), bucket!);
+    }
+
+    private static bool Matches(string? value, string pattern) =>
+        value is not null && Regex.IsMatch(value, pattern, RegexOptions.CultureInvariant);
 
     private sealed class Deleter(IContentObjectBackend backend) : IContentDeleter
     {

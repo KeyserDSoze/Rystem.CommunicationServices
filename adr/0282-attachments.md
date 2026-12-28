@@ -69,4 +69,4 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 - The concurrency and time bounds are per process, not for the installation.
 - The upload, dispatch and delivery pods hold the content key and reach the scanner; the portal learns only whether a scanner is configured; the cleanup pod can delete objects and has no key.
 - Upgrading needs the migration (schemas 77 to 79), the role scripts again and two new passwords, and application and workers restarted together.
-- Not built: an S3-compatible content store, resumable upload, inline images, downloads. Not tried against a real clamd, Azure Blob Storage, a real relay with large messages or under load (tasks T110 to T114).
+- Not built: resumable upload, inline images, downloads. Not tried against Azure Blob Storage, Amazon S3, a real relay with large messages or under load (tasks T110 to T114).

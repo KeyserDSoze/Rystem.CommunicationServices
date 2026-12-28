@@ -54,7 +54,7 @@ Message bytes are encrypted by the process before they are written, and read bac
 
 | Setting | Meaning |
 |---|---|
-| `ContentStorage__Mode` | `Local` or `AzureManagedIdentity`. |
+| `ContentStorage__Mode` | `Local`, `AzureManagedIdentity` or `S3Compatible` ([content storage](content-storage.md)). |
 | `ContentStorage__Local__Path` | Absolute folder, the same volume for every process that handles mail, writable by UID 1654. |
 | `ContentStorage__Local__AllowInProduction` | `true` accepts one server and one backed-up volume. Required for `Local` in production. |
 | `ContentStorage__Azure__ContainerUri` | HTTPS address of a private Blob container. |
