@@ -772,3 +772,11 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 Nothing is checked until a [content filter](content-filtering.md) is configured, but the grants are needed also without one.
 
 By hand: apply `deploy/database/roles/rystem_outbox_enqueue.sql`, `rystem_tenant.sql` and `rystem_mail_submit.sql` again. `rystem_outbox_enqueue` gets `rystem_api_key_outbox_replay`, `rystem_api_key_content_refused` and `rystem_api_key_content_precheck`, `rystem_tenant` gets `rystem_admin_outbox_test_replay`, `rystem_admin_content_refused` and `rystem_admin_content_precheck`, `rystem_mail_submit` gets `rystem_submit_content_refused`. A process refuses a role with more or less. Rolling back means restoring the backup.
+
+### Schema 76: signed webhooks (ADR 0281)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it now needs `RYSTEM_WEBHOOK_DISPATCH_PASSWORD` for the new login `rystem_webhook_dispatch`, also where [webhooks](webhooks.md) stay off) and `provision.sh grant` with the same optional variables as before, copy the updated `admin-nginx.conf` and start the new images of every process together.
+
+Nothing is sent until webhooks are turned on. Events recorded before the upgrade can be sent with a replay while they are kept (30 days).
+
+By hand: apply every file under `deploy/database/roles/` again. `rystem_webhook_dispatch` gets exactly `roles/rystem_webhook_dispatch.sql` (four functions, no table); `rystem_tenant` gets the ten `rystem_webhook_*` functions of administration. A process refuses a role with more or less. Rolling back means restoring the backup.

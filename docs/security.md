@@ -209,7 +209,7 @@ Update (#151, ADR 0123): private Compose reference uses explicit preprovisioned 
 
 Production dispatch (#166, ADR 0137) requires both `EmailSmtp__Username` and `EmailSmtp__Password` in addition to the explicit host, port and mandatory TLS mode. Only Development and Testing hosts may use the existing unauthenticated isolated relay fixtures. No configuration flag bypasses this production check. Dispatch remains opt-in; credential validity and server policy must be checked independently with the relay probe. The SMTP adapter never falls back to anonymous delivery after authentication failure.
 
-Worker telemetry (#175, ADR 0146): .NET Meter `Rystem.CommunicationServices.Workers` emits `rystem.email.worker.cycles` and `rystem.email.worker.duration` (seconds) for dispatch, retention, DNS refresh and local DSN intake, and `rystem.sending.automatic_pauses` for organizations paused automatically ([sending limits](../specs/015-sending-limits/spec.md)), without labels. Fixed worker/outcome labels only. The DSN completed cycle includes time waiting for a connection and does not mean a report was applied; dispatch worked does not mean delivery. No identifiers, payloads, exception details, tracing, exporter or public endpoint. Idle polling delay excluded. Configure private collection independently.
+Worker telemetry (#175, ADR 0146): .NET Meter `Rystem.CommunicationServices.Workers` emits `rystem.email.worker.cycles` and `rystem.email.worker.duration` (seconds) for dispatch, retention, DNS refresh and local DSN intake, and `rystem.sending.automatic_pauses` for organizations paused automatically ([sending limits](../specs/015-sending-limits/spec.md)), without labels; the webhook dispatcher also counts `rystem.webhooks.attempts` by outcome alone ([webhooks](webhooks.md)). Fixed worker/outcome labels only. The DSN completed cycle includes time waiting for a connection and does not mean a report was applied; dispatch worked does not mean delivery. No identifiers, payloads, exception details, tracing, exporter or public endpoint. Idle polling delay excluded. Configure private collection independently.
 
 Opt-in aggregate metrics exporter (#177, ADR 0148). See [telemetry](telemetry.md); no traces, logs or automatic instrumentation.
 
@@ -287,3 +287,14 @@ The search text in PostgreSQL is message content in clear for the database: prot
 ## Services inside an organization (specification 014)
 
 [Services](../specs/014-organization-services/spec.md) (ADR 0277) separate the applications of one customer, not their administrators: row security stays by organization, and every administrator of an organization manages all of its services. The boundary between services is enforced by the database: every domain, sender, group, key, grant, template, mailbox, alias and message names its service, it cannot change, and each reference between them includes it in the foreign key, so an API key can be granted and can use only the senders of its own service. An archived service takes no new item and no new mail. Suppressions, sending limits and abuse measures are shared by the services of an organization.
+
+## Webhooks (specification 003)
+
+[Webhooks](webhooks.md) (ADR 0281) make the platform send requests to addresses customers choose.
+
+- **Public destinations only.** `https` with a DNS name on 443 or 8443, checked when saved and at every attempt: any address that is not public refuses the request and the connection goes to a checked address, with certificate and name validation. No redirect, proxy, cookie or reuse; 10 seconds; the answer is bounded and discarded. Restrict egress too: the chart lets the dispatcher reach public addresses on those two ports.
+- **Signing secrets** are random, shown once and stored encrypted with a key of their own. The portal encrypts and never gets them back; only the dispatcher reads them.
+- **Least privilege.** The dispatcher's role executes four functions and reads no table. Administration checks the current administrator of the organization.
+- **Little is sent and kept.** No content; the recipient's address only when asked for. Of an answer only time, status, duration and a fixed failure category, for 30 days. Logs and metrics hold no URL, address or secret.
+
+Open: no independent security review, no deployed egress check, one secret key without rotation in place.

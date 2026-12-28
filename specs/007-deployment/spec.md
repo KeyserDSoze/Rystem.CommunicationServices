@@ -218,7 +218,7 @@ Chosen so work is not blocked; not approved product decisions.
 | 007-PD-14 | Local and Kubernetes object storage is SeaweedFS S3 for tests; production clusters use an external S3-compatible store that passes conformance. |
 | 007-PD-15 | Order: AKS (owner decision 2026-12-26), then AWS and Google Cloud. |
 | 007-PD-16 | Drain deadlines are settings (1–600 s): 120 s by default for MX, delivery and the web dispatcher, 30 s for submission and IMAP; the platform stop timeout is longer. |
-| 007-PD-17 | After the MVP, the webhook sender of feature 003 runs as its own Container Apps worker (runtime profile `Webhooks`, one replica, no ingress, own identity and database role). |
+| 007-PD-17 | The webhook sender of feature 003 runs as its own worker (runtime profile `Webhooks`, no ingress, own identity and database role); on AKS it scales with the deliveries waiting ([ADR 0281](../../adr/0281-signed-webhooks.md)). |
 | 007-PD-18 | Economy data tier: PostgreSQL Burstable B1ms (32 GiB, 35-day point-in-time restore), Basic registry, locally redundant blob storage, local Terraform state. A larger database SKU is a configuration change. |
 | 007-PD-19 | The application is told not to require authenticated DNS data: the resolver rejects invalid DNSSEC, and unsigned customer zones stay usable. |
 | 007-PD-20 | **Owner decision 2026-12-25**: optional mail server on one VM (`Standard_B2as_v2`). Proposed (review): Docker Compose under systemd, deployment through run command, Let's Encrypt HTTP-01 on the VM, relay as the way out unless `direct_delivery` is on. It replaces the external host of 007-PD-03 and the bounce-only listener of 007-FR-017 for this installation. |

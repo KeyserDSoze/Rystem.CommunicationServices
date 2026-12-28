@@ -106,9 +106,9 @@ The current repository has Docker packaging and a substantial Azure Terraform fo
 | Multi-tenancy and administration | Organization and tenant administration, database isolation controls, sender and API-key administration. | Extend the functional model to mailbox users, inbound domains and mailbox authorization. |
 | Domain and DNS | DNS ownership proof, periodic refresh, SPF/DMARC diagnostics and DKIM publication verification. | Automated tenant DNS writes, provider-specific authorization and inbound MX lifecycle. |
 | DKIM | Protected key lifecycle, rotation/revocation, DNS publication checks and signing integrated with dispatch. | Production key custody, deployment acceptance and operational lifecycle evidence. |
-| Outbound API | Opt-in REST submission and metadata-only status, idempotency, durable outbox and suppression; plain-text and HTML alternatives. | Attachments, Cc/Bcc decisions and public webhooks. |
+| Outbound API | Opt-in REST submission and metadata-only status, idempotency, durable outbox and suppression; plain-text and HTML alternatives. | Attachments and Cc/Bcc decisions. |
 | Delivery | MailKit transport to a configured authenticated TLS relay; isolated Postfix acceptance labs. | Production relay acceptance and production direct-MX adapter/operations. |
-| Feedback | Trusted DSN parsing, private collector channel, bounce and suppression handling. | Customer-facing webhook delivery and general inbound email. |
+| Feedback | Trusted DSN parsing, private collector channel, bounce and suppression handling. | General inbound email. |
 | TLS | Backend TLS configuration and reviewed certificate staging/renewal helpers. | Complete ACME issuance, scheduling, activation, monitoring and rollback. |
 | Mailboxes | None. | Inbound MTA, mailbox storage and lifecycle, IMAP and mailbox API. |
 | Deployment | Docker artifacts and Azure Terraform foundation. | Phased Kubernetes, AWS and Google Cloud deployment and live acceptance. |

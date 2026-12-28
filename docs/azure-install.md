@@ -168,12 +168,13 @@ Required: `subscription_id`, `location`, `name` (3–20 lowercase letters, digit
 | `email_templates` | `true` offers [email templates](#email-templates). |
 | `content_filter` | Outgoing mail is [checked for spam and abuse](content-filtering.md) by rspamd, on by default: `enabled`, `reject_score`, `refuse_when_unavailable`, `url`, `secret_header`, `overrides`. |
 | `marketplace` | `{"enabled": true, "hub_url": ..., "entra_client_id": ...}` [sells the installation on the Azure Marketplace](#sell-on-the-azure-marketplace); `webhook_key_header` only if the hub does not use `X-API-Key`; `email_tag` only if the hub does not call sent e-mail `email_sent`. |
+| `webhooks` | [Signed webhooks](webhooks.md) that tell customers' applications about their messages, on by default: `{"enabled": false}` turns them off. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. |
 | `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. |
 | `cluster` | `kubernetes_version` (1.34–1.36), `sku_tier` (`Free` or `Standard`), `zones`, `system_pool` (`vm_size`, `min_count`, `max_count`, `os_disk_size_gb`), `user_pool` (the same, for a separate application pool; default none). |
 | `database` | `sku`, `storage_mb`, `high_availability` (needs a `GP_` or `MO_` size and two zones), `pool_size` (connections per capability and replica, default 3), `max_connections` (needed only for a size the installer does not know). |
-| `services` | Per service (`portal`, `api`, `user`, `dispatch`, `dns`, `retention`, `mx`, `imap`, `submission`, `delivery`, `clamav`, `rspamd`): `autoscaling`, `min_replicas`, `max_replicas`, `cpu_target`, `connections_target`, `backlog_target`; for `clamav` also `storage`, `storage_class`. |
+| `services` | Per service (`portal`, `api`, `user`, `dispatch`, `dns`, `retention`, `mx`, `imap`, `submission`, `delivery`, `clamav`, `rspamd`, `webhooks`): `autoscaling`, `min_replicas`, `max_replicas`, `cpu_target`, `connections_target`, `backlog_target`; for `clamav` also `storage`, `storage_class`. |
 | `resources` | Container `requests` and `limits` per service, and for `edge`, `unbound`, `job`. |
 | `high_availability` | Spread replicas over nodes and zones. |
 | `log_daily_quota_gb` | Daily cap of application logs, kept 30 days; `null` disables them. |
@@ -206,6 +207,10 @@ Run the installer again. The grant job also grants the template send functions a
 
 First register the product at Licensing Hub and the sign-in app in Entra ID ([marketplace](marketplace.md#set-it-up)). `hub_url` is public HTTPS on port 443. The installer asks once for the hub API key, the webhook key, the signing secret and the client secret (or reads `RYSTEM_MARKETPLACE_HUB_API_KEY`, `RYSTEM_MARKETPLACE_WEBHOOK_KEY`, `RYSTEM_MARKETPLACE_SIGNING_SECRET`, `RYSTEM_MARKETPLACE_ENTRA_CLIENT_SECRET`), keeps them in the key vault and lets each service read only its own. At the end it prints the webhook and redirect addresses to register. To replace a key, see [watch and troubleshoot](marketplace.md#watch-and-troubleshoot).
 
+### Webhooks
+
+Webhooks are on by default. A `webhooks` service sends them, one replica scaling up with the deliveries waiting; it may connect only to public addresses on TCP 443 and 8443. The key that encrypts signing secrets (`webhook-secret-key`) is created once in the Key Vault and read by the portal and that service alone. `{"webhooks": {"enabled": false}}` removes the service and hides the portal page; recorded events and stored webhooks stay. See [webhooks](webhooks.md).
+
 ### One-click DNS records
 
 ```json
@@ -221,6 +226,7 @@ Each organization then connects its own zone in the portal under *DNS connection
 | `portal`, `user` | CPU | 1–2 | 2–3, 2–4 |
 | `api` | CPU | 1–3 | 2–6 |
 | `dispatch`, `delivery` | due deliveries waiting | 1–2 | 2–4 |
+| `webhooks` ([webhooks](webhooks.md)) | due webhook deliveries waiting | 1–2 | 2–4 |
 | `mx`, `imap`, `submission` | open connections | 1–2 | 2–4 |
 | `dns`, `retention` | fixed | 1 | 2 |
 | `clamav` | fixed; CPU when autoscaling | 1 | 2–3 |
@@ -316,7 +322,7 @@ AKS installs Kubernetes patch versions and node images by itself, one node at a 
 
 - `<name>.tfstate` (and `.backup`) next to your settings file describes the installation. It contains no application secret, but keys of the log workspace and storage account. Keep it private and backed up: without it the installer cannot update the installation.
 - `<name>.kubeconfig` holds no credential; `kubectl` signs in with your Azure CLI.
-- The Key Vault holds the keys that decrypt DKIM private keys, relay passwords and, with mail, stored mail. It has soft delete and purge protection.
+- The Key Vault holds the keys that decrypt DKIM private keys, relay passwords, webhook signing secrets and, with mail, stored mail. It has soft delete and purge protection.
 
 ## Troubleshooting
 

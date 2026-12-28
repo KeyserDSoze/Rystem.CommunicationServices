@@ -146,9 +146,9 @@ The owner decision of 2026-12-26 makes this the Azure installation ([ADR 0274](.
 
 **Google Cloud**: GKE plus `delivery` on VMs with reserved addresses because PTR exists only on VM interfaces. Cloud Storage documents `x-goog-if-generation-match` for create-only writes and third parties report that S3-style `If-None-Match` is not enforced, so a native adapter is required.
 
-### Webhook sender (after MVP)
+### Webhook sender
 
-Feature 003 keeps the event outbox and polling in the MVP and ships webhooks later. Its `WebhookDispatchHostedService` becomes a Container Apps worker in `email-workers.tf` (runtime profile `Webhooks`, 007-PD-17): no ingress, its own identity and `PostgresWebhookDispatch` role, and a Key Vault slot for the webhook secret key, also readable by the administration app. It needs outbound HTTPS on 443 and 8443 and no static address; destination safety is enforced by 003 in the application. Local Compose and the Helm chart run it as one more worker.
+Feature 003 ships webhooks after its MVP. On AKS its `WebhookDispatchHostedService` is the `webhooks` deployment of the chart (runtime profile `Webhooks`, 007-PD-17): no ingress, its own identity and `PostgresWebhookDispatch` role, and the Key Vault secret `webhook-secret-key`, which the portal reads too. It may connect to public addresses on 443 and 8443, needs no static address and scales with the deliveries waiting; destination safety is enforced by 003 in the application. The local stack runs it as one more service.
 
 ### MailHost host contract
 

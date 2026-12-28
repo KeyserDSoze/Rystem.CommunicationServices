@@ -32,6 +32,7 @@ On SIGTERM a replica reports not ready, accepts and claims nothing more and fini
 | Role | Figure | Meaning |
 |---|---|---|
 | `delivery`, web dispatcher | `rystem_delivery_backlog` | Units due now of the kinds this process sends. **The same from every replica: do not add them up.** |
+| webhook dispatcher | `rystem_webhook_backlog` | Webhook deliveries due or being sent. **The same from every replica: do not add them up.** |
 | `mx`, `imap`, `submission` | `rystem_connections_open`, `rystem_connections_maximum` | Per replica. **Add up the replicas.** |
 
 The figures carry no organization or address, so no credential is asked for. Let only the autoscaler reach the port (network policy). Portal, API and user page scale on CPU.
@@ -49,6 +50,7 @@ Each capability has its own pool in each process:
 | API (`EmailApi`) | 7 |
 | Dispatch | 4 |
 | DNS refresh, retention | 3 each |
+| Webhook dispatch | 3 |
 | Portal (`Administration`) | 2, plus DNS provisioning and mail maintenance when on |
 | User page (`MailUser`) | 1 |
 | `mx` | 1 (FeedbackOnly), 2 (Full) |

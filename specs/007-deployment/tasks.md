@@ -113,7 +113,7 @@ These need a real subscription, DNS, certificates or hosts, cost money or expose
 - [ ] T066 [US6] Add failing tests, then opt-in `Secrets__Directory` key-per-file loading in the application host and MailHost.
 - [x] T067 Decide VM plus load balancer versus AKS for public mail ports on Azure in an ADR; then Terraform tests and resources with preserved client IP, Blob content adapter and ClamAV. One VM without load balancer: ADR 0264 amendment, Phase 13.
 - [ ] T068 Extend `tools/backup` and `tools/azure` recovery checks, tests first, for message content references and delayed object deletion.
-- [ ] T069 Add failing tests, then the webhook sender worker (profile `Webhooks`, identity, `PostgresWebhookDispatch` grants, webhook secret key slot). 007-PD-17. Needs 003 webhooks.
+- [x] T069 Add failing tests, then the webhook sender worker (profile `Webhooks`, identity, `PostgresWebhookDispatch` grants, webhook secret key slot). 007-PD-17. Done in the chart, Terraform and installer of AKS with 003 (2026-12-27).
 
 ## Phase 11 — Kubernetes (the Azure installation since 2026-12-26)
 
