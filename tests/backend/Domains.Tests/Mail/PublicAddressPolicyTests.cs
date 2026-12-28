@@ -13,6 +13,8 @@ public sealed class PublicAddressPolicyTests
     [InlineData("100.128.0.1")]
     [InlineData("192.0.1.1")]
     [InlineData("198.20.0.1")]
+    [InlineData("168.63.129.15")]
+    [InlineData("168.63.129.17")]
     [InlineData("2606:4700::1111")]
     [InlineData("2a00:1450:4002::1")]
     public void Public_unicast_addresses_are_accepted(string address) =>
@@ -27,6 +29,8 @@ public sealed class PublicAddressPolicyTests
     [InlineData("127.0.0.1")]
     [InlineData("127.255.255.255")]
     [InlineData("169.254.169.254")]
+    // Azure's own platform address inside every virtual network.
+    [InlineData("168.63.129.16")]
     [InlineData("172.16.0.1")]
     [InlineData("172.31.255.255")]
     [InlineData("192.0.0.1")]

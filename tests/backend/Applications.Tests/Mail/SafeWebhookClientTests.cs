@@ -99,6 +99,31 @@ public sealed class SafeWebhookClientTests : IAsyncLifetime
         Assert.Equal((0, 0), (names.Calls, receiver.Connections));
     }
 
+    [Theory]
+    [InlineData("099")]
+    [InlineData("007")]
+    public async Task A_status_below_100_is_a_response_failure_without_a_code(string status)
+    {
+        receiver.RawAnswer = $"HTTP/1.1 {status} Odd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+        var result = await Client().SendAsync(Request(receiver.Url()), Ct);
+
+        Assert.Equal((null, (WebhookFailure?)WebhookFailure.Response), (result.StatusCode, result.Failure));
+    }
+
+    [Theory]
+    [InlineData("https://receiver.default.svc/")]
+    [InlineData("https://receiver.default.svc.cluster.local/")]
+    [InlineData("https://metadata.google.internal/")]
+    public async Task A_name_of_the_cluster_or_the_local_network_is_not_even_resolved(string url)
+    {
+        var names = new CountingResolver("93.184.215.14");
+        var client = new SafeWebhookClient(names, new WebhookDestinationOptions());
+
+        Assert.Equal(WebhookFailure.Url, (await client.SendAsync(Request(url), Ct)).Failure);
+        Assert.Equal(0, names.Calls);
+    }
+
     [Fact]
     public async Task Without_the_lab_settings_other_ports_are_refused()
     {

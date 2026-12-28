@@ -131,6 +131,21 @@ public sealed class WebhookDispatchTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task An_answer_with_a_status_below_100_is_recorded_like_any_failure()
+    {
+        await using var run = await StartAsync();
+        var (id, _) = await run.Hooks.EndpointAsync(run.Url);
+        run.Receiver.RawAnswer = "HTTP/1.1 099 Odd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        await run.Hooks.EventAsync();
+
+        Assert.Equal([WebhookAttemptResult.Retrying], await run.DeliverAsync());
+
+        var listed = Assert.Single(await run.Hooks.Endpoints.DeliveriesAsync(run.Hooks.Actor, id, null, null, 10, Ct));
+        var attempt = Assert.Single(listed.History);
+        Assert.Equal((null, "response"), (attempt.StatusCode, attempt.Failure));
+    }
+
+    [Fact]
     public async Task The_address_is_sent_only_where_asked_and_only_while_the_message_has_it()
     {
         await using var run = await StartAsync();

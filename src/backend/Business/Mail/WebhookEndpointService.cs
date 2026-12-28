@@ -71,7 +71,7 @@ public sealed class WebhookEndpointService(IWebhookEndpointStore store, IWebhook
     // Advisory: every attempt resolves and checks again. A name without an address yet is accepted, the test tells.
     private async Task<string?> AllowedAsync(string? text, CancellationToken ct)
     {
-        if (WebhookUrlRules.Parse(text, rules.Lab) is not { } url) return null;
+        if (WebhookUrlRules.Parse(text, rules.Lab, rules.Lab) is not { } url) return null;
         if (!rules.Lab && !(await resolver.ResolveAsync(url.IdnHost, ct)).All(PublicAddressPolicy.IsPublic)) return null;
         return url.AbsoluteUri;
     }

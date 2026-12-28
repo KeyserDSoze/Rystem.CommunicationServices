@@ -47,7 +47,8 @@ public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestination
     {
         var started = Stopwatch.GetTimestamp();
         WebhookSendResult Failed(WebhookFailure failure) => new(null, failure, null, Stopwatch.GetElapsedTime(started));
-        if (WebhookUrlRules.Parse(request.Url, options.AllowAnyPort) is not { } url) return Failed(WebhookFailure.Url);
+        if (WebhookUrlRules.Parse(request.Url, options.AllowAnyPort, options.AllowPrivate) is not { } url)
+            return Failed(WebhookFailure.Url);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(options.Timeout);
         try
@@ -63,6 +64,8 @@ public sealed class SafeWebhookClient(IHostResolver resolver, WebhookDestination
             message.Headers.Add("webhook-timestamp", request.Timestamp.ToString(CultureInfo.InvariantCulture));
             message.Headers.TryAddWithoutValidation("webhook-signature", request.Signature);
             using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            // Three digits under 100 are read as a status, but are none.
+            if ((int)response.StatusCode < 100) return Failed(WebhookFailure.Response);
             var result = new WebhookSendResult((int)response.StatusCode,
                 response.IsSuccessStatusCode ? null : WebhookFailure.Status, RetryAfter(response), Stopwatch.GetElapsedTime(started));
             await DiscardAsync(response, deadline.Token);

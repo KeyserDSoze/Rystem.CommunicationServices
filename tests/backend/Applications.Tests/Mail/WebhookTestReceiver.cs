@@ -33,6 +33,8 @@ public sealed class WebhookTestReceiver : IAsyncDisposable
     public IReadOnlyList<ReceivedWebhook> Requests { get { lock (requests) return requests.ToArray(); } }
     /// <summary>What the receiver answers; 204 without one.</summary>
     public Func<HttpContext, Task>? Respond { get; set; }
+    /// <summary>Bytes to answer inside TLS instead, for what a web server does not let itself say.</summary>
+    public string? RawAnswer { get; set; }
 
     /// <summary>The trust a client needs for this receiver only. The name is still checked.</summary>
     public X509ChainPolicy Trust
@@ -73,6 +75,17 @@ public sealed class WebhookTestReceiver : IAsyncDisposable
             {
                 https.ServerCertificate = leaf;
                 https.ServerCertificateChain = [authority.Intermediate];
+            });
+            listen.Use(next => async connection =>
+            {
+                if (receiver!.RawAnswer is not { } answer)
+                {
+                    await next(connection);
+                    return;
+                }
+                var read = await connection.Transport.Input.ReadAsync();
+                connection.Transport.Input.AdvanceTo(read.Buffer.End);
+                await connection.Transport.Output.WriteAsync(System.Text.Encoding.ASCII.GetBytes(answer));
             });
         }));
         var app = builder.Build();

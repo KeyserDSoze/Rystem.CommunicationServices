@@ -3,14 +3,17 @@ using System.Text.RegularExpressions;
 namespace Rystem.CommunicationServices.Domains.Mail;
 
 /// <summary>Which URL an endpoint may have (003-FR-017): absolute HTTPS to a DNS name on 443 or 8443, without
-/// credentials or fragment. Where the name leads is checked again before every request.</summary>
+/// credentials or fragment, and no name of a cluster or a local network. Where the name leads is checked again before
+/// every request.</summary>
 public static partial class WebhookUrlRules
 {
     public const int MaximumLength = 2048;
+    private static readonly string[] Internal = [".svc", ".local", ".internal", ".localhost", ".home.arpa"];
 
     /// <param name="anyPort">Lab only.</param>
+    /// <param name="internalNames">Lab only.</param>
     /// <returns>The normalized URL, or null when it is not allowed.</returns>
-    public static Uri? Parse(string? text, bool anyPort = false)
+    public static Uri? Parse(string? text, bool anyPort = false, bool internalNames = false)
     {
         if (text is not { Length: > 0 and <= MaximumLength } ||
             !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
@@ -22,8 +25,12 @@ public static partial class WebhookUrlRules
         if (authority.IndexOfAny(['@', '%', '[']) >= 0 || !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
             uri.HostNameType != UriHostNameType.Dns || uri.UserInfo.Length > 0 || !anyPort && uri.Port is not (443 or 8443))
             return null;
-        var host = uri.IdnHost.ToLowerInvariant();
-        if (host.Length > 253 || !Name().IsMatch(host)) return null;
+        string host;
+        // A full-width @ or / passes so far and only fails when the name is normalized.
+        try { host = uri.IdnHost.ToLowerInvariant(); }
+        catch (UriFormatException) { return null; }
+        if (host.Length > 253 || !Name().IsMatch(host) ||
+            !internalNames && Internal.Any(x => host.EndsWith(x, StringComparison.Ordinal))) return null;
         var normalized = new UriBuilder(uri) { Host = host }.Uri;
         return normalized.AbsoluteUri.Length <= MaximumLength ? normalized : null;
     }

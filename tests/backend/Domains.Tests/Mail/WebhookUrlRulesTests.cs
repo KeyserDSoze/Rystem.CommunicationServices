@@ -54,6 +54,41 @@ public sealed class WebhookUrlRulesTests
     [InlineData("https://hooks.exa%6dple.com/x")]
     public void Anything_else_is_refused(string? given) => Assert.Null(WebhookUrlRules.Parse(given));
 
+    // Full-width look-alikes that a host name normalizes into @, /, #, ? or :.
+    [Theory]
+    [InlineData("https://evil.example.com\uFF20good.example.com/")]
+    [InlineData("https://good.example.com\uFF0Fevil/")]
+    [InlineData("https://evil.example.com\uFF03.good.example.com/")]
+    [InlineData("https://evil.example.com\uFF1Fgood.example.com/")]
+    [InlineData("https://evil.example.com\uFF1A8443/")]
+    public void A_host_that_hides_a_delimiter_is_refused_not_thrown(string given) =>
+        Assert.Null(WebhookUrlRules.Parse(given));
+
+    [Theory]
+    [InlineData("https://kubernetes.default.svc/x")]
+    [InlineData("https://api.tenant.svc.cluster.local/x")]
+    [InlineData("https://printer.local/x")]
+    [InlineData("https://Printer.LOCAL/x")]
+    [InlineData("https://metadata.google.internal/x")]
+    [InlineData("https://hooks.localhost/x")]
+    [InlineData("https://nas.home.arpa/x")]
+    [InlineData("https://printer\u3002local/x")]
+    public void A_name_of_the_cluster_or_the_local_network_is_refused(string given)
+    {
+        Assert.Null(WebhookUrlRules.Parse(given));
+        // Lab only: such a name may be one of a test network.
+        Assert.NotNull(WebhookUrlRules.Parse(given, internalNames: true));
+    }
+
+    [Theory]
+    [InlineData("https://svc.example.com/x")]
+    [InlineData("https://local.example.com/x")]
+    [InlineData("https://internal.example.com/x")]
+    [InlineData("https://hooks.example.localdomain.com/x")]
+    [InlineData("https://hooks.notlocal/x")]
+    public void A_public_name_that_only_looks_alike_is_accepted(string given) =>
+        Assert.NotNull(WebhookUrlRules.Parse(given));
+
     [Fact]
     public void A_url_has_at_most_2048_characters()
     {

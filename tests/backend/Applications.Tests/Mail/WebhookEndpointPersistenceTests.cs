@@ -186,6 +186,23 @@ public sealed class WebhookEndpointPersistenceTests : PostgresHostFixture
         Assert.Empty(await hooks.Endpoints.ListAsync(hooks.Actor, Ct));
     }
 
+    [Theory]
+    [InlineData("https://hooks.default.svc/a")]
+    [InlineData("https://hooks.default.svc.cluster.local/a")]
+    [InlineData("https://printer.local/a")]
+    [InlineData("https://hooks.corp.internal/a")]
+    public async Task A_name_of_the_cluster_or_the_local_network_is_refused_without_asking_for_its_address(string url)
+    {
+        await using var hooks = await WebhookLab.CreateAsync(ScopedConnection, schema, lab: false);
+        // An answer that would pass, were the name looked up.
+        hooks.Resolver.Records[new Uri(url).Host] = ["93.184.215.14"];
+
+        var created = await hooks.Service.CreateAsync(hooks.Actor, new(url, null, false), Ct);
+
+        Assert.Equal(WebhookOutcome.UrlNotAllowed, created.Outcome);
+        Assert.DoesNotContain(new Uri(url).Host, hooks.Resolver.Asked);
+    }
+
     [Fact]
     public async Task Only_types_of_the_catalog_can_be_asked_for_and_a_name_without_an_address_yet_is_saved()
     {

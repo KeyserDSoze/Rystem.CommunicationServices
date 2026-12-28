@@ -2,7 +2,8 @@
 {{- $v := .Values -}}
 {{- $mail := $v.mail.enabled -}}
 {{- $direct := and $mail $v.mail.directDelivery -}}
-{{- $internet := dict "cidr" "0.0.0.0/0" "except" $v.network.privateCidrs -}}
+{{- /* Azure's platform address is a public one that reaches inside: never part of the internet. */}}
+{{- $internet := dict "cidr" "0.0.0.0/0" "except" (append $v.network.privateCidrs "168.63.129.16/32") -}}
 {{- $database := dict "to" (list (dict "ipBlock" (dict "cidr" $v.network.databaseCidr))) "ports" (list (dict "protocol" "TCP" "port" 5432)) -}}
 {{- $vault := dict "to" (list (dict "ipBlock" (dict "cidr" $v.network.endpointsCidr))) "ports" (list (dict "protocol" "TCP" "port" 443)) -}}
 {{- /* Entra ID, and for some roles identity providers and DNS providers. */}}

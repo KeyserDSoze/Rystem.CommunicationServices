@@ -10,7 +10,7 @@ In the portal, under **Webhooks** (an organization's administrator):
 2. **Copy the signing secret.** It is shown once. Your application needs it to check that a notification comes from this service.
 3. **Send test.** The webhook becomes active when your application answers the test with success. A test is tried once.
 
-The address starts with `https://`, uses a name (not an IP address) and port 443 or 8443, and leads to a server reachable from the Internet with a valid certificate. Redirects are not followed. A new address has to answer a test again.
+The address starts with `https://`, uses a name (not an IP address) and port 443 or 8443, and leads to a server reachable from the Internet with a valid certificate. Names of a cluster or a local network (`.svc`, `.local`, `.internal`, `.localhost`, `.home.arpa`) are refused. Redirects are not followed. A new address has to answer a test again.
 
 While a webhook is not active, nothing is queued for it. Afterwards, **Send past events again** recovers what happened meanwhile.
 
@@ -67,7 +67,7 @@ The format is compatible with the symmetric `v1` scheme of [Standard Webhooks](h
 ## Answering, retries and order
 
 - Answer with any `2xx` within 10 seconds. Do slow work afterwards.
-- Anything else is a failure, also a redirect. The same event is sent again after about 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h and 24 h (10 attempts over about three days), up to 10% later. `Retry-After` on `429` or `503` can lengthen a wait, up to 24 hours.
+- Anything else is a failure, also a redirect or a status that is not a number from 100. The same event is sent again after about 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h and 24 h (10 attempts over about three days), up to 10% later. `Retry-After` on `429` or `503` can lengthen a wait, up to 24 hours.
 - Events can arrive out of order. Order them by `data.sequence` within a message and deduplicate by `id`.
 - The webhook is turned off when your address answers `410`, or when deliveries have failed for 5 days without a success. What was waiting is cancelled and can be sent again after turning it on.
 

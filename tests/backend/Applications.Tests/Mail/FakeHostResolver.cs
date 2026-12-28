@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using Rystem.CommunicationServices.Business.Mail;
 
@@ -14,7 +15,13 @@ public sealed class FakeHostResolver : IHostResolver
         ["rebound.example.com"] = ["93.184.215.14", "10.1.2.3"]
     };
 
-    public Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<IPAddress>>(Records.TryGetValue(host, out var addresses)
+    /// <summary>The names it was asked for.</summary>
+    public ConcurrentQueue<string> Asked { get; } = new();
+
+    public Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken ct)
+    {
+        Asked.Enqueue(host);
+        return Task.FromResult<IReadOnlyList<IPAddress>>(Records.TryGetValue(host, out var addresses)
             ? addresses.Select(IPAddress.Parse).ToArray() : []);
+    }
 }

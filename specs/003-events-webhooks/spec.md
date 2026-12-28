@@ -111,12 +111,12 @@ As a sending application without a webhook receiver, I want the status API to sh
 - **003-FR-013**: Retries MUST occur 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h and 24 h after the previous failure (10 attempts, about 75.6 h) with up to 10% added jitter. A `Retry-After` on `429` or `503` may lengthen a delay up to 24 h. **Proposed default (review)**.
 - **003-FR-014**: No ordering is guaranteed. Consumers order by `sequence` per message and deduplicate by event ID.
 - **003-FR-015**: An endpoint MUST be disabled after a `410` response, or after failing continuously for 5 days with no success; its pending deliveries are cancelled and can be replayed. **Proposed default (review)**.
-- **003-FR-016**: Delivery MUST be fair between tenants and bounded per endpoint. **Proposed default (review)**: 4 concurrent requests per endpoint.
+- **003-FR-016**: Delivery MUST be fair between tenants and bounded per endpoint. **Proposed default (review)**: 4 concurrent requests per endpoint. Nothing is sent for a suspended organization; what waits is sent if it is active again while the event is kept. What one tenant has waiting MUST NOT slow the choice of what to send next for the others.
 
 **Destination safety**
 
-- **003-FR-017**: URLs MUST be absolute `https` with a DNS host name (no IP literal), no user information and no fragment, at most 2048 characters. **Proposed default (review)**: ports 443 and 8443 only.
-- **003-FR-018**: Before each request the host MUST be resolved; if any resolved address is not publicly routable the request is refused; the connection is made to a validated address with normal certificate and name validation; redirects, proxies and cookies are disabled; the response read is bounded and discarded.
+- **003-FR-017**: URLs MUST be absolute `https` with a DNS host name (no IP literal), no user information and no fragment, at most 2048 characters. **Proposed default (review)**: ports 443 and 8443 only. Names under `.svc`, `.local`, `.internal`, `.localhost` and `.home.arpa` are refused without being resolved.
+- **003-FR-018**: Before each request the host MUST be resolved; if any resolved address is not publicly routable the request is refused; the connection is made to a validated address with normal certificate and name validation; redirects, proxies and cookies are disabled; the response read is bounded and discarded. Azure's platform address `168.63.129.16` counts as not publicly routable.
 - **003-FR-019**: Private destinations MAY be allowed only by an explicit lab setting that production startup rejects.
 
 **Redelivery, retention and access**

@@ -309,6 +309,7 @@ class Network(ChartTest):
                 if block and block["cidr"] == "0.0.0.0/0":
                     self.assertIn("169.254.0.0/16", block["except"], name)
                     self.assertIn("10.0.0.0/8", block["except"], name)
+                    self.assertIn("168.63.129.16/32", block["except"], name)
 
     def test_only_the_autoscaler_reads_the_scaling_metrics(self):
         for name, role in (("mx", 8081), ("imap", 8081), ("submission", 8081), ("delivery", 8081), ("dispatch", 8080)):
@@ -822,6 +823,7 @@ class Webhooks(ChartTest):
             for peer in rule.get("to", []):
                 if peer.get("ipBlock", {}).get("cidr") == "0.0.0.0/0":
                     self.assertIn("10.0.0.0/8", peer["ipBlock"]["except"])
+                    self.assertIn("168.63.129.16/32", peer["ipBlock"]["except"])
         self.assertEqual([[{"protocol": "TCP", "port": 8080}]],
                          [rule["ports"] for rule in policies["webhooks"]["spec"]["ingress"]])
         for name, policy in policies.items():
