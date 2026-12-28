@@ -9,11 +9,19 @@ namespace Rystem.CommunicationServices.Domains.Email;
 /// <summary>What the content filter saw of a message about to be accepted (015).</summary>
 public enum ContentCheck { None, Judged, NotJudged }
 
+/// <summary>An upload as a message refers to it. The descriptor is null once its file name has been erased; the digest
+/// stays, so a repeat is still recognized (001-FR-006).</summary>
+public sealed record SubmissionAttachment(Guid UploadId, byte[] DescriptorDigest, AttachmentDescriptor? Descriptor)
+{
+    public override string ToString() => "SubmissionAttachment [redacted]";
+}
+
 /// <summary>Validated immutable email content; not a transport permit or persistent idempotency record.</summary>
 public sealed class EmailSubmission
 {
     public const int MaximumRecipients = 20;
     public const int MaximumReplyTo = 5;
+    public const int MaximumAttachments = AttachmentPolicy.CeilingAttachments;
     public const int MaximumSubjectBytes = 200;
     public const int MaximumBodyBytes = 32 * 1024;
     public const int MaximumIdempotencyKeyLength = 128;
@@ -22,7 +30,7 @@ public sealed class EmailSubmission
     public const string AddressedFingerprintVersion = "rystem.email.submission.v3";
     public const string UnsubscribeFingerprintVersion = "rystem.email.submission.v5";
     private static readonly UTF8Encoding StrictUtf8 = new(false,true);
-    private readonly byte[] fingerprint;
+    private byte[] fingerprint;
 
     private EmailSubmission(Guid senderId,string from,string[] recipients,string[] cc,string[] bcc,string[] replyTo,
         string subject,string? textBody,string? htmlBody,string idempotencyKey,UnsubscribeRequest? unsubscribe)
@@ -48,6 +56,7 @@ public sealed class EmailSubmission
         (SenderId,From,Recipients,Cc,Bcc,ReplyTo,EnvelopeRecipients,Subject,TextBody,HtmlBody,IdempotencyKey,Unsubscribe,fingerprint)=
             (source.SenderId,source.From,source.Recipients,source.Cc,source.Bcc,source.ReplyTo,source.EnvelopeRecipients,
                 source.Subject,source.TextBody,source.HtmlBody,source.IdempotencyKey,source.Unsubscribe,source.fingerprint);
+        Attachments=source.Attachments;
         UnsubscribeUrl=link;
     }
 
@@ -85,7 +94,7 @@ public sealed class EmailSubmission
     /// <summary>The HTTPS URL of the headers: the caller's, or the hosted link once it is issued.</summary>
     [JsonIgnore] public string? UnsubscribeUrl { get; }
     [JsonIgnore] public int FingerprintVersionNumber => IsStored?4:Unsubscribe is not null?5
-        :Cc.Count+Bcc.Count+ReplyTo.Count>0?3:HtmlBody is null?1:2;
+        :Cc.Count+Bcc.Count+ReplyTo.Count+Attachments.Count>0?3:HtmlBody is null?1:2;
     [JsonIgnore] public string IdempotencyKey { get; }
     public byte[] CopyFingerprint() => (byte[])fingerprint.Clone();
     public override string ToString() => "EmailSubmission [redacted]";
@@ -94,6 +103,21 @@ public sealed class EmailSubmission
     [JsonIgnore] public string? SenderName { get; private set; }
     /// <summary>Judged: it is queued only under that name. NotJudged: no filter could be reached, and it is counted.</summary>
     [JsonIgnore] public ContentCheck ContentCheck { get; private set; }
+
+    /// <summary>In the order the message carries them.</summary>
+    [JsonIgnore] public IReadOnlyList<SubmissionAttachment> Attachments { get; private set; } = [];
+
+    /// <summary>Null unless they are at most twenty different uploads with a digest each.</summary>
+    public EmailSubmission? WithAttachments(IReadOnlyList<SubmissionAttachment> attachments)
+    {
+        if (IsStored || attachments is null || attachments.Count>MaximumAttachments ||
+            attachments.Any(x=>x is null || x.UploadId==Guid.Empty || x.DescriptorDigest is not { Length: 32 }) ||
+            attachments.Select(x=>x.UploadId).Distinct().Count()!=attachments.Count) return null;
+        var copy=(EmailSubmission)MemberwiseClone();
+        copy.Attachments=Array.AsReadOnly(attachments.Select(x=>x with {DescriptorDigest=(byte[])x.DescriptorDigest.Clone()}).ToArray());
+        copy.fingerprint=copy.ComputeFingerprint();
+        return copy;
+    }
 
     public EmailSubmission WithSenderName(string? name)
     {
@@ -181,7 +205,7 @@ public sealed class EmailSubmission
         value.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     // Version + length-prefixed UTF-8 fields, and address counts as unsigned big-endian uint32.
-    // v3 adds the role lists, a presence byte before each body and an attachment count (always zero so far).
+    // v3 adds the role lists, a presence byte before each body and the attachment digests behind their count.
     // Idempotency key and authenticated tenant/key scope belong to the persistent uniqueness constraint.
     private byte[] ComputeFingerprint()
     {
@@ -213,7 +237,8 @@ public sealed class EmailSubmission
                 hash.AppendData([body is null?(byte)0:(byte)1]);
                 AppendString(hash,body ?? string.Empty);
             }
-            AppendLength(hash,0);
+            AppendLength(hash,Attachments.Count);
+            foreach (var attachment in Attachments) hash.AppendData(attachment.DescriptorDigest);
         }
         if (Unsubscribe is { } unsubscribe)
         {

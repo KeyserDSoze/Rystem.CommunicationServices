@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Domains.Templates;
@@ -36,6 +37,17 @@ public sealed class TemplateRequestFingerprintTests
             unsubscribe: UnsubscribeRequest.TryCreate("hosted", null, null))!;
         Assert.Equal(Digest(hosted, Template, null, TemplateVariables.Empty),
             Digest(hosted.WithUnsubscribeLink("https://mail.example.test/x"), Template, null, TemplateVariables.Empty));
+    }
+
+    [Fact]
+    public void Attachments_are_part_of_what_the_request_asked_for()
+    {
+        var content = "first"u8.ToArray();
+        var descriptor = AttachmentDescriptor.TryCreate("Invoice 1.pdf", "application/pdf", content.Length,
+            Convert.ToHexStringLower(SHA256.HashData(content)))!;
+        var attached = Envelope().WithAttachments([new(Guid.NewGuid(), descriptor.Digest(), descriptor)])!;
+        Assert.Equal("0bdbf16800c5c6d221857aa89e4b5fbf2df6ad18e182e01327fd98b9448b5a45",
+            Digest(attached, Template, null, TemplateVariables.Empty));
     }
 
     [Fact]

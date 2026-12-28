@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Rystem.CommunicationServices.Domains.Email;
+using Rystem.CommunicationServices.Domains.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests;
@@ -138,6 +141,58 @@ public sealed class EmailSubmissionTests
         var serialized=JsonSerializer.Serialize(message);
         foreach(var address in new[]{"c@example.org","b@example.net","r@example.com"})
             Assert.DoesNotContain(address,serialized,StringComparison.Ordinal);
+    }
+
+    private static SubmissionAttachment Attachment(string name,string type,string content,Guid? upload=null)
+    {
+        var bytes=Encoding.UTF8.GetBytes(content);
+        var descriptor=AttachmentDescriptor.TryCreate(name,type,bytes.Length,Convert.ToHexStringLower(SHA256.HashData(bytes)))!;
+        return new(upload??Guid.NewGuid(),descriptor.Digest(),descriptor);
+    }
+
+    [Fact]
+    public void Attachments_make_a_version_3_message_whose_fingerprint_covers_name_type_order_and_bytes()
+    {
+        var plain=EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello","One",null,"attached")!;
+        var first=Attachment("Invoice 1.pdf","application/pdf","first");
+        var second=Attachment("r\u00e9sum\u00e9.txt","text/plain","second file");
+        var message=plain.WithAttachments([first,second])!;
+        Assert.Equal(3,message.FingerprintVersionNumber);
+        Assert.Equal("a578c55ddde6c04fa05aedd39394e136aba30cb559bd017a24dbe85faaf60b04",
+            Convert.ToHexStringLower(message.CopyFingerprint()));
+        Assert.Equal("5cb2d3c74413762d7eb474a82583981565d1e72a76cb2583cb95116791dffc21",
+            Convert.ToHexStringLower(plain.WithAttachments([second,first])!.CopyFingerprint()));
+        Assert.Equal(new[] {first.UploadId,second.UploadId},message.Attachments.Select(x=>x.UploadId));
+        // Uploading the same files again and replaying the same key is the same message.
+        Assert.Equal(message.CopyFingerprint(),
+            plain.WithAttachments([first with {UploadId=Guid.NewGuid()},second])!.CopyFingerprint());
+        foreach(var other in new[] {Attachment("Invoice 2.pdf","application/pdf","first"),
+            Attachment("Invoice 1.pdf","application/x-pdf","first"),Attachment("Invoice 1.pdf","application/pdf","First")})
+            Assert.NotEqual(message.CopyFingerprint(),plain.WithAttachments([other,second])!.CopyFingerprint());
+        // None is the message without the member.
+        Assert.Equal(plain.CopyFingerprint(),plain.WithAttachments([])!.CopyFingerprint());
+        Assert.Equal(1,plain.WithAttachments([])!.FingerprintVersionNumber);
+        var serialized=JsonSerializer.Serialize(message);
+        Assert.DoesNotContain("Invoice",serialized,StringComparison.Ordinal);
+        Assert.DoesNotContain(first.UploadId.ToString(),serialized,StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Attachments_are_bounded_and_never_repeated_and_join_the_unsubscribe_version()
+    {
+        var plain=EmailSubmission.TryCreate(Sender,"Sales@example.com",["a@example.net"],"Hello","One",null,"attached",
+            unsubscribe:UnsubscribeRequest.TryCreate("custom","https://lists.example.com/u",null))!;
+        var one=Attachment("Invoice 1.pdf","application/pdf","first");
+        var message=plain.WithAttachments([one])!;
+        Assert.Equal(5,message.FingerprintVersionNumber);
+        Assert.Equal("79ed2c0ea397ccf50a833c93d1e9be907d1bfcaa2831b37de0a6187398db41d1",
+            Convert.ToHexStringLower(message.CopyFingerprint()));
+        var twenty=Enumerable.Range(0,20).Select(x=>Attachment($"{x}.txt","text/plain","x")).ToArray();
+        Assert.NotNull(plain.WithAttachments(twenty));
+        Assert.Null(plain.WithAttachments([..twenty,one]));
+        Assert.Null(plain.WithAttachments([one,one with {DescriptorDigest=new byte[32]}]));
+        Assert.Null(plain.WithAttachments([one with {UploadId=Guid.Empty}]));
+        Assert.Null(plain.WithAttachments([one with {DescriptorDigest=new byte[31]}]));
     }
 
     [Fact]

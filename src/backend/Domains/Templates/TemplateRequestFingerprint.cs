@@ -29,7 +29,9 @@ public static class TemplateRequestFingerprint
         Number(hash, requestedVersion ?? 0);
         Text(hash, "");     // requested locale, 011-US-05
         Value(hash, variables.Root);
-        Number(hash, 0);    // attachment descriptors, feature 001
+        // Attachment descriptors, feature 001: none leaves the request as it was before they existed.
+        Number(hash, envelope.Attachments.Count);
+        foreach (var attachment in envelope.Attachments) hash.AppendData(attachment.DescriptorDigest);
         if (envelope.Unsubscribe is { } unsubscribe)
         {
             Text(hash, unsubscribe.ModeName);
