@@ -178,7 +178,8 @@ resources:
   portal: {requests: {cpu: 150m, memory: 256Mi}, limits: {memory: 1Gi}}
   api: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 1Gi}}
   user: {requests: {cpu: 50m, memory: 160Mi}, limits: {memory: 768Mi}}
-  dispatch: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 768Mi}}
+  # A stored message being sent takes some 40 to 50 MiB: raise this with EmailOutbox:DispatchConcurrency.
+  dispatch: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 1536Mi}}
   dns: {requests: {cpu: 25m, memory: 128Mi}, limits: {memory: 512Mi}}
   retention: {requests: {cpu: 25m, memory: 128Mi}, limits: {memory: 512Mi}}
   mx: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

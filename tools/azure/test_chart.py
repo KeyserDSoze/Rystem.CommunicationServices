@@ -216,6 +216,11 @@ class Security(ChartTest):
                 self.assertIn("cpu", container["resources"]["requests"], f"{name}/{container['name']}")
                 self.assertIn("memory", container["resources"]["limits"], f"{name}/{container['name']}")
 
+    def test_the_dispatcher_has_room_for_the_stored_messages_it_sends_at_once(self):
+        # Eight messages of 10 MiB in progress add some 350 MiB, and as much again before the memory is collected.
+        container = self.containers(self.pods["dispatch"])["application"]
+        self.assertEqual("1536Mi", container["resources"]["limits"]["memory"])
+
     def test_secrets_are_read_from_the_vault_into_memory_and_never_stored_in_the_cluster(self):
         self.assertEqual({}, self.of(self.objects, "Secret"))
         for name, template in self.pods.items():

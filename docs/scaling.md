@@ -41,6 +41,8 @@ With KEDA, the backlog fits the `metrics-api` scaler (`format: prometheus`). Con
 
 The web dispatcher sends `EmailOutbox:DispatchConcurrency` messages at once (default 8, 1–32), of which at most `EmailOutbox:DispatchPerOrganization` (default 2) of one organization, so that a slow relay of one does not keep the others waiting. A single organization that needs more raises it. For relay volume, run `delivery` replicas with `EmailDelivery:Kinds=platform_relay,tenant_relay` and `EmailDelivery:MaxConcurrency` (1–32), of which at most `EmailDelivery:PerOrganizationConcurrency` of one organization (default all but one). Both limits hold in each process, not across replicas.
 
+Memory follows the messages in progress: one submitted by a mail program, up to 10 MiB, takes some 40 to 50 MiB while it is sent (measured with 8 at once: about 350 MiB above the idle process with a 576 MiB heap limit, 600 MiB without one). The chart gives the dispatcher 1536 MiB; raise it, or the delivery host's, together with the concurrency. Files sent with the API are spooled to disk and do not count.
+
 ## Database connections
 
 Each capability has its own pool in each process:
