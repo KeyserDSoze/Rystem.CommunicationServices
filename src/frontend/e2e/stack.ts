@@ -7,7 +7,7 @@ if(!state)throw new Error("Set RYSTEM_E2E_STATE, or run tools/e2e/run-portal-e2e
 const root=resolve(__dirname,"../../..");
 export const info=JSON.parse(readFileSync(state+"/stack.json","utf8")) as
   {project:string;host:string;adminPort:number;apiPort:number;mailPort:number;receiverPort:number;subnet:string;mailPassword:string;spkiPin:string;
-    userPort:number;idpPort:number;hubPort:number};
+    userPort:number;idpPort:number;hubPort:number;hooksPort:number};
 /** The mail settings page, on a name of its own, and the stack's synthetic identity provider. */
 export const userOrigin=`https://my.${info.host}:${info.userPort}`;
 export const identityIssuer="https://id.rystem-e2e-bounce.org:8443";
@@ -46,6 +46,13 @@ export function deliver(message:{from:string;to:string;subject:string;body:strin
 export function mailProgram<T>(request:Record<string,string>):T{
   return JSON.parse(execFileSync("docker",["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml",
     "run","--rm","-T","client"],{input:JSON.stringify(request),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+}
+/** The lab application that receives webhooks (tools/e2e/webhook_receiver.py): what it got and how it answers.
+ * A body goes in on the standard input, so that a signing secret is never an argument. */
+export function receiver<T>(method:"GET"|"PUT",path:string,body?:unknown):T{
+  return JSON.parse(execFileSync("curl",["--silent","--show-error","--fail","--noproxy","*","--cacert",state+"/tls/ca.crt",
+    "--request",method,...(body?["--data-binary","@-"]:[]),`https://127.0.0.1:${info.hooksPort}${path}`],
+    {input:body?JSON.stringify(body):"",encoding:"utf8"}));
 }
 /** How many message objects the listener keeps, and whether any of them holds the text in clear. */
 export function storedContent(text:string):{objects:number;readable:boolean}{

@@ -10,6 +10,8 @@ export interface Session {
   provider?: "entra" | "password";
   /** Only where the marketplace is on: whether this organization has a subscription. */
   marketplace?: { subscription: boolean };
+  /** Only where webhooks are on. */
+  webhooks?: boolean;
 }
 // The closed list of AdminError.cs. Anything else in a response body is ignored.
 export const errorCodes = ["already_exists","conflict","consent_required","content_check_unavailable","content_rejected","csrf_invalid","direct_preflight_required","direct_unavailable","dns_record_missing","dns_unavailable",
@@ -18,7 +20,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","conte
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
   "mail_address_invalid","mail_address_reserved","mail_domain_in_use","mail_host_missing","mail_mailbox_held","mail_mailbox_in_use",
   "mail_mx_not_ready","mail_notice_unavailable","mail_postmaster_required","mail_user_without_mailbox",
-  "recipient_invalid","recipient_suppressed",
+  "recipient_invalid","recipient_suppressed","replay_running","replay_too_large",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
   "sending_limit_reached","sending_paused",
@@ -26,7 +28,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","conte
   "subscription_inactive",
   "template_rendered_empty","template_rendered_too_large","template_sender_not_allowed","template_unavailable",
   "test_limit_reached","throttled","too_many_recipients","transport_not_allowed","transport_not_configured","unauthorized",
-  "unexpected","version_conflict"] as const;
+  "unexpected","version_conflict","webhook_delivery_pending","webhook_inactive","webhook_url_not_allowed"] as const;
 export type ErrorCode = typeof errorCodes[number];
 /** Where a template is wrong, or which variable does not fit. Names only, never values. */
 export interface FailureDetail { variable?: string; part?: "subject" | "html" | "text"; line?: number; column?: number; reason?: string }
@@ -76,7 +78,9 @@ async function request(path: string, method: "GET" | "POST", body?: unknown, csr
       throw new ApiFailure(response.status, refused.code, Number.isSafeInteger(retry) && retry > 0 ? retry : undefined, refused.detail);
     }
     if (response.status === 204) return null;
-    return await response.json() as unknown;
+    const text = await response.text();
+    // 202 Accepted may have nothing to say.
+    return response.status === 202 && text === "" ? null : JSON.parse(text) as unknown;
   } catch (error) {
     if (error instanceof ApiFailure) throw error;
     throw new ApiFailure(0);
@@ -92,12 +96,14 @@ function session(value: unknown): Session {
       !["boolean", "undefined"].includes(typeof x.mfaEnrollmentRequired) ||
       !["boolean", "undefined"].includes(typeof x.mfaVerified) ||
       ![undefined, "entra", "password"].includes(x.provider) ||
-      !(x.marketplace === undefined || typeof x.marketplace?.subscription === "boolean")) throw new ApiFailure(0);
+      !(x.marketplace === undefined || typeof x.marketplace?.subscription === "boolean") ||
+      !["boolean", "undefined"].includes(typeof x.webhooks)) throw new ApiFailure(0);
   return { id: x.id, tenantId: x.tenantId, username: x.username,
     mustChangePassword: x.mustChangePassword, isPlatformAdministrator: x.isPlatformAdministrator,
     mfaEnrollmentRequired: x.mfaEnrollmentRequired === true, mfaVerified: x.mfaVerified,
     provider: x.provider ?? "password",
-    ...(x.marketplace ? { marketplace: { subscription: x.marketplace.subscription } } : {}) };
+    ...(x.marketplace ? { marketplace: { subscription: x.marketplace.subscription } } : {}),
+    ...(x.webhooks ? { webhooks: true } : {}) };
 }
 async function token(): Promise<string> {
   const value = await request(auth + "/csrf", "GET") as { token?: unknown } | null;
@@ -498,7 +504,8 @@ export async function resetAdministratorPassword(id:string,temporaryPassword:str
  await request(administrators+"/"+id+"/reset","POST",{temporaryPassword,...(code?{code}:{})},await token());
 }
 
-export interface AuditEvent {id:string;tenantId:string;actorTenantId:string;actorAdministratorId:string;targetAdministratorId:string|null;action:string;occurredAt:string}
+/** Without an actor: what the service did by itself. */
+export interface AuditEvent {id:string;tenantId:string;actorTenantId:string|null;actorAdministratorId:string|null;targetAdministratorId:string|null;action:string;occurredAt:string}
 /** A named area of the organization with its own domains, senders, keys and usage. Never deleted. */
 export interface Service {id:string;name:string;isDefault:boolean;archived:boolean;version:number;domains:number;senders:number;apiKeys:number;
   mailboxes:number}
@@ -536,10 +543,11 @@ export async function listAudit(tenantId:string,limit:50|100=50):Promise<AuditEv
  const items=v.map((entry:unknown):AuditEvent=>{
    if(!entry||typeof entry!=="object")throw new ApiFailure(0);
    const x=entry as Partial<AuditEvent>;
-   if(!nonemptyId(x.id)||x.tenantId!==tenantId||!nonemptyId(x.actorTenantId)||!nonemptyId(x.actorAdministratorId)||
+   if(!nonemptyId(x.id)||x.tenantId!==tenantId||
+     !(x.actorTenantId===null&&x.actorAdministratorId===null||nonemptyId(x.actorTenantId)&&nonemptyId(x.actorAdministratorId))||
      !(x.targetAdministratorId===null||nonemptyId(x.targetAdministratorId))||typeof x.action!=="string"||
      !/^[a-z][a-z0-9_.-]{0,99}$/.test(x.action)||!validDate(x.occurredAt))throw new ApiFailure(0);
-   return {id:x.id,tenantId,actorTenantId:x.actorTenantId,actorAdministratorId:x.actorAdministratorId,targetAdministratorId:x.targetAdministratorId,action:x.action,occurredAt:x.occurredAt};
+   return {id:x.id,tenantId,actorTenantId:x.actorTenantId??null,actorAdministratorId:x.actorAdministratorId??null,targetAdministratorId:x.targetAdministratorId,action:x.action,occurredAt:x.occurredAt};
  });
  if(new Set(items.map(x=>x.id)).size!==items.length)throw new ApiFailure(0);
  return items;
@@ -1752,4 +1760,97 @@ export async function readFeedbackProviders():Promise<FeedbackProviders>{
 }
 export async function saveFeedbackProviders(providers:string[],addresses:string[],expectedVersion:number):Promise<FeedbackProviders>{
   return feedbackList(await request(feedbackProviders,"POST",{providers,addresses,expectedVersion},await token()));
+}
+
+// Webhooks (003): where the organization's mail events are sent. A signing secret is read only when it is made.
+export const webhookEventTypes = ["email.accepted","email.relayed","email.delivered","email.deferred","email.bounced",
+  "email.failed","email.uncertain","email.complained"] as const;
+export type WebhookEventType = typeof webhookEventTypes[number];
+const webhookFailures = ["url","dns","address","connect","tls","timeout","response","status"] as const;
+export type WebhookFailure = typeof webhookFailures[number];
+const webhookStates = ["pending","active","disabled"] as const;
+export const webhookDeliveryStates = ["pending","in_progress","succeeded","failed","cancelled"] as const;
+export type WebhookDeliveryState = typeof webhookDeliveryStates[number];
+export interface WebhookSettings {url:string;types:WebhookEventType[]|null;includeRecipient:boolean}
+export interface Webhook extends WebhookSettings {
+  id:string;state:typeof webhookStates[number];disabledReason:"administrator"|"gone"|"failing"|null;version:number;
+  lastSuccessAt:string|null;lastFailureAt:string|null;lastFailure:WebhookFailure|null;lastStatus:number|null;
+  previousSecretExpiresAt:string|null;waiting:number;testing:boolean;
+}
+export interface WebhookAttempt {number:number;at:string;statusCode:number|null;durationMs:number;failure:WebhookFailure|null}
+export interface WebhookDelivery {
+  id:string;eventId:string;type:WebhookEventType|"webhook.test";state:WebhookDeliveryState;attempts:number;replayed:boolean;createdAt:string;
+  nextAttemptAt:string|null;history:WebhookAttempt[];
+}
+const webhooks="/api/admin/email/webhooks";
+const webhookSecret=/^whsec_[A-Za-z0-9+/]{43}=$/;
+const webhookPath=(id:string)=>{if(!nonemptyId(id))throw new ApiFailure(400);return webhooks+"/"+id;};
+const status=(x:unknown):x is number|null=>x===null||whole(x)&&x>=100&&x<=999;
+const oneFailure=(x:unknown):x is WebhookFailure|null=>x===null||webhookFailures.includes(x as WebhookFailure);
+function webhook(value:unknown):Webhook{
+  const x=(value??{}) as Partial<Webhook>;
+  if(!nonemptyId(x.id)||typeof x.url!=="string"||!x.url.startsWith("https://")||x.url.length>2048||
+    !(x.types===null||Array.isArray(x.types)&&x.types.every(t=>webhookEventTypes.includes(t)))||
+    typeof x.includeRecipient!=="boolean"||!webhookStates.includes(x.state!)||
+    x.disabledReason===undefined||!(x.disabledReason===null||["administrator","gone","failing"].includes(x.disabledReason))||!whole(x.version)||
+    !instantOrNull(x.lastSuccessAt)||!instantOrNull(x.lastFailureAt)||!oneFailure(x.lastFailure)||!status(x.lastStatus)||
+    !instantOrNull(x.previousSecretExpiresAt)||!whole(x.waiting)||typeof x.testing!=="boolean")throw new ApiFailure(0);
+  return {id:x.id,url:x.url,types:x.types,includeRecipient:x.includeRecipient,state:x.state!,disabledReason:x.disabledReason,
+    version:x.version,lastSuccessAt:x.lastSuccessAt,lastFailureAt:x.lastFailureAt,lastFailure:x.lastFailure,
+    lastStatus:x.lastStatus,previousSecretExpiresAt:x.previousSecretExpiresAt,waiting:x.waiting,testing:x.testing};
+}
+function webhookDelivery(value:unknown):WebhookDelivery{
+  const x=(value??{}) as Partial<WebhookDelivery>;
+  if(!nonemptyId(x.id)||!/^evt_[0-9a-f]{32}$/.test(x.eventId??"")||!(x.type==="webhook.test"||webhookEventTypes.includes(x.type as WebhookEventType))||
+    !webhookDeliveryStates.includes(x.state!)||!whole(x.attempts)||typeof x.replayed!=="boolean"||!validDate(x.createdAt)||
+    !instantOrNull(x.nextAttemptAt)||!Array.isArray(x.history)||x.history.length>10)throw new ApiFailure(0);
+  const history=x.history.map((a):WebhookAttempt=>{
+    if(!a||!whole(a.number)||!validDate(a.at)||!status(a.statusCode)||!whole(a.durationMs)||!oneFailure(a.failure))
+      throw new ApiFailure(0);
+    return {number:a.number,at:a.at,statusCode:a.statusCode,durationMs:a.durationMs,failure:a.failure};
+  });
+  return {id:x.id,eventId:x.eventId!,type:x.type!,state:x.state!,attempts:x.attempts,replayed:x.replayed,createdAt:x.createdAt,
+    nextAttemptAt:x.nextAttemptAt,history};
+}
+function newSecret(value:unknown):string{
+  const secret=(value as {secret?:unknown}|null)?.secret;
+  if(typeof secret!=="string"||!webhookSecret.test(secret))throw new ApiFailure(0);
+  return secret;
+}
+export async function listWebhooks():Promise<Webhook[]>{
+  const v=await request(webhooks,"GET");
+  if(!Array.isArray(v)||v.length>5)throw new ApiFailure(0);
+  return v.map(webhook);
+}
+export async function createWebhook(settings:WebhookSettings):Promise<string>{
+  return newSecret(await request(webhooks,"POST",settings,await token()));
+}
+const webhookChange=async(id:string,action:string,body:object)=>
+  request(webhookPath(id)+action,"POST",body,await token());
+export async function updateWebhook(hook:Webhook,settings:WebhookSettings){
+  await webhookChange(hook.id,"",{...settings,expectedVersion:hook.version});
+}
+export async function setWebhookEnabled(hook:Webhook,enabled:boolean){
+  await webhookChange(hook.id,"/enabled",{enabled,expectedVersion:hook.version});
+}
+export async function deleteWebhook(hook:Webhook){await webhookChange(hook.id,"/delete",{expectedVersion:hook.version});}
+export async function testWebhook(id:string){await webhookChange(id,"/test",{});}
+export async function rotateWebhookSecret(hook:Webhook,overlapHours:number):Promise<string>{
+  return newSecret(await webhookChange(hook.id,"/rotate-secret",{overlapHours,expectedVersion:hook.version}));
+}
+export async function listWebhookDeliveries(id:string,state?:WebhookDeliveryState,before?:string):
+  Promise<{items:WebhookDelivery[];next:string|null}>{
+  const query=new URLSearchParams({limit:"50",...(state?{state}:{}),...(before?{before}:{})});
+  const x=await request(webhookPath(id)+"/deliveries?"+query,"GET") as {items?:unknown;next?:unknown}|null;
+  if(!x||!Array.isArray(x.items)||x.items.length>50||!(x.next===null||nonemptyId(x.next)))throw new ApiFailure(0);
+  return {items:x.items.map(webhookDelivery),next:x.next};
+}
+export async function redeliverWebhook(id:string,deliveryId:string){
+  if(!nonemptyId(deliveryId))throw new ApiFailure(400);
+  await webhookChange(id,"/deliveries/"+deliveryId+"/redeliver",{});
+}
+export async function replayWebhook(id:string,from:string,to:string):Promise<number>{
+  const x=await webhookChange(id,"/replay",{from,to}) as {queued?:unknown}|null;
+  if(!x||!whole(x.queued))throw new ApiFailure(0);
+  return x.queued;
 }

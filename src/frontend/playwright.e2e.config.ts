@@ -24,6 +24,7 @@ export default defineConfig({
     {name:"marketplace",testMatch:/marketplace\.spec\.ts/,dependencies:["send"]},
     {name:"services",testMatch:/services\.spec\.ts/,dependencies:["send"]},
     {name:"limits",testMatch:/limits\.spec\.ts/,dependencies:["send"]},
+    {name:"webhooks",testMatch:/webhooks\.spec\.ts/,dependencies:["send"]},
     // Last: it moves the platform organization from the relay to direct delivery.
-    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace","services","limits"]}]
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace","services","limits","webhooks"]}]
 });

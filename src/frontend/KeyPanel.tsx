@@ -1,9 +1,9 @@
-import React,{useEffect,useState} from "react";
-import {AppState} from "react-native";
+import React,{useState} from "react";
 import {AdminField} from "./AdminField";
 import {Paragraph,YStack,XStack} from "tamagui";
 import {Action,Actions,Card,Muted} from "./ui";
 import {useAutoLoad} from "./useAutoLoad";
+import {useTransientSecret} from "./useTransientSecret";
 import * as api from "./api";
 import {CopyField} from "./CopyField";
 import {Language,translate} from "./i18n";
@@ -22,20 +22,9 @@ export function KeyPanel({language,dark,busy,perform}:{
  const [senders,setSenders]=useState<api.Sender[]>([]);
  const [groups,setGroups]=useState<api.SenderGroup[]>([]);
  const [choices,setChoices]=useState<Choice[]>([]);
- const [disclosed,setDisclosed]=useState<api.IssuedKey|null>(null);
+ const [disclosed,disclose,clearSecret]=useTransientSecret<api.IssuedKey>();
  const [uncertain,setUncertain]=useState(false);
  const t=(key:Parameters<typeof translate>[1])=>translate(language,key);
- const clearSecret=()=>setDisclosed(null);
- useEffect(()=>{
-   if(!disclosed) return;
-   const timer=setTimeout(clearSecret,120000);
-   const listener=AppState.addEventListener("change",state=>{if(state!=="active")clearSecret();});
-   const hide=()=>{if(typeof document!=="undefined"&&document.visibilityState!=="visible")clearSecret();};
-   if(typeof document!=="undefined")document.addEventListener("visibilitychange",hide);
-   if(typeof window!=="undefined")window.addEventListener("pagehide",clearSecret);
-   hide();
-   return ()=>{clearTimeout(timer);listener.remove();if(typeof document!=="undefined")document.removeEventListener("visibilitychange",hide);if(typeof window!=="undefined")window.removeEventListener("pagehide",clearSecret);};
- },[disclosed]);
  const services=useServices(language);
  // A key is granted senders and groups of one service: they are read for the one it is made for.
  const offer=async(serviceId:string|undefined)=>{
@@ -47,11 +36,11 @@ export function KeyPanel({language,dark,busy,perform}:{
  const reload=async()=>{setConfirm(null);setItems(await api.listKeys(undefined,services.filter));setLoaded(true);};
  useAutoLoad(busy,perform,reload);
  const clearForm=()=>{setIssuing(false);setName("");setChoices([]);setDays("30");setConfirm(null);target.reset();};
- const disclose=(work:()=>Promise<api.IssuedKey>)=>void perform(async()=>{
+ const issue=(work:()=>Promise<api.IssuedKey>)=>void perform(async()=>{
    clearForm();setItems([]);setLoaded(false);setUncertain(true);
    const result=await work();
    setUncertain(false);
-   if(typeof document==="undefined"||document.visibilityState==="visible")setDisclosed(result);
+   disclose(result);
  },true);
  const toggle=(target:api.KeyGrant["target"],targetId:string,label:string)=>setChoices(old=>{
    if(old.some(x=>x.grant.target===target&&x.grant.targetId===targetId))return old.filter(x=>x.grant.target!==target||x.grant.targetId!==targetId);
@@ -90,7 +79,7 @@ export function KeyPanel({language,dark,busy,perform}:{
      <Paragraph>{t("selectedGrants")}: {choices.length}</Paragraph>
      {choices.map(c=><Action kind="quiet" key={c.grant.target+c.grant.targetId} disabled={busy} onPress={()=>toggle(c.grant.target,c.grant.targetId,c.label)}>{t("removeGrant")}: {t(c.grant.target==="sender"?"senderGrant":"groupGrant")} · {c.label}</Action>)}
      <Actions><Action kind="primary" disabled={busy||!api.validAdminName(name)||!api.validLifetime(days)||choices.length===0}
-       onPress={()=>disclose(()=>api.issueKey(name,Number(days),choices.map(c=>c.grant)))}>{t("issueKey")}</Action>
+       onPress={()=>issue(()=>api.issueKey(name,Number(days),choices.map(c=>c.grant)))}>{t("issueKey")}</Action>
      <Action kind="quiet" disabled={busy} onPress={clearForm}>{t("cancel")}</Action></Actions>
    </Card>}
    {loaded&&items.length===0&&<Paragraph>{t("noKeys")}</Paragraph>}
@@ -105,7 +94,7 @@ export function KeyPanel({language,dark,busy,perform}:{
      {!x.revokedAt&&(confirm?.id===x.id?<><Paragraph>{t(confirm.action==="rotate"?"rotateWarning":"revokeWarning")}</Paragraph>
        {confirm.action==="rotate"&&lifetime}
        <XStack flexWrap="wrap" gap="$2">
-       {confirm.action==="rotate"?<Action kind="primary" disabled={busy||!api.validLifetime(days)} onPress={()=>disclose(()=>api.rotateKey(x,Number(days)))}>{t("confirmRotate")}</Action>:
+       {confirm.action==="rotate"?<Action kind="primary" disabled={busy||!api.validLifetime(days)} onPress={()=>issue(()=>api.rotateKey(x,Number(days)))}>{t("confirmRotate")}</Action>:
        <Action kind="danger" disabled={busy} onPress={()=>void perform(async()=>{setConfirm(null);await api.revokeKey(x.id);await reload();},true)}>{t("confirmRevoke")}</Action>}
        <Action kind="quiet" disabled={busy} onPress={clearForm}>{t("cancel")}</Action>
        </XStack></>:<XStack flexWrap="wrap" gap="$2">

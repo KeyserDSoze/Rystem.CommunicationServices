@@ -31,6 +31,8 @@ const messages: Record<ErrorCode, TextKey> = {
   missing_template_variable: "tplMissingAny", invalid_template_variable: "tplInvalidAny", template_rendered_too_large: "tplTooLarge",
   template_rendered_empty: "tplEmpty", invalid_rendered_subject: "tplBadSubject", template_sender_not_allowed: "tplSenderNotAllowed",
   template_unavailable: "tplUnavailable", idempotency_conflict: "tplRequestReused",
+  replay_running: "whReplayRunning", replay_too_large: "whReplayTooLarge", webhook_delivery_pending: "whDeliveryPending",
+  webhook_inactive: "whInactive", webhook_url_not_allowed: "whUrlNotAllowed",
   unauthorized: "sessionEnded", unexpected: "unavailable", version_conflict: "versionConflict"
 };
 // Answers without a known code, for example from the edge. No response text is ever shown.

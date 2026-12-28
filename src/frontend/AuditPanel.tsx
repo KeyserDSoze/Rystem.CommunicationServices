@@ -9,6 +9,10 @@ const actions:Record<string,TextKey>={
  "organization.suspended":"auditOrganizationSuspended","organization.reactivated":"auditOrganizationReactivated",
  "service.created":"auditServiceCreated","service.renamed":"auditServiceRenamed","service.archived":"auditServiceArchived",
  "service.restored":"auditServiceRestored",
+ "webhook.created":"auditWebhookCreated","webhook.updated":"auditWebhookUpdated","webhook.enabled":"auditWebhookEnabled",
+ "webhook.disabled":"auditWebhookDisabled","webhook.deleted":"auditWebhookDeleted","webhook.tested":"auditWebhookTested",
+ "webhook.secret_rotated":"auditWebhookSecret","webhook.redelivered":"auditWebhookRedelivered",
+ "webhook.replayed":"auditWebhookReplayed","webhook.disabled_automatically":"auditWebhookDisabledByService",
  "administrator.bootstrapped":"auditAdminBootstrapped","administrator.password_changed":"auditPasswordChanged",
  "administrator.password_reset":"auditPasswordReset","administrator.recovered":"auditAdminRecovered",
  "administrator.mfa_enrolled":"auditMfaEnrolled","administrator.mfa_replaced":"auditMfaReplaced",
@@ -35,8 +39,10 @@ export function AuditPanel({session,language,busy,perform}:{
      <Paragraph fontWeight="600">{Object.prototype.hasOwnProperty.call(actions,x.action)?t(actions[x.action]):x.action}</Paragraph>
      <Paragraph>{new Date(x.occurredAt).toLocaleString(language)}</Paragraph>
      <Action kind="quiet" disabled={busy} onPress={()=>setExpanded(old=>old===x.id?null:x.id)}>{t(expanded===x.id?"hideAuditDetails":"showAuditDetails")}</Action>
-     {expanded===x.id&&<><Paragraph>{t("auditEventId")}: {x.id}</Paragraph><Paragraph>{t("auditActorTenant")}: {x.actorTenantId}</Paragraph>
-       <Paragraph>{t("auditActor")}: {x.actorAdministratorId}</Paragraph>
+     {expanded===x.id&&<><Paragraph>{t("auditEventId")}: {x.id}</Paragraph>
+       {x.actorAdministratorId===null?<Paragraph>{t("auditByService")}</Paragraph>:<>
+       <Paragraph>{t("auditActorTenant")}: {x.actorTenantId}</Paragraph>
+       <Paragraph>{t("auditActor")}: {x.actorAdministratorId}</Paragraph></>}
        {x.targetAdministratorId&&<Paragraph>{t("auditTarget")}: {x.targetAdministratorId}</Paragraph>}
        <Paragraph>{x.action}</Paragraph><Paragraph>{x.occurredAt}</Paragraph></>}
    </Card>)}

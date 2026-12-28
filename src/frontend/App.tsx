@@ -40,6 +40,7 @@ import { ServiceContext, ServiceSelector } from "./services";
 import { ServicePanel } from "./ServicePanel";
 import { SendingPanel } from "./SendingPanel";
 import { SendingPlatformPanel } from "./SendingPlatformPanel";
+import { WebhookPanel } from "./WebhookPanel";
 
 const config = createTamagui(defaultConfig);
 /** Sections whose items belong to a service. */
@@ -121,9 +122,10 @@ function Portal() {
     return ()=>{document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pageshow",onPageShow);};
   }, []);
   useEffect(() => { setSection("overview"); }, [session?.id, session?.tenantId, session?.isPlatformAdministrator, session?.mustChangePassword]);
-  // Sections that exist only where the marketplace is on.
+  // Sections that exist only where the marketplace or webhooks are on.
   const features = { subscription: session?.marketplace?.subscription === true,
-    marketplace: session?.isPlatformAdministrator === true && session.marketplace !== undefined };
+    marketplace: session?.isPlatformAdministrator === true && session.marketplace !== undefined,
+    webhooks: session?.webhooks === true };
   const activeSection = session && sectionsFor(session.isPlatformAdministrator, features).includes(section) ? section : "overview";
   const navigate = (next:Section) => { if(running.current || !session || !sectionsFor(session.isPlatformAdministrator, features).includes(next)) return; setSection(next); setError(null); setNotice(null); };
   const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
@@ -247,6 +249,7 @@ function Portal() {
             {activeSection==="sending"&&<SendingPanel key={"sending-"+open.tenantId} language={language} busy={busy} perform={perform} onPaused={setSendingPaused}/>}
             {open.isPlatformAdministrator && activeSection==="sendingPlatform" && <SendingPlatformPanel key={"sending-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="messages"&&<MessagesPanel key={of("messages-")} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
+            {activeSection==="webhooks"&&<WebhookPanel key={"webhooks-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="deliveryPlatform" && <DeliveryPlatformPanel key={"delivery-platform-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {open.isPlatformAdministrator && activeSection==="dnsZones" && <DnsZoneGrantPanel key={"dns-zones-"+open.id} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="audit"&&<AuditPanel key={"audit-"+open.id} session={open} language={language} busy={busy} perform={perform}/>}
