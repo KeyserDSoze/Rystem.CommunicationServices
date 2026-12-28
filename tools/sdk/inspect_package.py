@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check what the .NET client package contains and write the sample of its README as a program (specification 010).
 
-    inspect.py FEED COMMIT PROGRAM
+    inspect.py FEED COMMIT PROGRAM CHECKOUT
 """
 import io
 from pathlib import Path
@@ -25,7 +25,7 @@ def only(folder, pattern):
     return found[0]
 
 
-def inspect(feed, commit, program):
+def inspect(feed, commit, program, checkout):
     with zipfile.ZipFile(only(feed, "*.nupkg")) as package:
         names = set(package.namelist())
         for entry in (f"lib/net10.0/{NAME}.dll", f"lib/net10.0/{NAME}.xml", "README.md", "LICENSE.txt"):
@@ -36,6 +36,7 @@ def inspect(feed, commit, program):
         specification = ElementTree.fromstring(package.read(f"{NAME}.nuspec"))
         documentation = package.read(f"lib/net10.0/{NAME}.xml").decode("utf-8-sig")
         readme = package.read("README.md").decode("utf-8-sig")
+        library = package.read(f"lib/net10.0/{NAME}.dll")
     namespace = {"n": specification.tag[1:specification.tag.index("}")]}
     metadata = specification.find("n:metadata", namespace)
     value = lambda name: (metadata.findtext(f"n:{name}", default="", namespaces=namespace) or "").strip()
@@ -60,6 +61,9 @@ def inspect(feed, commit, program):
         pdb = symbols.read(f"lib/net10.0/{NAME}.pdb")
     require(pdb.startswith(b"BSJB"), "the symbols are not a portable PDB")
     require(f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/*".encode() in pdb, "SourceLink is missing")
+    require(str(checkout).encode() not in library and str(checkout).encode() not in pdb,
+            "the path of the checkout that built it is in the assembly or its symbols")
+    require(b'{"documents":{"/_/*":' in pdb, "the source paths are not mapped to a neutral root")
 
     sample = re.search(r"<!-- sample -->\s*```csharp\n(.*?)\n```", readme, re.DOTALL)
     require(sample, "the README has no sample marked with <!-- sample -->")
@@ -69,6 +73,6 @@ def inspect(feed, commit, program):
 
 
 if __name__ == "__main__":
-    feed, commit, program = sys.argv[1:4]
-    version = inspect(Path(feed), commit, Path(program))
+    feed, commit, program, checkout = sys.argv[1:5]
+    version = inspect(Path(feed), commit, Path(program), Path(checkout))
     (Path(feed) / "version").write_text(version, encoding="utf-8")

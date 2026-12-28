@@ -9,9 +9,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 library="$root/src/sdk/Rystem.CommunicationServices.Client"
 
-dotnet pack "$library" --configuration Release -p:ContinuousIntegrationBuild=true --output "$work/feed"
+# The command the guide documents, with nothing added.
+dotnet pack "$library" --configuration Release --output "$work/feed"
 mkdir "$work/consumer"
-python3 -B "$root/tools/sdk/inspect_package.py" "$work/feed" "$(git -C "$root" rev-parse HEAD)" "$work/consumer/Program.cs"
+python3 -B "$root/tools/sdk/inspect_package.py" "$work/feed" "$(git -C "$root" rev-parse HEAD)" \
+  "$work/consumer/Program.cs" "$root"
 
 version=$(cat "$work/feed/version")
 cat > "$work/consumer/consumer.csproj" <<EOF
