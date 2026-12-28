@@ -10,9 +10,16 @@ public sealed record ContentReference(ContentKey Key, long Length, string Sha256
     public override string ToString() => "ContentReference [redacted]";
 }
 
+/// <summary>Removing content needs no key.</summary>
+public interface IContentDeleter
+{
+    /// <summary>Idempotent.</summary>
+    Task DeleteAsync(ContentKey key, CancellationToken ct);
+}
+
 /// <summary>Immutable, tenant-scoped, encrypted content in object storage (001). The caller records the object
 /// before writing it and deletes the object before the record, so no listing of the store is ever needed.</summary>
-public interface IContentStore
+public interface IContentStore : IContentDeleter
 {
     /// <summary>Create-only. Above the maximum nothing readable is left.</summary>
     Task<ContentReference> PutAsync(ContentKey key, Stream content, long maximumLength, CancellationToken ct);
@@ -20,9 +27,6 @@ public interface IContentStore
     /// <summary>Plaintext from an offset. Tampering, truncation or, for a full read, a length or digest that does not
     /// match throws <see cref="ContentIntegrityException"/> while reading.</summary>
     Task<Stream> OpenReadAsync(ContentReference reference, long offset, CancellationToken ct);
-
-    /// <summary>Idempotent.</summary>
-    Task DeleteAsync(ContentKey key, CancellationToken ct);
 }
 
 /// <summary>Temporary: try again later. Carries no detail of the store.</summary>

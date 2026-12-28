@@ -17,7 +17,8 @@ public sealed class DeploymentRoleProvisioningTests
         "rystem_outbox_enqueue", "rystem_outbox_status", "rystem_dns_worker", "rystem_outbox_retention",
         "rystem_outbox_worker", "rystem_signing", "rystem_feedback_correlation", "rystem_bounce_feedback",
         "rystem_dns_provisioning", "rystem_delivery", "rystem_mx", "rystem_mail_access", "rystem_mail_maintenance",
-        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user", "rystem_marketplace", "rystem_webhook_dispatch"
+        "rystem_mail_auth", "rystem_mail_submit", "rystem_mail_user", "rystem_marketplace", "rystem_webhook_dispatch",
+        "rystem_email_upload", "rystem_content_retention"
     ];
 
     private static CancellationToken Ct => CancellationToken.None;
@@ -78,6 +79,13 @@ public sealed class DeploymentRoleProvisioningTests
             await provisioning.ValidateAsync(runtime, tenant, Ct);
             await using var retention = new PostgresOutboxRetentionStore(As("rystem_outbox_retention"));
             await retention.ValidateAsync(runtime, tenant, Ct);
+            // Attachments (001): staging and cleanup, neither passing for the other.
+            await using var uploads = new PostgresUploadStore(As("rystem_email_upload"));
+            await uploads.ValidateAsync(runtime, tenant, Ct);
+            await using var content = new PostgresContentRetentionStore(As("rystem_content_retention"));
+            await content.ValidateAsync(runtime, tenant, Ct);
+            await using var wrong = new PostgresUploadStore(As("rystem_content_retention"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => wrong.ValidateAsync(runtime, tenant, Ct));
             await using var worker = new PostgresDeliveryStore(As("rystem_outbox_worker"));
             await worker.ValidateAsync(runtime, tenant, Ct);
             await using var signing = new PostgresDkimSigningStore(As("rystem_signing"));

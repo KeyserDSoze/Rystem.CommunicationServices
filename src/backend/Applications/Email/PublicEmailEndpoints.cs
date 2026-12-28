@@ -31,6 +31,7 @@ public static class PublicEmailEndpoints
         app.MapGet(Route+"/{id:guid}/events",EventsAsync).AllowAnonymous();
         app.MapGet(DescriptionRoute,Describe).AllowAnonymous();
         app.MapUnsubscribeEndpoints();
+        app.MapUploadEndpoints();
     }
 
     private static IResult Describe(HttpContext http)
@@ -48,7 +49,7 @@ public static class PublicEmailEndpoints
         return buffer.ToArray();
     }
 
-    private static IResult IngressFailure(HttpContext http,ApiKeyIngressStatus status)
+    internal static IResult IngressFailure(HttpContext http,ApiKeyIngressStatus status)
     {
         if(status==ApiKeyIngressStatus.Invalid)
         {

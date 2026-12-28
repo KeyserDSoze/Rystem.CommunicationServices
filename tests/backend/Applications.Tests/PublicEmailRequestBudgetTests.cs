@@ -56,6 +56,33 @@ public sealed class PublicEmailRequestBudgetTests
         var after=await budget.RunAsync(new DefaultHttpContext(),CancellationToken.None,_=>Task.FromResult(Results.Ok()));
         Assert.Equal(200,Assert.IsAssignableFrom<IStatusCodeHttpResult>(after).StatusCode);
     }
+
+    [Fact]
+    public async Task Uploads_have_their_own_places_and_longer_deadline()
+    {
+        Assert.Equal((8,TimeSpan.FromMinutes(5)),
+            (PublicEmailRequestBudget.MaximumConcurrentUploads,PublicEmailRequestBudget.MaximumUploadDuration));
+        using var budget=new PublicEmailRequestBudget(1,TimeSpan.FromMilliseconds(100),uploadCapacity:1,
+            uploadDuration:TimeSpan.FromSeconds(30));
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first=budget.RunAsync(new DefaultHttpContext(),CancellationToken.None,async ct=>
+        {
+            entered.SetResult();
+            await release.Task.WaitAsync(ct);
+            return Results.StatusCode(201);
+        },PublicEmailOperation.Upload);
+        await entered.Task;
+        var second=await budget.RunAsync(new DefaultHttpContext(),CancellationToken.None,
+            _=>throw new InvalidOperationException(),PublicEmailOperation.Upload);
+        Assert.Equal(503,Assert.IsAssignableFrom<IStatusCodeHttpResult>(second).StatusCode);
+        var send=await budget.RunAsync(new DefaultHttpContext(),CancellationToken.None,_=>Task.FromResult(Results.Ok()));
+        Assert.Equal(200,Assert.IsAssignableFrom<IStatusCodeHttpResult>(send).StatusCode);
+        await Task.Delay(300);
+        release.SetResult();
+        Assert.Equal(201,Assert.IsAssignableFrom<IStatusCodeHttpResult>(await first).StatusCode);
+    }
+
     [Fact]
     public async Task Metrics_have_only_fixed_operation_and_outcome_tags()
     {

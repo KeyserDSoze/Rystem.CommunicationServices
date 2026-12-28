@@ -31,7 +31,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
     private const string Messages = "/api/email/messages";
     private readonly string schema = "test_" + Guid.NewGuid().ToString("N");
     private readonly string password = Guid.NewGuid().ToString("N");
-    private readonly string[] roles = new[] { "ingress_", "keyauth_", "sendauth_", "enqueue_", "status_" }
+    private readonly string[] roles = new[] { "ingress_", "keyauth_", "sendauth_", "enqueue_", "status_", "upload_" }
         .Select(prefix => prefix + Guid.NewGuid().ToString("N")).ToArray();
     private readonly string connection = Environment.GetEnvironmentVariable("TEST_POSTGRES")
         ?? "Host=localhost;Port=5432;Database=rystem_test;Username=rystem;Password=rystem_test";
@@ -43,6 +43,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
     private string secret = null!;
     private Guid keyId;
     private Guid template;
+    private readonly string folder = Path.Combine(Path.GetTempPath(), "rystem-contract-" + Guid.NewGuid().ToString("N"));
 
     public async Task InitializeAsync()
     {
@@ -86,6 +87,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid),
                 rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
+            GRANT EXECUTE ON FUNCTION {Outbound.AttachmentLab.UploadFunctions} TO {roles[5]};
             """);
         await Execute($"""
             DO $$
@@ -108,6 +110,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         if (host is not null) await host.DisposeAsync();
         if (admin is not null) await admin.DisposeAsync();
         NpgsqlConnection.ClearAllPools();
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         await Execute($"DROP SCHEMA IF EXISTS {schema} CASCADE", connection);
         foreach (var role in roles) await Execute($"DROP OWNED BY {role}; DROP ROLE IF EXISTS {role}", connection);
     }
@@ -138,11 +141,25 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             if (services is not null) builder.ConfigureTestServices(services);
         });
 
-    private WebApplicationFactory<Program> PublicHost(Action<IServiceCollection>? services = null,
-        string? contentFilter = null)
+    private string Role(int index) =>
+        new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = roles[index], Password = password }.ConnectionString;
+
+    private Dictionary<string, string?> Attachments(int clamd, string? path = null) => new()
     {
-        string Role(int index) => new NpgsqlConnectionStringBuilder(ScopedConnection) { Username = roles[index], Password = password }.ConnectionString;
-        return Factory(new()
+        ["EmailAttachments:Enabled"] = "true",
+        ["ContentStorage:Mode"] = "Local",
+        ["ContentStorage:Local:Path"] = path ?? folder,
+        ["ContentStorage:Encryption:ActiveKeyId"] = "k1",
+        ["ContentStorage:Encryption:Keys:k1"] = Convert.ToBase64String(new byte[32]),
+        ["ContentScanner:Clamd:Host"] = "127.0.0.1",
+        ["ContentScanner:Clamd:Port"] = clamd.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ["ConnectionStrings:PostgresEmailUpload"] = Role(5)
+    };
+
+    private WebApplicationFactory<Program> PublicHost(Action<IServiceCollection>? services = null,
+        string? contentFilter = null, Dictionary<string, string?>? changes = null)
+    {
+        Dictionary<string, string?> values = new()
         {
             ["EmailPublicApi:Enabled"] = "true",
             ["EmailTemplates:Enabled"] = "true",
@@ -155,7 +172,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             ["ConnectionStrings:PostgresOutboxStatus"] = Role(4),
             ["ContentFilter:Rspamd:Url"] = contentFilter,
             ["ContentFilter:RefuseWhenUnavailable"] = "true"
-        }, services);
+        };
+        foreach (var (key, value) in changes ?? []) values[key] = value;
+        return Factory(values, services);
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> target, string scheme = "https") =>
@@ -339,6 +358,15 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             var nullable = property["type"] is JsonArray types && Strings(types).Contains("null");
             Assert.Equal(nullable ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest, await Probe(nulled));
         }
+        var upload = document["paths"]!["/api/email/uploads"]!["post"]!;
+        Assert.Equal(AttachmentDescriptor.MaximumLength, upload["requestBody"]!["x-maxBytes"]!.GetValue<long>());
+        var headers = upload["parameters"]!.AsArray().Select(x => Resolve(document, x!)).ToArray();
+        Assert.Equal(["Idempotency-Key", "Rystem-Content-SHA256", "Rystem-File-Name", "Rystem-From", "Rystem-Sender-Id"],
+            headers.Select(x => x["name"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        Assert.All(headers, x => Assert.True(x["required"]!.GetValue<bool>()));
+        Assert.Equal(AttachmentDescriptor.MaximumFileNameBytes,
+            Value(headers.Single(x => x["name"]!.GetValue<string>() == "Rystem-File-Name")["schema"]!, "x-maxUtf8Bytes"));
+
         var unknown = Request();
         unknown["attachments"] = new JsonArray();
         Assert.Equal(HttpStatusCode.BadRequest, await Probe(unknown));
@@ -607,6 +635,9 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             Strings(schemas["RecipientEventData"]!["properties"]!["reason"]!["enum"]!));
         await Events(await Send(insecure, HttpMethod.Get, listed, secret), HttpStatusCode.BadRequest);
 
+        // Before the unsubscribe function is taken away below, which no further host would start without.
+        await ObserveUploads();
+
         const string unsubscribe = "/api/email/unsubscribe/{token}";
         var link = "/api/email/unsubscribe/" + new string('A', 43);
         Task<HttpResponseMessage> Click(HttpClient target, string value) => target.PostAsync(link,
@@ -629,7 +660,141 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             .Order().ToArray();
         Assert.Equal(described, observed.Order());
         var codes = document["components"]!["schemas"]!.AsObject()
-            .Select(x => x.Value!["properties"]?["code"]?["enum"]).OfType<JsonNode>().SelectMany(Strings).Order();
+            .Select(x => x.Value!["properties"]?["code"]?["enum"]).OfType<JsonNode>().SelectMany(Strings).Distinct().Order();
         Assert.Equal(codes, errorCodes.Order());
+
+        // Staged uploads: off on this host, on with storage, a scanner and their own login.
+        async Task ObserveUploads()
+        {
+            const string uploads = "/api/email/uploads", one = uploads + "/{id}";
+            var bytes = Encoding.ASCII.GetBytes("Synthetic file");
+            var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            HttpRequestMessage Upload(string key, string? credential = null, string name = "file.txt", string type = "text/plain",
+                string from = "sender@mail.test", string? sha256 = null, HttpContent? content = null)
+            {
+                var request = new HttpRequestMessage(HttpMethod.Post, uploads) { Content = content ?? new ByteArrayContent(bytes) };
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+                if (credential != "") request.Headers.Authorization = new("Bearer", credential ?? secret);
+                request.Headers.Add("Idempotency-Key", key);
+                request.Headers.Add("Rystem-Sender-Id", sender.ToString());
+                request.Headers.Add("Rystem-From", from);
+                request.Headers.Add("Rystem-File-Name", name);
+                request.Headers.Add("Rystem-Content-SHA256", sha256 ?? digest);
+                return request;
+            }
+            async Task<JsonNode?> Posted(HttpClient target, HttpRequestMessage request, HttpStatusCode expected)
+            {
+                await Execute("DELETE FROM email_api_key_ingress_budget");
+                using (request) return await Observe("post", uploads, await target.SendAsync(request), expected);
+            }
+            async Task Read(string method, HttpClient target, Guid id, HttpStatusCode expected, string? credential = null)
+            {
+                await Execute("DELETE FROM email_api_key_ingress_budget");
+                await Observe(method, one, await Send(target, new HttpMethod(method.ToUpperInvariant()), uploads + "/" + id,
+                    credential == "" ? null : secret), expected);
+            }
+
+            await Posted(client, Upload("off"), HttpStatusCode.UnprocessableEntity);
+            foreach (var method in new[] { "get", "delete" })
+                await Read(method, client, Guid.NewGuid(), HttpStatusCode.UnprocessableEntity);
+
+            await using var clamd = new Mail.FakeClamd("stream: OK");
+            await using var files = PublicHost(changes: Attachments(clamd.Port));
+            using var target = Client(files);
+            using var plain = Client(files, "http");
+            var stored = await Posted(target, Upload("one"), HttpStatusCode.Created);
+            var file = stored!["uploadId"]!.GetValue<Guid>();
+            await Posted(target, Upload("one"), HttpStatusCode.OK);
+            await Posted(plain, Upload("one"), HttpStatusCode.BadRequest);
+            await Posted(target, Upload("mismatch", sha256: new string('0', 64)), HttpStatusCode.BadRequest);
+            await Posted(target, Upload("anonymous", credential: ""), HttpStatusCode.Unauthorized);
+            await Posted(target, Upload("foreign", from: "other@mail.test"), HttpStatusCode.Forbidden);
+            await Posted(target, Upload("one", name: "other.txt"), HttpStatusCode.Conflict);
+            var release = new TaskCompletionSource();
+            var slow = target.SendAsync(Upload("slow", content: new Held(bytes, release.Task)));
+            for (var i = 0; i < 100 && !await Receiving(); i++) await Task.Delay(50);
+            await Posted(target, Upload("slow"), HttpStatusCode.Conflict);
+            await Execute("UPDATE email_uploads SET state='deleted' WHERE state='receiving'");
+            release.SetResult();
+            await Observe("post", uploads, await slow, HttpStatusCode.Conflict);
+            var chunked = Upload("chunked", content: new Held(bytes, Task.CompletedTask, known: false));
+            chunked.Headers.TransferEncodingChunked = true;
+            await Posted(target, chunked, HttpStatusCode.LengthRequired);
+            await Posted(target, Upload("large", content: new Held(bytes, Task.CompletedTask,
+                length: AttachmentDescriptor.MaximumLength + 1)), HttpStatusCode.RequestEntityTooLarge);
+            await Posted(target, Upload("media", type: "message/rfc822"), HttpStatusCode.UnsupportedMediaType);
+            clamd.Answer = "stream: Eicar FOUND";
+            await Posted(target, Upload("infected"), HttpStatusCode.UnprocessableEntity);
+            clamd.Answer = "ERROR";
+            await Posted(target, Upload("unscanned"), HttpStatusCode.ServiceUnavailable);
+            clamd.Answer = "stream: OK";
+            await Execute("""
+                INSERT INTO email_uploads(tenant_id,id,key_id,sender_id,request_sha256,media_type,length,content_sha256,
+                    descriptor_sha256,envelope,state,scan_verdict,receive_until,expires_at)
+                SELECT tenant_id,gen_random_uuid(),key_id,sender_id,request_sha256,media_type,length,content_sha256,
+                    descriptor_sha256,envelope,state,scan_verdict,receive_until,expires_at
+                    FROM email_uploads,generate_series(1,200) WHERE state='ready'
+                """);
+            await Posted(target, Upload("full"), HttpStatusCode.ServiceUnavailable);
+            var blocked = folder + "-blocked";
+            await File.WriteAllTextAsync(blocked, "not a folder");
+            try
+            {
+                await Execute("DELETE FROM email_uploads WHERE idempotency_key IS NULL");
+                await using var unwritable = PublicHost(changes: Attachments(clamd.Port, Path.Combine(blocked, "content")));
+                using var failing = Client(unwritable);
+                await Posted(failing, Upload("unwritable"), HttpStatusCode.ServiceUnavailable);
+            }
+            finally { File.Delete(blocked); }
+
+            await Read("get", target, file, HttpStatusCode.OK);
+            foreach (var method in new[] { "get", "delete" })
+            {
+                await Read(method, plain, file, HttpStatusCode.BadRequest);
+                await Read(method, target, file, HttpStatusCode.Unauthorized, credential: "");
+                await Read(method, target, Guid.NewGuid(), HttpStatusCode.NotFound);
+                await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp(),attempts=30");
+                await Observe(method, one, await Send(target, new HttpMethod(method.ToUpperInvariant()), uploads + "/" + file, secret),
+                    HttpStatusCode.TooManyRequests);
+            }
+            await Execute("UPDATE email_api_key_ingress_budget SET started_at=clock_timestamp(),attempts=30");
+            using (var throttled = Upload("throttled")) await Observe("post", uploads, await target.SendAsync(throttled),
+                HttpStatusCode.TooManyRequests);
+            await Read("delete", target, file, HttpStatusCode.NoContent);
+            await using (var expired = PublicHost(services => services.AddSingleton(new PublicEmailRequestBudget(1,
+                TimeSpan.FromTicks(1), uploadDuration: TimeSpan.FromTicks(1))), changes: Attachments(clamd.Port)))
+            {
+                using var late = Client(expired);
+                await Posted(late, Upload("late"), HttpStatusCode.ServiceUnavailable);
+                foreach (var method in new[] { "get", "delete" })
+                    await Read(method, late, file, HttpStatusCode.ServiceUnavailable);
+            }
+        }
+
+        async Task<bool> Receiving()
+        {
+            await using var db = new NpgsqlConnection(ScopedConnection);
+            await db.OpenAsync();
+            await using var command = new NpgsqlCommand("SELECT count(*) > 0 FROM email_uploads WHERE state='receiving'", db);
+            return (bool)(await command.ExecuteScalarAsync())!;
+        }
+    }
+
+    /// <summary>A body that waits half way, or announces another length or none.</summary>
+    private sealed class Held(byte[] content, Task until, bool known = true, long? length = null) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(content.AsMemory(0, 1));
+            await stream.FlushAsync();
+            await until;
+            await stream.WriteAsync(content.AsMemory(1));
+        }
+
+        protected override bool TryComputeLength(out long computed)
+        {
+            computed = length ?? content.Length;
+            return known;
+        }
     }
 }

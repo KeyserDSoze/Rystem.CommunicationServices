@@ -52,8 +52,8 @@ public sealed class SendingSchemaTests : PostgresHostFixture
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
 
-        Assert.Equal(77, PostgresAdministratorStore.SchemaVersion);
-        Assert.Equal(77, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(78, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(78, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.NotNull(await Scalar("SELECT to_regclass('email_sending_controls')::text"));
         Assert.Equal("Before:t,Bought:t,Stopped:t", await Levels());
         // A stopped subscription knows since when, and what it had not reported is offered again under the new rules.
@@ -104,7 +104,7 @@ public sealed class SendingSchemaTests : PostgresHostFixture
         await using var all = new NpgsqlCommand("SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid()", db);
         var total = (long)(await all.ExecuteScalarAsync())!;
 
-        Assert.Equal(77, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(78, PostgresAdministratorStore.SchemaVersion);
         Assert.InRange(total, held, 2400);
     }
 }

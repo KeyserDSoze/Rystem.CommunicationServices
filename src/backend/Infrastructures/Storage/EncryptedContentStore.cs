@@ -9,7 +9,7 @@ namespace Rystem.CommunicationServices.Infrastructures.Storage;
 /// <summary>Encrypts before anything leaves the process and verifies on the way back (001-FR-009).</summary>
 public sealed class EncryptedContentStore(IContentObjectBackend backend, ContentKeys keys) : IContentStore
 {
-    private static string Name(ContentKey key) => $"content/v1/{key.TenantId:N}/{key.ContentId:N}";
+    internal static string Name(ContentKey key) => $"content/v1/{key.TenantId:N}/{key.ContentId:N}";
 
     public async Task<ContentReference> PutAsync(ContentKey key, Stream content, long maximumLength, CancellationToken ct)
     {
@@ -212,11 +212,21 @@ public sealed class EncryptedContentStore(IContentObjectBackend backend, Content
 /// <summary>Content storage settings, read the same way by every process. Off without a mode.</summary>
 public static class ContentStorageConfiguration
 {
+    /// <summary>For the process that only removes content: it is given no encryption key.</summary>
+    public static IContentDeleter? CreateDeleter(IConfiguration configuration, bool production) =>
+        Backend(configuration, production) is { } backend ? new Deleter(backend) : null;
+
     public static IContentStore? Create(IConfiguration configuration, bool production)
+    {
+        if (string.IsNullOrEmpty(configuration["ContentStorage:Mode"])) return null;
+        var keys = Keys(configuration);
+        return new EncryptedContentStore(Backend(configuration, production)!, keys);
+    }
+
+    private static IContentObjectBackend? Backend(IConfiguration configuration, bool production)
     {
         var mode = configuration["ContentStorage:Mode"];
         if (string.IsNullOrEmpty(mode)) return null;
-        var keys = Keys(configuration);
         if (mode.Equals("Local", StringComparison.Ordinal))
         {
             if (production && !string.Equals(configuration["ContentStorage:Local:AllowInProduction"], "true", StringComparison.OrdinalIgnoreCase))
@@ -225,7 +235,7 @@ public static class ContentStorageConfiguration
             var path = configuration["ContentStorage:Local:Path"];
             if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
                 throw new InvalidOperationException("ContentStorage:Local:Path is an absolute folder.");
-            return new EncryptedContentStore(new LocalContentBackend(path), keys);
+            return new LocalContentBackend(path);
         }
         if (mode.Equals("AzureManagedIdentity", StringComparison.Ordinal))
         {
@@ -234,9 +244,14 @@ public static class ContentStorageConfiguration
                 throw new InvalidOperationException("ContentStorage:Azure:ContainerUri is the HTTPS address of a private container.");
             var credential = AzureIdentity.Read(configuration)
                 .Credential(configuration["ContentStorage:Azure:ManagedIdentityClientId"]);
-            return new EncryptedContentStore(new AzureBlobContentBackend(new BlobContainerClient(uri, credential)), keys);
+            return new AzureBlobContentBackend(new BlobContainerClient(uri, credential));
         }
         throw new InvalidOperationException("ContentStorage:Mode is Local or AzureManagedIdentity.");
+    }
+
+    private sealed class Deleter(IContentObjectBackend backend) : IContentDeleter
+    {
+        public Task DeleteAsync(ContentKey key, CancellationToken ct) => backend.DeleteAsync(EncryptedContentStore.Name(key), ct);
     }
 
     private static ContentKeys Keys(IConfiguration configuration)

@@ -503,6 +503,8 @@ if (enabled)
 
     if (publicEmailEnabled)
         await app.Services.ValidatePublicEmailApiAsync();
+    if (publicEmailEnabled && EmailAttachmentsConfiguration.Enabled(app.Configuration))
+        await app.Services.ValidateEmailAttachmentsAsync();
     MarketplaceConfiguration.Validate(app.Configuration, app.Environment);
     // As the other restricted roles: development and tests may use one role for everything.
     if ((marketplace.Webhook || marketplace.Workers) && !app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
