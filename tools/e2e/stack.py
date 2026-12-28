@@ -331,7 +331,7 @@ def up(project, state, host):
         compose(project, state, "build", "application", "verify", "delivery", what="Image build")
         step("Starting PostgreSQL, DNS stub, simulated Azure DNS and mail capture")
         compose(project, state, "up", "-d", "--wait", "postgres", "dns", "azure-dns-simulator", "mailpit", "receiver", "egress",
-                "idp", "hub", "hooks")
+                "idp", "hub", "hooks", "scanner")
         step("Creating database roles, migrating and granting")
         compose(project, state, "run", "--rm", "-T", "state-init", what="State folder setup")
         compose(project, state, "run", "--rm", "-T", "provision", "prepare", what="Role creation")

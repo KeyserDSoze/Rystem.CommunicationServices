@@ -780,3 +780,35 @@ Stop the application, workers and mail hosts, take a backup, run the initializat
 Nothing is sent until webhooks are turned on. Events recorded before the upgrade can be sent with a replay while they are kept (30 days).
 
 By hand: apply every file under `deploy/database/roles/` again. `rystem_webhook_dispatch` gets exactly `roles/rystem_webhook_dispatch.sql` (four functions, no table); `rystem_tenant` gets the ten `rystem_webhook_*` functions of administration. A process refuses a role with more or less. Rolling back means restoring the backup.
+
+### Schema 77 to 79: attachments (ADR 0282)
+
+Stop the application, workers and mail hosts, take a backup, run the initialization of section 1, then `provision.sh prepare` (it now needs `RYSTEM_EMAIL_UPLOAD_PASSWORD` and `RYSTEM_CONTENT_RETENTION_PASSWORD` for the new logins `rystem_email_upload` and `rystem_content_retention`, also where [attachments](public-email-api.md#attachments) stay off) and `provision.sh grant` with the same optional variables as before, copy the updated `admin-nginx.conf`, `nginx.conf` and `upload-proxy.conf` and start the new images of every process together. Mixed versions are not supported.
+
+Nothing changes until attachments are turned on. 77 adds the [attachment policy](attachment-policy-administration.md) and its audit, 78 the staged uploads and their cleanup, 79 the files of a message, their scan at dispatch, longer leases for large messages and the failures `attachment_rejected` and `message_too_large`.
+
+By hand: apply every file under `deploy/database/roles/` again. A process refuses a role with more or less.
+
+| Role (connection string) | Added |
+| --- | --- |
+| `rystem_email_upload` (`PostgresEmailUpload`) | new: six `rystem_api_key_upload_*` functions to reserve, complete, reject, release, read and delete an upload |
+| `rystem_content_retention` (`PostgresContentRetention`) | new: `rystem_content_retention_claim` and `_confirm` |
+| `rystem_outbox_enqueue` | `rystem_api_key_upload_resolve` |
+| `rystem_outbox_worker`, `rystem_delivery` | `rystem_delivery_attachments`, `rystem_delivery_scan_record` |
+| `rystem_tenant` | `rystem_admin_attachment_policy`, `_save` |
+
+The two new logins have no table privilege. `rystem_content_retention` can do nothing but claim content that nothing needs and confirm that it is gone. Rolling back means restoring the backup; to stop using attachments without that, turn them off (`EmailAttachments:Enabled=false`) and keep `PostgresContentRetention` configured until no file is left.
+
+#### Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `EmailAttachments:Enabled` | uploads and `attachments` in send requests, on the public API host; the portal reads it too. Needs `ContentStorage:Mode`, a content key and `ConnectionStrings:PostgresEmailUpload` |
+| `EmailAttachments:UploadLifetimeHours` | how long an upload can be named, 1 to 72, default 24 |
+| `ContentStorage:*` | [where content is kept and its key](mailboxes.md), the same for every process that reads it |
+| `ContentScanner:Clamd:Host` and `Port`, or `SocketPath` | clamd, on the public API host, the dispatcher and the delivery hosts |
+| `ContentScanner:Clamd:TimeoutSeconds` | one scan, default 60 |
+| `EmailOutbox:SpoolDirectory` | an absolute private folder for messages with files while they are sent; default below the temporary folder. Allow 150 MiB for each message dispatched at once |
+| `ConnectionStrings:PostgresContentRetention` | the cleanup runs, every minute, wherever this is set, also with attachments off |
+
+A process that dispatches messages with files needs the content storage, its key, the spool and, unless every organization switched the check off, the scanner. Without content storage those messages wait for a process that has it.

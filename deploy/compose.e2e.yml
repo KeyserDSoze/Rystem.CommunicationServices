@@ -1,7 +1,7 @@
 # Disposable local stack: real backend, portal edge, public API edge, the edge of the mail settings page, a
 # synthetic identity provider, a stand-in for Licensing Hub (013), PostgreSQL, a DNS stub, a
 # simulated Azure DNS over the stub's records, a mail capture, a dispatcher of webhooks (003) with a lab
-# application that receives them, and for direct delivery a delivery host,
+# application that receives them, a stand-in for the virus scanner of attachments (001), and for direct delivery a delivery host,
 # a receiving server and the bounce listener. Loopback only, secrets generated for each run, no mail leaves the machine and nothing
 # reaches Azure.
 # Not for production. Start and stop it with tools/e2e/stack.py (docs/getting-started.md).
@@ -118,6 +118,10 @@ services:
       Administration__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.11
       EmailTemplates__Enabled: "true"
       EmailPublicApi__Enabled: "true"
+      # Files sent with messages (001): kept with the mail below, scanned by the stand-in, spooled on disk.
+      EmailAttachments__Enabled: "true"
+      ContentScanner__Clamd__Host: scanner
+      EmailOutbox__SpoolDirectory: /state/spool
       EmailPublicApi__TrustedProxyAddress: ${RYSTEM_SUBNET:?}.12
       # Webhooks (003) are managed in the portal here and sent by the webhooks service below.
       MailEvents__WebhooksEnabled: "true"
@@ -195,6 +199,8 @@ services:
       ConnectionStrings__PostgresMailMaintenance: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_mail_maintenance;Password=${RYSTEM_MAIL_MAINTENANCE_PASSWORD:?}"
       ConnectionStrings__PostgresMailUser: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_mail_user;Password=${RYSTEM_MAIL_USER_PASSWORD:?}"
       ConnectionStrings__PostgresMarketplace: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_marketplace;Password=${RYSTEM_MARKETPLACE_PASSWORD:?}"
+      ConnectionStrings__PostgresEmailUpload: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_email_upload;Password=${RYSTEM_EMAIL_UPLOAD_PASSWORD:?}"
+      ConnectionStrings__PostgresContentRetention: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_content_retention;Password=${RYSTEM_CONTENT_RETENTION_PASSWORD:?}"
     volumes:
       - ${RYSTEM_STATE:?}/tls/application.pfx:/tls/application.pfx:ro
       - ${RYSTEM_STATE:?}/tls/trust.crt:/tls/trust.crt:ro
@@ -391,6 +397,19 @@ services:
     networks: [stack]
     restart: unless-stopped
 
+  # Stands in for ClamAV: it knows only the standard antivirus test file. Not a scanner.
+  scanner:
+    <<: *hardening
+    image: python:3.13-alpine
+    user: "65534:65534"
+    command: [python, /tools/clamd_stub.py]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../tools/e2e/clamd_stub.py:/tools/clamd_stub.py:ro
+    networks: [stack]
+    restart: unless-stopped
+
   mailpit:
     <<: *hardening
     image: axllent/mailpit:v1.27
@@ -437,6 +456,8 @@ services:
       EmailDns__ResolverPort: "5353"
       # The receiving server's certificate, so that its encryption is recorded as verified.
       SSL_CERT_FILE: /tls/receiver.crt
+      ContentScanner__Clamd__Host: scanner
+      EmailOutbox__SpoolDirectory: /spool
       # What mail programs submit is kept in the content store until it is sent.
       ContentStorage__Mode: Local
       ContentStorage__Local__Path: /content
@@ -445,6 +466,9 @@ services:
       ContentStorage__Encryption__Keys__local: ${CONTENT_KEY:?}
       ConnectionStrings__PostgresDelivery: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=4;Username=rystem_delivery;Password=${RYSTEM_DELIVERY_PASSWORD:?}"
       ConnectionStrings__PostgresDkimSigning: "Host=postgres;Database=rystem;Search Path=rystem;Maximum Pool Size=2;Username=rystem_signing;Password=${RYSTEM_SIGNING_PASSWORD:?}"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+      - /spool:rw,noexec,nosuid,nodev,size=256m,uid=1654,gid=1654,mode=0700
     volumes:
       - ${RYSTEM_STATE:?}/tls/receiver.crt:/tls/receiver.crt:ro
       - content:/content

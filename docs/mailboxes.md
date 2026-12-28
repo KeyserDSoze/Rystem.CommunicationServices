@@ -50,7 +50,7 @@ Portal and administration API (the `Applications` host):
 
 ### Content storage
 
-Message bytes are encrypted by the process before they are written, and read back with length and digest checks.
+Message bytes are encrypted by the process before they are written, and read back with length and digest checks. The files of [attachments](public-email-api.md#attachments) are kept in the same storage under the same keys, with or without mailboxes.
 
 | Setting | Meaning |
 |---|---|

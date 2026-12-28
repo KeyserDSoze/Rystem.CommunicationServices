@@ -22,6 +22,16 @@ python3 tools/backup/manifest.py verify /private/backup-generation <generationN>
 
 The manifest is deterministic canonical JSON containing generation, six exact names, logical sizes and SHA-256 values. Publication refuses overwrite; identical retry is a no-op. Independent verification recomputes all hashes, refuses missing, extra, unsafe, altered or partial files and returns aggregate counts only. Stop all writers while sealing/verifying. An interrupted manifest temporary is not auto-recovered. No encryption detection, signing, backup creation, directory fsync/power-loss durability, deletion or restoration is implemented. An attacker controlling artifacts and manifest can recompute hashes. Keep the manifest in independent protected custody; use authenticated encryption and independently verified backup provenance.
 
+## Stored content: mail and attachments
+
+With mailboxes or [attachments](public-email-api.md#attachments), a generation has three parts that only work together:
+
+1. **the database**, which says what each object is and holds its data key, wrapped;
+2. **the content store** (the `mail-content` container on Azure, or the folder of `Local` storage);
+3. **the content key** (`ContentStorage:Encryption`, the `content-encryption-key` secret on Azure), and every retired key still in use. Keep it apart from the other two: it opens them, and without it nothing stored can be read.
+
+Back up the database first and the content store after it: what was stored in between stays unused, and only what was removed in between is missing (on Azure, deleted blobs stay recoverable for 30 days). Restore in the same order: database, then objects, then start with the same keys. A content store older than the database leaves rows without objects: messages that need them wait as `content_unreadable` or `content_unavailable` until the objects are back or the retry window ends, and are not sent altered. Deleted data stays in database backups, data keys included, until those expire. This procedure has not been rehearsed with a real backup.
+
 ## Recovery gate
 
 Restore only into an isolated environment with SMTP/network egress blocked and dispatch/DSN/capture disabled. Verify artifact integrity and decrypt using approved tooling; validate PostgreSQL schema, roles, tenant isolation, DKIM wrapping keys, Data Protection and retained spool/ledger/inbox integrity before any serving process. Reconcile ambiguous handoffs with independent relay evidence; never bulk replay or rewrite tokens. Independently validate DNS, certificates, relay restrictions, readiness and actual controlled end-to-end delivery. Require operator approval before reopening intake or dispatch. Test recovery regularly and record recovery point/time objectives and evidence separately. A verified manifest is not a successful recovery.

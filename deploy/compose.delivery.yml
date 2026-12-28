@@ -18,6 +18,7 @@ services:
       # An HTTPS service that answers with the address it sees: it confirms the public address mail leaves from.
       EmailDelivery__EgressCheckUrl: ${RYSTEM_EGRESS_CHECK_URL:?HTTPS address echo service required}
       EmailDkim__Enabled: "true"
+      EmailOutbox__SpoolDirectory: /spool
     volumes:
       # Used with ContentStorage__Mode=Local only: messages submitted by mail programs are read from the same
       # folder as every process that handles mail.
@@ -29,6 +30,8 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=32m
+      # Messages with attachments, encrypted, while they are sent. Memory is used only for what is being sent.
+      - /spool:rw,noexec,nosuid,nodev,size=1g,uid=1654,gid=1654,mode=0700
     # Attempts in flight get two minutes to finish before what may have left is recorded as uncertain.
     stop_grace_period: 150s
     restart: "no"

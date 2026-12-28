@@ -60,6 +60,16 @@ export function storedContent(text:string):{objects:number;readable:boolean}{
     "exec","-T","mx","sh","-c",`find /content -type f | wc -l; grep -rlF -- "$1" /content | wc -l`,"sh",text],{encoding:"utf8"}).trim().split(/\s+/).map(Number);
   return {objects,readable:readable>0};
 }
+const compose=["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml"];
+/** Restarts one service of the stack, as an upgrade or a crash would. */
+export const restart=(service:string)=>{execFileSync("docker",[...compose,"restart",service],{stdio:"pipe"});};
+/** How many objects of the content store carry this identifier. */
+export const storedObjects=(id:string)=>Number(execFileSync("docker",[...compose,"exec","-T","mx","sh","-c",
+  `find /content -type f -name "*$1*" | wc -l`,"sh",id.replaceAll("-","")],{encoding:"utf8"}).trim());
+/** What these services wrote to their logs. */
+export const logs=(...services:string[])=>execFileSync("docker",[...compose,"logs","--no-color",...services],
+  {encoding:"utf8",maxBuffer:64*1024*1024});
+
 /** The password of the capture server's SMTP account. */
 export const relayPassword=()=>/^SMTP_PASSWORD=(.+)$/m.exec(readFileSync(state+"/env","utf8"))![1];
 export const initialPassword=()=>readFileSync(state+"/password","utf8").trim();

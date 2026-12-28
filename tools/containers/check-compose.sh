@@ -44,6 +44,8 @@ assert app["ports"][0]["target"] == 8443
 assert app["environment"]["ASPNETCORE_URLS"] == "https://0.0.0.0:8443"
 assert app["environment"]["Administration__InitializeOnly"] == "false"
 assert app["environment"]["EmailPublicApi__Enabled"] == "false"
+# Messages with attachments are spooled encrypted to disk: the 32 MiB /tmp cannot hold the largest one.
+assert app["environment"]["EmailOutbox__SpoolDirectory"] == "/state/spool"
 assert collector["network_mode"] == "none"
 assert collector["profiles"] == ["collector"]
 assert collector["command"][0] == "run-inbox"
@@ -126,3 +128,35 @@ assert Path(mounts["/etc/nginx/nginx.conf"]["source"])==Path(sys.argv[2])/"admin
 assert Path(mounts["/tls"]["source"])==Path(sys.argv[2])/"admin-tls"
 PY
 echo "Packaged administrative overlay configuration accepted."
+
+# The virus scanner overlay for attachments: private, without privileges, its signatures on a volume of its own.
+printf 'RYSTEM_CLAMAV_IMAGE=rystem-clamav:synthetic\n' > "$work/scanner.env"
+docker compose --env-file "$work/paths.env" --env-file "$work/scanner.env" -f deploy/compose.yml -f deploy/compose.scanner.yml config --format json > "$work/scanner-config.json"
+python3 - "$work/scanner-config.json" <<'PY'
+import json,sys
+services=json.load(open(sys.argv[1]))["services"]
+assert set(services)=={"application","clamav"}
+app,clam=services["application"],services["clamav"]
+assert app["environment"]["ContentScanner__Clamd__Host"]=="clamav"
+assert app["environment"]["EmailOutbox__SpoolDirectory"]=="/state/spool"
+assert clam["image"]=="rystem-clamav:synthetic" and clam["user"]=="100:101"
+assert clam["read_only"] and clam["cap_drop"]==["ALL"] and "no-new-privileges:true" in clam["security_opt"]
+assert clam["restart"]=="no" and not clam.get("privileged",False) and not clam.get("ports")
+assert [v["target"] for v in clam["volumes"]]==["/var/lib/clamav"] and clam["volumes"][0]["type"]=="volume"
+PY
+echo "Virus scanner overlay configuration accepted."
+
+# The delivery host spools the messages it sends in memory of its own, not in the small /tmp.
+printf 'ContentStorage__Mode=Local\n' > "$work/delivery.env"
+chmod 0600 "$work/delivery.env"
+printf '%s\n' 'RYSTEM_MAILHOST_IMAGE=rystem-mailhost:synthetic' "RYSTEM_DELIVERY_ENV=$work/delivery.env" \
+  'RYSTEM_EGRESS_CHECK_URL=https://echo.lab.test/' > "$work/delivery-paths.env"
+docker compose --env-file "$work/delivery-paths.env" -f deploy/compose.delivery.yml config --format json > "$work/delivery-config.json"
+python3 - "$work/delivery-config.json" <<'PY'
+import json,sys
+delivery=json.load(open(sys.argv[1]))["services"]["delivery"]
+assert delivery["environment"]["EmailOutbox__SpoolDirectory"]=="/spool"
+spool=[x for x in delivery["tmpfs"] if x.startswith("/spool:")]
+assert len(spool)==1 and "uid=1654" in spool[0] and "mode=0700" in spool[0] and "size=1g" in spool[0]
+PY
+echo "Delivery host spool configuration accepted."

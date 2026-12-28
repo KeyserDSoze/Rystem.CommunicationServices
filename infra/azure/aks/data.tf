@@ -208,7 +208,8 @@ resource "azurerm_log_analytics_workspace" "this" {
   tags                = local.tags
 }
 
-# Content of stored mail, encrypted by the applications before it is written. It stays when mail is switched off.
+# Content of stored mail and attachments, encrypted by the applications before it is written. It stays when both are
+# switched off.
 resource "azurerm_storage_container" "content" {
   name                  = "mail-content"
   storage_account_id    = azurerm_storage_account.this.id

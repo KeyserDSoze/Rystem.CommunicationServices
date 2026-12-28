@@ -1,0 +1,72 @@
+# ADR 0282 — Attachments on the send API
+
+Status: accepted. Feature [001](../specs/001-outbound-content/spec.md), US-001-02 and US-001-04, [plan](../specs/001-outbound-content/plan.md), issue #282. Guides: [public email API](../docs/public-email-api.md#attachments), [attachment policy](../docs/attachment-policy-administration.md), [database](../docs/database-runtime.md), [Azure installation](../docs/azure-install.md).
+
+## Context
+
+The send API carried text and HTML. Files of up to 50 MiB change its size class: they cannot travel in a JSON request, be held in memory or be handed on unchecked, and they stay with the platform until the message's content is erased.
+
+## Decision
+
+**Upload first, then refer.** One authenticated request per file (`POST /api/email/uploads`, the body is the file) returns an upload; `attachments` of a send request names uploads of the same organization, API key and sender. At most 20 files and 52,428,800 bytes in one message. Upload IDs are not part of the fingerprint: [v3](../specs/001-outbound-content/plan.md#fingerprint-v3) covers name, media type, length, content digest and order, so sending the same files again under one key is a replay.
+
+**Bytes in the content store, facts in PostgreSQL.** Files go through the existing `IContentStore`, encrypted before they are written with a data key that stays wrapped in the database row. A row exists before its object and outlives it, so cleanup never has to list a bucket. Two new roles take uploads (`rystem_email_upload`) and remove content (`rystem_content_retention`, which can only delete).
+
+**Scanning is the tenant's policy and never silently skipped.** `required` is the default. A file is scanned when it is uploaded; a scanner that cannot be reached refuses the upload (`503 scanner_unavailable`). A message accepted while the policy was `off` is scanned before it leaves if the policy became `required` meanwhile, and the handoff is refused in SQL while a verdict is missing. An infected file fails the message as `attachment_rejected`.
+
+**Bounds per organization.** 200 files and 1 GiB staged but not sent, 10 GiB retained, 8 uploads at once per process, 5 minutes for one upload, 15 minutes before a half-received upload is given up. An upload can be referred to for 24 hours (platform setting, 1 to 72).
+
+**The content filter judges what the message says, not the bytes.** It gets text, HTML, subject, sender name and one empty part for every attachment with its name and type ([ADR 0280](0280-content-filtering-of-outgoing-mail.md)). The bytes go to the virus scanner. So an attachment never makes a message skip the check, and 50 MiB never reach rspamd, which would run out of memory or time on them. A refused message is not stored, counted or billed, as before.
+
+**Never whole in memory.** A message with attachments is composed, signed, checked and sent from a private temporary folder (`EmailOutbox:SpoolDirectory`): files encrypted with a key that exists only in memory, without a name once written, removed with the attempt. The composed message is at most 72 MiB; a message without attachments keeps its path and its 128 KiB or 10 MiB bounds. Measured: a message of 71,749,265 bytes (20 files, 50 MiB, all scanned) added at most 199,680 bytes of live managed memory while it was dispatched.
+
+**Time follows size.** With `b` attachment bytes and `m` bytes of the composed message:
+
+| Budget | Value |
+| --- | --- |
+| Claim lease | 2 min + `b`/262,144 s |
+| Preparation (read, scan, sign) | 30 s + 1 s per MiB |
+| Handoff lease | 7 min + `b`/32,768 s, the addition at most 6 min |
+| Send | the transport's budget + (`m` − 128 KiB) at 64 KiB/s, the addition at most 5 min |
+
+A relay that announces a smaller `SIZE` refuses the message before any content is sent (`message_too_large`). Nothing is retried after the durable handoff, as before.
+
+**Billing** counts accepted recipients. Attachments do not change it.
+
+**Public edge.** The upload route has its own NGINX settings ([upload-proxy.conf](../deploy/nginx/upload-proxy.conf)): no request buffering, its own rate and connection limits, 50 MiB body. The backend raises its request limit to the announced length before anything can refuse, because a refusal that leaves while the file is still arriving otherwise reaches the client as `502`.
+
+**Off unless switched on.** `EmailAttachments:Enabled` needs `ContentStorage:Mode`, a content key and `ConnectionStrings:PostgresEmailUpload`; cleanup runs wherever `ConnectionStrings:PostgresContentRetention` is set, also with attachments off. On Azure the chart has `attachments.enabled` (storage, scanner, cleanup; default off) and `attachments.accept` (default on). `accept: false` is the way back: no new file or reference is taken, queued messages still leave and cleanup continues.
+
+## Where this differs from the specification or plan
+
+| Topic | Specified | Built, and why |
+| --- | --- | --- |
+| Missing or altered stored content | `permanent_failure` | The unit waits as `content_unreadable` and is tried again until its retry window ends. A wrong key, a volume not yet mounted or a half-restored backup look like damage and are repaired by the operator; a definitive failure would lose the message. |
+| Claim and handoff leases | 120 s + size | The additions of the table above, on top of the leases that direct delivery already needed. |
+| Send budget | at most 600 s in all | The transport's own budget (60 s for a relay, 6 min for direct delivery) plus at most 5 min. |
+| Errors of the send request | `503 content_storage_unavailable`, `storage_capacity_exceeded` | Not produced: a send reads and writes no content, and the quota is enforced where bytes arrive, at upload. |
+| Retention and enqueue | the tenant lock first | Retention locks the upload rows and skips locked ones; enqueue locks the same rows. It never waits behind a tenant's sends. |
+| Edge body limit | 51 MB | 50 MiB, the same as the backend: a larger body would be refused after the backend's limit and reach the client as `502`. |
+| Upload answers | — | `409 upload_unavailable` when the upload is deleted while its file is still arriving; `GET` of a rejected upload shows `scan: "infected"`. |
+| Content filter | (not covered) | Judges names and types of attachments, not their bytes (above). |
+
+`attachments` set to `null` or `[]` is the same as leaving it out. More than 20 entries, a repeated ID or an unknown member is `400`.
+
+## Rejected
+
+- Files as base64 in the send request: the whole message would be in memory and the JSON limit would have to be 70 MiB.
+- Sending attachment bytes to the content filter: rspamd does not judge what is inside most files, and large or odd ones exhaust it.
+- Scanning only at dispatch: the sender would learn nothing, and an accepted message would fail later.
+- Spooling plaintext, or re-reading the content store for every pass: the first puts customers' files on a node's disk, the second risks signing other bytes than those sent.
+
+## Consequences and limits
+
+- A message of 50 MiB of files is about 70 MiB on the wire. Many relays and receiving servers refuse it (`message_too_large` or a `5.3.4` answer).
+- With the scanner's limits (`MaxScanSize 200M`, `AlertExceedsMax yes`) a small archive that unpacks to more than that is reported as infected.
+- A file found infected when the message is dispatched stays, encrypted, until the message's content is erased. Its upload is `rejected` and cannot be used again.
+- Database backups hold the wrapped data keys, so a deletion is complete only when the backups expire. Without the content key stored files cannot be read.
+- Every upload and send counts against the 30 requests a minute of one source: a message with 20 files takes 21 requests.
+- The concurrency and time bounds are per process, not for the installation.
+- The upload, dispatch and delivery pods hold the content key and reach the scanner; the portal learns only whether a scanner is configured; the cleanup pod can delete objects and has no key.
+- Upgrading needs the migration (schemas 77 to 79), the role scripts again and two new passwords, and application and workers restarted together.
+- Not built: an S3-compatible content store, resumable upload, inline images, downloads. Not tried against a real clamd, Azure Blob Storage, a real relay with large messages or under load (tasks T110 to T114).

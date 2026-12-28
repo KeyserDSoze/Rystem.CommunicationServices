@@ -169,6 +169,7 @@ Required: `subscription_id`, `location`, `name` (3–20 lowercase letters, digit
 | `content_filter` | Outgoing mail is [checked for spam and abuse](content-filtering.md) by rspamd, on by default: `enabled`, `reject_score`, `refuse_when_unavailable`, `url`, `secret_header`, `overrides`. |
 | `marketplace` | `{"enabled": true, "hub_url": ..., "entra_client_id": ...}` [sells the installation on the Azure Marketplace](#sell-on-the-azure-marketplace); `webhook_key_header` only if the hub does not use `X-API-Key`; `email_tag` only if the hub does not call sent e-mail `email_sent`. |
 | `webhooks` | [Signed webhooks](webhooks.md) that tell customers' applications about their messages, on by default: `{"enabled": false}` turns them off. |
+| `attachments` | [Files sent with the public API](#attachments), off by default: `{"enabled": true}` adds them, `{"accept": false}` stops taking new ones. |
 | `spf_include` | SPF include of your relay provider, shown to organizations in their DNS setup. |
 | `dns_providers` | DNS providers offered for one-click records: `azure_dns`, `cloudflare`, `route53`, `google_cloud_dns`. |
 | `dns_provisioning_zone_ids` | Azure DNS zones the platform's own identity may write. Switches `azure_dns` on. |
@@ -198,6 +199,16 @@ For example, a high-availability installation with a smaller node maximum and no
 ```
 
 Run the installer again. The grant job also grants the template send functions and the portal and API are switched on; the applications stop for that update like for any [update](#update). To switch templates off, set `false` and run it again. Stored templates and accepted messages stay. See [email templates](email-templates.md#in-the-portal).
+
+### Attachments
+
+```json
+"attachments": {"enabled": true}
+```
+
+Applications can then [upload files and send them](public-email-api.md#attachments), with or without the mail server. The installer adds the virus scanner (`clamav`, about 2 GiB of memory and a 4 GiB disk per replica, shared with the mail server), gives the public API and the services that send access to the content storage and its key, and has the `retention` service remove the files nothing needs. Uploads use the public API address; nothing else is published. Each organization sets its own [limits and virus check](attachment-policy-administration.md).
+
+To stop using them, first set `"attachments": {"enabled": true, "accept": false}` and run the installer: new files and messages with files are refused, queued messages still leave and stored files are still removed. The files of a message are erased 30 days after it finishes. Then set `"enabled": false` and add `--remove-attachments`; without the flag the installer refuses. This removes the access and, without mail, the scanner. The storage and its key stay, and so does whatever had not been erased yet.
 
 ### Sell on the Azure Marketplace
 
@@ -322,7 +333,7 @@ AKS installs Kubernetes patch versions and node images by itself, one node at a 
 
 - `<name>.tfstate` (and `.backup`) next to your settings file describes the installation. It contains no application secret, but keys of the log workspace and storage account. Keep it private and backed up: without it the installer cannot update the installation.
 - `<name>.kubeconfig` holds no credential; `kubectl` signs in with your Azure CLI.
-- The Key Vault holds the keys that decrypt DKIM private keys, relay passwords, webhook signing secrets and, with mail, stored mail. It has soft delete and purge protection.
+- The Key Vault holds the keys that decrypt DKIM private keys, relay passwords, webhook signing secrets and, with mail or attachments, stored mail and files. It has soft delete and purge protection.
 
 ## Troubleshooting
 

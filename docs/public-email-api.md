@@ -2,7 +2,7 @@
 
 Opt-in with `EmailPublicApi:Enabled=true`; administration and migrated tenant security must be initialized. Configure five distinct existing restricted database capabilities in the same schema using `ConnectionStrings:PostgresApiKeyIngress`, `PostgresApiKeyAuthentication`, `PostgresApiKeySendAuthorization`, `PostgresEmailOutbox`, and `PostgresOutboxStatus`. Each is validated before serving; never use the migration owner or admin runtime credential for these roles. HTTPS must be established by the host; forwarded headers are not trusted by the API.
 
-`POST /api/email/messages`: exactly one Authorization: Bearer credential and Idempotency-Key header (1–128 canonical characters). JSON object with senderId (UUID), from, recipients (the To list, at least one address), optional `cc`, `bcc` and `replyTo` arrays, subject, and at least one of optional `textBody` or `htmlBody`. To, Cc and Bcc together hold at most 20 addresses, unique across the three lists after normalization; `replyTo` holds at most 5 unique mailboxes, which need not be verified senders and are not recipients. For `cc`, `bcc` and `replyTo`, an empty array, `null` and omission are equivalent. Each supplied content part is limited to 32 KiB UTF-8 after CRLF normalization; the complete JSON request remains limited to 64 KiB. Unknown or repeated JSON members are rejected. HTML is treated as opaque message content, not sanitized or rendered by the service; administrative clients must not treat it as trusted UI. No raw MIME, caller-controlled headers, attachments, tenant identity or client-supplied authorization. Bcc addresses are envelope recipients only and are written to no header because of that role; an address also used as `from` or in `replyTo` appears there. Suppression, bounce hold, quotas and bounce feedback apply to every To, Cc and Bcc recipient: one suppressed address refuses the whole message. Admission/authentication runs before body reading. Current sender authorization and durable atomic quota/idempotency checks apply. Without Cc, Bcc and Reply-To, text-only submissions retain fingerprint v1 and submissions containing HTML use fingerprint v2; a request with any of the three uses fingerprint v3 ([ADR 0253](../adr/0253-address-roles-fingerprint-v3-and-mvp-send-contract.md)). Moving an address between lists or reordering a list under the same idempotency key is a conflict.
+`POST /api/email/messages`: exactly one Authorization: Bearer credential and Idempotency-Key header (1–128 canonical characters). JSON object with senderId (UUID), from, recipients (the To list, at least one address), optional `cc`, `bcc` and `replyTo` arrays, subject, and at least one of optional `textBody` or `htmlBody`. To, Cc and Bcc together hold at most 20 addresses, unique across the three lists after normalization; `replyTo` holds at most 5 unique mailboxes, which need not be verified senders and are not recipients. For `cc`, `bcc` and `replyTo`, an empty array, `null` and omission are equivalent. Each supplied content part is limited to 32 KiB UTF-8 after CRLF normalization; the complete JSON request remains limited to 64 KiB. Unknown or repeated JSON members are rejected. HTML is treated as opaque message content, not sanitized or rendered by the service; administrative clients must not treat it as trusted UI. Files are sent by naming uploads in `attachments` ([attachments](#attachments)). No raw MIME, caller-controlled headers, tenant identity or client-supplied authorization. Bcc addresses are envelope recipients only and are written to no header because of that role; an address also used as `from` or in `replyTo` appears there. Suppression, bounce hold, quotas and bounce feedback apply to every To, Cc and Bcc recipient: one suppressed address refuses the whole message. Admission/authentication runs before body reading. Current sender authorization and durable atomic quota/idempotency checks apply. Without Cc, Bcc and Reply-To, text-only submissions retain fingerprint v1 and submissions containing HTML use fingerprint v2; a request with any of the three uses fingerprint v3 ([ADR 0253](../adr/0253-address-roles-fingerprint-v3-and-mvp-send-contract.md)). Moving an address between lists or reordering a list under the same idempotency key is a conflict.
 
 Responses: 202 with messageId, duplicate and relative Location for a new or exact duplicate enqueue; 400 malformed/insecure; 401 invalid bearer; 403 denied sender, `service_archived` when the service of the key is archived, or `subscription_inactive` when the organization's [Marketplace subscription](marketplace.md) is pending, suspended or cancelled; 409 idempotency conflict, recipient suppressed, `transport_not_configured` when the organization has no usable delivery option, or `sender_domain_not_ready` when it sends directly and the sender domain lacks a required record ([tenant delivery](tenant-delivery.md)) (code only); 413 excessive body; 415 non-JSON; 429 rate limited, 503 capacity (Retry-After 60 seconds). No SMTP call in the endpoint.
 
@@ -30,6 +30,71 @@ Where the installation runs a [content filter](content-filtering.md), a message 
 Capacity is 10,000 unfinished messages per tenant; finished messages do not count. A host that serves this API and its workers (the `Combined` profile) runs retention and DNS refresh by default, so it also needs `ConnectionStrings__PostgresOutboxRetention`, `ConnectionStrings__PostgresDnsWorker` and a resolver, or an explicit `false` for the worker ([ADR 0254](../adr/0254-continuity-of-sending.md); read the data erasure note in [database runtime](database-runtime.md#schema-41-outbox-capacity-and-worker-defaults-adr-0254) before upgrading).
 
 The `From` header carries the sender's display name when the administrator configured one ([sender administration](sender-administration.md#display-name)); it is not a request member. Send both `textBody` and `htmlBody` where you can: the service does not derive text from HTML.
+
+## Attachments
+
+Where the operator switched them on (`EmailAttachments:Enabled`, [ADR 0282](../adr/0282-attachments.md)), a file is uploaded first and then named in a send request. Organizations set their own [rules](attachment-policy-administration.md): how many files, how large, and whether they are checked for viruses (required unless changed).
+
+### Upload
+
+`POST /api/email/uploads`, one request per file; the body is the file itself.
+
+| Header | Rule |
+| --- | --- |
+| `Authorization` | exactly one Bearer API key |
+| `Idempotency-Key` | same characters as for messages, in a namespace of its own |
+| `Content-Length` | required, 1 to the organization's limit for one file (at most 52,428,800) |
+| `Content-Type` | the media type of the file, `type/subtype` without parameters; not `multipart/*` or `message/*` |
+| `Rystem-Sender-Id`, `Rystem-From` | the sender the file will be sent from, authorized as for sending |
+| `Rystem-File-Name` | the name, as percent-encoded UTF-8: 1 to 255 bytes, no `/`, `\`, control or direction characters |
+| `Rystem-Content-SHA256` | the SHA-256 of the body, 64 hexadecimal characters |
+
+```bash
+curl --fail-with-body https://mail.example.com/api/email/uploads \
+  -H "Authorization: Bearer $RYSTEM_KEY" -H "Idempotency-Key: invoice-4711-pdf" \
+  -H "Content-Type: application/pdf" -H "Rystem-Sender-Id: $SENDER_ID" -H "Rystem-From: billing@example.com" \
+  -H "Rystem-File-Name: invoice%204711.pdf" -H "Rystem-Content-SHA256: $(sha256sum invoice.pdf | cut -d' ' -f1)" \
+  --data-binary @invoice.pdf
+```
+
+`201` returns `uploadId`, `state` (`ready`), `length`, `sha256`, `scan` (`clean`, or `not_scanned` where the organization does not require the check), `expiresAt` and `duplicate` (`false`). The same request again answers `200` with `duplicate: true`.
+
+| Answer | `code` | Meaning |
+| --- | --- | --- |
+| 400 | `content_mismatch` or none | the body does not have the announced length or digest, or a header is invalid |
+| 403 | — | the key may not send from this sender |
+| 409 | `idempotency_conflict`, `upload_in_progress`, `upload_unavailable` | another file under this key; the same upload is still arriving; it was deleted while arriving |
+| 411 | — | no `Content-Length` |
+| 413 | `attachment_limit_exceeded` | larger than one file may be |
+| 415 | `unsupported_media_type` | the media type is not accepted |
+| 422 | `malware_detected`, `attachments_disabled` | the virus check found a threat (the bytes are removed); attachments are off |
+| 503 with `Retry-After` | `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | nothing usable was stored; repeat the whole upload with the same key |
+
+There is no partial upload: a failed one is sent again in full. `GET /api/email/uploads/{id}` returns `uploadId`, `state` (`receiving`, `ready`, `rejected`, `expired`, `deleted`), `length`, `sha256`, `scan` and `expiresAt`. `DELETE /api/email/uploads/{id}` answers `204`, also when repeated: no new message can name the file, and accepted messages keep it. An upload of another key or organization is `404`.
+
+An upload belongs to the key and sender that made it, can be named by several messages and expires after 24 hours (the operator may set 1 to 72).
+
+### Send
+
+```json
+"attachments": [{"uploadId": "8d0f1c2e-..."}, {"uploadId": "b4a7..."}]
+```
+
+Up to 20 different uploads, in the order they appear in the message, together at most 52,428,800 bytes or the organization's lower limits. All are sent as `Content-Disposition: attachment`; there are no inline images. `null`, `[]` and omission are equivalent. A message still needs `textBody` or `htmlBody`, or a template. The fingerprint (version 3) covers each file's name, type, length, digest and position, not its upload ID: the same files uploaded again under the same message key are a duplicate, and a replay is recognized after the uploads expired.
+
+| Answer | `code` | Meaning |
+| --- | --- | --- |
+| 409 | `upload_unavailable` | an upload is unknown, not ready, expired, deleted, or of another key or sender; nothing was accepted |
+| 409 | `attachment_scan_required` | a file was uploaded while no check was required and it is required now: upload it again under a new `Idempotency-Key` |
+| 422 | `attachment_limit_exceeded`, `attachments_disabled` | more or larger files than the organization allows, or none |
+
+The [content filter](#content-filter) judges the text, the subject, the sender's name and the names and types of the files, not their bytes, which the virus check reads.
+
+A message with files can end as `failed` with `attachment_rejected` (the check found a threat when the message was about to leave) or `message_too_large` (the relay or the recipient's server takes no message of that size: 50 MiB of files is about 70 MiB of email, more than most accept). While the scanner or the stored files cannot be read it stays pending and is tried again.
+
+### Limits
+
+An organization holds at most 200 uploads and 1 GiB not yet used by a message, and 10 GiB of stored files in all. A process takes 8 uploads at once, each within 5 minutes. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
 
 ## Unsubscribe
 
@@ -84,7 +149,7 @@ With `EmailTemplates:Enabled=true` a request may carry `templateId`, optional `t
 | `failed` | Not delivered for another final reason: retries ended, permission withdrawn, address suppressed, delivery option unusable. |
 | `uncertain` | The connection was lost during the handoff; it is not sent again. |
 
-`smtpCode` and `enhancedStatus` are those of the sending session and are null for an outcome learned from a later report. `reason` is null or one of `mailbox_unknown`, `rejected`, `domain_invalid`, `null_mx`, `message_too_large`, `temporary`, `throttled`, `dns_unavailable`, `connection_failed`, `tls_policy`, `expired`, `authorization_denied`, `recipient_suppressed`, `transport_unavailable`, `handoff_unknown` or `complaint`.
+`smtpCode` and `enhancedStatus` are those of the sending session and are null for an outcome learned from a later report. `reason` is null or one of `mailbox_unknown`, `rejected`, `domain_invalid`, `null_mx`, `message_too_large`, `temporary`, `throttled`, `dns_unavailable`, `connection_failed`, `tls_policy`, `expired`, `authorization_denied`, `recipient_suppressed`, `transport_unavailable`, `handoff_unknown`, `complaint` or `attachment_rejected`.
 
 ```json
 {"index":1,"state":"bounced","attemptCount":1,"smtpCode":550,"enhancedStatus":"5.1.1","reason":"mailbox_unknown","updatedAt":"2026-12-25T10:00:00+00:00"}
@@ -118,8 +183,8 @@ By default forwarding headers remain ignored. Optionally set `EmailPublicApi__Tr
 
 ### Local request work bound (#161)
 
-Each application process accepts at most 32 concurrent public email API operations; excess requests return no-store 503 with Retry-After: 1 before database admission or body reading. Each accepted operation receives a linked cooperative 20-second deadline. A locally canceled operation returns 503; client disconnect cancellation propagates. Work that ignores cancellation retains its slot until completion. This is separate from durable per-peer and per-key quotas, not a distributed concurrency limit. On 503 or connection loss, retry submission with the exact same idempotency key and payload; a prior transaction may already have committed. Keep upstream limits and do not assume cancellation rolls back committed work.
+Uploads have a limit of their own ([above](#limits): 8 at once, 5 minutes). Each application process accepts at most 32 concurrent other public email API operations; excess requests return no-store 503 with Retry-After: 1 before database admission or body reading. Each accepted operation receives a linked cooperative 20-second deadline. A locally canceled operation returns 503; client disconnect cancellation propagates. Work that ignores cancellation retains its slot until completion. This is separate from durable per-peer and per-key quotas, not a distributed concurrency limit. On 503 or connection loss, retry submission with the exact same idempotency key and payload; a prior transaction may already have committed. Keep upstream limits and do not assume cancellation rolls back committed work.
 
 ### Aggregate operational telemetry (#165)
 
-The `Rystem.CommunicationServices.PublicEmail` .NET Meter exposes request count (`rystem.email.api.requests`), active work (`rystem.email.api.active`) and duration in seconds (`rystem.email.api.duration`). The only tags are fixed `operation` (`submission`, `status`) and bounded `outcome` categories; active work has operation only. `rystem.email.api.sending_refusals` counts messages the [sending limits or pause](#sending-limits-and-pause) refused, tagged only with `reason` (`paused`, `limit`, `too_many_recipients`). No path, message ID, IP, tenant, key, credential, payload or exception detail. Unexpected operation failures return generic no-store 503 with Retry-After; client cancellation propagates. A transaction might already be committed: retry with identical idempotency key and payload. Configure an independently secured telemetry collector if required; no public metrics endpoint, persistent metrics or exporter is installed. Other framework logging must be separately reviewed before production.
+The `Rystem.CommunicationServices.PublicEmail` .NET Meter exposes request count (`rystem.email.api.requests`), active work (`rystem.email.api.active`) and duration in seconds (`rystem.email.api.duration`). The only tags are fixed `operation` (`submission`, `status`, `upload`) and bounded `outcome` categories; active work has operation only. `rystem.email.api.sending_refusals` counts messages the [sending limits or pause](#sending-limits-and-pause) refused, tagged only with `reason` (`paused`, `limit`, `too_many_recipients`). No path, message ID, IP, tenant, key, credential, payload or exception detail. Unexpected operation failures return generic no-store 503 with Retry-After; client cancellation propagates. A transaction might already be committed: retry with identical idempotency key and payload. Configure an independently secured telemetry collector if required; no public metrics endpoint, persistent metrics or exporter is installed. Other framework logging must be separately reviewed before production.

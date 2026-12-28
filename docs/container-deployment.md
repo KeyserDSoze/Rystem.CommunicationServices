@@ -70,7 +70,7 @@ Run `python3 tools/containers/preflight.py /private/paths.env --uid <reviewed-im
 
 ## Optional NGINX email API edge (#159)
 
-`deploy/nginx/nginx.conf` and `email-proxy.conf` are a reviewed reference, not an automatically started service. Replace the example public hostname and the private application certificate name consistently. Provision a separate edge TLS key/certificate and trusted upstream CA; run NGINX non-root with read-only config, read-only root and private writable `/tmp`. Route only the exact submission, canonical message-status, message events (`.../events`, GET only, with `after` and `limit`), public API description (`/api/email/openapi.json`, GET only) and hosted unsubscribe (`/api/email/unsubscribe/{token}`, GET and POST) paths, never admin/readiness. Unsubscribe links have their own, wider rate limits, because mail providers post for many recipients from few addresses. Deploy the updated `nginx.conf` (and rebuild any edge image made from it) to expose the description. The backend must speak HTTPS with a matching certificate, reachable solely by the trusted edge for forwarded public traffic. Set `EmailPublicApi__TrustedProxyAddress` to the actual dedicated edge peer IP, not a CIDR or arbitrary shared gateway. NGINX overwrites the forwarded peer, strips other forwarding and cookies, limits bodies/connections/rates/timeouts, disables upstream retries and access/error logs to avoid sensitive URLs. Provide separate redacted operational metrics. No automatic public listener or compose overlay; validate real DNS, certificate renewal, client IP behavior, UID/mount permissions and network isolation before deployment. The isolated smoke uses a synthetic HTTPS echo upstream, not the application itself. The edge also sends HSTS and `nosniff` ([security headers](security.md#edge-response-headers-specification-012)); copy the updated files and rebuild any edge image when upgrading.
+`deploy/nginx/nginx.conf` and `email-proxy.conf` are a reviewed reference, not an automatically started service. Replace the example public hostname and the private application certificate name consistently. Provision a separate edge TLS key/certificate and trusted upstream CA; run NGINX non-root with read-only config, read-only root and private writable `/tmp`. Route only the exact submission, canonical message-status, message events (`.../events`, GET only, with `after` and `limit`), public API description (`/api/email/openapi.json`, GET only), hosted unsubscribe (`/api/email/unsubscribe/{token}`, GET and POST) and attachment upload (`/api/email/uploads`, with `upload-proxy.conf`) paths, never admin/readiness. Unsubscribe links have their own, wider rate limits, because mail providers post for many recipients from few addresses. Deploy the updated `nginx.conf` (and rebuild any edge image made from it) to expose the description. The backend must speak HTTPS with a matching certificate, reachable solely by the trusted edge for forwarded public traffic. Set `EmailPublicApi__TrustedProxyAddress` to the actual dedicated edge peer IP, not a CIDR or arbitrary shared gateway. NGINX overwrites the forwarded peer, strips other forwarding and cookies, limits bodies/connections/rates/timeouts, disables upstream retries and access/error logs to avoid sensitive URLs. Provide separate redacted operational metrics. No automatic public listener or compose overlay; validate real DNS, certificate renewal, client IP behavior, UID/mount permissions and network isolation before deployment. The isolated smoke uses a synthetic HTTPS echo upstream, not the application itself. The edge also sends HSTS and `nosniff` ([security headers](security.md#edge-response-headers-specification-012)); copy the updated files and rebuild any edge image when upgrading.
 
 ## TLS deployment acceptance probe (#160)
 
@@ -178,6 +178,21 @@ For separated administration and email API workloads, extend `tools/containers/v
 ## Public email edge release review (#257)
 
 Before considering public ingress, use the [offline email edge release review](email-edge-release.md). It verifies exact rendered context/receipt, strict single DNS SAN and independent trust anchor certificates, but does not bind the built digest to source or prove DNS ownership. No exposure or issuance is performed.
+
+## Attachments (001)
+
+[Attachments](public-email-api.md#attachments) are off unless the runtime environment file sets `EmailAttachments__Enabled=true`, `ContentStorage__*` with a content key, `ConnectionStrings__PostgresEmailUpload` and `ConnectionStrings__PostgresContentRetention` ([database runtime](database-runtime.md#schema-77-to-79-attachments-adr-0282)). With `Local` storage point `ContentStorage__Local__Path` at a folder of a backed-up volume, such as `/state/content`.
+
+`deploy/compose.yml` spools messages with files under `/state/spool`; allow 150 MiB for each message dispatched at once. The virus scanner that organizations require by default is added with an overlay:
+
+```sh
+docker compose --env-file /private/paths.env --env-file /private/scanner.env \
+  -f deploy/compose.yml -f deploy/compose.scanner.yml up -d
+```
+
+`scanner.env` holds `RYSTEM_CLAMAV_IMAGE`, built from `infra/azure/images/clamav.Dockerfile`, whose limits attachments rely on. The scanner needs about 2 GiB of memory, downloads its signatures from the ClamAV mirrors and publishes no port. This overlay has been checked as configuration only, never started.
+
+A delivery host that sends such messages (`deploy/compose.delivery.yml`) needs the same content storage and key, and the scanner named in its environment file (`ContentScanner__Clamd__Host`). It spools in a memory-backed folder of up to 1 GiB, of which only what is being sent is used.
 
 ## Delivery host
 

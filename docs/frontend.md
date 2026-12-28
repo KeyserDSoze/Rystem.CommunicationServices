@@ -50,7 +50,7 @@ The domain setup starts with a summary: what is still missing and the one next a
 
 ## Attachments (001)
 
-`AttachmentPolicyPanel.tsx` reads and changes the [attachment and scan policy](attachment-policy-administration.md). Sizes are shown in MB of 1,048,576 bytes; a value that is not edited is sent back with its exact number of bytes. The page says when the deployment has attachments off, or no scanner while the check is required. Nothing is kept in the browser. Tests: `tests/attachment-policy.spec.ts` (intercepted).
+`AttachmentPolicyPanel.tsx` reads and changes the [attachment and scan policy](attachment-policy-administration.md). Sizes are shown in MB of 1,048,576 bytes; a value that is not edited is sent back with its exact number of bytes. The page says when the deployment has attachments off, or no scanner while the check is required. Nothing is kept in the browser. Tests: `tests/attachment-policy.spec.ts` (intercepted), and `e2e/attachments.spec.ts`, which uploads and sends files against the real backend of the local stack with a stand-in virus scanner.
 
 ## Development with live reload (012 Phase 2)
 

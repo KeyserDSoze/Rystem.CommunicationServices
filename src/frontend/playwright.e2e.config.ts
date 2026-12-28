@@ -25,6 +25,8 @@ export default defineConfig({
     {name:"services",testMatch:/services\.spec\.ts/,dependencies:["send"]},
     {name:"limits",testMatch:/limits\.spec\.ts/,dependencies:["send"]},
     {name:"webhooks",testMatch:/webhooks\.spec\.ts/,dependencies:["send"]},
+    // After the mail journey, which counts the objects of the content store both use.
+    {name:"attachments",testMatch:/attachments\.spec\.ts/,dependencies:["send","mail"]},
     // Last: it moves the platform organization from the relay to direct delivery.
-    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace","services","limits","webhooks"]}]
+    {name:"direct",testMatch:/direct\.spec\.ts/,dependencies:["send","setup","apply","userpage","marketplace","services","limits","webhooks","attachments"]}]
 });

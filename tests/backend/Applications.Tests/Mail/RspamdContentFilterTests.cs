@@ -453,6 +453,40 @@ public sealed class RspamdContentFilterTests
         Assert.Equal(expected, await filter.CheckAsync(Organization, message, Ct));
     }
 
+    /// <summary>Against a real rspamd: the empty parts that stand for attachments (001, ADR 0282) do not make ordinary
+    /// files look like spam, and the text beside them is still judged.</summary>
+    [Fact]
+    public async Task A_real_rspamd_judges_a_message_with_attachments_as_its_text_deserves()
+    {
+        if (Environment.GetEnvironmentVariable("TEST_RSPAMD") is not { Length: > 0 } url) return;
+        using var filter = Filter(url, 15);
+        var check = new OutgoingContentCheck(filter, new MimeKitContentDraft(), true);
+        const string office = "application/vnd.openxmlformats-officedocument.";
+        (string Name, string Type)[] ordinary =
+        [
+            ("fattura 2026.pdf", "application/pdf"), ("foto città.jpg", "image/jpeg"), ("logo.png", "image/png"),
+            ("archivio.zip", "application/zip"), ("lettera.docx", office + "wordprocessingml.document"),
+            ("conti.xlsx", office + "spreadsheetml.sheet"), ("note.txt", "text/plain"), ("evento.ics", "text/calendar"),
+            ("contratto.pdf.p7m", "application/pkcs7-mime"), ("dati.csv", "text/csv"), ("pagina.html", "text/html"),
+            ("dati.bin", "application/octet-stream")
+        ];
+        async Task<ContentDecision> Judge(string text, IEnumerable<(string Name, string Type)> files)
+        {
+            var attachments = files.Select(x => AttachmentDescriptor.TryCreate(x.Name, x.Type, 1000, new string('a', 64))!)
+                .Select(x => new SubmissionAttachment(Guid.NewGuid(), x.Digest(), x)).ToArray();
+            var submission = EmailSubmission.TryCreate(Guid.NewGuid(), "news@mail.test", ["ada@example.org"], "Your order",
+                text, null, Guid.NewGuid().ToString("N"))!.WithAttachments(attachments)!;
+            return (await check.JudgeAsync(Organization, submission, "Shop", Ct)).Decision;
+        }
+
+        foreach (var file in ordinary)
+            Assert.True(await Judge("Your documents are attached.", [file]) == ContentDecision.Accepted, file.Name);
+        Assert.Equal(ContentDecision.Accepted, await Judge("Your documents are attached.", ordinary));
+        Assert.Equal(ContentDecision.Accepted, await Judge("Your documents are attached.",
+            Enumerable.Range(1, 20).Select(i => ($"documento {i}.pdf", "application/pdf"))));
+        Assert.Equal(ContentDecision.Rejected, await Judge("Hello\n" + FakeRspamd.Gtube, ordinary));
+    }
+
     private sealed class Answering(ContentVerdict verdict) : IContentFilter
     {
         public byte[]? Seen { get; private set; }
