@@ -369,28 +369,30 @@ public sealed class UploadTests
             """;
         var server = new FakeServer().Then((request, _) => Task.FromResult(Stored(request, HttpStatusCode.OK)))
             .Then(HttpStatusCode.OK, view).Then(HttpStatusCode.NotFound).Then(HttpStatusCode.NoContent)
-            .Then(HttpStatusCode.NotFound);
+            .Then(HttpStatusCode.NotFound).Then(HttpStatusCode.Forbidden);
         IRystemUploadClient client = server.Client();
         var sender = new UploadSender(Guid.Parse("11111111-1111-4111-8111-111111111111"), "billing@secret-domain.test");
 
         var made = await client.UploadAsync(sender, File(), "invoice-1");
         Assert.Equal((IdFor("invoice-1"), UploadState.Ready, ScanVerdict.Clean, true, 19L),
             (made.UploadId, made.State, made.Scan, made.Duplicate, made.Length));
-        var read = (await client.GetAsync(id))!;
+        var read = (await client.GetUploadAsync(id))!;
         Assert.Equal((id, ScanVerdict.NotScanned, "not_scanned", Sha(Pdf), false),
             (read.UploadId, read.Scan, read.RawScan, read.Sha256, read.Duplicate));
         Assert.Equal(new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero), read.ExpiresAt);
-        Assert.Null(await client.GetAsync(Guid.NewGuid()));
-        await client.DeleteAsync(id);
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await Assert.ThrowsAsync<RystemApiException>(() => client.DeleteAsync(id))).StatusCode);
+        Assert.Null(await client.GetUploadAsync(Guid.NewGuid()));
+        Assert.True(await client.DeleteUploadAsync(id));
+        // One the service has cleaned up is not an error: there is nothing left to delete.
+        Assert.False(await client.DeleteUploadAsync(id));
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Assert.ThrowsAsync<RystemApiException>(() => client.DeleteUploadAsync(id))).StatusCode);
 
-        Assert.Equal([HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Delete, HttpMethod.Delete],
+        Assert.Equal([HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Delete, HttpMethod.Delete, HttpMethod.Delete],
             server.Requests.Select(x => x.Method));
         Assert.Equal($"{Uploads}/{id}", server.Requests[1].Uri.AbsolutePath);
         await Assert.ThrowsAsync<ArgumentException>(() => client.UploadAsync(sender, EmailAttachment.FromUpload(id), "k"));
         await Assert.ThrowsAsync<ArgumentException>(() => client.UploadAsync(sender, File(), "not a key"));
-        Assert.Equal(5, server.Requests.Count);
+        Assert.Equal(6, server.Requests.Count);
     }
 
     [Fact]

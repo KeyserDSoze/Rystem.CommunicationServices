@@ -14,10 +14,13 @@ public interface IRystemUploadClient
         CancellationToken cancellationToken = default);
 
     /// <summary>An upload of this API key, or null when there is none.</summary>
-    Task<StagedUpload?> GetAsync(Guid uploadId, CancellationToken cancellationToken = default);
+    Task<StagedUpload?> GetUploadAsync(Guid uploadId, CancellationToken cancellationToken = default);
 
-    /// <summary>No new message can name the file afterwards; accepted messages keep it. Repeating it succeeds.</summary>
-    Task DeleteAsync(Guid uploadId, CancellationToken cancellationToken = default);
+    /// <summary>Deletes an upload: no new message can name the file afterwards; accepted messages keep it. It is safe to
+    /// repeat.</summary>
+    /// <returns>True when the service deleted it; false when it has no upload of this API key with that identifier,
+    /// because it never had one or has cleaned it up.</returns>
+    Task<bool> DeleteUploadAsync(Guid uploadId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Who a file will be sent from: the same identifier and address as the message.</summary>

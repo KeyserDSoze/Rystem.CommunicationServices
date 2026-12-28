@@ -45,8 +45,8 @@ public interface IRystemEmailClient
 public interface IRystemUploadClient
 {
     Task<StagedUpload> UploadAsync(UploadSender sender, EmailAttachment attachment, string idempotencyKey, CancellationToken ct = default);
-    Task<StagedUpload?> GetAsync(Guid uploadId, CancellationToken ct = default);
-    Task DeleteAsync(Guid uploadId, CancellationToken ct = default);
+    Task<StagedUpload?> GetUploadAsync(Guid uploadId, CancellationToken ct = default);
+    Task<bool> DeleteUploadAsync(Guid uploadId, CancellationToken ct = default);
 }
 
 public sealed class RystemWebhookVerifier   // Verify / TryVerify(header lookup, raw body) -> EmailEvent

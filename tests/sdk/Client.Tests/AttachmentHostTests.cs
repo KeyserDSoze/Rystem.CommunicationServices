@@ -190,23 +190,25 @@ public sealed class AttachmentHostTests : IAsyncLifetime
         Assert.True(upload.ExpiresAt > DateTimeOffset.UtcNow);
         Assert.True((await client.UploadAsync(sender, EmailAttachment.FromBytes("a.bin", content), "own")).Duplicate);
 
-        var read = await client.GetAsync(upload.UploadId);
+        var read = await client.GetUploadAsync(upload.UploadId);
         Assert.Equal((upload.UploadId, UploadState.Ready), (read!.UploadId, read.State));
-        Assert.Null(await client.GetAsync(Guid.NewGuid()));
+        Assert.Null(await client.GetUploadAsync(Guid.NewGuid()));
 
         await client.SendAsync(Message("first", EmailAttachment.FromUpload(upload.UploadId)));
         await client.SendAsync(Message("second", EmailAttachment.FromUpload(upload.UploadId)));
         Assert.Equal((2L, 1L), (await Count("email_outbox"), await Count("email_uploads")));
 
-        await client.DeleteAsync(upload.UploadId);
-        await client.DeleteAsync(upload.UploadId);
-        Assert.Equal(UploadState.Deleted, (await client.GetAsync(upload.UploadId))!.State);
+        Assert.True(await client.DeleteUploadAsync(upload.UploadId));
+        Assert.True(await client.DeleteUploadAsync(upload.UploadId));
+        Assert.Equal(UploadState.Deleted, (await client.GetUploadAsync(upload.UploadId))!.State);
         await Refused(Message("third", EmailAttachment.FromUpload(upload.UploadId)), HttpStatusCode.Conflict,
             RystemErrorCode.UploadUnavailable, null, client);
         // What was accepted keeps its files, and repeating it is still answered.
         Assert.True((await client.SendAsync(Message("first", EmailAttachment.FromUpload(upload.UploadId)))).Duplicate);
-        var unknown = await Assert.ThrowsAsync<RystemApiException>(() => client.DeleteAsync(Guid.NewGuid()));
-        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        // The service answers 404 once it has cleaned an upload up, as for one that never was.
+        Assert.False(await client.DeleteUploadAsync(Guid.NewGuid()));
+        await lab.ExecuteAsync("DELETE FROM email_outbox_attachments; DELETE FROM email_uploads");
+        Assert.False(await client.DeleteUploadAsync(upload.UploadId));
     }
 
     /// <summary>Watches, and where a test says so disturbs, the requests on their way to the service.</summary>

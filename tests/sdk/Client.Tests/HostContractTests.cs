@@ -289,7 +289,7 @@ public sealed class HostContractTests : IAsyncLifetime
         static Task<StagedUpload?> Upload(string state = "ready", string scan = "clean") => new FakeServer().Then(HttpStatusCode.OK, $$"""
             {"uploadId":"{{Guid.NewGuid()}}","state":"{{state}}","length":1,"sha256":"00","scan":"{{scan}}",
              "expiresAt":"2026-12-28T10:00:00Z"}
-            """).Client().GetAsync(Guid.NewGuid());
+            """).Client().GetUploadAsync(Guid.NewGuid());
         await Enumeration(upload["state"]!["enum"]!, async x => (await Upload(state: x))!.State);
         await Enumeration(upload["scan"]!["enum"]!, async x => (await Upload(scan: x))!.Scan!.Value);
         await Enumeration(schemas["SendingLimitError"]!["properties"]!["window"]!["enum"]!, async x =>

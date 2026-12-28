@@ -175,7 +175,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     }
 
     /// <inheritdoc/>
-    public async Task<StagedUpload?> GetAsync(Guid uploadId, CancellationToken cancellationToken = default)
+    public async Task<StagedUpload?> GetUploadAsync(Guid uploadId, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -188,8 +188,18 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     }
 
     /// <inheritdoc/>
-    public Task DeleteAsync(Guid uploadId, CancellationToken cancellationToken = default) =>
-        CallAsync(HttpMethod.Delete, $"{Uploads}/{uploadId:D}", HttpStatusCode.NoContent, _ => true, cancellationToken);
+    public async Task<bool> DeleteUploadAsync(Guid uploadId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await CallAsync(HttpMethod.Delete, $"{Uploads}/{uploadId:D}", HttpStatusCode.NoContent, _ => true,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (RystemApiException error) when (error.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+    }
 
     /// <inheritdoc/>
     public Task<MessageStatus> GetStatusAsync(Guid messageId, CancellationToken cancellationToken = default) =>
