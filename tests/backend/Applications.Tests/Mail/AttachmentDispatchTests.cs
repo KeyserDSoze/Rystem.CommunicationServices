@@ -82,6 +82,8 @@ public sealed class AttachmentDispatchTests : IDisposable
     [InlineData("unreachable", "content_unavailable")]
     [InlineData("no-storage", "content_unavailable")]
     [InlineData("no-scanner", "scanner_unavailable")]
+    // The disk of the temporary files is full or gone.
+    [InlineData("no-spool", "content_unavailable")]
     public async Task Content_that_cannot_be_read_waits(string fault, string reason)
     {
         DeliveryAttachment[] files =
@@ -95,6 +97,12 @@ public sealed class AttachmentDispatchTests : IDisposable
             var bytes = File.ReadAllBytes(path);
             bytes[^1] ^= 1;
             File.WriteAllBytes(path, bytes);
+        }
+        if (fault == "no-spool")
+        {
+            var spool = Path.Combine(lab.Root, "spool");
+            Directory.Delete(spool, recursive: true);
+            File.WriteAllText(spool, "nothing can be written here");
         }
         var store = new ScriptedStore(lab, files);
         await using var peer = new FakeSmtpPeer();
