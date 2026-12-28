@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Rystem.CommunicationServices.Client;
 
 /// <summary>Files uploaded before the messages that name them. <see cref="IRystemEmailClient.SendAsync"/> does this by
@@ -30,9 +32,8 @@ public sealed class UploadSender
     public UploadSender(Guid senderId, string from)
     {
         ArgumentException.ThrowIfNullOrEmpty(from);
-        // It travels in a header.
-        if (!from.All(c => c is >= ' ' and < '\u007f'))
-            throw new ArgumentException("From is not an address of printable ASCII characters.", nameof(from));
+        HeaderFrom = Ascii(from) ?? throw new ArgumentException(
+            "From is not an address with an ASCII local part and a domain name.", nameof(from));
         (SenderId, From) = (senderId, from);
     }
 
@@ -41,6 +42,23 @@ public sealed class UploadSender
 
     /// <summary>The address of that sender.</summary>
     public string From { get; }
+
+    internal string HeaderFrom { get; }
+
+    // The address travels in a header, which is ASCII: an international domain travels in its ASCII form.
+    private static string? Ascii(string from)
+    {
+        if (!Printable(from))
+        {
+            var at = from.LastIndexOf('@');
+            if (at < 0) return null;
+            try { from = from[..(at + 1)] + new IdnMapping().GetAscii(from[(at + 1)..]); }
+            catch (ArgumentException) { return null; }
+        }
+        return Printable(from) ? from : null;
+    }
+
+    private static bool Printable(string value) => value.All(c => c is >= ' ' and < '\u007f');
 }
 
 /// <summary>Where an upload is. Values a newer service adds are <see cref="Unknown"/>.</summary>

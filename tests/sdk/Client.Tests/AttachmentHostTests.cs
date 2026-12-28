@@ -211,6 +211,19 @@ public sealed class AttachmentHostTests : IAsyncLifetime
         Assert.False(await client.DeleteUploadAsync(upload.UploadId));
     }
 
+    [Fact]
+    public async Task A_sender_with_an_international_domain_sends_attachments()
+    {
+        var (sender, key) = await lab.AddSenderAsync("xn--bcher-kva.test", "info@bücher.test");
+        var client = lab.Client(x => x.ApiKey = key);
+        await client.SendAsync(new()
+        {
+            SenderId = sender, From = "info@bücher.test", To = ["first@example.org"], Subject = "s", TextBody = "t",
+            Attachments = [File("a.bin")]
+        });
+        Assert.Equal((1L, 1L), (await Count("email_outbox"), await Count("email_outbox_attachments")));
+    }
+
     /// <summary>Watches, and where a test says so disturbs, the requests on their way to the service.</summary>
     private sealed class Intercept(Func<HttpRequestMessage, int, Task>? before = null,
         Action<HttpRequestMessage, HttpResponseMessage>? after = null) : DelegatingHandler

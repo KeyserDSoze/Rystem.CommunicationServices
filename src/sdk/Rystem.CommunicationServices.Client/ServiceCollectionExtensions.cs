@@ -14,11 +14,18 @@ public static class RystemEmailServiceCollectionExtensions
     /// builder configures its <see cref="HttpClient"/>; automatic redirects are turned off on a replaced primary
     /// handler too. The client
     /// retries by itself: the handlers of <c>Microsoft.Extensions.Http.Resilience</c>, also those added to every client
-    /// of the application, are removed from it. Do not add another layer of retries.</summary>
+    /// of the application, are removed from it. Do not add another layer of retries. One client is registered, with one
+    /// API key; further clients are built with the constructors of <see cref="RystemEmailClient"/>.</summary>
+    /// <exception cref="InvalidOperationException">The client is registered already.</exception>
     public static IHttpClientBuilder AddRystemEmailClient(this IServiceCollection services, Action<RystemClientOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
+        // A second set of options would replace the first, API key included, without a word.
+        if (services.Any(x => x.ServiceType == typeof(Registration)))
+            throw new InvalidOperationException("AddRystemEmailClient was called already: it registers one client, with " +
+                "one API key. Build further clients with the RystemEmailClient constructors.");
+        services.AddSingleton<Registration>();
         services.AddOptions<RystemClientOptions>().Configure(configure);
         services.TryAddSingleton(sp => new RystemEmailClient(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(RystemEmailClient.HttpClientName),
@@ -40,4 +47,6 @@ public static class RystemEmailServiceCollectionExtensions
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
             .RedactLoggedHeaders(_ => true);
     }
+
+    private sealed class Registration;
 }

@@ -133,6 +133,23 @@ internal sealed class ServiceLab : IAsyncDisposable
         Host = Start();
     }
 
+    /// <returns>Another sender of the organization on a domain of its own, and an API key that may send with it.</returns>
+    public async Task<(Guid SenderId, string ApiKey)> AddSenderAsync(string asciiDomain, string address)
+    {
+        var domain = Guid.NewGuid();
+        await ExecuteAsync($"""
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{TenantId}','{domain}','{asciiDomain}',repeat('y',84),true,clock_timestamp()+interval '1 hour')
+            """);
+        var policy = Host.Services.GetRequiredService<DomainAdmissionPolicy>();
+        var scoped = Host.Services.GetRequiredService<TenantDatabase>();
+        var sender = (await new PostgresSenderStore(scoped, policy).CreateAsync(Actor, domain, address, CancellationToken.None))
+            .Sender!.Identity.Id;
+        var issued = await new PostgresApiKeyStore(scoped, policy).IssueAsync(Actor, asciiDomain, 30,
+            [new("email.send", GrantTarget.Sender, sender)], CancellationToken.None);
+        return (sender, issued.Credential!.RevealOnce()!);
+    }
+
     /// <returns>The ID of a new template with one published version.</returns>
     public Task<Guid> PublishAsync(string name, string subject, string text) => PublishAsync(Host.Services, name, subject, text);
 

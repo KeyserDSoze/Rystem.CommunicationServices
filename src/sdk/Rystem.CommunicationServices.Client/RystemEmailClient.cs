@@ -166,7 +166,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
                 // A refusal then arrives before the file is sent.
                 headers.ExpectContinue = true;
                 headers.Add("Rystem-Sender-Id", sender.SenderId.ToString("D"));
-                headers.Add("Rystem-From", sender.From);
+                headers.Add("Rystem-From", sender.HeaderFrom);
                 headers.Add("Rystem-File-Name", Uri.EscapeDataString(file.Attachment.FileName!));
                 headers.Add("Rystem-Content-SHA256", Convert.ToHexStringLower(file.Sha256));
             },

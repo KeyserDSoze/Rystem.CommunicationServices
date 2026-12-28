@@ -226,6 +226,29 @@ public sealed class UploadTests
     }
 
     [Fact]
+    public async Task An_international_sender_domain_travels_in_its_ASCII_form_in_the_upload_header()
+    {
+        var server = Service();
+        var client = server.Client();
+        var message = new EmailMessage
+        {
+            SenderId = Guid.NewGuid(), From = "info@bücher.example", To = ["a@example.org"], Subject = "s", TextBody = "t",
+            Attachments = [File()]
+        };
+        await client.SendAsync(message);
+        Assert.Equal("info@xn--bcher-kva.example", server.Requests[0].Headers["Rystem-From"]);
+        Assert.Equal("info@bücher.example", server.Requests[1].Json["from"]!.GetValue<string>());
+
+        var sender = new UploadSender(Guid.NewGuid(), "info@bücher.example");
+        Assert.Equal("info@bücher.example", sender.From);
+        await client.UploadAsync(sender, File(), "own");
+        Assert.Equal("info@xn--bcher-kva.example", server.Requests[^1].Headers["Rystem-From"]);
+        // What cannot travel is still refused: a local part that is not ASCII, and anything that would break the header.
+        foreach (var from in new[] { "döner@example.org", "a@example.org\r\nX: y", "a@bü\ncher.example", "bücher", "a@bücher..example" })
+            Assert.Throws<ArgumentException>(() => new UploadSender(Guid.NewGuid(), from));
+    }
+
+    [Fact]
     public async Task Uploads_run_a_few_at_a_time_and_are_referred_to_in_the_order_given()
     {
         int running = 0, most = 0;

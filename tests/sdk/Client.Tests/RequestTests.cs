@@ -297,6 +297,24 @@ public sealed class RequestTests
     }
 
     [Fact]
+    public async Task A_second_registration_is_refused_and_leaves_the_first_as_it_was()
+    {
+        var server = new FakeServer().Accepted();
+        var services = new ServiceCollection();
+        services.AddRystemEmailClient(x => { x.BaseAddress = FakeServer.Address; x.ApiKey = FakeServer.Key; })
+            .ConfigurePrimaryHttpMessageHandler(() => server);
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddRystemEmailClient(x =>
+        {
+            x.BaseAddress = FakeServer.Address;
+            x.ApiKey = "another-key";
+        }));
+        Assert.DoesNotContain("another-key", error.ToString(), StringComparison.Ordinal);
+        await using var provider = services.BuildServiceProvider();
+        await provider.GetRequiredService<IRystemEmailClient>().SendAsync(FakeServer.Message());
+        Assert.Equal("Bearer " + FakeServer.Key, server.Requests.Single().Headers["Authorization"]);
+    }
+
+    [Fact]
     public async Task The_client_is_registered_once_and_logs_nothing_private()
     {
         var logs = new Recorder();
