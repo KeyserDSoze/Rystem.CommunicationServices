@@ -162,10 +162,10 @@ public sealed class UploadHttpTests : PostgresHostFixture
         }
     }
 
-    private static string Rows(AttachmentLab lab, string state, int count, long length) => $"""
+    private static string Rows(AttachmentLab lab, string state, int count, long length, Guid? key = null) => $"""
         INSERT INTO email_uploads(tenant_id,id,key_id,sender_id,request_sha256,media_type,length,content_sha256,
             descriptor_sha256,envelope,state,scan_verdict,receive_until,expires_at)
-        SELECT '{lab.Mail.TenantId}',gen_random_uuid(),'{lab.KeyId}','{lab.Mail.SenderId}',sha256('a'),'text/plain',{length},
+        SELECT '{lab.Mail.TenantId}',gen_random_uuid(),'{key ?? lab.KeyId}','{lab.Mail.SenderId}',sha256('a'),'text/plain',{length},
             repeat('a',64),sha256('a'),'\x01','{state}','clean',clock_timestamp(),clock_timestamp()+interval '1 hour'
             FROM generate_series(1,{count})
         """;
@@ -287,6 +287,26 @@ public sealed class UploadHttpTests : PostgresHostFixture
         release.SetResult();
         Assert.All(await Task.WhenAll(held), x => Assert.Equal(HttpStatusCode.Created, x.Status));
         await lab.ReadyAsync(File, idempotency: "c");
+    }
+
+    [Theory]
+    [InlineData(100, 1)]           // files waiting
+    [InlineData(11, 52_428_800)]   // over 512 MiB of them
+    public async Task One_key_cannot_fill_what_its_organization_may_have_waiting(int files, long length)
+    {
+        await using var lab = await LabAsync();
+        var (otherId, other) = await lab.IssueAsync("Other");
+        var (_, third) = await lab.IssueAsync("Third");
+        await lab.Mail.ExecuteAsync(Rows(lab, "ready", files, length));
+        await RefusedAsync(lab, lab.Upload(File), HttpStatusCode.ServiceUnavailable, "storage_capacity_exceeded");
+        await lab.ReadyAsync(File, secret: other);
+
+        // Two keys with their shares full: the organization's own limits hold for a third.
+        await lab.Mail.ExecuteAsync("DELETE FROM email_uploads");
+        await lab.Mail.ExecuteAsync(Rows(lab, "ready", 100, 1));
+        await lab.Mail.ExecuteAsync(Rows(lab, "ready", 100, 1, otherId));
+        await RefusedAsync(lab, lab.Upload(File, secret: third), HttpStatusCode.ServiceUnavailable,
+            "storage_capacity_exceeded");
     }
 
     [Theory]

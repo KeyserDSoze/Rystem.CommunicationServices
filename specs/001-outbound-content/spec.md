@@ -295,7 +295,7 @@ Fields: `malwareScan` (`off`|`required`), `maxAttachmentsPerMessage` (0–20; 0 
 | Scan scope | Outbound submissions: attachments only; text and HTML body fields are not sent to the scanner. Whole-message scanning of inbound and mailbox content is defined by features 004 and 008. |
 | Scanner "limits exceeded" result | Treated as rejection (`malware_detected`), never as clean. |
 | Encrypted archives | Not alerted; accepted if otherwise clean. |
-| Per-tenant quotas | 200 staged unreferenced uploads, 1 GiB staged unreferenced, 10 GiB total retained attachment bytes. |
+| Per-tenant quotas | 200 staged unreferenced uploads, 1 GiB staged unreferenced, of which one API key may hold 100 and 512 MiB; 10 GiB total retained attachment bytes. |
 | Upload concurrency | 8 per process, 5 minute request deadline. |
 | Body storage | Bounded text/HTML stay in PostgreSQL outbox columns; only attachments go to `IContentStore`. |
 | Retention | Attachments follow payload retention (30 days after terminal state), including `accepted_by_transport`. |

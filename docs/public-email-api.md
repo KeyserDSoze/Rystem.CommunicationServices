@@ -96,7 +96,7 @@ A message with files can end as `failed` with `attachment_rejected` (the check f
 
 ### Limits
 
-An organization holds at most 200 uploads and 1 GiB not yet used by a message, and 10 GiB of stored files in all. A process takes 8 uploads at once, each within 5 minutes, of which one API key may hold 2 and one organization 4: a client that uploads the files of a message does so two at a time. A file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds; only the time spent waiting for the client counts. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
+An organization holds at most 200 uploads and 1 GiB not yet used by a message, of which one API key may hold 100 and 512 MiB, and 10 GiB of stored files in all; past any of these an upload is answered `503 storage_capacity_exceeded`. A process takes 8 uploads at once, each within 5 minutes, of which one API key may hold 2 and one organization 4: a client that uploads the files of a message does so two at a time. A file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds; only the time spent waiting for the client counts. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
 
 ## Unsubscribe
 

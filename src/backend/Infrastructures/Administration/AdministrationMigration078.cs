@@ -141,15 +141,19 @@ internal static class AdministrationMigration078
                         false;
                     RETURN;
                 END IF;
-                -- What waits to be used, and everything whose content is still stored.
-                SELECT count(*) AS files, COALESCE(sum(u.length), 0) AS octets INTO staged FROM __SCHEMA__.email_uploads u
+                -- What waits to be used, of which each key may hold half, and everything whose content is still stored.
+                SELECT count(*) AS files, COALESCE(sum(u.length), 0) AS octets,
+                        count(*) FILTER (WHERE u.key_id = $2) AS key_files,
+                        COALESCE(sum(u.length) FILTER (WHERE u.key_id = $2), 0) AS key_octets
+                    INTO staged FROM __SCHEMA__.email_uploads u
                     WHERE u.tenant_id = $1 AND u.content_deleted_at IS NULL AND u.expires_at > moment
                         AND (u.state = 'ready' OR u.state = 'receiving' AND u.receive_until > moment)
                         AND NOT EXISTS (SELECT 1 FROM __SCHEMA__.email_outbox_attachments a
                             WHERE a.tenant_id = u.tenant_id AND a.upload_id = u.id);
                 SELECT COALESCE(sum(u.length), 0) INTO retained FROM __SCHEMA__.email_uploads u
                     WHERE u.tenant_id = $1 AND u.content_deleted_at IS NULL;
-                IF staged.files >= 200 OR staged.octets + $17 > 1073741824 OR retained + $17 > 10737418240 THEN
+                IF staged.files >= 200 OR staged.octets + $17 > 1073741824 OR retained + $17 > 10737418240
+                    OR staged.key_files >= 100 OR staged.key_octets + $17 > 536870912 THEN
                     RETURN QUERY SELECT 7, NULL::uuid, NULL::text, NULL::text, NULL::timestamptz, NULL::bigint, NULL::text,
                         false;
                     RETURN;
