@@ -61,6 +61,9 @@ export function storedContent(text:string):{objects:number;readable:boolean}{
   return {objects,readable:readable>0};
 }
 const compose=["compose","-p",info.project,"--env-file",state+"/env","-f",root+"/deploy/compose.e2e.yml"];
+/** docker compose on this stack, for what a journey does to it: the output as bytes. */
+export const onStack=(args:string[],input?:Buffer)=>execFileSync("docker",[...compose,...args],
+  {input,stdio:["pipe","pipe","pipe"],maxBuffer:256*1024*1024});
 /** Restarts one service of the stack, as an upgrade or a crash would. */
 export const restart=(service:string)=>{execFileSync("docker",[...compose,"restart",service],{stdio:"pipe"});};
 /** How many objects of the content store carry this identifier. */

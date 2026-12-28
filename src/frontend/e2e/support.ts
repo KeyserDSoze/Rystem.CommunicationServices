@@ -1,6 +1,8 @@
 import {expect,type Page} from "@playwright/test";
-import {createHmac,randomBytes} from "node:crypto";
-import {type Account,publish} from "./stack";
+import {execFileSync} from "node:child_process";
+import {createHash,createHmac,randomBytes,randomUUID} from "node:crypto";
+import {writeFileSync} from "node:fs";
+import {type Account,info,publish,state} from "./stack";
 
 export const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});
 export const field=(page:Page,name:string)=>page.getByLabel(name,{exact:true});
@@ -129,4 +131,29 @@ export async function watch(page:Page){
   await page.addInitScript(()=>document.addEventListener("securitypolicyviolation",
     event=>(window as unknown as {reportViolation(text:string):void}).reportViolation(event.violatedDirective+" "+event.blockedURI)));
   return {problems,refused};
+}
+
+/** One request of an application to the public API through the edge: the status and the answer. */
+export function callApi(application:Resources,path:string,...args:string[]):[string,string]{
+  const [answer,status]=execFileSync("curl",["--silent","--show-error","--noproxy","*","--cacert",state+"/tls/ca.crt",
+    "-H","Authorization: Bearer "+application.key,"--write-out","\n%{http_code}",...args,
+    `https://${info.host}:${info.apiPort}/api/email/${path}`],{encoding:"utf8"}).split("\n");
+  return [status,answer];
+}
+/** One request per file: the body is the file itself, as docs/public-email-api.md shows. */
+export function uploadFile(application:Resources,name:string,bytes:Buffer):[string,string]{
+  const file=state+"/upload.bin";
+  writeFileSync(file,bytes,{mode:0o600});
+  return callApi(application,"uploads","-H","Idempotency-Key: "+randomUUID(),"-H","Content-Type: application/octet-stream",
+    "-H","Rystem-Sender-Id: "+application.senderId,"-H","Rystem-From: "+application.sender,
+    "-H","Rystem-File-Name: "+encodeURIComponent(name),
+    "-H","Rystem-Content-SHA256: "+createHash("sha256").update(bytes).digest("hex"),"--data-binary","@"+file);
+}
+/** An upload that was checked and can be sent. */
+export function staged(application:Resources,name:string,bytes:Buffer):string{
+  const [status,answer]=uploadFile(application,name,bytes);
+  expect(status,answer).toBe("201");
+  const body=JSON.parse(answer) as {uploadId:string;scan:string};
+  expect(body.scan).toBe("clean");
+  return body.uploadId;
 }

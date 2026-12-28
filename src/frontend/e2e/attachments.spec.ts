@@ -1,40 +1,15 @@
 import {expect,test} from "@playwright/test";
-import {execFileSync} from "node:child_process";
-import {createHash,randomBytes,randomUUID} from "node:crypto";
-import {writeFileSync} from "node:fs";
-import {info,logs,platformSession,restart,state,storedContent,storedObjects,verifyDkim} from "./stack";
-import {button,copied,field,firstAccess,type Resources,secretValue,setUpSending,watch} from "./support";
+import {randomBytes,randomUUID} from "node:crypto";
+import {info,logs,platformSession,restart,storedContent,storedObjects,verifyDkim} from "./stack";
+import {button,callApi as call,copied,field,firstAccess,secretValue,setUpSending,staged,uploadFile as upload,watch} from "./support";
 
 // 001: an application uploads files and sends them with a message, against the real backend. The scanner is the
 // stand-in of tools/e2e/clamd_stub.py, which knows only the standard antivirus test file.
 test.use({storageState:platformSession});
 
-const api="https://"+info.host+":"+info.apiPort+"/api/email/";
 const mailbox="http://127.0.0.1:"+info.mailPort+"/api/v1/";
 const authorization={Authorization:"Basic "+Buffer.from("rystem:"+info.mailPassword).toString("base64")};
 const testFile="X5O!P%@AP[4\\PZX54(P^)7CC)7}$"+"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
-
-function call(application:Resources,path:string,...args:string[]):[string,string]{
-  const [answer,status]=execFileSync("curl",["--silent","--show-error","--noproxy","*","--cacert",state+"/tls/ca.crt",
-    "-H","Authorization: Bearer "+application.key,"--write-out","\n%{http_code}",...args,api+path],{encoding:"utf8"}).split("\n");
-  return [status,answer];
-}
-/** One request per file: the body is the file itself, as docs/public-email-api.md shows. */
-function upload(application:Resources,name:string,bytes:Buffer):[string,string]{
-  const file=state+"/upload.bin";
-  writeFileSync(file,bytes,{mode:0o600});
-  return call(application,"uploads","-H","Idempotency-Key: "+randomUUID(),"-H","Content-Type: application/octet-stream",
-    "-H","Rystem-Sender-Id: "+application.senderId,"-H","Rystem-From: "+application.sender,
-    "-H","Rystem-File-Name: "+encodeURIComponent(name),
-    "-H","Rystem-Content-SHA256: "+createHash("sha256").update(bytes).digest("hex"),"--data-binary","@"+file);
-}
-const staged=(application:Resources,name:string,bytes:Buffer)=>{
-  const [status,answer]=upload(application,name,bytes);
-  expect(status,answer).toBe("201");
-  const body=JSON.parse(answer) as {uploadId:string;scan:string};
-  expect(body.scan).toBe("clean");
-  return body.uploadId;
-};
 
 test("files are uploaded, survive a restart, leave signed and are removed when nothing needs them",async({page,browser,request})=>{
   test.setTimeout(420000);
