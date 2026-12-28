@@ -2,7 +2,6 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Client.Tests;
@@ -12,7 +11,7 @@ public sealed class UploadTests
     private const string Uploads = "/api/email/uploads";
     private const string Messages = "/api/email/messages";
     private static readonly byte[] Pdf = "synthetic pdf bytes"u8.ToArray();
-    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero));
+    private readonly SteppingClock clock = new(new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero));
 
     private static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
@@ -153,6 +152,18 @@ public sealed class UploadTests
         await Assert.ThrowsAsync<IOException>(() => client.SendAsync(With("key-2", failing)));
         Assert.Equal(2, opened);
         Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task A_source_stopped_by_the_time_limit_is_a_timeout_and_is_tried_again()
+    {
+        var opened = 0;
+        var server = Service();
+        // The second opening, the first upload request, gives no bytes until it is stopped, and then fails its own way.
+        var slow = EmailAttachment.FromStream("a.bin", () => ++opened == 2 ? new Stalling() : new ForwardOnly(Pdf));
+        await clock.Run(server.Client(x => { x.MaxAttempts = 2; x.TimeProvider = clock; }).SendAsync(With("key-1", slow)));
+        Assert.Equal(3, opened);
+        Assert.Equal([Uploads, Messages], Paths(server));
     }
 
     [Fact]
@@ -376,7 +387,7 @@ public sealed class UploadTests
         var client = server.Client(x => { x.UploadTimeout = TimeSpan.FromSeconds(longest); x.TimeProvider = clock; });
         await Assert.ThrowsAsync<RystemApiException>(() => clock.Run(client.UploadAsync(
             new(Guid.NewGuid(), "a@example.org"), EmailAttachment.FromBytes("a", new byte[1024 * 1024]), "k")));
-        Assert.InRange((clock.GetUtcNow() - start).TotalSeconds, expected, expected + 0.5);
+        Assert.Equal(expected, (clock.GetUtcNow() - start).TotalSeconds, 0.01);
     }
 
     [Fact]
@@ -416,6 +427,16 @@ public sealed class UploadTests
     private sealed class Undisposable(byte[] content) : MemoryStream(content)
     {
         protected override void Dispose(bool disposing) { }
+    }
+
+    private sealed class Stalling : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) { throw new IOException("Synthetic: the source was stopped."); }
+            return 0;
+        }
     }
 
     private sealed class Failing : MemoryStream

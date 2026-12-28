@@ -196,7 +196,8 @@ internal sealed class AttachmentContent(Stream source, SourceFile file) : HttpCo
     private async ValueTask<int> ReadAsync(Memory<byte> into, CancellationToken ct)
     {
         try { return await source.ReadAsync(into, ct).ConfigureAwait(false); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // A source stopped because the request ran out of time or was cancelled may say so in its own way.
+        catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {
             Fault = ex;
             throw;

@@ -54,7 +54,14 @@ public sealed class HostFaultTests : IAsyncLifetime
         var fault = new Faults { After = async status => { if (status == 429) await lab.ResetLimitsAsync(); } };
         var send = lab.Client(x => { x.MaxAttempts = 4; x.TimeProvider = clock; x.RequestTimeout = TimeSpan.FromHours(1); },
             freshWindow: false, handlers: fault).SendAsync(lab.Message("throttled"));
-        var receipt = await clock.Run(send);
+        // The real service takes its own time, so the clock runs while it answers and while the client waits.
+        for (var step = 0; !send.IsCompleted; step++)
+        {
+            Assert.True(step < 3000, "The send did not end.");
+            await Task.Delay(2);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        var receipt = await send;
         Assert.False(receipt.Duplicate);
         Assert.Equal([429, 202], fault.Statuses);
         Assert.True(clock.GetUtcNow() - started >= TimeSpan.FromSeconds(60));

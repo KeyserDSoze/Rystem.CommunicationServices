@@ -1,12 +1,11 @@
 using System.Net;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Client.Tests;
 
 public sealed class RetryTests
 {
-    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero));
+    private readonly SteppingClock clock = new(new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero));
     private readonly List<DateTimeOffset> times = [];
 
     private RystemEmailClient Client(FakeServer server, Action<RystemClientOptions>? configure = null) => server.Client(options =>
@@ -112,7 +111,7 @@ public sealed class RetryTests
         for (var i = 0; i < 3; i++)
         {
             var planned = Math.Pow(2, i);
-            Assert.InRange(waits[i].TotalSeconds, planned * 0.8, planned * 1.2 + 0.5);
+            Assert.InRange(waits[i].TotalSeconds, planned * 0.8, planned * 1.2);
         }
     }
 
@@ -123,7 +122,7 @@ public sealed class RetryTests
     {
         var server = Answering((HttpStatusCode.TooManyRequests, null, header), Accepted);
         await Run(Client(server).SendAsync(FakeServer.Message()));
-        Assert.InRange(Waits()[0].TotalSeconds, 29.5, 31);
+        Assert.Equal(30, Waits()[0].TotalSeconds);
     }
 
     [Fact]
@@ -167,7 +166,7 @@ public sealed class RetryTests
         }).SendAsync(FakeServer.Message())));
         Assert.True(error.MayHaveBeenAccepted);
         Assert.Equal(2, server.Requests.Count);
-        Assert.InRange((clock.GetUtcNow() - start).TotalSeconds, 44, 47);
+        Assert.Equal(45, (clock.GetUtcNow() - start).TotalSeconds);
     }
 
     public static TheoryData<bool, HttpStatusCode, string?> Refusals() => new()

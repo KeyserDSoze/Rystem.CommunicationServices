@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -81,17 +82,72 @@ internal sealed class FakeServer : HttpMessageHandler
     };
 }
 
-internal static class Clocks
+/// <summary>A clock that moves only when the client has stopped working and waits for it, straight to what it waits
+/// for: the measured delays are exact however busy the machine is. For scripted servers, which answer at once.</summary>
+internal sealed class SteppingClock(DateTimeOffset start) : FakeTimeProvider(start)
 {
-    /// <summary>Lets the clock run while the client waits.</summary>
-    public static async Task<T> Run<T>(this FakeTimeProvider clock, Task<T> task)
+    private readonly ConcurrentDictionary<Tracked, DateTimeOffset> waiting = new();
+    private int changes;
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new Tracked(this);
+        timer.Set(dueTime);
+        timer.Inner = base.CreateTimer(x =>
+        {
+            timer.Done();
+            callback(x);
+        }, state, dueTime, period);
+        return timer;
+    }
+
+    public async Task<T> Run<T>(Task<T> task)
     {
         for (var step = 0; !task.IsCompleted; step++)
         {
-            Assert.True(step < 20_000, "The operation did not end.");
-            await Task.Delay(1);
-            clock.Advance(TimeSpan.FromMilliseconds(100));
+            Assert.True(step < 1000, "The operation did not end.");
+            var seen = Volatile.Read(ref changes);
+            await Task.WhenAny(task, Task.Delay(100));
+            var due = waiting.Values.ToArray();
+            if (!task.IsCompleted && seen == Volatile.Read(ref changes) && due.Length > 0)
+                Advance(due.Min() > GetUtcNow() ? due.Min() - GetUtcNow() : TimeSpan.FromMilliseconds(1));
         }
         return await task;
+    }
+
+    private sealed class Tracked(SteppingClock clock) : ITimer
+    {
+        public ITimer? Inner { get; set; }
+
+        public void Set(TimeSpan dueTime)
+        {
+            if (dueTime == Timeout.InfiniteTimeSpan) clock.waiting.TryRemove(this, out _);
+            else clock.waiting[this] = clock.GetUtcNow() + dueTime;
+            Interlocked.Increment(ref clock.changes);
+        }
+
+        public void Done()
+        {
+            clock.waiting.TryRemove(this, out _);
+            Interlocked.Increment(ref clock.changes);
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            Set(dueTime);
+            return Inner!.Change(dueTime, period);
+        }
+
+        public void Dispose()
+        {
+            Done();
+            Inner?.Dispose();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Done();
+            return Inner!.DisposeAsync();
+        }
     }
 }
