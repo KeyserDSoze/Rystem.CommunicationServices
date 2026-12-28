@@ -1013,3 +1013,5 @@ CI for `52df153` (attachments) on tag `test-20261228-attachments`: `CI` 52257343
 | Package | `bash tools/sdk/check-package.sh` at `6f2b487`: passed; the README sample ran against the service over TLS and printed `Pending`. |
 | Build | `dotnet build Rystem.CommunicationServices.slnx -c Release --no-incremental` at `6f2b487`: 0 warnings, 0 errors. `tools.azure.test_tag_only_workflows` 3 passed. |
 | Not tried | The existing backend, frontend and tool suites; CI; a deployed service or its NGINX edge (its `429` and `503` were simulated, and whether a `408` gets through it is not known); Windows or macOS; .NET Aspire itself; publication. |
+
+CI for `93f6efa` (attachment review fixes) on tag `test-20261228-attachment-fixes`: `CI` 52285573602, `Frontend CI` 52285573682 and `Azure Terraform validation` 52285573751 passed.
