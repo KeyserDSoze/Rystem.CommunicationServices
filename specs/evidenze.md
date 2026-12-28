@@ -1021,3 +1021,7 @@ CI for `1bd427b` (delivery claim fix and .NET client SDK) on tag `test-20261228-
 ## MIT license of the .NET client (OQ-028, 010, #293), 2026-12-28
 
 The owner chose MIT for the client library only. `tools/sdk/check-package.sh` failed first with "the MIT license is not declared", then passed, with the README sample run from the local feed, on a local PostgreSQL 17. Nothing was published.
+
+## Admin edge smoke says which expectation failed (#296), 2026-12-28
+
+`CI` 52312041017 (tag `test-20261228-sdk-license`, `3350eb3`) failed in `run-admin-edge-smoke.sh` with no output, as 52144901833 had on its first attempt; `Frontend CI` 52312041027 and `Azure Terraform validation` 52312040997 passed. The script now prints its last steps, with the observed values, and the edge log when an expectation fails (checked with a deliberately wrong expectation). 60 local runs did not reproduce the failure: its cause is still unknown.

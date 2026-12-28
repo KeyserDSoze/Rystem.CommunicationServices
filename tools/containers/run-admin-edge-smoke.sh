@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Synthetic disposable CI only; no external listener or production secrets.
-set -euo pipefail
+set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 work="$(mktemp -d)"
+# Most expectations are bare tests: a failed one must still say which, and what was observed.
+exec 9>"$work/trace"
+BASH_XTRACEFD=9
+set -x
+failed() {
+  set +x
+  printf 'Admin edge acceptance failed. Last steps:\n' >&2
+  tail -n 12 "$work/trace" | cut -c1-300 >&2
+  docker logs --tail 5 "$edge" >&2 || true
+}
+trap failed ERR
 network="rystem-admin-edge-$$"
 edge="rystem-admin-edge-$$"
 upstream="rystem-admin-upstream-$$"
