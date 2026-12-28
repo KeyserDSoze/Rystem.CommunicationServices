@@ -294,7 +294,7 @@ The search text in PostgreSQL is message content in clear for the database: prot
 
 - **Public destinations only.** `https` with a DNS name on 443 or 8443, checked when saved and at every attempt: any address that is not public, or belongs to the installation itself, refuses the request and the connection goes to a checked address, with certificate and name validation. No redirect, proxy, cookie or reuse; 10 seconds; the answer is bounded and discarded. Restrict egress too: the chart lets the dispatcher reach public addresses on those two ports.
 - **Signing secrets** are random, shown once and stored encrypted with a key of their own. The portal encrypts and never gets them back; only the dispatcher reads them.
-- **Least privilege.** The dispatcher's role executes four functions and reads no table. Administration checks the current administrator of the organization.
+- **Least privilege.** The dispatcher's role executes four functions and reads no table. Administration checks the current administrator of the organization. The sender pod is not limited to that role: it also holds the `rystem_auth` and `rystem_tenant` logins the application starts with, and can act as them.
 - **Little is sent and kept.** No content; the recipient's address only when asked for. Of an answer only time, status, duration and a fixed failure category, for 30 days. Logs and metrics hold no URL, address or secret.
 
-Open: no independent security review, no deployed egress check, one secret key without rotation in place.
+Open: no independent security review, no deployed egress check, a sender pod that holds more database logins than it needs, one secret key without rotation in place.
