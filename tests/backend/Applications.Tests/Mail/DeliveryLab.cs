@@ -57,6 +57,8 @@ internal sealed class DeliveryLab : IAsyncDisposable
     public byte[] WrappingKey { get; } = RandomNumberGenerator.GetBytes(32);
     public TransportCredentialProtector Credentials { get; } =
         new("relay-test-v1", Enumerable.Range(64, 32).Select(x => (byte)x).ToArray());
+    /// <summary>The text of the messages submitted from now on.</summary>
+    public string Body { get; set; } = "Body";
     public PostgresDeliveryStore Store { get; private set; } = null!;
     public PostgresDeliveryStore SecondStore { get; private set; } = null!;
     public PostgresApiKeyStore Keys { get; private set; } = null!;
@@ -160,6 +162,16 @@ internal sealed class DeliveryLab : IAsyncDisposable
         return value is DBNull or null ? default! : (T)value;
     }
 
+    /// <summary>What happens when a claim commits: the row has reached the client by then, when it is large.</summary>
+    public Task AtClaimCommitAsync(string plpgsql) => ExecuteAsync($"""
+        CREATE OR REPLACE FUNCTION at_claim_commit() RETURNS trigger LANGUAGE plpgsql AS
+            $trigger$ BEGIN {plpgsql}; RETURN NULL; END $trigger$;
+        REVOKE ALL ON FUNCTION at_claim_commit() FROM PUBLIC;
+        DROP TRIGGER IF EXISTS at_claim_commit ON email_outbox_deliveries;
+        CREATE CONSTRAINT TRIGGER at_claim_commit AFTER UPDATE ON email_outbox_deliveries DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.state = 'leased') EXECUTE FUNCTION at_claim_commit();
+        """);
+
     public Task SelectAsync(TransportKind kind) => ExecuteAsync($"""
         INSERT INTO email_transport_configurations(tenant_id,selected_kind,relay_host,relay_port,relay_tls,relay_username,
             relay_secret,relay_key_id,relay_credential_revision)
@@ -210,7 +222,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         var fence = (await new ApiKeySendAuthorizationService(authorization, policy).AuthorizeAsync(
             new AuthenticatedApiKey(TenantId, apiKey, DateTimeOffset.UtcNow.AddDays(1)), SenderId, "sender@mail.test", Ct))!;
         return await outbox.EnqueueAsync(fence, EmailSubmission.TryCreate(SenderId, fence.Address,
-            recipients.Length == 0 ? ["first@example.org"] : recipients, "Subject", "Body", null, idempotency,
+            recipients.Length == 0 ? ["first@example.org"] : recipients, "Subject", Body, null, idempotency,
             unsubscribe: unsubscribe)!, Ct);
     }
 

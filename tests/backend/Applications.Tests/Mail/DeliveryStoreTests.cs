@@ -91,6 +91,69 @@ public sealed class DeliveryStoreTests : PostgresHostFixture
         Assert.Equal(2, peer.Commands.Count(x => x.Contains("ENVID=" + token.ToString("N"), StringComparison.Ordinal)));
     }
 
+    // PostgreSQL sends a large row before it commits the statement that made it.
+    private static readonly string Large = string.Concat(Enumerable.Repeat("A long paragraph of the message.\r\n", 900));
+    private static readonly UnsubscribeRequest Leave = UnsubscribeRequest.TryCreate("custom", null, "leave@example.com")!;
+
+    private static async Task<Guid> LargeMessageAsync(DeliveryLab lab)
+    {
+        lab.Body = Large;
+        return (await lab.SubmitAsync("large", Leave, First)).MessageId!.Value;
+    }
+
+    [Fact]
+    public async Task A_claimed_message_is_read_only_once_its_claim_is_committed()
+    {
+        await using var lab = await LabAsync();
+        var message = await LargeMessageAsync(lab);
+        await lab.AtClaimCommitAsync("PERFORM pg_sleep(0.5)");
+        await using var peer = new FakeSmtpPeer();
+
+        Assert.Equal(DispatchCycleResult.AcceptedRecorded, await lab.Deployment(peer).RunOnceAsync(Ct));
+
+        Assert.Equal(("sent", null, 1), await lab.MessageAsync(message));
+        var mime = MimeKit.MimeMessage.Load(new MemoryStream(Assert.Single(peer.Messages)));
+        Assert.Equal("<mailto:leave@example.com>", mime.Headers[MimeKit.HeaderId.ListUnsubscribe]);
+    }
+
+    [Fact]
+    public async Task A_claim_that_does_not_commit_gives_nothing()
+    {
+        await using var lab = await LabAsync();
+        var message = await LargeMessageAsync(lab);
+        await lab.AtClaimCommitAsync("RAISE EXCEPTION 'synthetic failure'");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ((IDeliveryStore)lab.Store).ClaimAsync(Kinds, Ct));
+
+        Assert.Equal(("pending", null, 0), await lab.MessageAsync(message));
+        Assert.Equal("pending", (await lab.UnitAsync(message)).State);
+    }
+
+    [Theory]
+    // What a claim cannot be put together with: the options of the message are not to be read, or its text changed.
+    [InlineData("""
+        CREATE OR REPLACE FUNCTION rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid)
+            RETURNS TABLE (mode smallint, url text, mailto text) LANGUAGE sql STABLE SECURITY DEFINER
+            AS $$ SELECT NULL::smallint, NULL::text, NULL::text WHERE false $$
+        """)]
+    [InlineData("UPDATE email_outbox SET text_body = 'changed'")]
+    public async Task A_message_that_cannot_be_put_together_is_left_for_later_and_never_failed(string fault)
+    {
+        await using var lab = await LabAsync();
+        var message = await LargeMessageAsync(lab);
+        await lab.ExecuteAsync(fault);
+        await using var peer = new FakeSmtpPeer();
+
+        Assert.Equal(DispatchCycleResult.RecoveryRequired, await lab.Deployment(peer).RunOnceAsync(Ct));
+
+        Assert.Equal(0, peer.Connections);
+        Assert.Equal(("leased", 1, null), await lab.UnitAsync(message));
+        // The lease runs out and the unit waits again, like that of a worker that died.
+        await lab.ExecuteAsync("UPDATE email_outbox_deliveries SET lease_until = clock_timestamp()");
+        Assert.Equal(DispatchCycleResult.Idle, await lab.Deployment(peer).RunOnceAsync(Ct));
+        Assert.Equal(("pending", 1, null), await lab.UnitAsync(message));
+    }
+
     [Fact]
     public async Task Every_recipient_refused_fails_the_message()
     {

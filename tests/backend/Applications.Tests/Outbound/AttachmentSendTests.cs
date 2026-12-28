@@ -508,6 +508,25 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_large_message_with_files_is_read_only_once_its_claim_is_committed()
+    {
+        await using var lab = await LabAsync();
+        var id = await lab.ReadyAsync(Bytes("beside a long text"), "long.txt", "text/plain", "long");
+        var body = Body(lab, id);
+        body["textBody"] = string.Concat(Enumerable.Repeat("A long paragraph of the message.\r\n", 900));
+        var message = await AcceptedAsync(lab, "files", body);
+        // PostgreSQL sends a large row before it commits the statement that made it.
+        await lab.Mail.AtClaimCommitAsync("PERFORM pg_sleep(0.5)");
+        await using var peer = new FakeSmtpPeer();
+        await using var worker = await Worker.CreateAsync(lab, peer);
+
+        Assert.Equal(DispatchCycleResult.AcceptedRecorded, await worker.Service.RunOnceAsync(Ct));
+
+        Assert.Equal("sent", (await lab.Mail.MessageAsync(message)).State);
+        Assert.Single(peer.Messages);
+    }
+
+    [Fact]
     public async Task Stored_content_that_is_gone_never_leaves()
     {
         await using var lab = await LabAsync();

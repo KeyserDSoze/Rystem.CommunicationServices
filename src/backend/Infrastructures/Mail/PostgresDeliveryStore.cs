@@ -106,76 +106,84 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         IReadOnlyCollection<Guid> passedOver, CancellationToken ct)
     {
         EnsureValidated();
-        DeliveryReference reference;
-        DeliveryLease? lease = null;
-        int[] ordinals;
-        // The option is read apart from the claim, whose columns stay as they are; it is part of the fingerprint.
-        (UnsubscribeRequest? Request, string? Link) unsubscribe = default;
+        if (await ClaimRowAsync(kinds, passedOver, ct) is not { } row) return null;
+        var (reference, fence) = (row.Reference, row.Fence);
+        // The options are read apart from the claim, whose columns stay as they are; they are part of the fingerprint.
+        // Only mail of an API key can ask for unsubscribe headers, and only a message with address roles can have
+        // attachments.
+        (UnsubscribeRequest? Request, string? Link) unsubscribe =
+            fence.KeyId == Guid.Empty ? default : await UnsubscribeAsync(reference, ct);
+        var files = fence.Mailbox || row.ToCount is null ? [] : await AttachmentsAsync(reference, ct);
+
+        var recipients = row.Recipients;
+        var toCount = row.ToCount ?? recipients.Length;
+        var ccCount = row.CcCount;
+        var submission = toCount >= 0 && ccCount >= 0 && toCount <= recipients.Length - ccCount
+            ? fence.Mailbox
+                ? EmailSubmission.TryCreateStored(fence.SenderId, fence.Address, recipients[..toCount],
+                    recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], row.IdempotencyKey,
+                    row.Fingerprint)
+                : EmailSubmission.TryCreate(fence.SenderId, fence.Address, recipients[..toCount], row.Subject, row.Text,
+                    row.Html, row.IdempotencyKey, recipients[toCount..(toCount + ccCount)],
+                    recipients[(toCount + ccCount)..], row.ReplyTo, unsubscribe.Request)
+            : null;
+        if (files.Count > 0)
+            submission = files.Any(x => x is null) ? null : submission?.WithAttachments(files
+                .Select(x => new SubmissionAttachment(x!.UploadId, x.Descriptor.Digest(), x.Descriptor)).ToArray());
+        if (unsubscribe.Link is { } link) submission = submission?.WithUnsubscribeLink(link);
+        if (submission is not null && string.Equals(submission.From, fence.Address, StringComparison.Ordinal) &&
+            string.Equals(row.Name, SenderDisplayName.Normalize(row.Name), StringComparison.Ordinal) &&
+            submission.EnvelopeRecipients.SequenceEqual(recipients, StringComparer.Ordinal) &&
+            submission.ReplyTo.SequenceEqual(row.ReplyTo, StringComparer.Ordinal) &&
+            string.Equals(submission.TextBody, row.Text, StringComparison.Ordinal) &&
+            string.Equals(submission.HtmlBody, row.Html, StringComparison.Ordinal) &&
+            row.Ordinals.Length > 0 && row.Ordinals.All(x => x >= 1 && x <= recipients.Length) &&
+            CryptographicOperations.FixedTimeEquals(submission.CopyFingerprint(), row.Fingerprint))
+            return new(reference, row.Kind, row.Attempts, row.Ordinals,
+                new(new(reference.TenantId, reference.MessageId, reference.LeaseId), row.LeaseUntil, row.Attempts, fence,
+                    submission, row.Name))
+            { Attachments = files.Select(x => x!).ToArray() };
+        // What cannot be put together as it was accepted is never handed to a transport, and never failed for it: the
+        // reason may pass, such as a worker of an older release during an upgrade. The lease runs out, the unit is tried
+        // again, and it expires if it never fits.
+        throw new InvalidDataException("A claimed delivery could not be put together and is left for lease recovery.");
+    }
+
+    private sealed record ClaimedRow(DeliveryReference Reference, DateTimeOffset LeaseUntil, TransportKind Kind, int Attempts,
+        int[] Ordinals, ApiKeySendFence Fence, string IdempotencyKey, byte[] Fingerprint, string[] Recipients,
+        string? Subject, string? Text, string? Html, int? ToCount, int CcCount, string[] ReplyTo, string? Name);
+
+    /// <summary>The claim, read to its end and closed. PostgreSQL sends a large row before it commits the statement that
+    /// made it, so until then no other connection sees the lease, and the claim may still fail.</summary>
+    private async Task<ClaimedRow?> ClaimRowAsync(IReadOnlyCollection<TransportKind> kinds,
+        IReadOnlyCollection<Guid> passedOver, CancellationToken ct)
+    {
         // One batch is one transaction: what the claim is told holds for it alone. This store writes messages with
         // files, so it asks for them.
-        await using (var command = source.CreateCommand("""
+        await using var command = source.CreateCommand("""
             SELECT set_config('rystem.claim_files', 'true', true), set_config('rystem.claim_skip', @skip, true);
             SELECT * FROM rystem_delivery_claim(@kinds)
-            """))
-        {
-            command.Parameters.AddWithValue("skip", string.Join(',', passedOver));
-            command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            await ContentSql.PassSettingsAsync(reader, ct);
-            if (!await reader.ReadAsync(ct)) return null;
-            reference = new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
-            ordinals = reader.GetFieldValue<int[]>(7);
-            // Only mail of an API key can ask for unsubscribe headers.
-            if (!reader.IsDBNull(8)) unsubscribe = await UnsubscribeAsync(reference, ct);
-            // Only a portal test and a submitted message have no key, and only the latter has no subject here; the
-            // database enforces both.
-            var mailbox = reader.IsDBNull(21);
-            var portalTest = !mailbox && reader.IsDBNull(8);
-            var fence = new ApiKeySendFence(reference.TenantId, reader.IsDBNull(8) ? Guid.Empty : reader.GetGuid(8), reader.GetGuid(9),
-                reader.GetGuid(10), reader.GetString(11), reader.GetString(12), reader.GetInt64(13), reader.GetInt64(14),
-                reader.GetInt64(15), reader.IsDBNull(16) ? null : reader.GetGuid(16),
-                reader.IsDBNull(17) ? null : reader.GetInt64(17), portalTest, mailbox);
-            var recipients = reader.GetFieldValue<string[]>(20);
-            var subject = mailbox ? null : reader.GetString(21);
-            var body = reader.IsDBNull(22) ? null : reader.GetString(22);
-            var html = reader.IsDBNull(23) ? null : reader.GetString(23);
-            var toCount = reader.IsDBNull(24) ? recipients.Length : reader.GetInt32(24);
-            var ccCount = reader.IsDBNull(25) ? 0 : reader.GetInt32(25);
-            var replyTo = reader.IsDBNull(26) ? [] : reader.GetFieldValue<string[]>(26);
-            var name = reader.IsDBNull(27) ? null : reader.GetString(27);
-            // Only a message with address roles can have attachments.
-            var files = mailbox || reader.IsDBNull(24) ? [] : await AttachmentsAsync(reference, ct);
-            var submission = toCount >= 0 && ccCount >= 0 && toCount <= recipients.Length - ccCount
-                ? mailbox
-                    ? EmailSubmission.TryCreateStored(fence.SenderId, fence.Address, recipients[..toCount],
-                        recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], reader.GetString(18),
-                        reader.GetFieldValue<byte[]>(19))
-                    : EmailSubmission.TryCreate(fence.SenderId, fence.Address, recipients[..toCount], subject, body, html,
-                        reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo,
-                        unsubscribe.Request)
-                : null;
-            if (files.Count > 0)
-                submission = files.Any(x => x is null) ? null : submission?.WithAttachments(files
-                    .Select(x => new SubmissionAttachment(x!.UploadId, x.Descriptor.Digest(), x.Descriptor)).ToArray());
-            if (unsubscribe.Link is { } link) submission = submission?.WithUnsubscribeLink(link);
-            if (submission is not null && string.Equals(submission.From, fence.Address, StringComparison.Ordinal) &&
-                string.Equals(name, SenderDisplayName.Normalize(name), StringComparison.Ordinal) &&
-                submission.EnvelopeRecipients.SequenceEqual(recipients, StringComparer.Ordinal) &&
-                submission.ReplyTo.SequenceEqual(replyTo, StringComparer.Ordinal) &&
-                string.Equals(submission.TextBody, body, StringComparison.Ordinal) &&
-                string.Equals(submission.HtmlBody, html, StringComparison.Ordinal) &&
-                ordinals.Length > 0 && ordinals.All(x => x >= 1 && x <= recipients.Length) &&
-                CryptographicOperations.FixedTimeEquals(submission.CopyFingerprint(), reader.GetFieldValue<byte[]>(19)))
-                lease = new(reference, (TransportKind)reader.GetInt16(5), reader.GetInt32(6), ordinals,
-                    new(new(reference.TenantId, reference.MessageId, reference.LeaseId),
-                        reader.GetFieldValue<DateTimeOffset>(4), reader.GetInt32(6), fence, submission, name))
-                { Attachments = files.Select(x => x!).ToArray() };
-        }
-        // Corrupt or noncanonical payload is never handed to a transport.
-        if (lease is null)
-            await CompleteAsync(reference, ordinals.Select(x => new RecipientResult(x, RecipientState.Failed)).ToArray(),
-                "permanent_failure", TimeSpan.Zero, ct);
-        return lease;
+            """);
+        command.Parameters.AddWithValue("skip", string.Join(',', passedOver));
+        command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await ContentSql.PassSettingsAsync(reader, ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        // Only a portal test and a submitted message have no key, and only the latter has no subject here; the
+        // database enforces both.
+        var mailbox = reader.IsDBNull(21);
+        var reference = new DeliveryReference(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
+        var fence = new ApiKeySendFence(reference.TenantId, reader.IsDBNull(8) ? Guid.Empty : reader.GetGuid(8),
+            reader.GetGuid(9), reader.GetGuid(10), reader.GetString(11), reader.GetString(12), reader.GetInt64(13),
+            reader.GetInt64(14), reader.GetInt64(15), reader.IsDBNull(16) ? null : reader.GetGuid(16),
+            reader.IsDBNull(17) ? null : reader.GetInt64(17), !mailbox && reader.IsDBNull(8), mailbox);
+        return new(reference, reader.GetFieldValue<DateTimeOffset>(4), (TransportKind)reader.GetInt16(5), reader.GetInt32(6),
+            reader.GetFieldValue<int[]>(7), fence, reader.GetString(18), reader.GetFieldValue<byte[]>(19),
+            reader.GetFieldValue<string[]>(20), mailbox ? null : reader.GetString(21),
+            reader.IsDBNull(22) ? null : reader.GetString(22), reader.IsDBNull(23) ? null : reader.GetString(23),
+            reader.IsDBNull(24) ? null : reader.GetInt32(24), reader.IsDBNull(25) ? 0 : reader.GetInt32(25),
+            reader.IsDBNull(26) ? [] : reader.GetFieldValue<string[]>(26),
+            reader.IsDBNull(27) ? null : reader.GetString(27));
     }
 
     /// <returns>Null in place of an attachment whose record no longer describes content.</returns>

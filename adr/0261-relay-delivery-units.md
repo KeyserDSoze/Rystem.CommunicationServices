@@ -31,6 +31,14 @@ One relay was configured for the whole deployment. A relay that could not be rea
 
 **Readiness.** Send readiness reports the selection, with the same rule as enqueue.
 
+## A claim is used only once it is committed (delivery review, #282)
+
+PostgreSQL sends a result row larger than its output buffer before it commits the statement that made it. The store queried the unsubscribe options and the attachments on a second connection with the claim's reader still open: that connection did not see the lease, got nothing, the rebuilt message did not fit its fingerprint and the message was failed for good.
+
+- The claim is read to its end and closed before anything else happens with its row. A claim whose commit fails gives nothing.
+- A message that cannot be put together as it was accepted (fingerprint, content, attachments or unsubscribe options) is **never** failed for it, neither on first sight nor later. Nothing is recorded: the lease runs out, the unit waits again a minute later, and the message expires after 120 hours if it never fits. The worker reports `RecoveryRequired`, so a warning is logged each time.
+- Why not fail it: the reason can be in the reader (a race like this one, a worker of another release during an upgrade, a setting of the process), and a failed message cannot be brought back. Giving the unit back at once instead would only make it spin. A message that really is damaged costs one claim every few minutes until it expires, and its workers pause 30 seconds after each.
+
 ## Deviations from the plan of specification 002
 
 - The dispatcher inside the application delivers both relay kinds; the separate `MailHost` delivery role is phase 6.
