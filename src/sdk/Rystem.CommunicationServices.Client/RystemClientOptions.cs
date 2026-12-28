@@ -20,8 +20,8 @@ public sealed class RystemClientOptions
     /// <see cref="RequestTimeout"/>. Default: 5 minutes, which is what the service allows.</summary>
     public TimeSpan UploadTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long one call to the service may take with all its retries: the send, a status read, or one upload.
-    /// A retry that could not start before it is not waited for. Default: 5 minutes.</summary>
+    /// <summary>How long one call to the service may take with all its retries: the send, a status read, or one upload,
+    /// from when it has its turn. A retry that could not start before it is not waited for. Default: 5 minutes.</summary>
     public TimeSpan OperationTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>Requests made for one call, the first included: 1 to 10. Default: 4.</summary>
@@ -30,7 +30,8 @@ public sealed class RystemClientOptions
     /// <summary>The longest <c>Retry-After</c> that is waited for. A longer one is left to the caller. Default: 120 seconds.</summary>
     public TimeSpan MaxRetryAfter { get; set; } = TimeSpan.FromSeconds(120);
 
-    /// <summary>Uploads of one message in progress at once: 1 to 8. Default: 2.</summary>
+    /// <summary>Uploads in progress at once, over all the calls of the client: 1 to 4, which is what the edge shipped
+    /// with the service accepts from one address. Others wait for their turn. Default: 2.</summary>
     public int UploadConcurrency { get; set; } = 2;
 
     /// <summary>The clock of timeouts and retry delays. Replace it to test without waiting.</summary>

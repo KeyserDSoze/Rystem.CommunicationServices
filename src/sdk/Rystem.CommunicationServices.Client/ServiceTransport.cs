@@ -19,6 +19,10 @@ internal sealed class ServiceCall<T>
     /// <summary>Why the content of the last attempt could not be read; nothing the network did.</summary>
     public Func<Exception?>? LocalFault { get; init; }
     public TimeSpan? Timeout { get; init; }
+    /// <summary>The places the attempts of this kind of call share, across the client.</summary>
+    public SemaphoreSlim? Places { get; init; }
+    /// <summary>About how long to wait first after a 429 that does not say how long.</summary>
+    public TimeSpan BusyDelay { get; init; } = TimeSpan.FromSeconds(1);
     public required Func<HttpStatusCode, bool> Succeeded { get; init; }
     /// <summary>Reads a successful answer; the element is undefined for an empty one.</summary>
     public required Func<JsonElement, T> Read { get; init; }
@@ -79,16 +83,29 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
         var started = settings.Time.GetTimestamp();
         for (var attempt = 1; ; attempt++)
         {
+            if (call.Places is { } places)
+            {
+                // Waiting for a turn among the calls of this client is not time the service took.
+                var queued = settings.Time.GetTimestamp();
+                await places.WaitAsync(ct).ConfigureAwait(false);
+                started += settings.Time.GetTimestamp() - queued;
+            }
             var remaining = settings.OperationTimeout - settings.Time.GetElapsedTime(started);
             var timeout = call.Timeout ?? settings.RequestTimeout;
             try
             {
-                return await AttemptAsync(call, outcome, remaining < timeout ? remaining : timeout, ct).ConfigureAwait(false);
+                try
+                {
+                    return await AttemptAsync(call, outcome, remaining < timeout ? remaining : timeout, ct).ConfigureAwait(false);
+                }
+                // Not held while waiting for the next attempt.
+                finally { call.Places?.Release(); }
             }
             catch (RystemApiException error) when (error.Transient && attempt < settings.MaxAttempts)
             {
                 if (error.RetryAfter > settings.MaxRetryAfter) throw;
-                var delay = Backoff(attempt);
+                var delay = Backoff(attempt) *
+                    (error is { StatusCode: HttpStatusCode.TooManyRequests, RetryAfter: null } ? call.BusyDelay.TotalSeconds : 1);
                 if (error.RetryAfter is { } asked && asked > delay) delay = asked;
                 if (settings.Time.GetElapsedTime(started) + delay >= settings.OperationTimeout) throw;
                 await Task.Delay(delay, settings.Time, ct).ConfigureAwait(false);

@@ -249,6 +249,92 @@ public sealed class UploadTests
     }
 
     [Fact]
+    public async Task All_the_calls_of_a_client_share_the_places_of_uploads()
+    {
+        int running = 0, most = 0;
+        var server = new FakeServer().Then(async (request, ct) =>
+        {
+            if (request.Uri.AbsolutePath != Uploads) return Accepted();
+            InterlockedMax(ref most, Interlocked.Increment(ref running));
+            await Task.Delay(30, ct);
+            Interlocked.Decrement(ref running);
+            return Stored(request);
+        });
+        var client = server.Client(x => x.UploadConcurrency = 4);
+        var files = Enumerable.Range(0, 6).Select(x => File($"{x}")).ToArray();
+        var sender = new UploadSender(Guid.NewGuid(), "a@example.org");
+        await Task.WhenAll(client.SendAsync(With("one", files)), client.SendAsync(With("two", files)),
+            client.UploadAsync(sender, File(), "own"), client.UploadAsync(sender, File(), "other"));
+        // The shipped edge refuses a fifth upload of one address.
+        Assert.Equal(4, most);
+        Assert.Throws<ArgumentOutOfRangeException>(() => server.Client(x => x.UploadConcurrency = 5));
+    }
+
+    [Fact]
+    public async Task Waiting_for_a_place_does_not_count_against_the_time_of_an_operation()
+    {
+        var server = new FakeServer().Then(async (request, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(40), clock, ct);
+            return Stored(request);
+        });
+        var client = server.Client(x =>
+        {
+            x.UploadConcurrency = 1;
+            x.RequestTimeout = x.OperationTimeout = TimeSpan.FromSeconds(60);
+            x.TimeProvider = clock;
+        });
+        var sender = new UploadSender(Guid.NewGuid(), "a@example.org");
+        var start = clock.GetUtcNow();
+        await clock.Run(Task.WhenAll(client.UploadAsync(sender, File(), "one"), client.UploadAsync(sender, File(), "two")));
+        Assert.Equal(80, (clock.GetUtcNow() - start).TotalSeconds, 0.01);
+    }
+
+    [Fact]
+    public async Task Cancelling_while_waiting_for_a_place_accepted_nothing()
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new FakeServer().Then(async (request, ct) =>
+        {
+            holding.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return request.Uri.AbsolutePath == Uploads ? Stored(request) : Accepted();
+        });
+        var client = server.Client(x => x.UploadConcurrency = 1);
+        var first = client.SendAsync(With("one", File()));
+        await holding.Task;
+        using var cancel = new CancellationTokenSource();
+        var second = client.SendAsync(With("two", File()), cancel.Token);
+        await cancel.CancelAsync();
+        var error = await Assert.ThrowsAsync<RystemOperationCanceledException>(() => second);
+        Assert.Equal(("two", false), (error.IdempotencyKey, error.MayHaveBeenAccepted));
+        release.SetResult();
+        await first;
+        Assert.Equal([Uploads, Messages], Paths(server));
+    }
+
+    [Theory]
+    [InlineData(null, 4.0, 6.0)]
+    // What the service asks is what is waited.
+    [InlineData("2", 2.0, 2.0)]
+    public async Task An_upload_refused_for_want_of_a_place_is_waited_for_longer(string? retryAfter, double least, double most)
+    {
+        var first = true;
+        var server = Service(request =>
+        {
+            if (request.Uri.AbsolutePath != Uploads || !first) return null;
+            first = false;
+            // The edge answers so, without a code and without saying how long.
+            return retryAfter is null ? FakeServer.Reply(HttpStatusCode.TooManyRequests)
+                : FakeServer.Reply(HttpStatusCode.TooManyRequests, null, ("Retry-After", retryAfter));
+        });
+        var start = clock.GetUtcNow();
+        await clock.Run(server.Client(x => { x.MaxAttempts = 4; x.TimeProvider = clock; }).SendAsync(With("key-1", File())));
+        Assert.InRange((clock.GetUtcNow() - start).TotalSeconds, least, most);
+    }
+
+    [Fact]
     public async Task Without_a_key_the_upload_keys_follow_the_one_made_for_the_call()
     {
         var server = Service();

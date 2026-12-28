@@ -16,11 +16,11 @@ internal sealed record ClientSettings(Uri BaseAddress, Func<CancellationToken, V
             throw new ArgumentException("Set ApiKey or ApiKeyProvider, one of the two.", nameof(options));
         if (options.ApiKey is { } fixedKey && !Usable(fixedKey))
             throw new ArgumentException("The API key is empty or has characters a key cannot have.", nameof(options));
-        if (options.MaxAttempts is < 1 or > 10 || options.UploadConcurrency is < 1 or > 8 ||
+        if (options.MaxAttempts is < 1 or > 10 || options.UploadConcurrency is < 1 or > 4 ||
             !Positive(options.RequestTimeout) || !Positive(options.UploadTimeout) || !Positive(options.OperationTimeout) ||
             options.MaxRetryAfter < TimeSpan.Zero || options.MaxRetryAfter > TimeSpan.FromDays(1))
             throw new ArgumentOutOfRangeException(nameof(options),
-                "MaxAttempts is 1 to 10, UploadConcurrency 1 to 8, timeouts are positive and at most a day.");
+                "MaxAttempts is 1 to 10, UploadConcurrency 1 to 4, timeouts are positive and at most a day.");
         ArgumentNullException.ThrowIfNull(options.TimeProvider, nameof(options));
         var key = options.ApiKey;
         return new(address.AbsoluteUri.EndsWith('/') ? address : new Uri(address.AbsoluteUri + "/"),

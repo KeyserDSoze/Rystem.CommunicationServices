@@ -13,11 +13,13 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     private readonly ClientSettings settings;
     private readonly ServiceTransport transport;
     private readonly HttpClient? owned;
+    private readonly SemaphoreSlim uploadPlaces;
 
     /// <summary>A client with a connection of its own, which follows no redirect.</summary>
     public RystemEmailClient(RystemClientOptions options)
     {
         settings = ClientSettings.From(options);
+        uploadPlaces = new(settings.UploadConcurrency);
         owned = new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
         transport = new(owned, settings);
     }
@@ -28,6 +30,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         settings = ClientSettings.From(options);
+        uploadPlaces = new(settings.UploadConcurrency);
         transport = new(httpClient, settings);
     }
 
@@ -126,6 +129,9 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         {
             Method = HttpMethod.Post, Path = Uploads, ApiKey = apiKey, IdempotencyKey = idempotencyKey,
             Timeout = scaled < settings.UploadTimeout ? scaled : settings.UploadTimeout,
+            // The edge accepts few uploads of one address at once and refuses the others without a Retry-After; a
+            // place frees only when a file has arrived.
+            Places = uploadPlaces, BusyDelay = TimeSpan.FromSeconds(5),
             Headers = headers =>
             {
                 // A refusal then arrives before the file is sent.
