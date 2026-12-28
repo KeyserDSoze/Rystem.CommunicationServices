@@ -262,12 +262,12 @@ public sealed class SenderPersistenceTests : IAsyncLifetime
             Assert.NotNull(await worker.BeginAsync(accepted, SigningRevision, route.Revision, Ct));
             Assert.True(await worker.CompleteAsync(accepted, [new(1, RecipientState.Accepted)], null, TimeSpan.Zero, Ct));
 
-            // A stored name the domain rule would not produce is never handed to transport.
+            // A stored name the domain rule would not produce is never handed to transport; the message is not failed for it.
             await Execute($"UPDATE email_outbox SET from_display_name='  padded ' WHERE id='{second.Id}'");
             await Execute($"UPDATE email_outbox_deliveries SET state='pending',lease_id=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()-interval '1 second' WHERE message_id='{second.Id}'");
-            Assert.Null(await worker.ClaimAsync(Kinds, Ct));
+            await Assert.ThrowsAsync<InvalidDataException>(() => worker.ClaimAsync(Kinds, Ct));
             await using (var state = source.CreateCommand($"SELECT state FROM email_outbox WHERE id='{second.Id}'"))
-                Assert.Equal("failed", await state.ExecuteScalarAsync(Ct));
+                Assert.Equal("leased", await state.ExecuteScalarAsync(Ct));
 
 
             await Execute($"UPDATE email_outbox SET completed_at=clock_timestamp()-interval '31 days' WHERE id='{first.Id}'");
