@@ -62,7 +62,7 @@ public static class IdempotencyKey { public static string New(); }
 - The request body is serialized once and reused; attempts differ only in transport. A send that uploads again (a reference the service no longer accepts) writes it again with the new upload IDs under the same message key.
 - `MayHaveBeenAccepted` is true when any attempt may have reached the server without a definitive refusal.
 - Retry logic lives in the client, not in a `DelegatingHandler`, so it never wraps non-idempotent caller requests. The registration removes resilience handlers from the client; for other layers, a body written more than once keeps the doubt and their exceptions are wrapped with the key.
-- One client shares at most four upload places over all its calls.
+- One client shares at most two upload places over all its calls, what the service takes from one API key, and lets as many sends with files run at once.
 - Upload keys: `u.` + hex SHA-256 of message key, line feed, zero-based position, within the server's 128-character alphabet. After a restart the same operation reuses finished uploads; because the server fingerprint covers content, not upload IDs, re-uploading after expiry still returns the original message.
 
 ### Errors

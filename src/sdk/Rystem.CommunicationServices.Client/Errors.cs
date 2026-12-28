@@ -77,7 +77,8 @@ public enum RystemErrorCode
     StorageCapacityExceeded = 33,
     /// <summary>429 upload: the API key or its organization has as many uploads in progress as it may.</summary>
     UploadConcurrencyLimit = 34,
-    /// <summary>408 upload: the file arrived too slowly; nothing was stored.</summary>
+    /// <summary>408 upload: the file arrived too slowly; nothing was stored. The service says so while the file is still
+    /// being sent and closes the connection, so often only a broken connection is seen, with <see cref="None"/>.</summary>
     UploadTooSlow = 35
 }
 

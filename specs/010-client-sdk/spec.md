@@ -107,7 +107,8 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - A handler of the caller that rewrites the request address is not a followed redirect.
 - A resilience handler added to every client of the application; another layer that sends a request again or throws its own exceptions.
 - Lists and variables of a message reused while its files are still being uploaded.
-- Many sends with attachments at once, more than the edge accepts from one address.
+- Many sends with attachments at once: more than the key may upload at once, and more files than it may keep unused.
+- A file that arrives more slowly than the service takes, refused while it is still being sent.
 - A sender address with an international domain.
 - Clock skew during webhook verification.
 
@@ -119,10 +120,10 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - **010-FR-002**: The SDK MUST authenticate with the API key, require HTTPS, not follow redirects, and never write the key, addresses, content or file names to logs, exception messages or `ToString()`.
 - **010-FR-003**: Every send MUST carry an idempotency key fixed before the first attempt: the caller's, or a random one generated once per operation and returned in results and exceptions. **Proposed default (review).**
 - **010-FR-004**: All retries of one operation MUST use the same key and byte-identical request content, taken from the message as it was when the send was called.
-- **010-FR-005**: Retries MUST apply only to network failures, timeouts, unreadable successful answers, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress`, honoring `Retry-After`, with exponential backoff and jitter, at most 4 attempts and a configurable overall deadline. A `Retry-After` longer than the accepted one, or one that reaches past the deadline, MUST end the operation at once. **Proposed default (review).**
+- **010-FR-005**: Retries MUST apply only to network failures, timeouts, unreadable successful answers, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress`, honoring `Retry-After`, with exponential backoff and jitter, at most 4 attempts and a configurable overall deadline. `upload_too_slow` and `storage_capacity_exceeded` MUST be attempted at most once more. A `Retry-After` longer than the accepted one, or one that reaches past the deadline, MUST end the operation at once. **Proposed default (review).**
 - **010-FR-006**: Failures MUST be typed, preserve stable server codes, state whether the operation may have been accepted, and tolerate unknown values. A cancelled send or upload MUST say the same and carry its key. No handler the application adds may make a send report that nothing was accepted when something may have been.
 - **010-FR-007**: The SDK MUST NOT resend a message because of its delivery status.
-- **010-FR-008**: Attachment sending MUST stream content, compute SHA-256, derive each upload key deterministically from the message key and position, and bound upload concurrency over all calls of a client (default 2, at most 4). **Proposed default (review).**
+- **010-FR-008**: Attachment sending MUST stream content, compute SHA-256, derive each upload key deterministically from the message key and position, and bound both the uploads in progress and the sends with files over all calls of a client (at most 2, what the service takes from one API key). **Proposed default (review).**
 - **010-FR-009**: Attachment sources MUST be re-readable (file, bytes or stream factory); a single-use stream MUST be refused rather than buffered without limit.
 - **010-FR-010**: The webhook helper MUST implement the verification steps of feature 003 (`webhook-id`, `webhook-timestamp`, `webhook-signature`, `v1` HMAC-SHA256 over raw bytes, `whsec_` secrets, 300 s default tolerance, constant-time comparison, body `id` equals `webhook-id`), accept multiple secrets and expose the event ID for deduplication by the caller.
 - **010-FR-011**: The client MUST be thread-safe, support cancellation on every operation and integrate with `IHttpClientFactory` and dependency injection.
@@ -158,9 +159,9 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 | Dependencies | `Microsoft.Extensions.Http` only; no third-party resilience library |
 | Idempotency key | Optional from the caller, otherwise generated once per operation |
 | Retry | 4 attempts, about 1/2/4 s with jitter, `Retry-After` up to 120 s, 5 minute deadline for each call (the send, a status read, one upload) |
-| Per-request timeout | 30 s; an upload has 30 s plus its bytes at 256 KiB/s, at most 5 minutes |
+| Per-request timeout | 30 s; an upload has 30 s plus its bytes at 64 KiB/s, at most 5 minutes |
 | Attachments per message | 20 (the published `maxItems`); sizes and lower counts are the server's to judge |
-| Uploads at once | 2 in one client, configurable up to 4; after a `429` without `Retry-After`, about 5, 10 and 20 s |
+| Uploads at once | 2 in one client, configurable down to 1; after a `429` without a code or `upload_concurrency_limit`, about 5, 10 and 20 s |
 
 ## Assumptions and Boundaries
 
@@ -174,7 +175,7 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - Library: `src/sdk/Rystem.CommunicationServices.Client` (`net10.0`, only `Microsoft.Extensions.Http`, no server reference). Tests: `tests/sdk/Client.Tests`, against a scripted server and against the real service with PostgreSQL. Package check: `tools/sdk/check-package.sh`, run in the `backend` job of CI. Guide: [docs/dotnet-sdk.md](../../docs/dotnet-sdk.md). Decisions: [ADR 0293](../../adr/0293-dotnet-client-sdk.md).
 - Server routes used: `POST /api/email/messages`, `GET /api/email/messages/{id}` and `.../events`, `POST /api/email/uploads`, `GET` and `DELETE /api/email/uploads/{id}` (`PublicEmailEndpoints.cs`, `UploadEndpoints.cs`, described by `openapi/email-v1.json` 1.0).
 - Idempotency is scoped to tenant and API key ([ADR 0042](../../adr/0042-durable-outbox-enqueue.md)) and kept until the message is deleted, 90 days after it finishes ([ADR 0047](../../adr/0047-outbox-retention.md)). Reusing a key after that creates a new message, and rotating the API key starts a new key space. A send with attachments is recognized by the description of the files, not by their upload IDs.
-- Every request from one source address counts against 30 a minute, uploads included. The shipped edge also accepts 4 uploads at once from one address and answers the others `429` without a code or `Retry-After`.
+- Every request from one source address counts against 30 a minute, uploads included. An API key may upload 2 files at once and its organization 4, and keeps at most 100 files or 512 MiB that no message has used. The shipped edge limits each route by address and in all, and answers `429` or `503` without a code and with `Retry-After: 5`.
 - The registration removes `Microsoft.Extensions.Http.Resilience` handlers from the client and turns automatic redirects off; the public constructors take options, or a handler and options.
 
 ### What the service answers
@@ -195,6 +196,7 @@ Every code the public routes used by the SDK can answer. A code the client does 
 | 409 | `recipient_suppressed`, `recipient_unsubscribed`, `unsubscribe_unavailable`, `transport_not_configured`, `sender_domain_not_ready` | send | no |
 | 409 | `upload_unavailable` | send, upload | a send uploads again once |
 | 409 | `attachment_scan_required` | send | the send uploads again once |
+| 408 | `upload_too_slow`, the connection closes; often seen only as a broken connection, which is retried as one | upload | once more |
 | 409 | `upload_in_progress` | upload | yes |
 | 411 | none: no `Content-Length` | upload | no |
 | 413 | none: request over 64 KiB | send | no |
@@ -205,11 +207,14 @@ Every code the public routes used by the SDK can answer. A code the client does 
 | 422 | `attachments_disabled` | send, upload, upload read and delete | no |
 | 422 | `malware_detected` | upload | no |
 | 429 + `Retry-After` | `sending_limit_reached` (`window`, `retryAfterSeconds`) | send | if the wait is accepted |
+| 429 + `Retry-After: 5` | `upload_concurrency_limit` | upload | yes, after about 5, 10 and 20 s |
+| 429 + `Retry-After: 5` | none: refused by the public edge | all | yes |
 | 429 + `Retry-After: 60` | none: request rate of the source, key or organization | all | yes |
 | 500 | none | all | yes |
 | 503 + `Retry-After: 60` | `content_check_unavailable` | send | yes |
-| 503 + `Retry-After: 60` | `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | upload | yes |
-| 503 + `Retry-After` 1 or 60 | none: busy, deadline, fault (the message may be committed), queue full or bounce hold | all | yes |
+| 503 + `Retry-After: 60` | `scanner_unavailable`, `content_storage_unavailable` | upload | yes |
+| 503 + `Retry-After: 60` | `storage_capacity_exceeded` | upload | once more |
+| 503 + `Retry-After` 1, 5 or 60 | none: busy, deadline, fault (the message may be committed), queue full, bounce hold or the edge | all | yes |
 
 ## Verification
 
@@ -217,7 +222,7 @@ Every code the public routes used by the SDK can answer. A code the client does 
 | --- | --- |
 | US-010-01 | `RequestTests`, `ResponseTests`, `HostContractTests`, `RedirectTests` |
 | US-010-02 | `RetryTests`, `HostFaultTests`, `PipelineTests` |
-| US-010-03 | `UploadTests`, `MemoryTests`, `AttachmentHostTests` |
+| US-010-03 | `UploadTests`, `MemoryTests`, `AttachmentHostTests`, `UploadLimitHostTests` |
 | US-010-04 | `WebhookTests` (vector, tampering, the server's signer), `WebhookSampleTests` (the README sample) |
 | US-010-05 | `PublicApiTests`, `PackageSampleTests` through `tools/sdk/check-package.sh` |
 

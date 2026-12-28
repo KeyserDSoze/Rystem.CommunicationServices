@@ -61,7 +61,7 @@ Each finding test first; evidence in `specs/evidenze.md`.
 - [x] T024 [US3] Share at most four upload places per client, wait longer after the edge's 429, send international domains in ASCII form.
 - [x] T025 [US1] Follow no redirect with any reachable handler (`RedirectTests.cs`); refuse a second registration.
 - [x] T026 [US5] Pack without build paths; compile and run the webhook sample with a bounded body.
-- [ ] T027 [US3] Follow the server's new upload caps (statuses, codes, `Retry-After`) once they are on `main`.
+- [x] T027 [US3] Follow the server's new upload limits: codes `upload_concurrency_limit` and `upload_too_slow`, two uploads and two sends with files at once, longer waits for a place, one more try when slow or full (`UploadTests.cs`, `UploadLimitHostTests.cs` against the real service).
 
 ## Deferred
 

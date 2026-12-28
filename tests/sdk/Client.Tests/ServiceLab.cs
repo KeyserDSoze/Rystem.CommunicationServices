@@ -202,6 +202,9 @@ internal sealed class ServiceLab : IAsyncDisposable
         return new RystemEmailClient(chain, options);
     }
 
+    /// <summary>Over a handler of a test's own: each request starts with a fresh request window.</summary>
+    public DelegatingHandler FreshWindows(HttpMessageHandler inner) => new FreshWindow(this) { InnerHandler = inner };
+
     public EmailMessage Message(string? idempotencyKey = null) => new()
     {
         SenderId = SenderId, From = From, To = ["first@example.org"], Subject = "Synthetic subject",

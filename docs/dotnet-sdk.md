@@ -32,7 +32,7 @@ dotnet add package Rystem.CommunicationServices.Client --source /path/to/feed
 | `OperationTimeout` | 5 min | one call with all its retries, without the time it waits for an upload place |
 | `MaxAttempts` | 4 | 1 to 10 |
 | `MaxRetryAfter` | 120 s | a longer `Retry-After` is left to the caller |
-| `UploadConcurrency` | 2 | 1 to 4; uploads in progress at once over all the calls of one client |
+| `UploadConcurrency` | 2 | 1 or 2, a higher number counting as 2; uploads in progress at once, and sends with files at once, over all the calls of one client |
 
 `AddRystemEmailClient` registers one client, with one API key, over `IHttpClientFactory` and returns its `IHttpClientBuilder`, for a proxy, a client certificate or a handler of yours. A second registration throws. After all other configuration of that client:
 
@@ -53,13 +53,15 @@ The client writes no logs of its own; the logging of `IHttpClientFactory` shows 
 | connection lost, time out, unreadable success | yes | true |
 | 408, 500, 502, 504, 503 without a code | yes | true |
 | 429 | yes, unless `Retry-After` is longer than accepted | unchanged |
-| 503 `content_check_unavailable`, `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | yes | unchanged: nothing was stored |
+| 503 `content_check_unavailable`, `scanner_unavailable`, `content_storage_unavailable` | yes | unchanged: nothing was stored |
+| 503 `storage_capacity_exceeded` | once | unchanged: nothing was stored |
+| 408 `upload_too_slow` | once | unchanged: nothing was stored |
 | 409 `upload_in_progress` | yes | unchanged |
 | any other status, redirects included | no | unchanged |
 | any other exception thrown in the HTTP pipeline | no | true |
 | whatever answered, a body the pipeline wrote more than once | as above | true |
 
-Doubt is sticky: once one attempt of a send may have arrived, a later refusal does not clear it. It is the doubt of one call: a repeated send that fails at an upload says false although an earlier call with the same key may have been accepted. The waits are about 1, 2 and 4 seconds with some spread, never less than `Retry-After`; after a 429 to an upload that names no `Retry-After`, which the edge answers when its upload places are taken, about 5, 10 and 20 seconds.
+Doubt is sticky: once one attempt of a send may have arrived, a later refusal does not clear it. It is the doubt of one call: a repeated send that fails at an upload says false although an earlier call with the same key may have been accepted. The waits are about 1, 2 and 4 seconds with some spread, never less than `Retry-After`; an upload refused for want of a place (`429` `upload_concurrency_limit`, or a `429` without a code) waits about 5, 10 and 20 seconds. "Once" means one more attempt in the whole call: a full quota or a slow link rarely changes by itself.
 
 The message is read into bytes before the send first waits, so lists and variable objects can be reused at once.
 
@@ -71,11 +73,26 @@ Sending again with the same idempotency key and the same content is safe while t
 2. Each file is uploaded with `Expect: 100-continue` under the key `u.` + SHA-256 (hexadecimal) of the message key, a line feed and the position from 0. A client has at most `UploadConcurrency` upload requests in progress, over all its calls; a place is not held between attempts. Every time the body is written it is read from a new stream of the source, and its digest checked before the last piece leaves.
 3. The message names the uploads in order. `upload_unavailable` makes the client upload once more with the same keys, `attachment_scan_required` once more with `.scan` appended to them; then the message is sent again with the same message key.
 
-The shipped edge accepts 4 uploads at once from one address (and 16 in all), so clients that share an address share that allowance. An international sender domain travels in the `Rystem-From` header in its ASCII form.
+An international sender domain travels in the `Rystem-From` header in its ASCII form.
 
 The service fingerprints the files of a message (name, media type, length, digest), not their upload identifiers, so a send repeated after a restart, or after the uploads expired, is still answered as a duplicate. Upload keys depend only on the message key and the position: the same message key with other files is `idempotency_conflict`.
 
-One upload request has `RequestTimeout` plus the time of its bytes at 256 KiB a second, at most `UploadTimeout`.
+One upload request has `RequestTimeout` plus the time of its bytes at 64 KiB a second, at most `UploadTimeout`.
+
+### Upload limits of the service
+
+| Limit | What the service answers | What the client does |
+| --- | --- | --- |
+| 2 uploads at once for one API key, 4 for an organization | `429` `upload_concurrency_limit`, `Retry-After: 5` | has at most 2 uploads in progress; waits when others hold the places |
+| at the edge, 4 at once and 5 new a second from one address, 16 and 20 in all | `429` without a code, `Retry-After: 5` | the same waits |
+| a file at 64 KiB a second or more, silent no longer than 15 s | `408` `upload_too_slow`, then the connection closes | tries once more; see below |
+| 5 minutes for one upload | `503` without a code | retries like any other `503`, within `OperationTimeout` |
+| 100 files or 512 MiB of one key that no message has used (200 files or 1 GiB of an organization), 10 GiB stored | `503` `storage_capacity_exceeded`, `Retry-After: 60` | tries once more after the wait |
+
+- **Several processes with one API key** share its 2 places and its quota. Use one client in each and expect waits, or give each process its own key.
+- **Sends with files** take turns, two at a time, so that uploads made in advance do not fill the quota while no message is complete. Sends without files do not wait.
+- **A slow upload may show no code.** The service answers `408` while the file is still being sent, and closes the connection. .NET then often reports only the broken connection: the client retries it like any other, up to `MaxAttempts`, and the error has no status and `ErrorCode` `None`. It is reproduced against the service without its edge. If files fail this way, check the source of the attachment and the link: set `UploadConcurrency` to 1 below about 1 Mbit/s.
+- A message naming a file found infected, also through another message that used it, ends as `failed` with `attachment_rejected`. A message with files may stay `pending` longer.
 
 ## Webhooks
 
