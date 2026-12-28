@@ -32,7 +32,7 @@ Applications call the public API over REST. What is easy to get wrong there cost
 
 **Webhook failures look alike.** One exception and one text whatever was wrong.
 
-**Version and publication.** `0.x`, numbered apart from the service. The package carries XML documentation, a README whose sample is compiled and run from a local feed, symbols and SourceLink. It is **not published** and grants **no license**: `LICENSE.txt` says so until the owner decides (OQ-028).
+**Version and publication.** `0.x`, numbered apart from the service. The package carries XML documentation, a README whose sample is compiled and run from a local feed, symbols and SourceLink. It is under the **MIT license** (owner, 2026-12-28), which covers the client library only, not the service. It is **not published** until the owner decides (OQ-028).
 
 ## Not chosen
 

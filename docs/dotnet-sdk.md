@@ -11,7 +11,7 @@ How to use it is in the [README of the package](../src/sdk/Rystem.CommunicationS
 | ID, version | `Rystem.CommunicationServices.Client`, `0.1.0`; independent of the service and `0.x` while the surface may change |
 | Framework, dependency | `net10.0` (AOT compatible); `Microsoft.Extensions.Http` only |
 | Contents | assembly, XML documentation, README, license file; symbols (`.snupkg`) with SourceLink |
-| License | **none granted yet** (OQ-028); `LICENSE.txt` says so |
+| License | MIT, for the client library only; the text is in `LICENSE.txt` |
 | Published | **no**. It is built from the repository |
 
 To use it before publication:

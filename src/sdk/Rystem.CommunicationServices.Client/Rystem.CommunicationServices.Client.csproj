@@ -13,8 +13,8 @@
     <Description>Send email through Rystem Communication Services: inline and templated messages, attachments, status and events, safe retries and webhook verification.</Description>
     <PackageTags>email;rystem;transactional-email;webhooks</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <!-- No license is granted until the owner chooses one (OQ-028); the file says so. -->
-    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <!-- The client library only: the service in this repository is not covered. LICENSE.txt carries the text. -->
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/KeyserDSoze/Rystem.CommunicationServices</PackageProjectUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>

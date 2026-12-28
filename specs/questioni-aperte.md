@@ -75,7 +75,7 @@ Proposed values that development uses until the owner confirms or changes them; 
 | OQ-025 | Mail clients mostly allow OAuth only for built-in providers: are app passwords acceptable as the normal route? | 009 |
 | OQ-026 | May extracted message text be stored for search without field-level encryption? | 008 |
 | OQ-027 | Is a built-in spam score enough, or may an external engine be used? Which blocklists, and who reviews quarantine? | 004 |
-| OQ-028 | Publish the client SDK to NuGet, and under which license? Version 0.1.0 is built and not published; its `LICENSE.txt` grants nothing until this is settled. | 010 |
+| OQ-028 | Publish the client SDK to NuGet? Version 0.1.0 is built, MIT licensed and not published. | 010 |
 
 ## Settled by a spec default or a decision
 
@@ -89,6 +89,7 @@ OQ-001 (staged uploads, 001), OQ-002 (50 MB and 20 files), OQ-003 (object storag
 |---|---|
 | ACS relationship | Comparable purpose, independent API/SDK; no ACS wire compatibility. |
 | Outbound delivery | Relay and direct-MX, selected per tenant. |
+| Client SDK license (OQ-028, 2026-12-28) | MIT, for the .NET client library only; publishing it stays open. |
 | Message content | HTML and attachments are in target scope, in addition to plain text. |
 | HTML submission | `textBody`, `htmlBody` or both; per-part limits and v1/v2 fingerprint compatibility are defined in ADR 0251. |
 | Status/events | Polling plus webhooks for delivery and bounce lifecycle; no opens/clicks. |

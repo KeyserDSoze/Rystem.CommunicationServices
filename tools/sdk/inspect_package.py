@@ -37,6 +37,7 @@ def inspect(feed, commit, program, checkout):
         documentation = package.read(f"lib/net10.0/{NAME}.xml").decode("utf-8-sig")
         readme = package.read("README.md").decode("utf-8-sig")
         library = package.read(f"lib/net10.0/{NAME}.dll")
+        terms = package.read("LICENSE.txt").decode("utf-8-sig")
     namespace = {"n": specification.tag[1:specification.tag.index("}")]}
     metadata = specification.find("n:metadata", namespace)
     value = lambda name: (metadata.findtext(f"n:{name}", default="", namespaces=namespace) or "").strip()
@@ -45,8 +46,9 @@ def inspect(feed, commit, program, checkout):
     require(value("description") and value("authors"), "description or authors are missing")
     require(value("readme") == "README.md", "the README is not declared")
     licence = metadata.find("n:license", namespace)
-    require(licence is not None and licence.get("type") == "file" and licence.text == "LICENSE.txt",
-            "the license file is not declared")
+    require(licence is not None and licence.get("type") == "expression" and licence.text == "MIT",
+            "the MIT license is not declared")
+    require(terms.startswith("MIT License"), "the license file does not carry the MIT text")
     repository = metadata.find("n:repository", namespace)
     require(repository is not None and repository.get("type") == "git" and REPOSITORY in repository.get("url", ""),
             "the repository is not declared")

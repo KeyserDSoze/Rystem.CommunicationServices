@@ -1017,3 +1017,7 @@ CI for `52df153` (attachments) on tag `test-20261228-attachments`: `CI` 52257343
 CI for `93f6efa` (attachment review fixes) on tag `test-20261228-attachment-fixes`: `CI` 52285573602, `Frontend CI` 52285573682 and `Azure Terraform validation` 52285573751 passed.
 
 CI for `1bd427b` (delivery claim fix and .NET client SDK) on tag `test-20261228-delivery-sdk`: `CI` 52305547527, `Frontend CI` 52305547660 and `Azure Terraform validation` 52305547499 passed.
+
+## MIT license of the .NET client (OQ-028, 010, #293), 2026-12-28
+
+The owner chose MIT for the client library only. `tools/sdk/check-package.sh` failed first with "the MIT license is not declared", then passed, with the README sample run from the local feed, on a local PostgreSQL 17. Nothing was published.

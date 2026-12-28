@@ -135,6 +135,6 @@ Version 0.1 needs a service with the public send, status and events API, `GET /a
 
 ## License
 
-No license has been granted yet; see `LICENSE.txt`.
+MIT; see `LICENSE.txt`. It covers this client library only, not the service.
 
 More: [the SDK guide](https://github.com/KeyserDSoze/Rystem.CommunicationServices/blob/main/docs/dotnet-sdk.md).

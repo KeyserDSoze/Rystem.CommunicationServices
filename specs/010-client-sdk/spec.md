@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/010-client-sdk`
 **Created**: 2026-12-24
-**Status**: Implemented on 2026-12-28 as `Rystem.CommunicationServices.Client` 0.1.0 (US-010-01 to 05) and verified locally. **Not published**: the license is not chosen (OQ-028). Not tried against a deployed service. It is not part of the MVP.
+**Status**: Implemented on 2026-12-28 as `Rystem.CommunicationServices.Client` 0.1.0 (US-010-01 to 05) and verified locally. The license is MIT (owner, 2026-12-28). **Not published** (OQ-028). Not tried against a deployed service. It is not part of the MVP.
 **Input**: User-approved direction for Rystem's own REST API and client SDKs ([ADR 0250](../../adr/0250-expanded-email-platform-scope.md), [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)); product owner MVP priority of 2026-12-24
 
 Items marked **Proposed default (review)** are implementable as written and can be changed by the product owner.
@@ -93,7 +93,7 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 
 **Acceptance Scenarios**
 
-1. **Given** a release build, **when** packed, **then** the package has XML documentation, README, a license file (saying that no license is granted until OQ-028 is settled), SourceLink and a symbol package.
+1. **Given** a release build, **when** packed, **then** the package has XML documentation, README, the MIT license (declared as `MIT`, with its text in a file), SourceLink and a symbol package.
 2. **Given** a change to the public surface, **when** tests run, **then** they fail until the change is deliberately approved.
 
 ### Edge Cases
