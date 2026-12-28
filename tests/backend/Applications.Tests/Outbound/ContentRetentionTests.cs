@@ -44,6 +44,37 @@ public sealed class ContentRetentionTests : PostgresHostFixture
         $"{AttachmentLab.Sha256(Encoding.ASCII.GetBytes("content of " + name))}:{state}:{(removed ? "1:0" : "0:1")}";
 
     [Fact]
+    public async Task A_completion_that_never_arrived_removes_the_file_and_the_record()
+    {
+        await using var lab = await LabAsync();
+        var data = Encoding.ASCII.GetBytes("never arrived");
+        var (status, _, _) = await lab.SendAsync(lab.Upload(data), lab.Faulty(UploadFault.NeverArrived));
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, status);
+        Assert.Empty(lab.Objects());
+        Assert.Equal(0, await lab.CountAsync());
+        await lab.ReadyAsync(data);
+    }
+
+    [Fact]
+    public async Task While_the_database_cannot_be_reached_the_file_is_left_to_the_cleanup()
+    {
+        await using var lab = await LabAsync();
+        var data = Encoding.ASCII.GetBytes("database gone");
+        var (status, _, _) = await lab.SendAsync(lab.Upload(data), lab.Faulty(UploadFault.DatabaseGone));
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, status);
+        Assert.Single(lab.Objects());
+        var (again, body, _) = await lab.SendAsync(lab.Upload(data));
+        Assert.Equal((System.Net.HttpStatusCode.Conflict, "upload_in_progress"), (again, body.GetProperty("code").GetString()));
+
+        // As after the fifteen minutes an upload has.
+        await lab.Mail.ExecuteAsync("UPDATE email_uploads SET receive_until=clock_timestamp()");
+        var (retention, store) = await RetentionAsync(lab);
+        await using var _ = store;
+        Assert.Equal(1, (await retention.RunCycleAsync(Ct)).Deleted);
+        Assert.Empty(lab.Objects());
+    }
+
+    [Fact]
     public async Task What_nothing_needs_is_removed_once_and_what_is_still_usable_stays()
     {
         await using var lab = await LabAsync();

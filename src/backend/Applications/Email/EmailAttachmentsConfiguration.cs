@@ -38,13 +38,14 @@ public static class EmailAttachmentsConfiguration
         services.AddSingleton<AttachmentPolicyService>();
         // Resolved only when the capability is on: its login and its storage are then required.
         services.AddSingleton(sp => new PostgresUploadStore(DatabaseSources.Create(sp, UploadConnection)));
+        services.AddSingleton<IUploadStore>(sp => sp.GetRequiredService<PostgresUploadStore>());
         services.AddSingleton(sp =>
         {
             var configuration = sp.GetRequiredService<IConfiguration>();
             var content = ContentStorageConfiguration.Create(configuration,
                     sp.GetRequiredService<IHostEnvironment>().IsProduction())
                 ?? throw new InvalidOperationException("Attachments need ContentStorage:Mode.");
-            return new UploadService(sp.GetRequiredService<PostgresUploadStore>(), content,
+            return new UploadService(sp.GetRequiredService<IUploadStore>(), content,
                 ContentScannerConfiguration.Create(configuration), LifetimeHours(configuration));
         });
         services.AddSingleton(sp => new PostgresContentRetentionStore(

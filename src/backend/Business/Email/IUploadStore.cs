@@ -26,7 +26,8 @@ public interface IUploadStore
     Task RejectInfectedAsync(Guid tenantId, Guid uploadId, CancellationToken ct);
 
     /// <summary>Forgets a failed attempt, or leaves it for cleanup when its object may still exist.</summary>
-    Task ReleaseAsync(Guid tenantId, Guid uploadId, bool objectRemoved, CancellationToken ct);
+    /// <returns>False when the upload is not a failed attempt: its object is not to be touched.</returns>
+    Task<bool> ReleaseAsync(Guid tenantId, Guid uploadId, bool objectRemoved, CancellationToken ct);
 
     Task<StagedUpload?> ReadAsync(Guid tenantId, Guid keyId, Guid uploadId, CancellationToken ct);
 

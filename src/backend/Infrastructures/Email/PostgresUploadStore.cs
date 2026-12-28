@@ -95,13 +95,13 @@ public sealed class PostgresUploadStore(NpgsqlDataSource dataSource) : IUploadSt
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task ReleaseAsync(Guid tenantId, Guid uploadId, bool objectRemoved, CancellationToken ct)
+    public async Task<bool> ReleaseAsync(Guid tenantId, Guid uploadId, bool objectRemoved, CancellationToken ct)
     {
         await using var command = Command("SELECT rystem_api_key_upload_release(@tenant,@upload,@removed)");
         command.Parameters.AddWithValue("tenant", tenantId);
         command.Parameters.AddWithValue("upload", uploadId);
         command.Parameters.AddWithValue("removed", objectRemoved);
-        await command.ExecuteNonQueryAsync(ct);
+        return await command.ExecuteScalarAsync(ct) is 1;
     }
 
     public async Task<StagedUpload?> ReadAsync(Guid tenantId, Guid keyId, Guid uploadId, CancellationToken ct)

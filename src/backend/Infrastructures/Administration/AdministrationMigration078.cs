@@ -185,8 +185,9 @@ internal static class AdministrationMigration078
                 WHERE u.tenant_id = $1 AND u.id = $2 AND u.state = 'receiving'
             $function$;
 
-        -- A failed attempt: forgotten when its object is gone, otherwise left for cleanup without the key.
-        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_api_key_upload_release(uuid, uuid, boolean) RETURNS void
+        -- A failed attempt: forgotten when its object is gone, otherwise left for cleanup without the key. 1 when the
+        -- record was such an attempt; 0 when it is not, as after a completion whose answer was lost: its object stays.
+        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_api_key_upload_release(uuid, uuid, boolean) RETURNS integer
             LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
             BEGIN
@@ -199,6 +200,8 @@ internal static class AdministrationMigration078
                         WHERE u.tenant_id = $1 AND u.id = $2 AND u.state IN ('receiving','deleted')
                             AND u.scan_verdict IS NULL;
                 END IF;
+                IF FOUND THEN RETURN 1; END IF;
+                RETURN 0;
             END
             $function$;
 

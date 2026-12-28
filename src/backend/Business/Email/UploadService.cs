@@ -102,14 +102,23 @@ public sealed class UploadService(IUploadStore store, IContentStore content, ICo
         }
     }
 
-    /// <summary>A record left receiving, because the database cannot be reached, is taken over or cleaned up after
-    /// fifteen minutes.</summary>
+    /// <summary>The database is asked first, because the answer to a completion may have been lost: the object goes
+    /// only when the record is a failed attempt, now marked to be deleted. When the database cannot be reached both
+    /// stay, and an upload left receiving is cleaned up after fifteen minutes.</summary>
     private async Task ForgetAsync(ContentKey key)
     {
-        var removed = await RemoveAsync(key);
-        using var deadline = new CancellationTokenSource(CleanupTime);
-        try { await store.ReleaseAsync(key.TenantId, key.ContentId, removed, deadline.Token); }
+        try
+        {
+            if (await ReleaseAsync(key, objectRemoved: false) && await RemoveAsync(key))
+                await ReleaseAsync(key, objectRemoved: true);
+        }
         catch (Exception) { }
+    }
+
+    private async Task<bool> ReleaseAsync(ContentKey key, bool objectRemoved)
+    {
+        using var deadline = new CancellationTokenSource(CleanupTime);
+        return await store.ReleaseAsync(key.TenantId, key.ContentId, objectRemoved, deadline.Token);
     }
 
     public Task<StagedUpload?> ReadAsync(AuthenticatedApiKey identity, Guid uploadId, CancellationToken ct) =>

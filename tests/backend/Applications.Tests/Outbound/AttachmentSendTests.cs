@@ -399,6 +399,26 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_lost_answer_to_the_completion_leaves_a_ready_upload_its_file()
+    {
+        await using var lab = await LabAsync();
+        var data = Bytes("kept");
+        var (status, _, _) = await lab.SendAsync(lab.Upload(data, "kept.txt", "text/plain", "kept"),
+            lab.Faulty(UploadFault.AnswerLost));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+
+        var (again, body, _) = await lab.SendAsync(lab.Upload(data, "kept.txt", "text/plain", "kept"));
+        Assert.Equal((HttpStatusCode.OK, "ready"), (again, body.GetProperty("state").GetString()));
+        var message = await AcceptedAsync(lab, "kept", Body(lab, body.GetProperty("uploadId").GetGuid()));
+        await using var peer = new FakeSmtpPeer();
+        await using var worker = await Worker.CreateAsync(lab, peer);
+
+        Assert.Equal(DispatchCycleResult.AcceptedRecorded, await worker.Service.RunOnceAsync(Ct));
+        Assert.Single(peer.Messages);
+        Assert.Equal("sent", (await lab.Mail.MessageAsync(message)).State);
+    }
+
+    [Fact]
     public async Task Stored_content_that_is_gone_never_leaves()
     {
         await using var lab = await LabAsync();

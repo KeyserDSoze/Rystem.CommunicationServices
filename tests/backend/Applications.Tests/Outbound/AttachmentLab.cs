@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -15,10 +16,41 @@ using Npgsql;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains;
 using Rystem.CommunicationServices.Domains.Mail;
+using Rystem.CommunicationServices.Infrastructures.Email;
 using Rystem.CommunicationServices.Tests.Mail;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Outbound;
+
+internal enum UploadFault { AnswerLost, NeverArrived, DatabaseGone }
+
+/// <summary>The upload store with a database that fails at the completion: it commits and the answer is lost, the
+/// request never arrives, or it is gone from then on.</summary>
+internal sealed class FaultyUploads(IUploadStore inner, UploadFault fault) : IUploadStore
+{
+    public async Task<bool> CompleteAsync(Guid tenantId, Guid uploadId, byte[] envelope, bool scanned, CancellationToken ct)
+    {
+        if (fault == UploadFault.AnswerLost) await inner.CompleteAsync(tenantId, uploadId, envelope, scanned, ct);
+        throw new NpgsqlException("Synthetic connection failure.");
+    }
+
+    public Task<bool> ReleaseAsync(Guid tenantId, Guid uploadId, bool objectRemoved, CancellationToken ct) =>
+        fault == UploadFault.DatabaseGone ? Task.FromException<bool>(new NpgsqlException("Synthetic connection failure."))
+            : inner.ReleaseAsync(tenantId, uploadId, objectRemoved, ct);
+
+    public Task<UploadReservation> ReserveAsync(ApiKeySendFence fence, string idempotencyKey, byte[] requestSha256,
+        Guid uploadId, AttachmentDescriptor file, int lifetimeHours, CancellationToken ct) =>
+        inner.ReserveAsync(fence, idempotencyKey, requestSha256, uploadId, file, lifetimeHours, ct);
+
+    public Task RejectInfectedAsync(Guid tenantId, Guid uploadId, CancellationToken ct) =>
+        inner.RejectInfectedAsync(tenantId, uploadId, ct);
+
+    public Task<StagedUpload?> ReadAsync(Guid tenantId, Guid keyId, Guid uploadId, CancellationToken ct) =>
+        inner.ReadAsync(tenantId, keyId, uploadId, ct);
+
+    public Task<bool> DeleteAsync(Guid tenantId, Guid keyId, Guid uploadId, CancellationToken ct) =>
+        inner.DeleteAsync(tenantId, keyId, uploadId, ct);
+}
 
 /// <summary>The public API of one organization over the delivery lab, with its restricted database roles, a private
 /// folder as content store and a stand-in clamd.</summary>
@@ -105,6 +137,17 @@ internal sealed class AttachmentLab : IAsyncDisposable
     public HttpClient Start(params (string Key, string Value)[] changes)
     {
         var host = Factory(changes);
+        hosts.Add(host);
+        return host.CreateClient(new WebApplicationFactoryClientOptions
+            { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+    }
+
+    /// <summary>A host whose database fails when an upload is completed.</summary>
+    public HttpClient Faulty(UploadFault fault)
+    {
+        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IUploadStore>(sp =>
+                new FaultyUploads(sp.GetRequiredService<PostgresUploadStore>(), fault))));
         hosts.Add(host);
         return host.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });

@@ -117,7 +117,7 @@ Configuration `ContentStorage:Mode` = `S3Compatible` | `AzureManagedIdentity` | 
 1. Authenticate, authorize sender, validate headers, read policy, reserve a `receiving` row with quota under the tenant lock.
 2. Stream the request body to `IContentStore`, verifying declared length and SHA-256.
 3. If `required`, scan by reading the stored object back.
-4. Mark `ready` with verdict and envelope. Any failure deletes the object and releases the row (infected keeps a `rejected` row until expiry).
+4. Mark `ready` with verdict and envelope. On any failure the database is asked first whether the row is still a failed attempt; only then is the object deleted and the row released, so a completion whose answer was lost keeps its file (infected keeps a `rejected` row until expiry).
 5. A `receiving` row older than 15 minutes is abandoned and reclaimable.
 
 The route has its own request budget (8 concurrent, 5 minutes), sets `IHttpMaxRequestBodySizeFeature` per request and leaves the global 64 KiB limit unchanged. NGINX gets one upload location with `proxy_request_buffering off`, `client_max_body_size 51m` and longer timeouts, so payload is not spooled by the edge.

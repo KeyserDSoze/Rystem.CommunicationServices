@@ -52,6 +52,12 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 
 `attachments` set to `null` or `[]` is the same as leaving it out. More than 20 entries, a repeated ID or an unknown member is `400`.
 
+## After the independent security review
+
+| Finding | Decision |
+| --- | --- |
+| A completion that committed while its answer was lost led to the file of a ready upload being deleted. | A failed upload removes its file only after the database has said the record is a failed attempt (`rystem_api_key_upload_release` answers 1). With the database unreachable, file and record stay for the cleanup. |
+
 ## Rejected
 
 - Files as base64 in the send request: the whole message would be in memory and the JSON limit would have to be 70 MiB.
