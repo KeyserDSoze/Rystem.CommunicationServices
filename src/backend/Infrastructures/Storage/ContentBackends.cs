@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Azure;
+using Azure.Identity;
 using Azure.Storage;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -135,7 +136,7 @@ public sealed class AzureBlobContentBackend : IContentObjectBackend
                     { MaximumConcurrency = 1, InitialTransferSize = BlockBytes, MaximumTransferSize = BlockBytes }
             }, ct);
         }
-        catch (RequestFailedException) { throw new ContentUnavailableException(); }
+        catch (Exception ex) when (Unavailable(ex, ct)) { throw new ContentUnavailableException(); }
     }
 
     public async Task<Stream?> OpenAsync(string name, long offset, CancellationToken ct)
@@ -147,12 +148,18 @@ public sealed class AzureBlobContentBackend : IContentObjectBackend
             return response.Value.Content;
         }
         catch (RequestFailedException ex) when (ex.Status == 404) { return null; }
-        catch (RequestFailedException) { throw new ContentUnavailableException(); }
+        catch (Exception ex) when (Unavailable(ex, ct)) { throw new ContentUnavailableException(); }
     }
 
     public async Task DeleteAsync(string name, CancellationToken ct)
     {
         try { await container.GetBlobClient(name).DeleteIfExistsAsync(cancellationToken: ct); }
-        catch (RequestFailedException) { throw new ContentUnavailableException(); }
+        catch (Exception ex) when (Unavailable(ex, ct)) { throw new ContentUnavailableException(); }
     }
+
+    // Also what the SDK throws besides a refusal: several failures as one after its retries, a token that cannot be had,
+    // the network, and its own time-outs.
+    internal static bool Unavailable(Exception ex, CancellationToken ct) =>
+        ex is RequestFailedException or AggregateException or AuthenticationFailedException or HttpRequestException
+            or IOException || ex is OperationCanceledException && !ct.IsCancellationRequested;
 }

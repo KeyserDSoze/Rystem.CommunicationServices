@@ -180,7 +180,8 @@ public sealed class EncryptedContentStore(IContentObjectBackend backend, Content
                 if (currentLength < 0) currentLength = await FillAsync(source, current, ct);
                 following = currentLength < current.Length ? 0 : await FillAsync(source, next, ct);
             }
-            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ContentUnavailableException(); }
+            // A download breaks off in the ways of whichever store it comes from.
+            catch (Exception ex) when (AzureBlobContentBackend.Unavailable(ex, ct)) { throw new ContentUnavailableException(); }
             var final = following == 0;
             ContentEncryption.Open(cipher, prefix, reference.Key, index++, final, current.AsSpan(0, currentLength), plain);
             var length = currentLength - ContentEncryption.TagBytes;

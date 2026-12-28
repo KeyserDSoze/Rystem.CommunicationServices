@@ -207,11 +207,13 @@ public sealed class ContentStoreTests : IDisposable
     {
         public byte[]? Bytes;
         public int Error;
+        public Exception? Failure, ReadFailure;
         public ETag? IfNoneMatch;
         public override async Task<Response<BlobContentInfo>> UploadAsync(Stream content, BlobUploadOptions options,
             CancellationToken cancellationToken = default)
         {
             IfNoneMatch = options.Conditions?.IfNoneMatch;
+            if (Failure is not null) throw Failure;
             if (Error != 0) throw new RequestFailedException(Error, "synthetic private detail");
             if (Bytes is not null) throw new RequestFailedException(409, "exists");
             var copy = new MemoryStream();
@@ -222,18 +224,74 @@ public sealed class ContentStoreTests : IDisposable
         public override Task<Response<BlobDownloadStreamingResult>> DownloadStreamingAsync(
             BlobDownloadOptions? options = null, CancellationToken cancellationToken = default)
         {
+            if (Failure is not null) throw Failure;
             if (Bytes is null) throw new RequestFailedException(404, "synthetic private detail");
             var offset = (int)(options?.Range.Offset ?? 0);
             return Task.FromResult(Response.FromValue(
-                BlobsModelFactory.BlobDownloadStreamingResult(new MemoryStream(Bytes[offset..])), null!));
+                BlobsModelFactory.BlobDownloadStreamingResult(ReadFailure is null ? new MemoryStream(Bytes[offset..])
+                    : new Broken(ReadFailure)), null!));
         }
         public override Task<Response<bool>> DeleteIfExistsAsync(DeleteSnapshotsOption snapshotsOption = default,
             BlobRequestConditions? conditions = null, CancellationToken cancellationToken = default)
         {
+            if (Failure is not null) throw Failure;
             var existed = Bytes is not null;
             Bytes = null;
             return Task.FromResult(Response.FromValue(existed, null!));
         }
+    }
+
+    private sealed class Broken(Exception failure) : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw failure;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => throw failure;
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => throw failure;
+    }
+
+    [Fact]
+    public async Task Every_way_Azure_storage_fails_is_the_store_being_unavailable()
+    {
+        var container = new Container("https://storage.example.test/content");
+        var store = new EncryptedContentStore(new AzureBlobContentBackend(container),
+            new ContentKeys("k1", new Dictionary<string, byte[]> { ["k1"] = KeyOne }));
+        var data = RandomNumberGenerator.GetBytes(1000);
+        var key = Key();
+        var reference = await store.PutAsync(key, new MemoryStream(data), data.Length, Ct);
+        var blob = container.Blobs[$"content/v1/{key.TenantId:N}/{key.ContentId:N}"];
+        const string detail = "synthetic private detail";
+        // What the SDK throws when its retries are used up, when no token can be had, and when the network gives out.
+        Exception[] failures =
+        [
+            new AggregateException("Retry failed after 4 tries.", new RequestFailedException(500, detail), new IOException(detail)),
+            new Azure.Identity.AuthenticationFailedException(detail),
+            new Azure.Identity.CredentialUnavailableException(detail),
+            new HttpRequestException(detail),
+            new IOException(detail),
+            new TaskCanceledException(detail)
+        ];
+        foreach (var failure in failures)
+        {
+            blob.Failure = failure;
+            foreach (var call in new Func<Task>[]
+            {
+                () => store.PutAsync(key, new MemoryStream(data), data.Length, Ct),
+                () => ReadAllAsync(store, reference),
+                () => store.DeleteAsync(key, Ct)
+            })
+            {
+                var error = await Assert.ThrowsAsync<ContentUnavailableException>(call);
+                Assert.DoesNotContain(detail, error.ToString(), StringComparison.Ordinal);
+            }
+            // And in the middle of a download.
+            (blob.Failure, blob.ReadFailure) = (null, failure);
+            await Assert.ThrowsAsync<ContentUnavailableException>(() => ReadAllAsync(store, reference));
+            blob.ReadFailure = null;
+        }
+        // The caller's own cancellation stays a cancellation.
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        blob.Failure = new OperationCanceledException(cancelled.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.DeleteAsync(key, cancelled.Token));
     }
 
     [Fact]
