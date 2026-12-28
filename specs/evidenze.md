@@ -1025,3 +1025,7 @@ The owner chose MIT for the client library only. `tools/sdk/check-package.sh` fa
 ## Admin edge smoke says which expectation failed (#296), 2026-12-28
 
 `CI` 52312041017 (tag `test-20261228-sdk-license`, `3350eb3`) failed in `run-admin-edge-smoke.sh` with no output, as 52144901833 had on its first attempt; `Frontend CI` 52312041027 and `Azure Terraform validation` 52312040997 passed. The script now prints its last steps, with the observed values, and the edge log when an expectation fails (checked with a deliberately wrong expectation). 60 local runs did not reproduce the failure: its cause is still unknown.
+
+## Admin edge smoke and portal journeys on a quicker machine (#296, #286), 2026-12-28
+
+`CI` 52322082321 (tag `test-20261228-edge-diagnostics`, `4b6a918`) failed twice over. The admin edge smoke now said why: `test 429 = 200` among the mailbox routes, so the checks made one at a time were faster than the edge allows a client, which is what the two earlier silent failures probably were too. They now keep below 20 requests a second, and their request budget no longer builds up (peak 0 of a burst of 60 locally); the browsing journey and the flood run as before. The webhook journey of the portal failed once while waiting for the new signing secret, with nothing to say why: `run-portal-e2e.sh` now prints the page snapshot and the service logs when a journey fails, checked with a deliberate failure. **The cause of that journey failure is unknown.**

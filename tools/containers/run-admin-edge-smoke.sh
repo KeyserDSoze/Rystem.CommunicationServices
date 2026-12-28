@@ -11,7 +11,7 @@ set -x
 failed() {
   set +x
   printf 'Admin edge acceptance failed. Last steps:\n' >&2
-  tail -n 12 "$work/trace" | cut -c1-300 >&2
+  tail -n 20 "$work/trace" | cut -c1-300 >&2
   docker logs --tail 5 "$edge" >&2 || true
 }
 trap failed ERR
@@ -61,7 +61,9 @@ start_edge() {
 }
 start_edge
 url=https://admin.example.test:8443
+pace=0
 request() {
+  sleep "$pace"
   curl --noproxy '*' --silent --show-error --max-time 5 --cacert "$work/edge.crt" \
     --resolve admin.example.test:8443:172.30.237.10 "$@"
 }
@@ -95,6 +97,9 @@ if codes != {"200": 60}:
 PY
 # Let the request budget of the journey drain before the other probes.
 sleep 4
+# Those probes are about routes, not about the budget, and go one at a time: a quick machine would send them faster
+# than the 20 a second a client may, and be refused. So they keep below it.
+pace=0.05
 # Every protective header exactly once, whatever the upstream sends.
 require_headers() {
   local expected="$1"; shift
@@ -336,6 +341,7 @@ done
 test "$(request -o /dev/null -w '%{http_code}' -X POST -d '{}' "$mail/domains")" = 404
 test "$(request -o /dev/null -w '%{http_code}' "$mail/mailboxes?tenant=synthetic")" = 400
 # A fixed synthetic flood: it is still refused, and rejections carry the same headers and when to retry.
+pace=0
 for i in $(seq 1 300); do
   (request -D "$work/burst-$i" -o /dev/null "$url/api/admin/profile") &
 done

@@ -17,4 +17,13 @@ trap cleanup EXIT
 "${stack[@]}" up --project "$project" --state "$state" --password-file "$state/password" \
   | sed -E '/Temporary administrator password/,$d; s/(password) [A-Za-z0-9_-]{32}$/\1 (hidden)/'
 cd "$root/src/frontend"
-RYSTEM_E2E_STATE="$state" npx playwright test --config playwright.e2e.config.ts "$@"
+status=0
+RYSTEM_E2E_STATE="$state" npx playwright test --config playwright.e2e.config.ts "$@" || status=$?
+if [ "$status" != 0 ]; then
+  # What the page showed and what the services said, before the stack is removed. All of it is synthetic; what has
+  # the shape of a credential of the platform is masked all the same.
+  mask() { sed -E 's/(whsec_|rymi_|rym_)[A-Za-z0-9+/=]+/\1(hidden)/g'; }
+  find "$state/results" -name error-context.md -exec head -n 200 {} + 2>/dev/null | mask >&2 || true
+  docker compose -p "$project" logs --no-color --tail 40 application admin-portal webhooks delivery 2>&1 | mask >&2 || true
+fi
+exit "$status"
