@@ -19,17 +19,26 @@ public sealed class PipelineTests
         options.MaxAttempts = 2;
     }
 
-    [Fact]
-    public async Task A_resilience_handler_added_to_every_client_is_not_put_around_this_one()
+    [Theory]
+    [InlineData("every client, before")]
+    [InlineData("every client, after")]
+    [InlineData("this client")]
+    [InlineData("hedging")]
+    public async Task A_resilience_handler_is_not_put_around_the_client(string added)
     {
         var services = new ServiceCollection();
-        // What the service defaults of .NET Aspire do, without their waits.
-        services.ConfigureHttpClientDefaults(x => x.AddStandardResilienceHandler(o => o.Retry.Delay = TimeSpan.FromMilliseconds(1)));
+        // "Every client, before" is what the service defaults of .NET Aspire do, without their waits.
+        static void Standard(IHttpClientBuilder x) =>
+            x.AddStandardResilienceHandler(o => o.Retry.Delay = TimeSpan.FromMilliseconds(1));
+        if (added == "every client, before") services.ConfigureHttpClientDefaults(Standard);
+        if (added == "hedging") services.ConfigureHttpClientDefaults(x => x.AddStandardHedgingHandler());
         var calls = 0;
         var server = new FakeServer().Then((_, _) => ++calls == 1
             ? Task.FromException<HttpResponseMessage>(new HttpRequestException("Synthetic reset after the message was stored."))
             : Task.FromResult(FakeServer.Reply(HttpStatusCode.TooManyRequests, null, ("Retry-After", "0"))));
-        services.AddRystemEmailClient(Configure).ConfigurePrimaryHttpMessageHandler(() => server);
+        var client = services.AddRystemEmailClient(Configure).ConfigurePrimaryHttpMessageHandler(() => server);
+        if (added == "this client") Standard(client);
+        if (added == "every client, after") services.ConfigureHttpClientDefaults(Standard);
         await using var provider = services.BuildServiceProvider();
 
         var error = await Assert.ThrowsAsync<RystemApiException>(() =>
