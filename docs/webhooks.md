@@ -80,9 +80,9 @@ The format is compatible with the symmetric `v1` scheme of [Standard Webhooks](h
 **Deliveries** lists what was sent in the last 30 days, with the time, status code, duration and kind of failure of each attempt. Answers of your application are not kept.
 
 - **Send again** queues one finished notification once more, with the same `id` and body and a new timestamp and signature.
-- **Send past events again** queues the events of a period (last 30 days at most) that the webhook asks for, oldest first, up to 10,000 at a time; one replay at a time for each webhook. New events go first.
+- **Send past events again** queues the events of a period (last 30 days at most) that the webhook asks for, oldest first, up to 10,000 at a time; one replay at a time for each webhook. New events go first. All webhooks of an organization together take at most 50,000 replayed notifications in 24 hours; a period that does not fit what is left is refused whole. What still waits of a replay is removed when the webhook is turned off.
 
-Tests, resends and replays are limited to 10 a minute for each webhook.
+Tests, resends and replays are limited to 10 a minute for each organization.
 
 ## Operating it
 

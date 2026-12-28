@@ -244,7 +244,8 @@ public sealed class WebhookEndpointPersistenceTests : PostgresHostFixture
         foreach (var sql in new[]
         {
             "SELECT count(*) FROM email_webhook_endpoints", "SELECT count(*) FROM email_webhook_deliveries",
-            "SELECT count(*) FROM email_webhook_attempts", "SELECT count(*) FROM email_events",
+            "SELECT count(*) FROM email_webhook_attempts", "SELECT count(*) FROM email_webhook_limits",
+            "SELECT count(*) FROM email_events",
             $"SELECT * FROM rystem_webhook_list('{hooks.Lab.TenantId}','{hooks.Lab.AdminId}',0)",
             $"SELECT rystem_webhook_delete('{hooks.Lab.TenantId}','{hooks.Lab.AdminId}',0,'{Guid.NewGuid()}',1)"
         })

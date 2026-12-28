@@ -20,10 +20,10 @@ The [event outbox](0272-mail-event-outbox.md) records what happens to each messa
 
 **States and limits.**
 
-- A webhook is `pending` until a test answers `2xx`, and again after its address changes or it is turned on; `disabled` by an administrator, after `410`, or after 5 days of failures without a success. Turning off or deleting cancels what waits; deleting removes the history.
+- A webhook is `pending` until a test answers `2xx`, and again after its address changes or it is turned on; `disabled` by an administrator, after `410`, or after 5 days of failures without a success. Turning off or deleting cancels what waits; deleting removes the history. What a replay queued is removed instead of cancelled, so replaying and turning off over and over stores nothing.
 - 10 attempts over about three days; a test is tried once. A secret that cannot be read postpones without using an attempt.
-- Tests, redeliveries and replays: 10 a minute for each webhook. A replay queues at most 10,000 events, one at a time for each webhook.
-- Events and delivery history are removed after 30 days.
+- Tests, redeliveries and replays: 10 a minute for each organization. A replay queues at most 10,000 events, one at a time for each webhook, and all replays of an organization at most 50,000 in 24 hours (`replay_quota_exceeded`). Both counts are kept apart from the webhooks, so a new webhook does not start them over.
+- Events and delivery history are removed after 30 days. One run of retention, at most once a minute, removes up to 200,000 deliveries: more than five times the events it removes, since each event makes up to five.
 
 **What is kept and told.** Of an answer: time, status, duration and a fixed failure category. Changes are in the organization's audit; an automatic disable has no person as actor. Metrics count attempts by outcome alone, and logs hold no address, URL, secret or message.
 

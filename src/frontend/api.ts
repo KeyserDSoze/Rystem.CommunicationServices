@@ -20,7 +20,7 @@ export const errorCodes = ["already_exists","conflict","consent_required","conte
   "invalid_rendered_subject","invalid_request","invalid_template","invalid_template_variable","invalid_template_variables","last_administrator","limit_reached","method_not_allowed","mfa_invalid","mfa_required","missing_template_variable","not_found","password_rejected",
   "mail_address_invalid","mail_address_reserved","mail_domain_in_use","mail_host_missing","mail_mailbox_held","mail_mailbox_in_use",
   "mail_mx_not_ready","mail_notice_unavailable","mail_postmaster_required","mail_user_without_mailbox",
-  "recipient_invalid","recipient_suppressed","replay_running","replay_too_large",
+  "recipient_invalid","recipient_suppressed","replay_quota_exceeded","replay_running","replay_too_large",
   "relay_address_not_allowed","relay_host_invalid","relay_password_required","relay_port_not_allowed","relay_required",
   "request_too_large","return_path_unavailable","sender_address_invalid","sender_domain_not_ready","sender_not_ready","sending_on_hold",
   "sending_limit_reached","sending_paused",

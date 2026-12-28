@@ -4,7 +4,7 @@ namespace Rystem.CommunicationServices.Business.Mail;
 
 public enum WebhookOutcome
 {
-    Done, Forbidden, Conflict, Limit, Invalid, UrlNotAllowed, NotFound, TooMany, Inactive, Busy, TooLarge
+    Done, Forbidden, Conflict, Limit, Invalid, UrlNotAllowed, NotFound, TooMany, Inactive, Busy, TooLarge, ReplayQuota
 }
 
 /// <summary>An endpoint as an administrator reads it: its state and health, and no secret.</summary>

@@ -121,7 +121,7 @@ As a sending application without a webhook receiver, I want the status API to sh
 
 **Redelivery, retention and access**
 
-- **003-FR-020**: Administrators MUST be able to redeliver one delivery and replay a time window to one endpoint. **Proposed default (review)**: at most 10,000 events per replay, one replay running per endpoint, and 10 tests, redeliveries and replays a minute per endpoint.
+- **003-FR-020**: Administrators MUST be able to redeliver one delivery and replay a time window to one endpoint. **Proposed default (review)**: at most 10,000 events per replay, one replay running per endpoint, at most 50,000 replayed deliveries in 24 hours per organization, and 10 tests, redeliveries and replays a minute per organization. A replay that does not fit what is left of the day queues nothing. Replayed deliveries that are cancelled MUST be removed, not kept.
 - **003-FR-021**: Events and delivery attempt records MUST be deleted after 30 days. **Proposed default (review)**, aligned with payload retention ([ADR 0047](../../adr/0047-outbox-retention.md)).
 - **003-FR-022**: Attempt records MUST contain only time, status code, duration and a fixed failure category.
 - **003-FR-023**: The public status API MUST add transport and per-recipient states, and an events listing, under the same API key scope as current status ([ADR 0045](../../adr/0045-outbox-status.md)). Changes are additive.

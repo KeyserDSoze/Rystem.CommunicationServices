@@ -121,11 +121,117 @@ public sealed class WebhookReplayTests : PostgresHostFixture
         await hooks.Lab.ExecuteAsync("DELETE FROM email_events WHERE dedupe_key='bulk10001'");
         Assert.Equal((WebhookOutcome.Done, 10000), await hooks.Service.ReplayAsync(hooks.Actor, id, Past, Future, null, Ct));
 
-        // The replay attempts above count too: after ten in a minute the endpoint takes no more.
+        // The replay attempts above count too: after ten in a minute the organization is told to wait.
         var outcomes = new List<WebhookOutcome>();
         for (var i = 0; i < 12; i++) outcomes.Add(await hooks.Service.TestAsync(hooks.Actor, id, Ct));
         Assert.Equal(WebhookOutcome.TooMany, outcomes[^1]);
         Assert.Equal(WebhookOutcome.Done, outcomes[0]);
+    }
+
+    [Fact]
+    public async Task Tests_resends_and_replays_are_counted_for_the_organization_not_for_each_webhook()
+    {
+        await using var hooks = await LabAsync();
+        var (first, _) = await hooks.EndpointAsync();
+        var (second, _) = await hooks.EndpointAsync($"https://{WebhookLab.Public}/b");
+        for (var i = 0; i < 10; i++) Assert.Equal(WebhookOutcome.Done, await hooks.Service.TestAsync(hooks.Actor, first, Ct));
+
+        Assert.Equal(WebhookOutcome.TooMany, await hooks.Service.TestAsync(hooks.Actor, second, Ct));
+        await hooks.Service.DeleteAsync(hooks.Actor, first, 1, Ct);
+        var (third, _) = await hooks.EndpointAsync();
+        Assert.Equal(WebhookOutcome.TooMany, await hooks.Service.TestAsync(hooks.Actor, third, Ct));
+        var other = await hooks.OtherOrganizationAsync();
+        var (theirs, _) = await hooks.EndpointAsync(actor: other);
+        Assert.Equal(WebhookOutcome.Done, await hooks.Service.TestAsync(other, theirs, Ct));
+    }
+
+    /// <summary>What an administrator can do over and over after a replay: drop what was queued and start again.</summary>
+    private static async Task DropAsync(WebhookLab hooks, Guid id)
+    {
+        var version = (await hooks.ReadAsync(id)).Version;
+        await hooks.Service.SetEnabledAsync(hooks.Actor, id, false, version, Ct);
+        await hooks.Service.SetEnabledAsync(hooks.Actor, id, true, version + 1, Ct);
+        await hooks.ActivateAsync(id);
+    }
+
+    [Fact]
+    public async Task What_a_disable_drops_of_a_replay_leaves_no_rows()
+    {
+        await using var hooks = await LabAsync();
+        await hooks.EventAsync();
+        await hooks.EventAsync();
+        var (id, _) = await hooks.EndpointAsync();
+        await hooks.EventAsync();
+        Assert.Equal((WebhookOutcome.Done, 2), await hooks.Service.ReplayAsync(hooks.Actor, id, Past, Future, null, Ct));
+        foreach (var one in await hooks.Deliveries.ClaimAsync(Lease, 100, Ct))
+            await hooks.Deliveries.CompleteAsync(one, 500, TimeSpan.Zero, WebhookFailure.Status, TimeSpan.FromMinutes(5), Ct);
+
+        await hooks.Service.SetEnabledAsync(hooks.Actor, id, false, 1, Ct);
+
+        var kept = Assert.Single(await ListAsync(hooks, id));
+        Assert.Equal(("cancelled", false, 1), (kept.State, kept.Replayed, kept.Attempts));
+        Assert.Equal(1, await hooks.Lab.ScalarAsync<long>("SELECT count(*) FROM email_webhook_attempts"));
+    }
+
+    [Fact]
+    public async Task A_replayed_delivery_whose_event_is_gone_leaves_no_row()
+    {
+        await using var hooks = await LabAsync();
+        await hooks.EventAsync();
+        var (id, _) = await hooks.EndpointAsync();
+        Assert.Equal((WebhookOutcome.Done, 1), await hooks.Service.ReplayAsync(hooks.Actor, id, Past, Future, null, Ct));
+        await hooks.Lab.ExecuteAsync("DELETE FROM email_events");
+
+        Assert.Empty(await hooks.Deliveries.ClaimAsync(Lease, 100, Ct));
+
+        Assert.Equal(0, await hooks.CountAsync("true"));
+    }
+
+    [Fact]
+    public async Task Replays_queue_at_most_50000_deliveries_a_day_for_an_organization()
+    {
+        await using var hooks = await LabAsync();
+        var (id, _) = await hooks.EndpointAsync();
+        await hooks.Lab.ExecuteAsync($"""
+            INSERT INTO email_events(tenant_id,type,message_id,sequence,dedupe_key)
+            SELECT '{hooks.Lab.TenantId}',CASE WHEN n=1 THEN 'email.bounced' ELSE 'email.relayed' END,gen_random_uuid(),1,
+                'bulk'||n FROM generate_series(1,10000) n
+            """);
+        Task<(WebhookOutcome, int)> ReplayAsync(Guid endpoint, params string[] types) =>
+            hooks.Service.ReplayAsync(hooks.Actor, endpoint, Past, Future, types.Length == 0 ? null : types, Ct);
+        Task FinishAsync() => hooks.Lab.ExecuteAsync(
+            "UPDATE email_webhook_deliveries SET state='succeeded',completed_at=clock_timestamp() WHERE state='pending'");
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal((WebhookOutcome.Done, 10000), await ReplayAsync(id));
+            await DropAsync(hooks, id);
+        }
+        Assert.Equal(0, await hooks.CountAsync("true"));
+        Assert.Equal((WebhookOutcome.Done, 9999), await ReplayAsync(id, "email.relayed"));
+        await DropAsync(hooks, id);
+        // Whole or nothing: what is left of the day does not take part of a period.
+        Assert.Equal((WebhookOutcome.ReplayQuota, 0), await ReplayAsync(id));
+        Assert.Equal((WebhookOutcome.Done, 1), await ReplayAsync(id, "email.bounced"));
+        await FinishAsync();
+        Assert.Equal((WebhookOutcome.ReplayQuota, 0), await ReplayAsync(id, "email.bounced"));
+
+        // A new webhook shares the day, another organization does not, and one delivery sent again is no replay.
+        await hooks.Service.DeleteAsync(hooks.Actor, id, (await hooks.ReadAsync(id)).Version, Ct);
+        var (next, _) = await hooks.EndpointAsync();
+        Assert.Equal((WebhookOutcome.ReplayQuota, 0), await ReplayAsync(next, "email.bounced"));
+        var other = await hooks.OtherOrganizationAsync();
+        var (theirs, _) = await hooks.EndpointAsync(actor: other);
+        await hooks.EventAsync(tenant: other.TenantId);
+        await hooks.EventAsync();
+        await FinishAsync();
+        Assert.Equal((WebhookOutcome.Done, 1), await hooks.Service.ReplayAsync(other, theirs, Past, Future, null, Ct));
+        var sent = Assert.Single(await ListAsync(hooks, next));
+        Assert.Equal(WebhookOutcome.Done, await hooks.Service.RedeliverAsync(hooks.Actor, next, sent.Id, Ct));
+
+        await hooks.Lab.ExecuteAsync("UPDATE email_webhook_limits SET replay_since=replay_since - interval '25 hours', "
+            + "actions_since=actions_since - interval '61 seconds'");
+        Assert.Equal((WebhookOutcome.Done, 1), await ReplayAsync(next, "email.bounced"));
     }
 
     [Fact]

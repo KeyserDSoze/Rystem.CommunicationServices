@@ -285,6 +285,28 @@ public sealed class WebhookDeliveryStoreTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task One_run_of_retention_removes_far_more_than_a_batch_of_old_deliveries()
+    {
+        await using var hooks = await LabAsync();
+        var (id, _) = await hooks.EndpointAsync();
+        await hooks.Lab.ExecuteAsync($"""
+            WITH old AS (
+                INSERT INTO email_webhook_deliveries(tenant_id,endpoint_id,event_id,event_type,occurred_at,state,attempts,
+                    created_at)
+                SELECT '{hooks.Lab.TenantId}','{id}',gen_random_uuid(),'email.relayed',clock_timestamp(),'succeeded',1,
+                    clock_timestamp() - interval '721 hours' FROM generate_series(1,25000)
+                RETURNING tenant_id,id)
+            INSERT INTO email_webhook_attempts(tenant_id,delivery_id,number,status_code,duration_ms)
+            SELECT tenant_id,id,1,204,1 FROM old
+            """);
+
+        await hooks.Lab.ExecuteAsync("SELECT * FROM rystem_api_key_outbox_retention()");
+
+        Assert.Equal((0L, 0L), (await hooks.CountAsync("true"),
+            await hooks.Lab.ScalarAsync<long>("SELECT count(*) FROM email_webhook_attempts")));
+    }
+
+    [Fact]
     public async Task The_backlog_counts_what_is_due_and_nothing_else()
     {
         await using var hooks = await LabAsync();

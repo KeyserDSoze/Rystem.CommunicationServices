@@ -171,7 +171,7 @@ public sealed class PostgresWebhookEndpointStore(TenantDatabase database) : IWeb
     {
         0 => WebhookOutcome.Done, 1 => WebhookOutcome.Forbidden, 2 => WebhookOutcome.Conflict, 4 => WebhookOutcome.Limit,
         5 => WebhookOutcome.Invalid, 7 => WebhookOutcome.NotFound, 8 => WebhookOutcome.TooMany, 9 => WebhookOutcome.Inactive,
-        10 => WebhookOutcome.Busy, 12 => WebhookOutcome.TooLarge,
+        10 => WebhookOutcome.Busy, 12 => WebhookOutcome.TooLarge, 13 => WebhookOutcome.ReplayQuota,
         _ => throw new InvalidOperationException("Unsupported webhook result.")
     };
 }

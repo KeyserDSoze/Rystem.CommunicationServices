@@ -32,13 +32,20 @@ internal static class AdministrationMigration076
             last_failure_at timestamptz,
             last_failure text,
             last_status integer,
-            -- Tests, redeliveries and replays asked for in the current minute.
-            actions_since timestamptz,
-            actions integer NOT NULL DEFAULT 0,
             PRIMARY KEY (tenant_id, id),
             CHECK ((state = 'disabled') = (disabled_reason IS NOT NULL)),
             CHECK (num_nulls(previous_secret_id, previous_secret_key_id, previous_secret_envelope, previous_expires_at)
                 IN (0, 4))
+        );
+        -- What an organization has asked of its webhooks lately, apart from them so that a new one starts nothing over.
+        CREATE TABLE IF NOT EXISTS __SCHEMA__.email_webhook_limits (
+            tenant_id uuid PRIMARY KEY,
+            -- Tests, redeliveries and replays asked for in the current minute.
+            actions_since timestamptz NOT NULL,
+            actions integer NOT NULL,
+            -- Deliveries queued by replays in the 24 hours from replay_since.
+            replay_since timestamptz,
+            replayed integer NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS __SCHEMA__.email_webhook_deliveries (
             tenant_id uuid NOT NULL,
@@ -91,7 +98,7 @@ internal static class AdministrationMigration076
         CREATE INDEX IF NOT EXISTS email_events_time ON __SCHEMA__.email_events (tenant_id, occurred_at);
 
         REVOKE ALL ON __SCHEMA__.email_webhook_endpoints, __SCHEMA__.email_webhook_deliveries,
-            __SCHEMA__.email_webhook_attempts FROM PUBLIC;
+            __SCHEMA__.email_webhook_attempts, __SCHEMA__.email_webhook_limits FROM PUBLIC;
         ALTER TABLE __SCHEMA__.email_webhook_endpoints ENABLE ROW LEVEL SECURITY;
         DROP POLICY IF EXISTS tenant_scope ON __SCHEMA__.email_webhook_endpoints;
         CREATE POLICY tenant_scope ON __SCHEMA__.email_webhook_endpoints
@@ -105,6 +112,12 @@ internal static class AdministrationMigration076
         ALTER TABLE __SCHEMA__.email_webhook_attempts ENABLE ROW LEVEL SECURITY;
         DROP POLICY IF EXISTS tenant_scope ON __SCHEMA__.email_webhook_attempts;
         CREATE POLICY tenant_scope ON __SCHEMA__.email_webhook_attempts
+            USING (tenant_id = NULLIF(current_setting('rystem.tenant_id', true), '')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('rystem.tenant_id', true), '')::uuid);
+
+        ALTER TABLE __SCHEMA__.email_webhook_limits ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS tenant_scope ON __SCHEMA__.email_webhook_limits;
+        CREATE POLICY tenant_scope ON __SCHEMA__.email_webhook_limits
             USING (tenant_id = NULLIF(current_setting('rystem.tenant_id', true), '')::uuid)
             WITH CHECK (tenant_id = NULLIF(current_setting('rystem.tenant_id', true), '')::uuid);
 
@@ -159,27 +172,35 @@ internal static class AdministrationMigration076
                 VALUES (gen_random_uuid(), $1, CASE WHEN $2 IS NULL THEN NULL ELSE $1 END, $2, $3, $4)
             $function$;
 
-        -- Deliveries not finished end without being sent; with $3, only the tests.
+        -- Deliveries not finished end without being sent; with $3, only the tests. What a replay queued is removed, so
+        -- that replaying and disabling over and over keeps nothing.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_webhook_cancel(uuid, uuid, boolean) RETURNS void
             LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
+            WITH dropped AS (DELETE FROM __SCHEMA__.email_webhook_deliveries d
+                    WHERE d.tenant_id = $1 AND d.endpoint_id = $2 AND d.state IN ('pending','in_progress')
+                        AND d.replay_id IS NOT NULL AND NOT $3
+                    RETURNING d.id)
+            DELETE FROM __SCHEMA__.email_webhook_attempts a USING dropped x WHERE a.tenant_id = $1 AND a.delivery_id = x.id;
             UPDATE __SCHEMA__.email_webhook_deliveries d SET state = 'cancelled', completed_at = clock_timestamp(),
                     lease_token = NULL, lease_until = NULL
                 WHERE d.tenant_id = $1 AND d.endpoint_id = $2 AND d.state IN ('pending','in_progress')
                     AND (NOT $3 OR d.event_type = 'webhook.test')
             $function$;
 
-        -- Ten tests, redeliveries and replays a minute for each endpoint, whose row the caller holds.
-        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_webhook_action(uuid, uuid) RETURNS boolean
+        -- Ten tests, redeliveries and replays a minute for each organization. Its row is held until the transaction
+        -- ends, so that what is left of a quota is taken once.
+        CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_webhook_action(uuid) RETURNS boolean
             LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
-            UPDATE __SCHEMA__.email_webhook_endpoints w SET
-                    actions_since = CASE WHEN w.actions_since IS NULL OR w.actions_since <= clock_timestamp() - interval '1 minute'
-                        THEN clock_timestamp() ELSE w.actions_since END,
-                    actions = CASE WHEN w.actions_since IS NULL OR w.actions_since <= clock_timestamp() - interval '1 minute'
-                        THEN 1 ELSE least(w.actions + 1, 11) END
-                WHERE w.tenant_id = $1 AND w.id = $2
-                RETURNING w.actions <= 10
+            INSERT INTO __SCHEMA__.email_webhook_limits AS l (tenant_id, actions_since, actions)
+                VALUES ($1, clock_timestamp(), 1)
+                ON CONFLICT (tenant_id) DO UPDATE SET
+                    actions_since = CASE WHEN l.actions_since <= clock_timestamp() - interval '1 minute'
+                        THEN clock_timestamp() ELSE l.actions_since END,
+                    actions = CASE WHEN l.actions_since <= clock_timestamp() - interval '1 minute'
+                        THEN 1 ELSE least(l.actions + 1, 11) END
+                RETURNING l.actions <= 10
             $function$;
 
         -- organization, actor, credential version. No secret is returned.
@@ -311,7 +332,7 @@ internal static class AdministrationMigration076
                     WHERE w.tenant_id = $1 AND w.id = $4 FOR UPDATE;
                 IF NOT FOUND THEN RETURN 7; END IF;
                 IF kept_state = 'disabled' THEN RETURN 9; END IF;
-                IF NOT __SCHEMA__.rystem_webhook_action($1, $4) THEN RETURN 8; END IF;
+                IF NOT __SCHEMA__.rystem_webhook_action($1) THEN RETURN 8; END IF;
                 -- One test waiting is enough.
                 IF NOT EXISTS (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d WHERE d.tenant_id = $1
                         AND d.endpoint_id = $4 AND d.state IN ('pending','in_progress') AND d.event_type = 'webhook.test') THEN
@@ -392,7 +413,7 @@ internal static class AdministrationMigration076
                 IF EXISTS (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d WHERE d.tenant_id = $1
                         AND d.endpoint_id = $4 AND d.event_id = chosen.event_id AND d.state IN ('pending','in_progress'))
                     THEN RETURN 10; END IF;
-                IF NOT __SCHEMA__.rystem_webhook_action($1, $4) THEN RETURN 8; END IF;
+                IF NOT __SCHEMA__.rystem_webhook_action($1) THEN RETURN 8; END IF;
                 INSERT INTO __SCHEMA__.email_webhook_deliveries(tenant_id, endpoint_id, event_id, event_type, occurred_at,
                         include_recipient)
                     VALUES ($1, $4, chosen.event_id, chosen.event_type, chosen.occurred_at, chosen.include_recipient);
@@ -402,12 +423,13 @@ internal static class AdministrationMigration076
             $function$;
 
         -- organization, actor, version, endpoint, from, to, types or null, replay id. Queues each matching event once,
-        -- oldest first. status: 0, 1, 5 invalid, 7, 8 too many, 9 not active, 10 one already running, 12 over 10,000.
+        -- oldest first, and at most 50,000 in 24 hours for an organization. status: 0, 1, 5 invalid, 7, 8 too many,
+        -- 9 not active, 10 one already running, 12 over 10,000, 13 over what is left of the day.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_webhook_replay(uuid, uuid, bigint, uuid, timestamptz, timestamptz,
             text[], uuid) RETURNS TABLE (status integer, queued integer)
             LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
-            DECLARE kept __SCHEMA__.email_webhook_endpoints%ROWTYPE; found_events integer;
+            DECLARE kept __SCHEMA__.email_webhook_endpoints%ROWTYPE; found_events integer; spent integer;
             BEGIN
                 IF NOT __SCHEMA__.rystem_transport_admin($1, $2, $3) THEN RETURN QUERY SELECT 1, 0; RETURN; END IF;
                 IF num_nulls($4, $5, $6, $8) > 0 OR $5 >= $6 THEN RETURN QUERY SELECT 5, 0; RETURN; END IF;
@@ -418,13 +440,17 @@ internal static class AdministrationMigration076
                         AND d.state IN ('pending','in_progress') AND d.replay_id IS NOT NULL) THEN
                     RETURN QUERY SELECT 10, 0; RETURN;
                 END IF;
-                IF NOT __SCHEMA__.rystem_webhook_action($1, $4) THEN RETURN QUERY SELECT 8, 0; RETURN; END IF;
+                IF NOT __SCHEMA__.rystem_webhook_action($1) THEN RETURN QUERY SELECT 8, 0; RETURN; END IF;
                 SELECT count(*) INTO found_events FROM (
                     SELECT 1 FROM __SCHEMA__.email_events e
                     WHERE e.tenant_id = $1 AND e.occurred_at >= $5 AND e.occurred_at < $6
                         AND (kept.types IS NULL OR e.type = ANY (kept.types)) AND ($7 IS NULL OR e.type = ANY ($7))
                     LIMIT 10001) bounded;
                 IF found_events > 10000 THEN RETURN QUERY SELECT 12, 0; RETURN; END IF;
+                -- What replays queued counts, whatever happened to it since.
+                SELECT CASE WHEN l.replay_since > clock_timestamp() - interval '24 hours' THEN l.replayed ELSE 0 END
+                    INTO spent FROM __SCHEMA__.email_webhook_limits l WHERE l.tenant_id = $1;
+                IF spent + found_events > 50000 THEN RETURN QUERY SELECT 13, 0; RETURN; END IF;
                 INSERT INTO __SCHEMA__.email_webhook_deliveries(tenant_id, endpoint_id, event_id, event_type, occurred_at,
                         include_recipient, replay_id)
                     SELECT $1, $4, e.id, e.type, e.occurred_at, kept.include_recipient, $8 FROM __SCHEMA__.email_events e
@@ -434,6 +460,10 @@ internal static class AdministrationMigration076
                             AND d.endpoint_id = $4 AND d.event_id = e.id AND d.state IN ('pending','in_progress'))
                     ORDER BY e.occurred_at, e.message_id, e.sequence;
                 GET DIAGNOSTICS found_events = ROW_COUNT;
+                UPDATE __SCHEMA__.email_webhook_limits l SET
+                        replay_since = CASE WHEN spent = 0 THEN clock_timestamp() ELSE l.replay_since END,
+                        replayed = spent + found_events
+                    WHERE l.tenant_id = $1;
                 PERFORM __SCHEMA__.rystem_webhook_audit($1, $2, 'webhook.replayed', $4);
                 RETURN QUERY SELECT 0, found_events;
             END
@@ -509,14 +539,21 @@ internal static class AdministrationMigration076
                             lease_until = instant + make_interval(secs => $1), attempts = d.attempts + 1
                         FROM free f WHERE d.tenant_id = f.tenant_id AND d.id = f.id AND d.state = 'pending'
                         RETURNING d.tenant_id, d.id, d.endpoint_id, d.event_id, d.event_type, d.occurred_at,
-                            d.include_recipient, d.lease_token, d.attempts
+                            d.include_recipient, d.lease_token, d.attempts, d.replay_id
                 LOOP
                     -- An event removed by retention can no longer be sent.
                     IF taken.event_type <> 'webhook.test' AND NOT EXISTS (SELECT 1 FROM __SCHEMA__.email_events e
                             WHERE e.tenant_id = taken.tenant_id AND e.id = taken.event_id) THEN
-                        UPDATE __SCHEMA__.email_webhook_deliveries d SET state = 'cancelled', completed_at = instant,
-                                lease_token = NULL, lease_until = NULL
-                            WHERE d.tenant_id = taken.tenant_id AND d.id = taken.id;
+                        IF taken.replay_id IS NULL THEN
+                            UPDATE __SCHEMA__.email_webhook_deliveries d SET state = 'cancelled', completed_at = instant,
+                                    lease_token = NULL, lease_until = NULL
+                                WHERE d.tenant_id = taken.tenant_id AND d.id = taken.id;
+                        ELSE
+                            DELETE FROM __SCHEMA__.email_webhook_attempts a
+                                WHERE a.tenant_id = taken.tenant_id AND a.delivery_id = taken.id;
+                            DELETE FROM __SCHEMA__.email_webhook_deliveries d
+                                WHERE d.tenant_id = taken.tenant_id AND d.id = taken.id;
+                        END IF;
                         CONTINUE;
                     END IF;
                     RETURN QUERY
@@ -640,17 +677,23 @@ internal static class AdministrationMigration076
         RETURNS TABLE (purged integer,deleted integer)
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $function$
         DECLARE cutoff timestamptz:=clock_timestamp(); target_tenant uuid; item record;
-            scrubbed integer:=0; removed integer:=0;
+            scrubbed integer:=0; removed integer:=0; started timestamptz;
         BEGIN
             -- Events have their own age (003-FR-021): 30 days, whether or not their message still exists.
             DELETE FROM __SCHEMA__.email_events e WHERE (e.tenant_id,e.message_id,e.sequence) IN (
                 SELECT o.tenant_id,o.message_id,o.sequence FROM __SCHEMA__.email_events o
                 WHERE o.occurred_at<=cutoff-interval '720 hours' ORDER BY o.occurred_at LIMIT 10000 FOR UPDATE SKIP LOCKED);
-            WITH old AS (SELECT d.tenant_id, d.id FROM __SCHEMA__.email_webhook_deliveries d
-                    WHERE d.created_at<=cutoff-interval '720 hours' ORDER BY d.created_at LIMIT 10000 FOR UPDATE SKIP LOCKED),
-                attempted AS (DELETE FROM __SCHEMA__.email_webhook_attempts a USING old
-                    WHERE a.tenant_id=old.tenant_id AND a.delivery_id=old.id)
-            DELETE FROM __SCHEMA__.email_webhook_deliveries d USING old WHERE d.tenant_id=old.tenant_id AND d.id=old.id;
+            -- Each event makes up to five deliveries, so far more of them go in a run than events: up to 200,000, for
+            -- as long as five seconds.
+            started:=clock_timestamp();
+            FOR batch IN 1..20 LOOP
+                WITH old AS (SELECT d.tenant_id, d.id FROM __SCHEMA__.email_webhook_deliveries d
+                        WHERE d.created_at<=cutoff-interval '720 hours' ORDER BY d.created_at LIMIT 10000 FOR UPDATE SKIP LOCKED),
+                    attempted AS (DELETE FROM __SCHEMA__.email_webhook_attempts a USING old
+                        WHERE a.tenant_id=old.tenant_id AND a.delivery_id=old.id)
+                DELETE FROM __SCHEMA__.email_webhook_deliveries d USING old WHERE d.tenant_id=old.tenant_id AND d.id=old.id;
+                EXIT WHEN NOT FOUND OR clock_timestamp()-started>=interval '5 seconds';
+            END LOOP;
             UPDATE __SCHEMA__.email_webhook_endpoints w SET previous_secret_id=NULL, previous_secret_key_id=NULL,
                     previous_secret_envelope=NULL, previous_expires_at=NULL
                 WHERE w.previous_expires_at<=cutoff;
@@ -686,7 +729,7 @@ internal static class AdministrationMigration076
 
         REVOKE ALL ON FUNCTION __SCHEMA__.rystem_mail_event_append(uuid, text, uuid, integer, smallint, integer, smallint, text, text, text),
             __SCHEMA__.rystem_webhook_audit(uuid, uuid, text, uuid), __SCHEMA__.rystem_webhook_cancel(uuid, uuid, boolean),
-            __SCHEMA__.rystem_webhook_action(uuid, uuid), __SCHEMA__.rystem_webhook_list(uuid, uuid, bigint),
+            __SCHEMA__.rystem_webhook_action(uuid), __SCHEMA__.rystem_webhook_list(uuid, uuid, bigint),
             __SCHEMA__.rystem_webhook_create(uuid, uuid, bigint, uuid, text, text[], boolean, uuid, text, bytea),
             __SCHEMA__.rystem_webhook_update(uuid, uuid, bigint, uuid, text, text[], boolean, bigint),
             __SCHEMA__.rystem_webhook_set_enabled(uuid, uuid, bigint, uuid, boolean, bigint),

@@ -62,6 +62,7 @@ public static class AdminError
     public const string RelayPasswordRequired="relay_password_required";
     public const string RelayPortNotAllowed="relay_port_not_allowed";
     public const string RelayRequired="relay_required";
+    public const string ReplayQuotaExceeded="replay_quota_exceeded";
     public const string ReplayRunning="replay_running";
     public const string ReplayTooLarge="replay_too_large";
     public const string RequestTooLarge="request_too_large";

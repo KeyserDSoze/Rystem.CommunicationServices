@@ -199,6 +199,17 @@ test("a refused address is explained in plain words",async({page})=>{
   await expect(page.getByRole("alert").filter({hasText:"This address is not allowed."})).toBeVisible();
 });
 
+test("a replay past what a day allows is explained in plain words, in English and in Italian",async({page})=>{
+  await portal(page,{hooks:[endpoint()],answer:()=>({status:429,json:{code:"replay_quota_exceeded"}})});
+  await section(page,"Webhooks section");
+  await button(page,"Deliveries").click();
+  await button(page,"Last 24 hours").click();
+  await expect(page.getByRole("alert").filter({hasText:"at most 50,000 notifications in 24 hours"})).toBeVisible();
+  await button(page,"Italiano").click();
+  await button(page,"Ultime 24 ore").click();
+  await expect(page.getByRole("alert").filter({hasText:"al massimo 50.000 notifiche"})).toBeVisible();
+});
+
 test("the section speaks Italian",async({page})=>{
   await portal(page,{hooks:[endpoint({state:"disabled",disabledReason:"gone"})]});
   await section(page,"Webhooks section");

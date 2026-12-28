@@ -223,6 +223,28 @@ public sealed class WebhookAdminHttpTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_replay_past_the_quota_of_the_day_is_too_many_requests_with_a_code_of_its_own()
+    {
+        await using var host = Host();
+        using var client = await SignedInAsync(host);
+        var tenant = (await client.GetFromJsonAsync<JsonElement>("/api/admin/auth/me")).GetProperty("tenantId").GetGuid();
+        var id = await CreateAsync(client, Url);
+        await ExecuteAsync($"UPDATE email_webhook_endpoints SET state='active' WHERE id='{id}'");
+        await ExecuteAsync($"INSERT INTO email_events(tenant_id,type,message_id,sequence,dedupe_key) "
+            + $"SELECT '{tenant}','email.relayed',gen_random_uuid(),1,'bulk'||n FROM generate_series(1,10000) n");
+        var window = new { from = DateTimeOffset.UtcNow.AddHours(-1), to = DateTimeOffset.UtcNow.AddMinutes(1) };
+        for (var i = 0; i < 5; i++)
+        {
+            await Accepted(await SendAsync(client, $"{Webhooks}/{id}/replay", window), HttpStatusCode.Accepted);
+            await ExecuteAsync("UPDATE email_webhook_deliveries SET state='succeeded',completed_at=clock_timestamp() "
+                + "WHERE state='pending'");
+        }
+
+        await Refused(await SendAsync(client, $"{Webhooks}/{id}/replay", window), HttpStatusCode.TooManyRequests,
+            "replay_quota_exceeded");
+    }
+
+    [Fact]
     public async Task A_host_told_to_dispatch_delivers_a_test_and_the_events_that_follow()
     {
         await using var receiver = await WebhookTestReceiver.StartAsync("receiver.test");

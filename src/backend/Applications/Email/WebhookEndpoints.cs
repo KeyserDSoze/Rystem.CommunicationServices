@@ -146,6 +146,7 @@ public static class WebhookEndpoints
         WebhookOutcome.TooMany => AdminError.TooManyRequests(http),
         WebhookOutcome.Inactive => AdminError.Result(StatusCodes.Status409Conflict, AdminError.WebhookInactive),
         WebhookOutcome.TooLarge => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.ReplayTooLarge),
+        WebhookOutcome.ReplayQuota => AdminError.Result(StatusCodes.Status429TooManyRequests, AdminError.ReplayQuotaExceeded),
         WebhookOutcome.UrlNotAllowed => AdminError.Result(StatusCodes.Status400BadRequest, AdminError.WebhookUrlNotAllowed),
         _ => Invalid()
     };
