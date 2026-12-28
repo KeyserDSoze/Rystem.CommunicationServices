@@ -63,7 +63,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
                     return await transport.ExecuteAsync(new ServiceCall<SendReceipt>
                     {
                         Method = HttpMethod.Post, Path = Messages, ApiKey = apiKey, IdempotencyKey = idempotencyKey,
-                        Content = _ => new(Json(body)), Succeeded = status => status == HttpStatusCode.Accepted,
+                        Content = _ => new(new MessageContent(body)), Succeeded = status => status == HttpStatusCode.Accepted,
                         Read = root => ResponseJson.Receipt(root, idempotencyKey)
                     }, outcome, cancellationToken).ConfigureAwait(false);
                 }
@@ -218,13 +218,6 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         {
             Method = method, Path = path, ApiKey = apiKey, Succeeded = status => status == success, Read = read
         }, new Outcome(), ct).ConfigureAwait(false);
-    }
-
-    private static ByteArrayContent Json(byte[] body)
-    {
-        var content = new ByteArrayContent(body);
-        content.Headers.ContentType = new("application/json") { CharSet = "utf-8" };
-        return content;
     }
 
     /// <summary>Releases the connections of a client that created them.</summary>

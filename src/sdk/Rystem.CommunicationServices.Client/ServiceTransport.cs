@@ -24,6 +24,42 @@ internal sealed class ServiceCall<T>
     public required Func<JsonElement, T> Read { get; init; }
 }
 
+/// <summary>A body that counts how often it was written: more than once means that another layer sent the request
+/// again.</summary>
+internal interface ICountedContent
+{
+    int Sends { get; }
+}
+
+/// <summary>The bytes of a message.</summary>
+internal sealed class MessageContent : HttpContent, ICountedContent
+{
+    private readonly byte[] body;
+
+    public MessageContent(byte[] body)
+    {
+        this.body = body;
+        Headers.ContentType = new("application/json") { CharSet = "utf-8" };
+    }
+
+    public int Sends { get; private set; }
+
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+        SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+    {
+        Sends++;
+        return stream.WriteAsync(body, cancellationToken).AsTask();
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = body.Length;
+        return true;
+    }
+}
+
 /// <summary>Whether something was sent that the service may have acted on.</summary>
 internal sealed class Outcome
 {
@@ -78,6 +114,8 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
         var before = outcome.MayHaveBeenAccepted;
         // Until an answer says otherwise, what left may have arrived.
         outcome.MayHaveBeenAccepted = true;
+        // An earlier copy sent by another layer may have arrived, whatever answered the last one.
+        bool SentAgain() => request.Content is ICountedContent { Sends: > 1 };
         HttpStatusCode? status = null;
         try
         {
@@ -100,7 +138,7 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             if (!succeeded)
             {
                 var refusal = Refusal(call, response, body);
-                outcome.MayHaveBeenAccepted = before || MayHaveActed(refusal);
+                outcome.MayHaveBeenAccepted = before || SentAgain() || MayHaveActed(refusal);
                 throw Complete(refusal, call, outcome);
             }
             try
@@ -128,7 +166,7 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
             // Nothing left when no connection could be made.
-            if (ex is HttpRequestException
+            if (!SentAgain() && ex is HttpRequestException
                 {
                     HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
                         or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError
@@ -140,6 +178,16 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             {
                 StatusCode = status, IdempotencyKey = call.IdempotencyKey,
                 MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted, Transient = true
+            };
+        }
+        // Whatever else a handler of the application throws. The request may have left.
+        catch (Exception ex) when (ex is not RystemApiException)
+        {
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+            throw new RystemApiException("The request to the Rystem email API failed in the HTTP pipeline.", ex)
+            {
+                StatusCode = status, IdempotencyKey = call.IdempotencyKey,
+                MayHaveBeenAccepted = call.IdempotencyKey is not null && outcome.MayHaveBeenAccepted
             };
         }
     }

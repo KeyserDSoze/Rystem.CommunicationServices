@@ -161,9 +161,15 @@ internal sealed class SourceFile(EmailAttachment attachment, int? position)
         SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant($"{messageKey}\n{position}"))));
 }
 
-/// <summary>The body of one upload request, streamed from a new stream of the source.</summary>
-internal sealed class AttachmentContent(Stream source, SourceFile file) : HttpContent
+/// <summary>The body of one upload request. Every time it is written it is read from a new stream of the source, so
+/// that a request sent again carries the same bytes.</summary>
+internal sealed class AttachmentContent(Stream opened, SourceFile file) : HttpContent, ICountedContent
 {
+    // Opened before the request left, so that a source that cannot be opened stops it there.
+    private Stream? first = opened;
+
+    public int Sends { get; private set; }
+
     /// <summary>Why the source could not be sent: a failure of the caller, not of the network.</summary>
     public Exception? Fault { get; private set; }
 
@@ -172,20 +178,27 @@ internal sealed class AttachmentContent(Stream source, SourceFile file) : HttpCo
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
     {
+        Sends++;
+        Fault = null;
+        var source = Interlocked.Exchange(ref first, null) ??
+            await FromSourceAsync(() => file.OpenAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        await using var owned = source.ConfigureAwait(false);
         var buffer = ArrayPool<byte>.Shared.Rent(SourceFile.BufferSize);
         try
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             for (long done = 0; done < file.Length;)
             {
-                var read = await ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, file.Length - done)), cancellationToken)
+                var wanted = buffer.AsMemory(0, (int)Math.Min(buffer.Length, file.Length - done));
+                var read = await FromSourceAsync(() => source.ReadAsync(wanted, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
                 if (read == 0) throw Fault = file.Changed();
                 hash.AppendData(buffer, 0, read);
                 done += read;
                 // The last piece leaves only when the whole is known to be what was announced.
-                if (done == file.Length && (await ReadAsync(new byte[1], cancellationToken).ConfigureAwait(false) != 0 ||
-                    !hash.GetHashAndReset().AsSpan().SequenceEqual(file.Sha256)))
+                if (done == file.Length &&
+                    (await FromSourceAsync(() => source.ReadAsync(new byte[1], cancellationToken), cancellationToken)
+                        .ConfigureAwait(false) != 0 || !hash.GetHashAndReset().AsSpan().SequenceEqual(file.Sha256)))
                     throw Fault = file.Changed();
                 await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             }
@@ -193,9 +206,9 @@ internal sealed class AttachmentContent(Stream source, SourceFile file) : HttpCo
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    private async ValueTask<int> ReadAsync(Memory<byte> into, CancellationToken ct)
+    private async ValueTask<T> FromSourceAsync<T>(Func<ValueTask<T>> ask, CancellationToken ct)
     {
-        try { return await source.ReadAsync(into, ct).ConfigureAwait(false); }
+        try { return await ask().ConfigureAwait(false); }
         // A source stopped because the request ran out of time or was cancelled may say so in its own way.
         catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -212,7 +225,7 @@ internal sealed class AttachmentContent(Stream source, SourceFile file) : HttpCo
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) source.Dispose();
+        if (disposing) first?.Dispose();
         base.Dispose(disposing);
     }
 }

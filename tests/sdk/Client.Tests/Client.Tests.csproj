@@ -5,6 +5,8 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" PrivateAssets="all" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
+    <!-- The resilience handler an application may add to all its clients. -->
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.9.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
     <PackageReference Include="PublicApiGenerator" Version="11.5.4" />
     <ProjectReference Include="../../../src/sdk/Rystem.CommunicationServices.Client/Rystem.CommunicationServices.Client.csproj" />
