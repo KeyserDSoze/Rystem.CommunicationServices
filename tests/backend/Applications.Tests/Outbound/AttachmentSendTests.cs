@@ -419,6 +419,56 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task Content_once_found_infected_is_not_scanned_again_and_never_leaves()
+    {
+        await using var lab = await LabAsync();
+        await PolicyAsync(lab, "off");
+        var id = await lab.ReadyAsync(Bytes("twice queued"), "twice.txt", "text/plain", "twice");
+        var first = await AcceptedAsync(lab, "first", Body(lab, id));
+        var second = await AcceptedAsync(lab, "second", Body(lab, id));
+        await PolicyAsync(lab, "required");
+        lab.Clamd.Answer = "stream: Eicar FOUND";
+        await using var peer = new FakeSmtpPeer();
+        await using var worker = await Worker.CreateAsync(lab, peer);
+        await worker.Service.RunOnceAsync(Ct);
+
+        // Other signatures, or another scanner, would now let it pass.
+        lab.Clamd.Answer = "stream: OK";
+        lab.Clamd.Received.Clear();
+        await worker.Service.RunOnceAsync(Ct);
+
+        foreach (var message in new[] { first, second })
+            Assert.Equal(("failed", "attachment_rejected"),
+                ((await lab.Mail.MessageAsync(message)).State, (await lab.Mail.MessageAsync(message)).Failure));
+        Assert.Empty(lab.Clamd.Received);
+        Assert.Empty(peer.Messages);
+        Assert.Equal("infected:rejected", await lab.Mail.ScalarAsync<string>(
+            $"SELECT concat_ws(':',scan_verdict,state) FROM email_uploads WHERE id='{id}'"));
+    }
+
+    [Fact]
+    public async Task A_clean_answer_that_arrives_after_an_infected_one_changes_nothing()
+    {
+        await using var lab = await LabAsync();
+        await PolicyAsync(lab, "off");
+        var id = await lab.ReadyAsync(Bytes("raced scans"), "raced.txt", "text/plain", "raced");
+        await AcceptedAsync(lab, "first", Body(lab, id));
+        await AcceptedAsync(lab, "second", Body(lab, id));
+        await PolicyAsync(lab, "required");
+        IDeliveryStore store = lab.Mail.Store;
+        var one = (await store.ClaimAsync([TransportKind.PlatformRelay], Ct))!;
+        var other = (await store.ClaimAsync([TransportKind.PlatformRelay], Ct))!;
+        var route = (await store.RouteAsync(one.Reference, Ct))!;
+
+        await store.RecordScanAsync(other.Reference, id, true, Ct);
+        await store.RecordScanAsync(one.Reference, id, false, Ct);
+
+        Assert.Equal("infected:rejected", await lab.Mail.ScalarAsync<string>(
+            $"SELECT concat_ws(':',scan_verdict,state) FROM email_uploads WHERE id='{id}'"));
+        Assert.Null(await store.BeginAsync(one.Reference, await lab.Mail.RevisionAsync(), route.Revision, Ct));
+    }
+
+    [Fact]
     public async Task Stored_content_that_is_gone_never_leaves()
     {
         await using var lab = await LabAsync();

@@ -254,6 +254,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         DateTimeOffset date, CancellationToken ct)
     {
         (OutboundEmail?, RecipientState, string) Waits(string reason) => (null, RecipientState.Deferred, reason);
+        // Found infected once is found infected: whatever a new scan would say, the message never leaves.
+        if (lease.Attachments.Any(x => x.Infected)) return (null, RecipientState.Failed, "attachment_rejected");
         if (content is null) return Waits("content_unavailable");
         var scanning = false;
         try

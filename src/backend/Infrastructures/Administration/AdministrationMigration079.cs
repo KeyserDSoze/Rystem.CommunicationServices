@@ -99,15 +99,16 @@ internal static class AdministrationMigration079
             $function$;
 
         -- The content of the leased message, in order. A scan is owed when the organization requires one and the content
-        -- has not passed it, or when a scanner found it infected.
+        -- has not passed it. Content a scanner found infected is told apart: its message fails without another look.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_delivery_attachments(uuid, uuid, uuid, uuid)
             RETURNS TABLE (upload uuid, file_name text, media_type text, octets bigint, digest text, envelope bytea,
-                scan_pending boolean)
+                scan_pending boolean, infected boolean)
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
             SELECT u.id, u.file_name, u.media_type, u.length, u.content_sha256, u.envelope,
-                    COALESCE(u.scan_verdict = 'infected' OR u.scan_verdict IS DISTINCT FROM 'clean'
-                        AND (SELECT p.malware_scan FROM __SCHEMA__.rystem_attachment_policy($1) p) = 'required', false)
+                    COALESCE(u.scan_verdict IS DISTINCT FROM 'clean' AND u.scan_verdict IS DISTINCT FROM 'infected'
+                        AND (SELECT p.malware_scan FROM __SCHEMA__.rystem_attachment_policy($1) p) = 'required', false),
+                    COALESCE(u.scan_verdict = 'infected', false)
                 FROM __SCHEMA__.email_outbox_deliveries d
                 JOIN __SCHEMA__.email_outbox_attachments a ON a.tenant_id = d.tenant_id AND a.message_id = d.message_id
                 JOIN __SCHEMA__.email_uploads u ON u.tenant_id = a.tenant_id AND u.id = a.upload_id
@@ -117,7 +118,8 @@ internal static class AdministrationMigration079
             $function$;
 
         -- tenant, message, unit, lease, upload, infected: what the scanner answered for content of the leased message.
-        -- Infected content is refused for new messages; it is removed once no message needs it.
+        -- Infected content is refused for new messages; it is removed once no message needs it. An infected verdict
+        -- stays: a later clean answer, of another message or scanner, changes nothing.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_delivery_scan_record(uuid, uuid, uuid, uuid, uuid, boolean)
             RETURNS boolean
             LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -126,7 +128,8 @@ internal static class AdministrationMigration079
                 IF $5 IS NULL OR $6 IS NULL THEN RETURN false; END IF;
                 UPDATE __SCHEMA__.email_uploads u SET scan_verdict = CASE WHEN $6 THEN 'infected' ELSE 'clean' END,
                         scanned_at = clock_timestamp(), state = CASE WHEN $6 THEN 'rejected' ELSE u.state END
-                    WHERE u.tenant_id = $1 AND u.id = $5 AND EXISTS (SELECT 1 FROM __SCHEMA__.email_outbox_deliveries d
+                    WHERE u.tenant_id = $1 AND u.id = $5 AND ($6 OR u.scan_verdict IS DISTINCT FROM 'infected')
+                        AND EXISTS (SELECT 1 FROM __SCHEMA__.email_outbox_deliveries d
                         JOIN __SCHEMA__.email_outbox_attachments a ON a.tenant_id = d.tenant_id AND a.message_id = d.message_id
                         WHERE d.tenant_id = $1 AND d.message_id = $2 AND d.id = $3 AND d.lease_id = $4 AND d.state = 'leased'
                             AND d.lease_until > clock_timestamp() AND a.upload_id = u.id);

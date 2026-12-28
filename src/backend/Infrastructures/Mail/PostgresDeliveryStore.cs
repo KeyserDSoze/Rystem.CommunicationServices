@@ -188,7 +188,8 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             var descriptor = reader.IsDBNull(1) || reader.IsDBNull(5) ? null : AttachmentDescriptor.TryCreate(
                 reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4));
             files.Add(descriptor is null ? null : new(upload, descriptor, new(new(reference.TenantId, upload),
-                descriptor.Length, descriptor.Sha256, reader.GetFieldValue<byte[]>(5)), reader.GetBoolean(6)));
+                descriptor.Length, descriptor.Sha256, reader.GetFieldValue<byte[]>(5)), reader.GetBoolean(6),
+                reader.GetBoolean(7)));
         }
         return files;
     }

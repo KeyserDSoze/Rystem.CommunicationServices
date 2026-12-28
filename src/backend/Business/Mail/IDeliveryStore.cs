@@ -11,8 +11,9 @@ public sealed record DeliveryReference(Guid TenantId, Guid MessageId, Guid Deliv
 
 /// <param name="Ordinals">Positions, from 1, of the envelope recipients still waiting for a result.</param>
 /// <param name="ScanPending">The organization requires a malware scan and this content has not passed one.</param>
+/// <param name="Infected">A scanner found this content infected: it never leaves.</param>
 public sealed record DeliveryAttachment(Guid UploadId, AttachmentDescriptor Descriptor, ContentReference Content,
-    bool ScanPending)
+    bool ScanPending, bool Infected = false)
 {
     public override string ToString() => "DeliveryAttachment [redacted]";
 }
