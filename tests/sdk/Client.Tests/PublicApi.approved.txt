@@ -228,7 +228,7 @@ namespace Rystem.CommunicationServices.Client
     {
         public const string HttpClientName = "Rystem.CommunicationServices.Client";
         public RystemEmailClient(Rystem.CommunicationServices.Client.RystemClientOptions options) { }
-        public RystemEmailClient(System.Net.Http.HttpClient httpClient, Rystem.CommunicationServices.Client.RystemClientOptions options) { }
+        public RystemEmailClient(System.Net.Http.HttpMessageHandler handler, Rystem.CommunicationServices.Client.RystemClientOptions options) { }
         public System.Threading.Tasks.Task<bool> DeleteUploadAsync(System.Guid uploadId, System.Threading.CancellationToken cancellationToken = default) { }
         public void Dispose() { }
         public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.EmailEventPage> GetEventsAsync(System.Guid messageId, int after = 0, int limit = 100, System.Threading.CancellationToken cancellationToken = default) { }

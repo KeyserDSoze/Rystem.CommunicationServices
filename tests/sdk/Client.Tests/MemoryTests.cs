@@ -16,8 +16,7 @@ public sealed class MemoryTests
     public async Task Fifty_mebibytes_of_attachments_are_sent_without_being_held()
     {
         var handler = new Draining();
-        using var client = new HttpClient(handler);
-        var sender = new RystemEmailClient(client, new RystemClientOptions { BaseAddress = FakeServer.Address, ApiKey = FakeServer.Key });
+        using var sender = new RystemEmailClient(handler, new RystemClientOptions { BaseAddress = FakeServer.Address, ApiKey = FakeServer.Key });
         var message = new EmailMessage
         {
             SenderId = Guid.NewGuid(), From = "a@example.org", To = ["b@example.org"], Subject = "s", TextBody = "t",

@@ -69,7 +69,7 @@ internal sealed class FakeServer : HttpMessageHandler
     {
         var options = new RystemClientOptions { BaseAddress = Address, ApiKey = Key, MaxAttempts = 1 };
         configure?.Invoke(options);
-        return new RystemEmailClient(new HttpClient(this), options);
+        return new RystemEmailClient(this, options);
     }
 
     public static EmailMessage Message() => new()

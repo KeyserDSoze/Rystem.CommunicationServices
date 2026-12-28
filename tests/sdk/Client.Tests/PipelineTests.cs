@@ -49,7 +49,7 @@ public sealed class PipelineTests
             : FakeServer.Reply(HttpStatusCode.Forbidden, """{"code":"sending_paused"}"""));
         var options = new RystemClientOptions();
         Configure(options);
-        var client = new RystemEmailClient(new HttpClient(new Resending { InnerHandler = server }), options);
+        var client = new RystemEmailClient(new Resending { InnerHandler = server }, options);
 
         var error = await Assert.ThrowsAsync<RystemApiException>(() => client.SendAsync(FakeServer.Message()));
 
@@ -72,7 +72,7 @@ public sealed class PipelineTests
         });
         var options = new RystemClientOptions();
         Configure(options);
-        var client = new RystemEmailClient(new HttpClient(new Resending { InnerHandler = server }), options);
+        var client = new RystemEmailClient(new Resending { InnerHandler = server }, options);
         var message = FakeServer.Message();
 
         await client.SendAsync(new()

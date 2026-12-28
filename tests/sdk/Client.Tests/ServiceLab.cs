@@ -182,7 +182,7 @@ internal sealed class ServiceLab : IAsyncDisposable
             handler.InnerHandler = chain;
             chain = handler;
         }
-        return new RystemEmailClient(new HttpClient(chain), options);
+        return new RystemEmailClient(chain, options);
     }
 
     public EmailMessage Message(string? idempotencyKey = null) => new()

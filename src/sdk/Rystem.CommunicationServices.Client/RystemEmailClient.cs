@@ -24,11 +24,23 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         transport = new(owned, settings);
     }
 
-    /// <summary>A client over an <see cref="HttpClient"/> of the caller, which keeps it. Its handler must not follow
-    /// redirects, and its timeout also applies.</summary>
-    public RystemEmailClient(HttpClient httpClient, RystemClientOptions options)
+    /// <summary>A client over a handler of the caller, for a proxy, a client certificate or handlers of its own. The
+    /// caller keeps the handler and disposes it. The client turns automatic redirects off on the handler, found through
+    /// its <see cref="DelegatingHandler"/> chain; a handler of another kind must not follow redirects itself.</summary>
+    /// <exception cref="ArgumentException">The handler follows redirects and was used already.</exception>
+    public RystemEmailClient(HttpMessageHandler handler, RystemClientOptions options)
     {
-        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(handler);
+        settings = ClientSettings.From(options);
+        FollowNoRedirect(handler);
+        uploadPlaces = new(settings.UploadConcurrency);
+        owned = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        transport = new(owned, settings);
+    }
+
+    // For the registration in dependency injection, whose HttpClient the factory owns.
+    internal RystemEmailClient(HttpClient httpClient, RystemClientOptions options)
+    {
         settings = ClientSettings.From(options);
         uploadPlaces = new(settings.UploadConcurrency);
         transport = new(httpClient, settings);
@@ -38,6 +50,23 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     {
         AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     };
+
+    /// <summary>A send that followed a redirect would hand the message and its key to whoever the redirect names.</summary>
+    internal static void FollowNoRedirect(HttpMessageHandler? handler)
+    {
+        while (handler is DelegatingHandler delegating) handler = delegating.InnerHandler;
+        try
+        {
+            if (handler is SocketsHttpHandler { AllowAutoRedirect: true } sockets) sockets.AllowAutoRedirect = false;
+            if (handler is HttpClientHandler { AllowAutoRedirect: true } classic) classic.AllowAutoRedirect = false;
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ArgumentException(
+                "The handler follows redirects and was used already: set AllowAutoRedirect to false before its first request.",
+                nameof(handler), ex);
+        }
+    }
 
     /// <inheritdoc/>
     public async Task<SendReceipt> SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
