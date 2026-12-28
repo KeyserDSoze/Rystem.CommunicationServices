@@ -86,6 +86,16 @@ internal sealed class AttachmentMessages : IDisposable, IDkimSigningSnapshotStor
         return (await Signer.SignAsync(lease, unsigned, CancellationToken.None))!.Email;
     }
 
+    /// <summary>For the independent verifier (tools/dkim/verify-fixtures.py): the wire and the public DNS record only.</summary>
+    public void WriteFixture(string message, string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var prefix = Path.Combine(directory, "attachments");
+        File.Copy(message, prefix + ".eml", overwrite: true);
+        File.WriteAllText(prefix + ".owner", identity.TxtName);
+        File.WriteAllText(prefix + ".txt", snapshot.Key.PublicKey.TxtValue);
+    }
+
     /// <summary>The attachments of a delivered message, after its DKIM signature was checked with the published key.</summary>
     public IReadOnlyList<(string Name, string Type, long Length, string Sha256)> Verify(Stream message)
     {

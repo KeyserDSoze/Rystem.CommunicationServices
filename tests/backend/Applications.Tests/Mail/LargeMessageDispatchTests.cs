@@ -59,6 +59,7 @@ public sealed class LargeMessageDispatchTests(ITestOutputHelper output) : IDispo
         output.WriteLine($"Message of {wire} bytes; live managed memory grew by at most {peak} bytes ({samples} samples).");
         Assert.InRange(wire, 70_000_000, Business.Email.OutboundEmail.MaximumAttachmentMimeBytes);
         Assert.True(peak < 64 * 1024 * 1024, $"Live managed memory grew by {peak} bytes.");
+        if (Environment.GetEnvironmentVariable("DKIM_FIXTURE_DIR") is { } directory) lab.WriteFixture(received, directory);
         using var message = File.OpenRead(received);
         var attached = lab.Verify(message);
         Assert.Equal(attachments.Select(x => (x.Descriptor.FileName, x.Descriptor.MediaType, x.Descriptor.Length,

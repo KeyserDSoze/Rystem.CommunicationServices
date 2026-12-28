@@ -26,6 +26,26 @@ def check_names(directory):
         print(name + ": independent DKIM verification and sender name tamper control passed")
 
 
+def check_attachments(directory):
+    message = (directory / "attachments.eml").read_bytes()
+    owner = (directory / "attachments.owner").read_text().strip().encode("ascii") + b"."
+    txt = (directory / "attachments.txt").read_text().strip().encode("ascii")
+
+    def dnsfunc(request, timeout=5):
+        return txt if request.lower() == owner.lower() else None
+
+    if not dkim.verify(message, dnsfunc=dnsfunc, minkey=2048):
+        raise AssertionError("attachments: independent DKIM verification failed")
+    # One character of a file, halfway through the message.
+    at = message.index(b"\r\n", len(message) // 2) + 2
+    if message.index(b"\r\n", at) - at != 76:
+        raise AssertionError("attachments: no line of a file halfway through")
+    other = b"A" if message[at:at + 1] != b"A" else b"B"
+    if dkim.verify(message[:at] + other + message[at + 1:], dnsfunc=dnsfunc, minkey=2048):
+        raise AssertionError("attachments: file tamper control failed")
+    print(f"attachments: {len(message)} bytes independently verified; file tamper control passed")
+
+
 def check(directory):
     check_names(directory)
     for name in ("plain", "multipart"):
@@ -102,5 +122,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--smtp", action="store_true", help="require TLS and DSN capture fixtures")
+    parser.add_argument("--attachments", action="store_true", help="require the message with 50 MiB of files too")
     args = parser.parse_args()
     (check_smtp if args.smtp else check)(args.directory)
+    if args.attachments:
+        check_attachments(args.directory)
