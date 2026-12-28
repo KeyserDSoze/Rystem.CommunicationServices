@@ -111,9 +111,12 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         int[] ordinals;
         // The option is read apart from the claim, whose columns stay as they are; it is part of the fingerprint.
         (UnsubscribeRequest? Request, string? Link) unsubscribe = default;
-        // One batch is one transaction: what the claim is told holds for it alone.
-        await using (var command = source.CreateCommand(
-            "SELECT set_config('rystem.claim_skip', @skip, true); SELECT * FROM rystem_delivery_claim(@kinds)"))
+        // One batch is one transaction: what the claim is told holds for it alone. This store writes messages with
+        // files, so it asks for them.
+        await using (var command = source.CreateCommand("""
+            SELECT set_config('rystem.claim_files', 'true', true), set_config('rystem.claim_skip', @skip, true);
+            SELECT * FROM rystem_delivery_claim(@kinds)
+            """))
         {
             command.Parameters.AddWithValue("skip", string.Join(',', passedOver));
             command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());

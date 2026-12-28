@@ -469,6 +469,25 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_worker_that_does_not_ask_for_files_is_never_given_a_message_with_them()
+    {
+        await using var lab = await LabAsync();
+        var id = await lab.ReadyAsync(Bytes("for new workers"), "new.txt", "text/plain", "new");
+        var files = await AcceptedAsync(lab, "files", Body(lab, id));
+        var plain = await AcceptedAsync(lab, "plain", Body(lab));
+
+        // The claim as the worker of the release before makes it, which would fail a message it cannot write.
+        const string before = "SELECT message_id FROM rystem_delivery_claim(ARRAY[1])";
+        Assert.Equal(plain, await lab.Mail.ScalarAsync<Guid>(before));
+        Assert.Equal(Guid.Empty, await lab.Mail.ScalarAsync<Guid>(before));
+        Assert.Equal(("pending", 0), ((await lab.Mail.UnitAsync(files)).State, (await lab.Mail.UnitAsync(files)).Attempts));
+
+        IDeliveryStore store = lab.Mail.Store;
+        var lease = (await store.ClaimAsync([TransportKind.PlatformRelay], Ct))!;
+        Assert.Equal(files, lease.Reference.MessageId);
+    }
+
+    [Fact]
     public async Task Stored_content_that_is_gone_never_leaves()
     {
         await using var lab = await LabAsync();
