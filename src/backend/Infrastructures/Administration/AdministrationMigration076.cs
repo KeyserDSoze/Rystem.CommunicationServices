@@ -62,6 +62,15 @@ internal static class AdministrationMigration076
         );
         CREATE INDEX IF NOT EXISTS email_webhook_deliveries_open ON __SCHEMA__.email_webhook_deliveries
             (tenant_id, endpoint_id, (replay_id IS NOT NULL), next_attempt_at) WHERE state IN ('pending','in_progress');
+        -- What a claim and the backlog count look for, a range for each webhook, so that what waits costs them nothing:
+        -- new events, replayed ones and tests apart.
+        CREATE INDEX IF NOT EXISTS email_webhook_deliveries_live ON __SCHEMA__.email_webhook_deliveries
+            (tenant_id, endpoint_id, next_attempt_at) WHERE state = 'pending' AND replay_id IS NULL;
+        CREATE INDEX IF NOT EXISTS email_webhook_deliveries_replayed ON __SCHEMA__.email_webhook_deliveries
+            (tenant_id, endpoint_id, next_attempt_at) WHERE state = 'pending' AND replay_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS email_webhook_deliveries_tests ON __SCHEMA__.email_webhook_deliveries
+            (tenant_id, endpoint_id, next_attempt_at)
+            WHERE state IN ('pending','in_progress') AND event_type = 'webhook.test';
         CREATE INDEX IF NOT EXISTS email_webhook_deliveries_leased ON __SCHEMA__.email_webhook_deliveries
             (lease_until) WHERE state = 'in_progress';
         CREATE INDEX IF NOT EXISTS email_webhook_deliveries_list ON __SCHEMA__.email_webhook_deliveries
@@ -446,10 +455,11 @@ internal static class AdministrationMigration076
                 IF $1 IS NULL OR $1 NOT BETWEEN 30 AND 600 OR $2 IS NULL OR $2 NOT BETWEEN 1 AND 100 THEN RETURN; END IF;
                 -- One claim at a time, so that the bound of an endpoint holds across replicas.
                 PERFORM pg_advisory_xact_lock(hashtextextended('rystem.webhook:claim', 0));
-                -- A lease that ran out with no attempt left ends here.
-                UPDATE __SCHEMA__.email_webhook_deliveries d SET state = 'failed', completed_at = instant,
-                        lease_token = NULL, lease_until = NULL
-                    WHERE d.state = 'in_progress' AND d.lease_until <= instant AND d.attempts >= 10;
+                -- A lease that ran out goes back to wait, or ends here with no attempt left.
+                UPDATE __SCHEMA__.email_webhook_deliveries d SET
+                        state = CASE WHEN d.attempts >= 10 THEN 'failed' ELSE 'pending' END,
+                        completed_at = CASE WHEN d.attempts >= 10 THEN instant END, lease_token = NULL, lease_until = NULL
+                    WHERE d.state = 'in_progress' AND d.lease_until <= instant;
                 FOR taken IN
                     WITH running AS (
                         SELECT d.tenant_id, d.endpoint_id, count(*) AS amount FROM __SCHEMA__.email_webhook_deliveries d
@@ -461,14 +471,30 @@ internal static class AdministrationMigration076
                         FROM __SCHEMA__.email_webhook_endpoints w
                         LEFT JOIN running r ON r.tenant_id = w.tenant_id AND r.endpoint_id = w.id
                         CROSS JOIN LATERAL (
-                            SELECT d.tenant_id, d.id, d.replay_id IS NOT NULL AS replayed, d.next_attempt_at,
-                                row_number() OVER (ORDER BY d.replay_id IS NOT NULL, d.next_attempt_at) AS position
-                            FROM __SCHEMA__.email_webhook_deliveries d
-                            WHERE d.tenant_id = w.tenant_id AND d.endpoint_id = w.id AND d.state IN ('pending','in_progress')
-                                AND (d.state = 'pending' AND d.next_attempt_at <= instant
-                                    OR d.state = 'in_progress' AND d.lease_until <= instant)
-                                AND (w.state = 'active' OR d.event_type = 'webhook.test')
-                            ORDER BY d.replay_id IS NOT NULL, d.next_attempt_at
+                            SELECT c.tenant_id, c.id, c.replayed, c.next_attempt_at,
+                                row_number() OVER (ORDER BY c.replayed, c.next_attempt_at) AS position
+                            FROM (
+                                (SELECT d.tenant_id, d.id, false AS replayed, d.next_attempt_at
+                                    FROM __SCHEMA__.email_webhook_deliveries d
+                                    WHERE w.state = 'active' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                        AND d.state = 'pending' AND d.replay_id IS NULL AND d.next_attempt_at <= instant
+                                    ORDER BY d.next_attempt_at LIMIT 4)
+                                UNION ALL
+                                (SELECT d.tenant_id, d.id, true, d.next_attempt_at
+                                    FROM __SCHEMA__.email_webhook_deliveries d
+                                    WHERE w.state = 'active' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                        AND d.state = 'pending' AND d.replay_id IS NOT NULL AND d.next_attempt_at <= instant
+                                    ORDER BY d.next_attempt_at LIMIT 4)
+                                UNION ALL
+                                -- A webhook not active yet is sent its test and nothing else.
+                                (SELECT d.tenant_id, d.id, false, d.next_attempt_at
+                                    FROM __SCHEMA__.email_webhook_deliveries d
+                                    WHERE w.state = 'pending' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                        AND d.state = 'pending' AND d.event_type = 'webhook.test'
+                                        AND d.next_attempt_at <= instant
+                                    ORDER BY d.next_attempt_at LIMIT 4)
+                            ) c
+                            ORDER BY c.replayed, c.next_attempt_at
                             LIMIT greatest(4 - COALESCE(r.amount, 0), 0)) q
                         WHERE w.state <> 'disabled'),
                     picked AS (
@@ -479,8 +505,7 @@ internal static class AdministrationMigration076
                         JOIN picked p ON p.tenant_id = d.tenant_id AND p.id = d.id FOR UPDATE OF d SKIP LOCKED)
                     UPDATE __SCHEMA__.email_webhook_deliveries d SET state = 'in_progress', lease_token = gen_random_uuid(),
                             lease_until = instant + make_interval(secs => $1), attempts = d.attempts + 1
-                        FROM free f WHERE d.tenant_id = f.tenant_id AND d.id = f.id
-                            AND (d.state = 'pending' OR d.state = 'in_progress' AND d.lease_until <= instant)
+                        FROM free f WHERE d.tenant_id = f.tenant_id AND d.id = f.id AND d.state = 'pending'
                         RETURNING d.tenant_id, d.id, d.endpoint_id, d.event_id, d.event_type, d.occurred_at,
                             d.include_recipient, d.lease_token, d.attempts
                 LOOP
@@ -580,10 +605,28 @@ internal static class AdministrationMigration076
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $function$
             SELECT count(*) FROM (
-                SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
-                JOIN __SCHEMA__.email_webhook_endpoints w ON w.tenant_id = d.tenant_id AND w.id = d.endpoint_id
-                WHERE d.state IN ('pending','in_progress') AND (d.state = 'in_progress' OR d.next_attempt_at <= clock_timestamp())
-                    AND w.state <> 'disabled' AND (w.state = 'active' OR d.event_type = 'webhook.test')
+                (SELECT 1 FROM __SCHEMA__.email_webhook_endpoints w
+                    CROSS JOIN LATERAL (
+                        (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
+                            WHERE w.state = 'active' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                AND d.state = 'pending' AND d.replay_id IS NULL
+                                AND d.next_attempt_at <= statement_timestamp() LIMIT 100000)
+                        UNION ALL
+                        (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
+                            WHERE w.state = 'active' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                AND d.state = 'pending' AND d.replay_id IS NOT NULL
+                                AND d.next_attempt_at <= statement_timestamp() LIMIT 100000)
+                        UNION ALL
+                        (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
+                            WHERE w.state = 'pending' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
+                                AND d.state = 'pending' AND d.event_type = 'webhook.test'
+                                AND d.next_attempt_at <= statement_timestamp() LIMIT 100000)
+                    ) q
+                    WHERE w.state <> 'disabled')
+                UNION ALL
+                (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
+                    JOIN __SCHEMA__.email_webhook_endpoints w ON w.tenant_id = d.tenant_id AND w.id = d.endpoint_id
+                    WHERE d.state = 'in_progress' AND (w.state = 'active' OR w.state = 'pending' AND d.event_type = 'webhook.test'))
                 LIMIT 100000) due
             $function$;
 
