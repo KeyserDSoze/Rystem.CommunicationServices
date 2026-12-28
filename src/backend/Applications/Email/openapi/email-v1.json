@@ -93,7 +93,7 @@
             }
           },
           "409": {
-            "description": "Refused because of the idempotency key, a suppressed or unsubscribed recipient, or because the organization has no usable transport or hosted links are not set up.",
+            "description": "Refused because of the idempotency key, a suppressed or unsubscribed recipient, an attachment reference that cannot be used (`upload_unavailable`: unknown, expired, deleted, not ready, or of another key or sender) or that the organization requires to be scanned and was not (`attachment_scan_required`), or because the organization has no usable transport or hosted links are not set up.",
             "content": {
               "application/json": {
                 "schema": {
@@ -109,7 +109,7 @@
             "description": "The request body is not JSON."
           },
           "422": {
-            "description": "Nothing was accepted: more recipients than one message may have for this organization (`too_many_recipients`), or the content filter judged the message spam or abuse (`content_rejected`). Do not retry unchanged.",
+            "description": "Nothing was accepted: more recipients than one message may have for this organization (`too_many_recipients`), the content filter judged the message spam or abuse (`content_rejected`), more or larger attachments than the organization allows (`attachment_limit_exceeded`), or attachments are off for the organization or this deployment (`attachments_disabled`). Do not retry unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -869,6 +869,18 @@
             },
             "description": "Reply-To mailboxes. They need not be senders and are not recipients."
           },
+          "attachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/AttachmentReference"
+            },
+            "description": "Files sent with the message, in this order, each uploaded with POST /api/email/uploads by the same API key for the same sender. Null, empty and omitted are equivalent. The organization's attachment policy applies when the message is accepted."
+          },
           "subject": {
             "type": "string",
             "minLength": 1,
@@ -963,6 +975,18 @@
             },
             "description": "Reply-To mailboxes. They need not be senders and are not recipients."
           },
+          "attachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/AttachmentReference"
+            },
+            "description": "Files sent with the message, in this order, each uploaded with POST /api/email/uploads by the same API key for the same sender. Null, empty and omitted are equivalent. The organization's attachment policy applies when the message is accepted."
+          },
           "templateId": {
             "type": "string",
             "format": "uuid",
@@ -1055,7 +1079,9 @@
               "sender_domain_not_ready",
               "transport_not_configured",
               "recipient_unsubscribed",
-              "unsubscribe_unavailable"
+              "unsubscribe_unavailable",
+              "upload_unavailable",
+              "attachment_scan_required"
             ]
           }
         }
@@ -1176,7 +1202,9 @@
           "code": {
             "type": "string",
             "enum": [
-              "content_rejected"
+              "content_rejected",
+              "attachment_limit_exceeded",
+              "attachments_disabled"
             ]
           }
         }
@@ -1254,6 +1282,8 @@
               "permanent_failure",
               "recipient_suppressed",
               "expired",
+              "attachment_rejected",
+              "message_too_large",
               null
             ]
           },
@@ -1396,6 +1426,7 @@
               "transport_unavailable",
               "handoff_unknown",
               "complaint",
+              "attachment_rejected",
               null
             ]
           },
@@ -1523,6 +1554,7 @@
               "transport_unavailable",
               "handoff_unknown",
               "complaint",
+              "attachment_rejected",
               null
             ]
           },
@@ -1827,6 +1859,20 @@
               "content_storage_unavailable",
               "storage_capacity_exceeded"
             ]
+          }
+        }
+      },
+      "AttachmentReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "uploadId"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A ready upload of the same API key and sender."
           }
         }
       }

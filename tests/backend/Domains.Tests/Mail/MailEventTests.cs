@@ -28,7 +28,7 @@ public sealed class MailEventTests
             Enum.GetValues<MailEventType>().Where(MailEventTypes.IsFinal));
         Assert.Equal(["mailbox_unknown", "rejected", "domain_invalid", "null_mx", "message_too_large", "temporary",
             "throttled", "dns_unavailable", "connection_failed", "tls_policy", "expired", "authorization_denied",
-            "recipient_suppressed", "transport_unavailable", "handoff_unknown", "complaint"], MailEventTypes.Reasons);
+            "recipient_suppressed", "transport_unavailable", "handoff_unknown", "complaint", "attachment_rejected"], MailEventTypes.Reasons);
     }
 
     [Fact]

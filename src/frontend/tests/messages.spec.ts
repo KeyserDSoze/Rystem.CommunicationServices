@@ -285,6 +285,32 @@ test("the detail of a message shows what happened, in order, in both languages",
   await expect(rows.nth(2)).toContainText("Tornato come non recapitabile — Cc copy@example.org: l'indirizzo non esiste (550 5.1.1)");
 });
 
+test("a message stopped by its attachments says why, in both languages",async({page})=>{
+  const rejected=message(testId,"failed",{origin:"api_key",failure:"attachment_rejected",recipients:[recipient("failed")],
+    deliveries:[unit("failed",{attempts:1,reason:"attachment_rejected"})]});
+  const large=message(failedId,"failed",{origin:"api_key",failure:"message_too_large",recipients:[recipient("rejected",{replyCode:552,enhancedStatus:"5.3.4"})],
+    deliveries:[unit("rejected",{attempts:1,reason:"message_too_large",replyCode:552,enhancedStatus:"5.3.4"})]});
+  const scanning=message(purgedId,"pending",{origin:"api_key",recipients:[recipient("deferred")],
+    deliveries:[unit("pending",{attempts:1,reason:"scanner_unavailable",nextAttemptAt:"2026-12-24T09:01:00+00:00"})]});
+  const events={...rejected,events:[event(1,"email.failed",{recipientIndex:0,attempt:1,reason:"attachment_rejected"})]};
+  await portal(page,{list:[rejected,large,scanning],detail:[events]});
+  const first=page.getByTestId("message-"+testId),second=page.getByTestId("message-"+failedId),third=page.getByTestId("message-"+purgedId);
+  await first.getByRole("button",{name:"Details",exact:true}).click();
+  await expect(first).toContainText("The virus scanner found a threat in an attachment, so nothing was sent.");
+  await expect(first.getByTestId("timeline").getByRole("listitem")).toContainText("an attachment was found to be unsafe");
+  await second.getByRole("button",{name:"Details",exact:true}).click();
+  await expect(second).toContainText("The message is larger than the mail relay accepts.");
+  await third.getByRole("button",{name:"Details",exact:true}).click();
+  await expect(third).toContainText("The virus scanner cannot be reached. The message waits until the attachments are checked.");
+  await page.getByRole("button",{name:"Italiano",exact:true}).click();
+  await expect(third).toContainText("L’antivirus non è raggiungibile. Il messaggio attende che gli allegati vengano controllati.");
+  await second.getByRole("button",{name:"Dettagli",exact:true}).click();
+  await expect(second).toContainText("Il messaggio è più grande di quanto accetti il relay di posta.");
+  await first.getByRole("button",{name:"Dettagli",exact:true}).click();
+  await expect(first).toContainText("L’antivirus ha trovato una minaccia in un allegato: non è stato inviato nulla.");
+  await expect(first.getByTestId("timeline").getByRole("listitem")).toContainText("un allegato è risultato pericoloso");
+});
+
 test("an unknown kind of event is not shown",async({page})=>{
   await portal(page,{list:[accepted],detail:[{...accepted,events:[event(1,"email.opened")]}]});
   await page.getByTestId("message-"+testId).getByRole("button",{name:"Details",exact:true}).click();

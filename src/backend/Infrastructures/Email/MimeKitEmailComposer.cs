@@ -44,11 +44,18 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy, OutboundS
     }
 
     /// <summary>The message as it is sent. The content filter judges one written the same way before acceptance.</summary>
+    /// <param name="stubs">Files named in the message without their content.</param>
     internal static byte[] Write(string from,string? fromDisplayName,IEnumerable<string> to,IEnumerable<string> cc,
         IEnumerable<string> replyTo,EmailSubmission submission,string? listUnsubscribe,bool oneClick,
-        DateTimeOffset serverDate,string messageId)
+        DateTimeOffset serverDate,string messageId,IReadOnlyList<AttachmentDescriptor>? stubs=null)
     {
         using var message=Build(from,fromDisplayName,to,cc,replyTo,submission,listUnsubscribe,oneClick,serverDate,messageId);
+        if(stubs is { Count: >0 })
+        {
+            var mixed=new Multipart("mixed") { message.Body! };
+            message.Body=mixed;
+            foreach(var stub in stubs) mixed.Add(Attachment(stub,new MemoryStream()));
+        }
         message.Prepare(EncodingConstraint.SevenBit);
         using var output=new MemoryStream();
         message.WriteTo(StoredMime.Format(),output);
@@ -229,12 +236,14 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy, OutboundS
     }
 }
 
-/// <summary>An accepted request as it would be sent now. Its Message-ID and date are not the ones it will get.</summary>
+/// <summary>An accepted request as it would be sent now. Its Message-ID and date are not the ones it will get, and its
+/// attachments are empty: the filter judges their names and types, and the malware scanner their content.</summary>
 public sealed class MimeKitContentDraft : IContentDraft
 {
     public byte[] Write(EmailSubmission submission) => MimeKitEmailComposer.Write(submission.From,submission.SenderName,
         submission.Recipients,submission.Cc,submission.ReplyTo,submission,
         UnsubscribeHeaders.Value(submission.UnsubscribeUrl,submission.Unsubscribe?.Mailto),
         submission.UnsubscribeUrl is not null,DateTimeOffset.UtcNow,
-        Guid.NewGuid().ToString("N")+submission.From[submission.From.LastIndexOf('@')..]);
+        Guid.NewGuid().ToString("N")+submission.From[submission.From.LastIndexOf('@')..],
+        submission.Attachments.Select(x=>x.Descriptor!).ToArray());
 }

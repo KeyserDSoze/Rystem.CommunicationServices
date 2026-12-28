@@ -317,7 +317,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {auth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid), rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
                 INSERT INTO tenants(id,name) VALUES ('{tenant}','Synthetic public API'),('{foreignTenant}','Synthetic foreign tenant');
                 INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1),('{foreignTenant}',1);
@@ -574,7 +574,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                     rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
@@ -670,7 +670,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                     AddressedPayload(sender,cc:new[]{"Name <copy@example.org>"})
                 })
                     Assert.Equal(HttpStatusCode.BadRequest,await Status("invalid",invalid));
-                foreach(var invalid in new[]{full[..^1]+",\"cc\":[]}",full[..^1]+",\"Cc\":[]}",full[..^1]+",\"attachments\":[]}"})
+                foreach(var invalid in new[]{full[..^1]+",\"cc\":[]}",full[..^1]+",\"Cc\":[]}",full[..^1]+",\"attachment\":[]}",full[..^1]+",\"attachments\":{}}"})
                     Assert.Equal(HttpStatusCode.BadRequest,(await SubmitAddressed(client,secret,"invalid",invalid)).Status);
 
                 // An organization that has chosen no transport is refused (002-AC-02).
@@ -875,7 +875,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 await Execute($"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT USAGE ON SCHEMA {schema} TO {role};");
             await Execute($"""
                 GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
@@ -1024,7 +1024,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
             await using(var stale=new PostgresDeliveryStore(ConnectionFor(worker)))
                 await Assert.ThrowsAsync<InvalidOperationException>(()=>stale.ValidateAsync(runtime,tenantDatabase));
             await Execute($"GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker}");
-            await Execute($"GRANT EXECUTE ON FUNCTION rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue}");
+            await Execute($"GRANT EXECUTE ON FUNCTION rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue}");
 
             var names=new PostgresSenderStore(scoped,policy);
             Assert.Equal(DomainStatus.Success,(await names.SetDisplayNameAsync(actor,sender,0,"Upgraded Sender",CancellationToken.None)).Status);
@@ -1091,7 +1091,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
                 GRANT EXECUTE ON FUNCTION rystem_dkim_signing_snapshot(uuid,uuid),
                     rystem_dkim_signing_current(uuid,uuid,uuid,bigint,bigint) TO {signer};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                     rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_ingress_reserve(integer) TO {ingress};
@@ -1409,7 +1409,7 @@ public sealed class AdminHttpTests : PostgresHostFixture
                 GRANT EXECUTE ON FUNCTION rystem_api_key_feedback_resolve(uuid) TO {resolver};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_bounce_record(uuid,uuid,text,integer) TO {bounce};
                 GRANT EXECUTE ON FUNCTION {Mail.DeliveryLab.WorkerFunctions} TO {worker};
-                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+                GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
                 GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid), rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
                 """);
             string ConnectionFor(string role)=>new NpgsqlConnectionStringBuilder(ScopedConnection){Username=role,Password=password}.ConnectionString;

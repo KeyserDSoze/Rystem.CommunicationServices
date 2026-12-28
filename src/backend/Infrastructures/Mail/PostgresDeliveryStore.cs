@@ -27,7 +27,7 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         ("rystem_delivery_claim", 1), ("rystem_delivery_route", 4), ("rystem_delivery_begin", 8),
         ("rystem_delivery_complete", 10), ("rystem_delivery_release", 5), ("rystem_delivery_content", 4),
         ("rystem_delivery_return_path", 4), ("rystem_delivery_unsubscribe", 4), ("rystem_delivery_backlog", 1),
-        ("rystem_delivery_sending_announce", 1)
+        ("rystem_delivery_sending_announce", 1), ("rystem_delivery_attachments", 4), ("rystem_delivery_scan_record", 6)
     ];
     private static readonly (string Name, int Arguments)[] DeliveryHost =
     [
@@ -131,6 +131,8 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             var ccCount = reader.IsDBNull(25) ? 0 : reader.GetInt32(25);
             var replyTo = reader.IsDBNull(26) ? [] : reader.GetFieldValue<string[]>(26);
             var name = reader.IsDBNull(27) ? null : reader.GetString(27);
+            // Only a message with address roles can have attachments.
+            var files = mailbox || reader.IsDBNull(24) ? [] : await AttachmentsAsync(reference, ct);
             var submission = toCount >= 0 && ccCount >= 0 && toCount <= recipients.Length - ccCount
                 ? mailbox
                     ? EmailSubmission.TryCreateStored(fence.SenderId, fence.Address, recipients[..toCount],
@@ -140,6 +142,9 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
                         reader.GetString(18), recipients[toCount..(toCount + ccCount)], recipients[(toCount + ccCount)..], replyTo,
                         unsubscribe.Request)
                 : null;
+            if (files.Count > 0)
+                submission = files.Any(x => x is null) ? null : submission?.WithAttachments(files
+                    .Select(x => new SubmissionAttachment(x!.UploadId, x.Descriptor.Digest(), x.Descriptor)).ToArray());
             if (unsubscribe.Link is { } link) submission = submission?.WithUnsubscribeLink(link);
             if (submission is not null && string.Equals(submission.From, fence.Address, StringComparison.Ordinal) &&
                 string.Equals(name, SenderDisplayName.Normalize(name), StringComparison.Ordinal) &&
@@ -151,13 +156,43 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
                 CryptographicOperations.FixedTimeEquals(submission.CopyFingerprint(), reader.GetFieldValue<byte[]>(19)))
                 lease = new(reference, (TransportKind)reader.GetInt16(5), reader.GetInt32(6), ordinals,
                     new(new(reference.TenantId, reference.MessageId, reference.LeaseId),
-                        reader.GetFieldValue<DateTimeOffset>(4), reader.GetInt32(6), fence, submission, name));
+                        reader.GetFieldValue<DateTimeOffset>(4), reader.GetInt32(6), fence, submission, name))
+                { Attachments = files.Select(x => x!).ToArray() };
         }
         // Corrupt or noncanonical payload is never handed to a transport.
         if (lease is null)
             await CompleteAsync(reference, ordinals.Select(x => new RecipientResult(x, RecipientState.Failed)).ToArray(),
                 "permanent_failure", TimeSpan.Zero, ct);
         return lease;
+    }
+
+    /// <returns>Null in place of an attachment whose record no longer describes content.</returns>
+    private async Task<IReadOnlyList<DeliveryAttachment?>> AttachmentsAsync(DeliveryReference reference, CancellationToken ct)
+    {
+        await using var command = source.CreateCommand("SELECT * FROM rystem_delivery_attachments(@tenant,@message,@delivery,@lease)");
+        Bind(command, reference);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var files = new List<DeliveryAttachment?>();
+        while (await reader.ReadAsync(ct))
+        {
+            var upload = reader.GetGuid(0);
+            var descriptor = reader.IsDBNull(1) || reader.IsDBNull(5) ? null : AttachmentDescriptor.TryCreate(
+                reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4));
+            files.Add(descriptor is null ? null : new(upload, descriptor, new(new(reference.TenantId, upload),
+                descriptor.Length, descriptor.Sha256, reader.GetFieldValue<byte[]>(5)), reader.GetBoolean(6)));
+        }
+        return files;
+    }
+
+    public async Task<bool> RecordScanAsync(DeliveryReference reference, Guid uploadId, bool infected, CancellationToken ct)
+    {
+        EnsureValidated();
+        await using var command = source.CreateCommand(
+            "SELECT rystem_delivery_scan_record(@tenant,@message,@delivery,@lease,@upload,@infected)");
+        Bind(command, reference);
+        command.Parameters.AddWithValue("upload", uploadId);
+        command.Parameters.AddWithValue("infected", infected);
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 
     private async Task<(UnsubscribeRequest?, string?)> UnsubscribeAsync(DeliveryReference reference, CancellationToken ct)

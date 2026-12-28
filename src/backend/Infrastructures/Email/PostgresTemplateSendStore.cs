@@ -75,6 +75,8 @@ public sealed partial class PostgresEmailOutboxStore : ITemplateSendStore
         }
         catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed)
         { return new(TemplatedSendStatus.ContentUnchecked); }
+        catch (PostgresException ex) when (AttachmentRefusal(ex) is { } unfit)
+        { return new(Enum.Parse<TemplatedSendStatus>(unfit.ToString())); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(TemplatedSendStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(TemplatedSendStatus.ServiceArchived); }
         catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)

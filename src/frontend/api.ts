@@ -1012,7 +1012,7 @@ export const eventTypes=["email.accepted","email.relayed","email.delivered","ema
   "email.uncertain","email.complained"] as const;
 export const eventReasons=["mailbox_unknown","rejected","domain_invalid","null_mx","message_too_large","temporary","throttled",
   "dns_unavailable","connection_failed","tls_policy","expired","authorization_denied","recipient_suppressed","transport_unavailable",
-  "handoff_unknown","complaint"] as const;
+  "handoff_unknown","complaint","attachment_rejected"] as const;
 export interface MessageEvent {sequence:number;type:typeof eventTypes[number];occurredAt:string;recipientIndex:number|null;
   smtpCode:number|null;enhancedStatus:string|null;reason:typeof eventReasons[number]|null}
 export interface MessagePage {items:Message[];next:string|null}

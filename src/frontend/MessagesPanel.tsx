@@ -31,10 +31,12 @@ const reasons:Record<string,TextKey>={authorization_denied:"whyAuthorizationDeni
   dns_failed:"whyDnsFailed",address_not_allowed:"whyAddressNotAllowed",tls_failed:"whyTlsFailed",auth_failed:"whyAuthFailed",
   connect_failed:"whyConnectFailed",timeout:"whyTimeout",dsn_unsupported:"whyDsnUnsupported",
   // Messages sent from mail programs, which are kept in the content store until they leave.
-  content_unavailable:"whyContentUnavailable",content_unreadable:"whyContentUnreadable",encoding_unsupported:"whyEncodingUnsupported"};
+  content_unavailable:"whyContentUnavailable",content_unreadable:"whyContentUnreadable",encoding_unsupported:"whyEncodingUnsupported",
+  // Attachments.
+  attachment_rejected:"whyAttachmentRejected",scanner_unavailable:"whyScannerUnavailable",message_too_large:"whyRelayTooLarge"};
 // Problems with the relay itself: whoever owns that relay can repair them.
 const relayReasons=["credential_unavailable","connection_lost","relay_reply","dns_failed","address_not_allowed","tls_failed",
-  "auth_failed","connect_failed","timeout","dsn_unsupported"];
+  "auth_failed","connect_failed","timeout","dsn_unsupported","message_too_large"];
 // The same words mean something else when there is no relay between the platform and the recipient.
 const directReasons:Record<string,TextKey>={direct_disabled:"whyDirectDisabled",direct_paused:"whyDirectPaused",
   no_sending_address:"whyNoSendingAddress",sender_domain_not_ready:"whySenderDomainNotReady",rate_limited:"whyRateLimited",
@@ -115,7 +117,7 @@ const eventReasonNames:Record<NonNullable<api.MessageEvent["reason"]>,TextKey>={
   domain_invalid:"evrDomain",null_mx:"evrNullMx",message_too_large:"evrTooLarge",temporary:"evrTemporary",throttled:"evrThrottled",
   dns_unavailable:"evrDns",connection_failed:"evrConnection",tls_policy:"evrTls",expired:"evrExpired",
   authorization_denied:"evrAuthorization",recipient_suppressed:"evrSuppressed",transport_unavailable:"evrTransport",
-  handoff_unknown:"evrHandoff",complaint:"evrComplaint"};
+  handoff_unknown:"evrHandoff",complaint:"evrComplaint",attachment_rejected:"evrAttachment"};
 /** What happened to the message and to each recipient, oldest first. */
 function Timeline({message,words}:{message:api.Message;words:Words}){
   const {t,when}=words;

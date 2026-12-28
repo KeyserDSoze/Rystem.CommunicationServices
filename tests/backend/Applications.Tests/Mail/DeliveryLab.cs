@@ -22,13 +22,14 @@ internal sealed class DeliveryLab : IAsyncDisposable
         + "rystem_delivery_complete(uuid,uuid,uuid,uuid,integer[],integer[],integer[],text[],text,double precision), "
         + "rystem_delivery_release(uuid,uuid,uuid,uuid,double precision), rystem_delivery_content(uuid,uuid,uuid,uuid), "
         + "rystem_delivery_return_path(uuid,uuid,uuid,uuid), rystem_delivery_unsubscribe(uuid,uuid,uuid,uuid), "
-        + "rystem_delivery_backlog(integer[]), rystem_delivery_sending_announce(integer)";
+        + "rystem_delivery_backlog(integer[]), rystem_delivery_sending_announce(integer), "
+        + "rystem_delivery_attachments(uuid,uuid,uuid,uuid), rystem_delivery_scan_record(uuid,uuid,uuid,uuid,uuid,boolean)";
     public const string HostFunctions = WorkerFunctions + ", rystem_delivery_reserve(uuid,uuid,uuid,uuid,text,text[]), "
         + "rystem_delivery_finish(uuid,uuid,uuid,uuid,text,boolean), rystem_delivery_heartbeat(text,text[],integer[]), "
         + "rystem_delivery_preflight_claim(text,text[]), rystem_delivery_preflight_complete(text,uuid,bigint,bigint,jsonb), "
         + "rystem_delivery_direct_ready(text,text[])";
     public const string EnqueueFunctions = "rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), "
-        + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer)";
+        + "rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[])";
     public const string RelayPassword = "synthetic-relay-password";
     private readonly List<string> roles = [];
     private readonly List<IAsyncDisposable> stores = [];
@@ -42,6 +43,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
     private EmailOutboxService outbox = null!;
     private PostgresApiKeySendAuthorizationStore authorization = null!;
     private CurrentDkimSigner signer = null!;
+    private PostgresDkimSigningStore signing = null!;
     private Guid apiKey;
 
     public Guid TenantId { get; } = Guid.NewGuid();
@@ -116,7 +118,7 @@ internal sealed class DeliveryLab : IAsyncDisposable
         Store = Track(new PostgresDeliveryStore(WorkerConnection));
         SecondStore = Track(new PostgresDeliveryStore(WorkerConnection));
         SigningConnection = signingRole;
-        var signing = Track(new PostgresDkimSigningStore(signingRole));
+        signing = Track(new PostgresDkimSigningStore(signingRole));
         await authorization.ValidateAsync(source, database, Ct);
         await enqueue.ValidateAsync(source, database, Ct);
         await Store.ValidateAsync(source, database, Ct);
@@ -225,6 +227,8 @@ internal sealed class DeliveryLab : IAsyncDisposable
 
     public IOutboxDkimSigner Signer => signer;
     public CurrentDkimSigner CurrentSigner => signer;
+    /// <summary>A signer that can write large messages into this spool.</summary>
+    public CurrentDkimSigner SpooledSigner(OutboundSpool spool) => new(signing, new DkimMimeSigner(dkim), policy, spool);
 
     public async Task<DkimHandoffRevision> RevisionAsync() => new(TenantId, DomainId, DkimKeyId,
         await ScalarAsync<long>($"SELECT authorization_version FROM email_domains WHERE id='{DomainId}'"),

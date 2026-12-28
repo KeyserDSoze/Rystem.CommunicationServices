@@ -84,7 +84,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             GRANT EXECUTE ON FUNCTION rystem_api_key_auth_lookup(uuid),rystem_api_key_auth_current(uuid,uuid) TO {keyauth};
             GRANT EXECUTE ON FUNCTION rystem_api_key_send_snapshot(uuid,uuid,uuid),
                 rystem_api_key_send_current(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint) TO {sendauth};
-            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer) TO {enqueue};
+            GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_enqueue(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,text[],text,text,text,integer,integer,integer,text[],smallint,text,text,bytea), rystem_api_key_unsubscribe_base(), rystem_api_key_unsubscribe(bytea), rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer), rystem_api_key_content_refused(uuid,uuid), rystem_api_key_content_precheck(uuid,uuid,uuid,integer), rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[]) TO {enqueue};
             GRANT EXECUTE ON FUNCTION rystem_api_key_outbox_status(uuid,uuid,uuid), rystem_api_key_outbox_recipients(uuid,uuid,uuid),
                 rystem_api_key_outbox_events(uuid,uuid,uuid,integer,integer) TO {status};
             GRANT EXECUTE ON FUNCTION {Outbound.AttachmentLab.UploadFunctions} TO {roles[5]};
@@ -293,6 +293,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         complete["templateVersion"] = 1;
         foreach (var name in new[] { "cc", "bcc", "replyTo" })
             complete[name] = new JsonArray(name + "@example.org");
+        complete["attachments"] = new JsonArray();
         complete["unsubscribe"] = Custom();
         // The inline members are listed only as null.
         string[] inlineOnly = ["subject", "textBody", "htmlBody"];
@@ -348,6 +349,7 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         full["cc"] = new JsonArray("copy@example.org");
         full["bcc"] = new JsonArray("hidden@example.org");
         full["replyTo"] = new JsonArray("replies@example.org");
+        full["attachments"] = new JsonArray();
         full["unsubscribe"] = Custom();
         Assert.Equal(properties.Keys.Order(), full.Select(x => x.Key).Order());
         Assert.Equal(HttpStatusCode.Accepted, await Probe(full));
@@ -367,9 +369,17 @@ public sealed class OpenApiContractTests : IAsyncLifetime
         Assert.Equal(AttachmentDescriptor.MaximumFileNameBytes,
             Value(headers.Single(x => x["name"]!.GetValue<string>() == "Rystem-File-Name")["schema"]!, "x-maxUtf8Bytes"));
 
-        var unknown = Request();
-        unknown["attachments"] = new JsonArray();
-        Assert.Equal(HttpStatusCode.BadRequest, await Probe(unknown));
+        Assert.Equal(EmailSubmission.MaximumAttachments, Value(properties["attachments"], "maxItems"));
+        var attachment = Resolve(document, properties["attachments"]["items"]!);
+        Assert.Equal(["uploadId"], Strings(attachment["required"]!));
+        Assert.False(attachment["additionalProperties"]!.GetValue<bool>());
+        foreach (var reference in new JsonNode[] { new JsonObject { ["uploadId"] = "nope" },
+            new JsonObject { ["uploadId"] = Guid.NewGuid(), ["name"] = "x" }, new JsonObject() })
+        {
+            var bad = Request();
+            bad["attachments"] = new JsonArray(reference);
+            Assert.Equal(HttpStatusCode.BadRequest, await Probe(bad));
+        }
 
         async Task Boundary(string name, Func<int, JsonNode> value, int limit)
         {
@@ -550,7 +560,8 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             "state='sent',lease_id=NULL,lease_until=NULL,completed_at=clock_timestamp()",
             "state='uncertain',failure_code='handoff_unknown'",
             "state='failed',failure_code='retry_exhausted'", "failure_code='authorization_denied'",
-            "failure_code='permanent_failure'", "failure_code='recipient_suppressed'", "failure_code='expired'"
+            "failure_code='permanent_failure'", "failure_code='recipient_suppressed'", "failure_code='expired'",
+            "failure_code='attachment_rejected'", "failure_code='message_too_large'"
         })
         {
             await Execute($"UPDATE email_outbox SET {update} WHERE id='{id}'; DELETE FROM email_api_key_ingress_budget;");
@@ -746,6 +757,25 @@ public sealed class OpenApiContractTests : IAsyncLifetime
                 await Posted(failing, Upload("unwritable"), HttpStatusCode.ServiceUnavailable);
             }
             finally { File.Delete(blocked); }
+
+            // Sending what was uploaded.
+            async Task Attach(HttpClient through, string key, Guid upload, HttpStatusCode expected)
+            {
+                await Execute("DELETE FROM email_api_key_ingress_budget; DELETE FROM email_send_key_budget");
+                var request = Request();
+                request["attachments"] = new JsonArray(new JsonObject { ["uploadId"] = upload });
+                await Post(await Send(through, HttpMethod.Post, Messages, secret, key, Json(request)), expected);
+            }
+            await Attach(target, "attached", file, HttpStatusCode.Accepted);
+            await Attach(target, "unknown-upload", Guid.NewGuid(), HttpStatusCode.Conflict);
+            await Attach(client, "attachments-off", file, HttpStatusCode.UnprocessableEntity);
+            await Execute($"UPDATE email_uploads SET scan_verdict='not_scanned' WHERE id='{file}'");
+            await Attach(target, "unscanned-upload", file, HttpStatusCode.Conflict);
+            await Execute($"UPDATE email_uploads SET scan_verdict='clean' WHERE id='{file}'; "
+                + "INSERT INTO email_attachment_policies(tenant_id,malware_scan,max_attachments,max_attachment_bytes,max_total_bytes,version) "
+                + "SELECT tenant_id,'required',20,1,1,1 FROM administrators WHERE username='contract'");
+            await Attach(target, "over-limit", file, HttpStatusCode.UnprocessableEntity);
+            await Execute("DELETE FROM email_attachment_policies");
 
             await Read("get", target, file, HttpStatusCode.OK);
             foreach (var method in new[] { "get", "delete" })

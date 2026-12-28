@@ -8,7 +8,9 @@ public enum TemplatedSendStatus
     Denied, New, Enqueued, Duplicate, Conflict, Throttled, CapacityExceeded, RecipientSuppressed, TransportNotConfigured,
     Unavailable, InvalidVariables, MissingVariable, InvalidVariable, RenderedTooLarge, RenderedEmpty, InvalidSubject, SenderDomainNotReady,
     RecipientUnsubscribed, UnsubscribeUnavailable, SubscriptionInactive, ServiceArchived, SendingRefused, ContentRejected,
-    ContentUnchecked }
+    ContentUnchecked, UploadUnavailable, AttachmentsDisabled,
+    AttachmentLimitExceeded, AttachmentScanRequired
+}
 
 /// <summary>Variable is a name path of the template, never a value.</summary>
 public sealed record TemplatedSendResult(TemplatedSendStatus Status, Guid? MessageId = null, int? Version = null,
@@ -20,7 +22,7 @@ public sealed record PublishedTemplate(int Version, TemplateSource Source)
 }
 
 /// <summary>The send side of templates, available to the role that enqueues mail.</summary>
-public interface ITemplateSendStore
+public interface ITemplateSendStore : IUploadReferences
 {
     /// <summary>New when the idempotency key is unused; decided without reading any template.</summary>
     Task<TemplatedSendResult> ReplayAsync(ApiKeySendFence fence, string idempotencyKey, byte[] requestFingerprint,

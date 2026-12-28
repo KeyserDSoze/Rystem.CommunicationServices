@@ -7,5 +7,6 @@ GRANT EXECUTE ON FUNCTION
     rystem.rystem_api_key_unsubscribe(bytea),
     rystem.rystem_api_key_outbox_replay(uuid,uuid,uuid,uuid,text,text,bigint,bigint,bigint,uuid,bigint,text,bytea,integer),
     rystem.rystem_api_key_content_refused(uuid,uuid),
-    rystem.rystem_api_key_content_precheck(uuid,uuid,uuid,integer)
+    rystem.rystem_api_key_content_precheck(uuid,uuid,uuid,integer),
+    rystem.rystem_api_key_upload_resolve(uuid,uuid,uuid,uuid[])
 TO rystem_outbox_enqueue;

@@ -18,9 +18,11 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
     // With templates enabled the same login also holds the three template functions, and never otherwise.
     private readonly string[] functions = templates
         ? ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
-            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck", "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck", "rystem_api_key_upload_resolve",
+            "rystem_api_key_outbox_template_replay", "rystem_api_key_outbox_template_read", "rystem_api_key_outbox_template_enqueue"]
         : ["rystem_api_key_outbox_enqueue", "rystem_api_key_unsubscribe_base", "rystem_api_key_unsubscribe",
-            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck"];
+            "rystem_api_key_outbox_replay", "rystem_api_key_content_refused", "rystem_api_key_content_precheck",
+            "rystem_api_key_upload_resolve"];
 
     public PostgresEmailOutboxStore(string connectionString, bool templates = false)
         : this(NpgsqlDataSource.Create(connectionString), templates) { }
@@ -56,7 +58,8 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
                         WHEN 'rystem_api_key_outbox_template_enqueue' THEN 28 WHEN 'rystem_api_key_unsubscribe_base' THEN 0
                         WHEN 'rystem_api_key_unsubscribe' THEN 1 WHEN 'rystem_api_key_outbox_replay' THEN 14
                         WHEN 'rystem_api_key_content_refused' THEN 2
-                        WHEN 'rystem_api_key_content_precheck' THEN 4 ELSE 13 END),false)
+                        WHEN 'rystem_api_key_content_precheck' THEN 4 WHEN 'rystem_api_key_upload_resolve' THEN 4
+                        ELSE 13 END),false)
                     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
                     WHERE n.nspname=current_schema() AND p.proname=ANY(@functions))
                 AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -84,6 +87,7 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
         NpgsqlDataReader opened;
         try { opened = await ContentSql.ExecuteAsync(command,submission,ct); }
         catch (PostgresException ex) when (ex.SqlState == ContentSql.SenderRenamed) { return new(OutboxEnqueueStatus.ContentUnchecked); }
+        catch (PostgresException ex) when (AttachmentRefusal(ex) is { } unfit) { return new(unfit); }
         catch (PostgresException ex) when (ex.SqlState == SubscriptionInactive) { return new(OutboxEnqueueStatus.SubscriptionInactive); }
         catch (PostgresException ex) when (ex.SqlState == ServiceAreas.Archived) { return new(OutboxEnqueueStatus.ServiceArchived); }
         catch (PostgresException ex) when (SendingSql.Refusal(ex) is { } refusal)
@@ -104,6 +108,33 @@ public sealed partial class PostgresEmailOutboxStore(NpgsqlDataSource dataSource
             12 => new(OutboxEnqueueStatus.UnsubscribeUnavailable),
             _ => new(OutboxEnqueueStatus.Denied)
         };
+    }
+
+    /// <summary>Raised by the database when the uploads of a new message may not be sent (001).</summary>
+    private static OutboxEnqueueStatus? AttachmentRefusal(PostgresException error) => error.SqlState switch
+    {
+        "RY440" => OutboxEnqueueStatus.UploadUnavailable,
+        "RY441" => OutboxEnqueueStatus.AttachmentsDisabled,
+        "RY442" => OutboxEnqueueStatus.AttachmentLimitExceeded,
+        "RY443" => OutboxEnqueueStatus.AttachmentScanRequired,
+        _ => null
+    };
+
+    public async Task<IReadOnlyList<SubmissionAttachment>?> ResolveUploadsAsync(ApiKeySendFence fence,
+        IReadOnlyList<Guid> uploads,CancellationToken ct)
+    {
+        if (!validated) throw new InvalidOperationException("Outbox enqueue database role has not been validated.");
+        await using var command = source.CreateCommand("SELECT * FROM rystem_api_key_upload_resolve(@tenant,@key,@sender,@uploads)");
+        command.Parameters.AddWithValue("tenant",fence.TenantId);
+        command.Parameters.AddWithValue("key",fence.KeyId);
+        command.Parameters.AddWithValue("sender",fence.SenderId);
+        command.Parameters.AddWithValue("uploads",NpgsqlDbType.Array | NpgsqlDbType.Uuid,uploads.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var found = new List<SubmissionAttachment>(uploads.Count);
+        while (await reader.ReadAsync(ct))
+            found.Add(new(reader.GetGuid(0),reader.GetFieldValue<byte[]>(1),reader.IsDBNull(2) ? null
+                : AttachmentDescriptor.TryCreate(reader.GetString(2),reader.GetString(3),reader.GetInt64(4),reader.GetString(5))));
+        return found.Select(x => x.UploadId).SequenceEqual(uploads) ? found : null;
     }
 
     public async Task<OutboxEnqueueResult?> ReplayAsync(ApiKeySendFence fence,EmailSubmission submission,CancellationToken ct)

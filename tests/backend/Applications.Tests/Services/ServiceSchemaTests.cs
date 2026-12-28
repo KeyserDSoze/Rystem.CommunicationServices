@@ -27,8 +27,8 @@ public sealed class ServiceSchemaTests : ServiceSchemaFixture
         await using var source = NpgsqlDataSource.Create(ScopedConnection);
         await new PostgresAdministratorStore(source).MigrateAsync();
 
-        Assert.Equal(78, PostgresAdministratorStore.SchemaVersion);
-        Assert.Equal(78, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
+        Assert.Equal(79, PostgresAdministratorStore.SchemaVersion);
+        Assert.Equal(79, await Scalar("SELECT max(version) FROM rystem_schema_migrations"));
         Assert.Equal("Acme:true,Idle:true", await Scalar("""
             SELECT string_agg(s.name||':'||s.is_default, ',' ORDER BY s.name) FROM organization_services s
             """));

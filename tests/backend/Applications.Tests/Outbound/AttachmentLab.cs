@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -42,6 +43,8 @@ internal sealed class AttachmentLab : IAsyncDisposable
     public HttpClient Client { get; private set; } = null!;
     public IReadOnlyCollection<string> Logs => logs.Lines;
     public IServiceProvider Services => hosts[0].Services;
+    public IConfiguration Configuration => new ConfigurationBuilder()
+        .AddInMemoryCollection(settings.ToDictionary(x => x.Key, x => (string?)x.Value)).Build();
 
     public static async Task<AttachmentLab> CreateAsync(string scopedConnection, string schema,
         params (string Key, string? Value)[] changes)

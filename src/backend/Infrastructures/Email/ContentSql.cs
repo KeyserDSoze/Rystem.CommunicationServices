@@ -4,7 +4,8 @@ using Rystem.CommunicationServices.Domains.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Email;
 
-/// <summary>Tells the acceptance what the content filter saw, in settings of its own transaction (015).</summary>
+/// <summary>Tells the acceptance what the content filter saw (015) and which uploads the message refers to (001), in
+/// settings of its own transaction.</summary>
 internal static class ContentSql
 {
     /// <summary>Raised by the database when the sender was renamed while the message was judged.</summary>
@@ -13,15 +14,24 @@ internal static class ContentSql
     public static async Task<NpgsqlDataReader> ExecuteAsync(NpgsqlCommand command, EmailSubmission submission,
         CancellationToken ct)
     {
-        if (submission.ContentCheck == ContentCheck.None) return await command.ExecuteReaderAsync(ct);
+        var settings = new List<string>();
+        if (submission.ContentCheck != ContentCheck.None)
+        {
+            var judged = submission.ContentCheck == ContentCheck.Judged;
+            settings.Add("set_config('rystem.content_sender_name',@content_name,true)");
+            settings.Add("set_config('rystem.content_unchecked',@content_unchecked,true)");
+            command.Parameters.AddWithValue("content_name", judged ? "n" + submission.SenderName : "");
+            command.Parameters.AddWithValue("content_unchecked", judged ? "" : "true");
+        }
+        // The uploads of the message, which the database links as it stores it.
+        if (submission.Attachments.Count > 0)
+        {
+            settings.Add("set_config('rystem.attachments',@attachments,true)");
+            command.Parameters.AddWithValue("attachments", string.Join(',', submission.Attachments.Select(x => x.UploadId)));
+        }
+        if (settings.Count == 0) return await command.ExecuteReaderAsync(ct);
         // One batch is one transaction.
-        command.CommandText = """
-            SELECT set_config('rystem.content_sender_name',@content_name,true),
-                set_config('rystem.content_unchecked',@content_unchecked,true);
-            """ + command.CommandText;
-        var judged = submission.ContentCheck == ContentCheck.Judged;
-        command.Parameters.AddWithValue("content_name", judged ? "n" + submission.SenderName : "");
-        command.Parameters.AddWithValue("content_unchecked", judged ? "" : "true");
+        command.CommandText = "SELECT " + string.Join(",", settings) + "; " + command.CommandText;
         var reader = await command.ExecuteReaderAsync(ct);
         await PassSettingsAsync(reader, ct);
         return reader;

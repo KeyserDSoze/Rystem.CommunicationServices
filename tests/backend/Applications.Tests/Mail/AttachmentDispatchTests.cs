@@ -108,6 +108,19 @@ public sealed class AttachmentDispatchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scan_that_takes_longer_than_the_preparation_is_the_scanner_being_unavailable()
+    {
+        DeliveryAttachment[] files = [await lab.StoreAsync("data.bin", "application/octet-stream", new byte[5], scanPending: true)];
+        var store = new ScriptedStore(lab, files);
+        await using var peer = new FakeSmtpPeer();
+
+        Assert.Equal(DispatchCycleResult.RetryRecorded, await Run(store, peer, new Stuck()));
+
+        Assert.Equal("scanner_unavailable", store.Reason);
+        Assert.Equal(0, peer.Connections);
+    }
+
+    [Fact]
     public async Task A_lease_whose_attachments_are_not_those_of_the_message_is_never_sent()
     {
         DeliveryAttachment[] files = [await lab.StoreAsync("data.bin", "application/octet-stream", new byte[5])];
@@ -156,6 +169,14 @@ public sealed class AttachmentDispatchTests : IDisposable
             return outcome;
         }
 
+        public Task<bool> PingAsync(CancellationToken ct) => Task.FromResult(true);
+    }
+
+    // Cancelled by the preparation budget, as a scanner that does not answer in time is.
+    private sealed class Stuck : IContentScanner
+    {
+        public Task<ContentScanOutcome> ScanAsync(Stream content, CancellationToken ct) =>
+            throw new OperationCanceledException();
         public Task<bool> PingAsync(CancellationToken ct) => Task.FromResult(true);
     }
 

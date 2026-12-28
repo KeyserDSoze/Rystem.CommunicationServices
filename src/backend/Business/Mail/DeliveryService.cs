@@ -245,6 +245,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     {
         (OutboundEmail?, RecipientState, string) Waits(string reason) => (null, RecipientState.Deferred, reason);
         if (content is null) return Waits("content_unavailable");
+        var scanning = false;
         try
         {
             foreach (var file in lease.Attachments.Where(x => x.ScanPending))
@@ -252,7 +253,11 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                 var outcome = ContentScanOutcome.Unavailable;
                 if (scanner is not null)
                     await using (var stored = await content.OpenReadAsync(file.Content, 0, ct))
+                    {
+                        scanning = true;
                         outcome = await scanner.ScanAsync(stored, ct);
+                        scanning = false;
+                    }
                 if (outcome == ContentScanOutcome.Unavailable) return Waits("scanner_unavailable");
                 var infected = outcome == ContentScanOutcome.Infected;
                 await store.RecordScanAsync(lease.Reference, file.UploadId, infected, ct);
@@ -264,8 +269,10 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
             return email is null ? (null, RecipientState.Failed, "permanent_failure") : (email, default, "");
         }
         catch (ContentIntegrityException) { return Waits("content_unreadable"); }
-        // The store, the disk of the spool or the time: none of them says anything about the message.
-        catch (Exception) { return Waits("content_unavailable"); }
+        catch (ContentUnavailableException) { return Waits("content_unavailable"); }
+        // A scan that outlasts the preparation. Otherwise the store, the disk of the spool or the time: none of them says
+        // anything about the message.
+        catch (Exception) { return Waits(scanning ? "scanner_unavailable" : "content_unavailable"); }
     }
 
     private sealed class Emails : IDisposable

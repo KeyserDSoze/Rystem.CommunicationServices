@@ -18,7 +18,7 @@ public static class PublicEmailEndpoints
     /// <summary>Every member the submission parser accepts; the published description must list the same set.</summary>
     public static readonly IReadOnlySet<string> RequestProperties=new HashSet<string>(StringComparer.Ordinal)
         {"senderId","from","recipients","cc","bcc","replyTo","subject","textBody","htmlBody",
-            "templateId","templateVersion","variables","unsubscribe"};
+            "templateId","templateVersion","variables","unsubscribe","attachments"};
     // Hand-maintained and held to the implementation by OpenApiContractTests.
     private static readonly byte[] Description=ReadDescription();
 
@@ -89,6 +89,7 @@ public static class PublicEmailEndpoints
         EmailSubmission? submission;
         TemplatedSendRequest? templated;
         bool invalidUnsubscribe;
+        IReadOnlyList<Guid> uploads;
         try
         {
             var count=0;
@@ -103,7 +104,7 @@ public static class PublicEmailEndpoints
             _=new UTF8Encoding(false,true).GetCharCount(bytes.AsSpan(0,count));
             // Deep enough for variables past their bound to be named as such.
             using var document=JsonDocument.Parse(bytes.AsMemory(0,count),new JsonDocumentOptions{MaxDepth=32});
-            (submission,templated,invalidUnsubscribe)=ParseSubmission(document.RootElement,key!);
+            (submission,templated,invalidUnsubscribe,uploads)=ParseSubmission(document.RootElement,key!);
         }
         catch(JsonException) { return Results.BadRequest(); }
         catch(DecoderFallbackException) { return Results.BadRequest(); }
@@ -122,7 +123,7 @@ public static class PublicEmailEndpoints
             if(sent.Refusal is { } held) budget.Refused(held.Reason);
             return Templated(http,sent);
         }
-        var result=await outbox.EnqueueAsync(fence,submission!,ct);
+        var result=await outbox.EnqueueAsync(fence,submission!,uploads,ct);
         if(result.Refusal is { } refusal) budget.Refused(refusal.Reason);
         switch(result.Status)
         {
@@ -164,6 +165,15 @@ public static class PublicEmailEndpoints
                 return Results.Conflict(new {code="idempotency_conflict"});
             case OutboxEnqueueStatus.RecipientSuppressed:
                 return Results.Conflict(new {code="recipient_suppressed"});
+            // One code for every reference that cannot be used, whatever the reason.
+            case OutboxEnqueueStatus.UploadUnavailable:
+                return Results.Conflict(new {code="upload_unavailable"});
+            case OutboxEnqueueStatus.AttachmentScanRequired:
+                return Results.Conflict(new {code="attachment_scan_required"});
+            case OutboxEnqueueStatus.AttachmentLimitExceeded:
+                return Results.Json(new {code="attachment_limit_exceeded"},statusCode:StatusCodes.Status422UnprocessableEntity);
+            case OutboxEnqueueStatus.AttachmentsDisabled:
+                return Results.Json(new {code="attachments_disabled"},statusCode:StatusCodes.Status422UnprocessableEntity);
             // Nothing of the message or of the rules that judged it is answered (015).
             case OutboxEnqueueStatus.ContentRejected:
                 return Results.Json(new {code="content_rejected"},statusCode:StatusCodes.Status422UnprocessableEntity);
@@ -237,14 +247,18 @@ public static class PublicEmailEndpoints
                     TemplatedSendStatus.CapacityExceeded=>OutboxEnqueueStatus.CapacityExceeded,
                     TemplatedSendStatus.ContentRejected=>OutboxEnqueueStatus.ContentRejected,
                     TemplatedSendStatus.ContentUnchecked=>OutboxEnqueueStatus.ContentUnchecked,
+                    TemplatedSendStatus.UploadUnavailable=>OutboxEnqueueStatus.UploadUnavailable,
+                    TemplatedSendStatus.AttachmentsDisabled=>OutboxEnqueueStatus.AttachmentsDisabled,
+                    TemplatedSendStatus.AttachmentLimitExceeded=>OutboxEnqueueStatus.AttachmentLimitExceeded,
+                    TemplatedSendStatus.AttachmentScanRequired=>OutboxEnqueueStatus.AttachmentScanRequired,
                     _=>OutboxEnqueueStatus.Denied
                 });
         }
     }
 
     /// <summary>Either inline content or a template; both null when the request is neither.</summary>
-    private static (EmailSubmission? Inline,TemplatedSendRequest? Templated,bool InvalidUnsubscribe) ParseSubmission(
-        JsonElement root,string key)
+    private static (EmailSubmission? Inline,TemplatedSendRequest? Templated,bool InvalidUnsubscribe,IReadOnlyList<Guid> Uploads)
+        ParseSubmission(JsonElement root,string key)
     {
         if(root.ValueKind!=JsonValueKind.Object) return default;
         Guid sender=Guid.Empty;
@@ -254,6 +268,7 @@ public static class PublicEmailEndpoints
         string? from=null,subject=null,textBody=null,htmlBody=null;
         List<string?>? recipients=null,cc=null,bcc=null,replyTo=null;
         UnsubscribeRequest? unsubscribe=null;
+        IReadOnlyList<Guid> uploads=[];
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(var property in root.EnumerateObject())
         {
@@ -264,7 +279,7 @@ public static class PublicEmailEndpoints
                 case "unsubscribe" when value.ValueKind==JsonValueKind.Null:
                     break;
                 case "unsubscribe":
-                    if((unsubscribe=Unsubscribe(value)) is null) return (null,null,true);
+                    if((unsubscribe=Unsubscribe(value)) is null) return (null,null,true,[]);
                     break;
                 case "senderId" when value.ValueKind==JsonValueKind.String && value.TryGetGuid(out var id):
                     sender=id; break;
@@ -303,21 +318,42 @@ public static class PublicEmailEndpoints
                 case "replyTo" when value.ValueKind==JsonValueKind.Array:
                     if((replyTo=Addresses(value,EmailSubmission.MaximumReplyTo)) is null) return default;
                     break;
-                case "cc" or "bcc" or "replyTo" when value.ValueKind==JsonValueKind.Null:
+                case "cc" or "bcc" or "replyTo" or "attachments" when value.ValueKind==JsonValueKind.Null:
+                    break;
+                case "attachments" when value.ValueKind==JsonValueKind.Array:
+                    if(Uploads(value) is not { } chosenUploads) return default;
+                    uploads=chosenUploads;
                     break;
                 default: return default;
             }
         }
         // A hosted link identifies the one recipient who may use it.
         if(unsubscribe?.Mode==UnsubscribeMode.Hosted && (recipients?.Count!=1 || cc is {Count:>0} || bcc is {Count:>0}))
-            return (null,null,true);
+            return (null,null,true,[]);
         if(seen.Contains("templateId"))
             return subject is null && textBody is null && htmlBody is null
                 ? (null,TemplatedSendRequest.TryCreate(sender,from,recipients,cc,bcc,replyTo,key,template!.Value,version,variables,
-                    unsubscribe),false)
+                    unsubscribe,uploads),false,uploads)
                 : default;
         return seen.Contains("templateVersion") || seen.Contains("variables") ? default
-            : (EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo,unsubscribe),null,false);
+            : (EmailSubmission.TryCreate(sender,from,recipients,subject,textBody,htmlBody,key,cc,bcc,replyTo,unsubscribe),null,false,
+                uploads);
+    }
+
+    /// <returns>Null unless it lists at most twenty different uploads, each as exactly one uploadId.</returns>
+    private static List<Guid>? Uploads(JsonElement value)
+    {
+        if(value.GetArrayLength()>EmailSubmission.MaximumAttachments) return null;
+        var uploads=new List<Guid>();
+        foreach(var item in value.EnumerateArray())
+        {
+            if(item.ValueKind!=JsonValueKind.Object) return null;
+            var members=item.EnumerateObject().ToArray();
+            if(members.Length!=1 || members[0].Name!="uploadId" || members[0].Value.ValueKind!=JsonValueKind.String ||
+                !members[0].Value.TryGetGuid(out var id) || id==Guid.Empty || uploads.Contains(id)) return null;
+            uploads.Add(id);
+        }
+        return uploads;
     }
 
     private static UnsubscribeRequest? Unsubscribe(JsonElement value)
@@ -385,6 +421,8 @@ public static class PublicEmailEndpoints
                 OutboxMessageFailure.PermanentFailure=>"permanent_failure",
                 OutboxMessageFailure.RecipientSuppressed=>"recipient_suppressed",
                 OutboxMessageFailure.Expired=>"expired",
+                OutboxMessageFailure.AttachmentRejected=>"attachment_rejected",
+                OutboxMessageFailure.MessageTooLarge=>"message_too_large",
                 _=>throw new InvalidOperationException("Unsupported outbox failure.")
             },
             temporaryBounces=found.TemporaryBounces,hardBounces=found.HardBounces,
