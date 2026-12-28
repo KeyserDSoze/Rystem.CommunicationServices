@@ -1,0 +1,7 @@
+namespace Rystem.CommunicationServices.Client
+{
+    public sealed class RystemEmailClient
+    {
+        public RystemEmailClient() { }
+    }
+}

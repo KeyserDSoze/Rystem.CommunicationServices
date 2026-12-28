@@ -8,9 +8,15 @@
     <Project Path="src/backend/DsnCollector/DsnCollector.csproj" />
     <Project Path="src/backend/PostfixLedgerAdmin/PostfixLedgerAdmin.csproj" />
   </Folder>
+  <Folder Name="/src/sdk/">
+    <Project Path="src/sdk/Rystem.CommunicationServices.Client/Rystem.CommunicationServices.Client.csproj" />
+  </Folder>
   <Folder Name="/tests/backend/">
     <Project Path="tests/backend/Domains.Tests/Domains.Tests.csproj" />
     <Project Path="tests/backend/Applications.Tests/Applications.Tests.csproj" />
     <Project Path="tests/backend/MailHost.Tests/MailHost.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/sdk/">
+    <Project Path="tests/sdk/Client.Tests/Client.Tests.csproj" />
   </Folder>
 </Solution>
