@@ -68,7 +68,7 @@ As a developer, I want to attach files from disk, memory or a stream and send in
 3. **Given** infected, oversized or disallowed content, or an unavailable scanner, **when** uploading, **then** the error names the attachment by position and nothing is sent.
 4. **Given** `upload_unavailable` for a reference the client just created, **when** sending, **then** the client uploads again once and retries with the same message key.
 5. **Given** `attachment_scan_required`, **when** sending, **then** the client uploads once more as new files, so that they are checked, and retries with the same message key.
-6. **Given** a file uploaded on its own, **when** messages name it, **then** nothing is uploaded again; it can be read and deleted.
+6. **Given** a file uploaded on its own, **when** messages name it, **then** nothing is uploaded again; it can be read and deleted, and deleting one the service has cleaned up is not an error.
 
 ### User Story 4 — Verify webhooks (Priority: P2) [US-010-04]
 
@@ -105,6 +105,10 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - More than 30 requests per minute from one address (a message with many attachments) returning 429.
 - Server without attachments: `422 attachments_disabled` on upload, or `404` from a server older than the upload route.
 - A handler of the caller that rewrites the request address is not a followed redirect.
+- A resilience handler added to every client of the application; another layer that sends a request again or throws its own exceptions.
+- Lists and variables of a message reused while its files are still being uploaded.
+- Many sends with attachments at once, more than the edge accepts from one address.
+- A sender address with an international domain.
 - Clock skew during webhook verification.
 
 ## Requirements
@@ -114,11 +118,11 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - **010-FR-001**: The SDK MUST provide send, status and events operations matching the public API contract of features 001 and 003, including text, HTML, To, Cc, Bcc, Reply-To, the unsubscribe option of feature 002, attachments, and the templated form of feature 011.
 - **010-FR-002**: The SDK MUST authenticate with the API key, require HTTPS, not follow redirects, and never write the key, addresses, content or file names to logs, exception messages or `ToString()`.
 - **010-FR-003**: Every send MUST carry an idempotency key fixed before the first attempt: the caller's, or a random one generated once per operation and returned in results and exceptions. **Proposed default (review).**
-- **010-FR-004**: All retries of one operation MUST use the same key and byte-identical request content.
+- **010-FR-004**: All retries of one operation MUST use the same key and byte-identical request content, taken from the message as it was when the send was called.
 - **010-FR-005**: Retries MUST apply only to network failures, timeouts, unreadable successful answers, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress`, honoring `Retry-After`, with exponential backoff and jitter, at most 4 attempts and a configurable overall deadline. A `Retry-After` longer than the accepted one, or one that reaches past the deadline, MUST end the operation at once. **Proposed default (review).**
-- **010-FR-006**: Failures MUST be typed, preserve stable server codes, state whether the operation may have been accepted, and tolerate unknown values. A cancelled send or upload MUST say the same and carry its key.
+- **010-FR-006**: Failures MUST be typed, preserve stable server codes, state whether the operation may have been accepted, and tolerate unknown values. A cancelled send or upload MUST say the same and carry its key. No handler the application adds may make a send report that nothing was accepted when something may have been.
 - **010-FR-007**: The SDK MUST NOT resend a message because of its delivery status.
-- **010-FR-008**: Attachment sending MUST stream content, compute SHA-256, derive each upload key deterministically from the message key and position, and bound upload concurrency (default 2). **Proposed default (review).**
+- **010-FR-008**: Attachment sending MUST stream content, compute SHA-256, derive each upload key deterministically from the message key and position, and bound upload concurrency over all calls of a client (default 2, at most 4). **Proposed default (review).**
 - **010-FR-009**: Attachment sources MUST be re-readable (file, bytes or stream factory); a single-use stream MUST be refused rather than buffered without limit.
 - **010-FR-010**: The webhook helper MUST implement the verification steps of feature 003 (`webhook-id`, `webhook-timestamp`, `webhook-signature`, `v1` HMAC-SHA256 over raw bytes, `whsec_` secrets, 300 s default tolerance, constant-time comparison, body `id` equals `webhook-id`), accept multiple secrets and expose the event ID for deduplication by the caller.
 - **010-FR-011**: The client MUST be thread-safe, support cancellation on every operation and integrate with `IHttpClientFactory` and dependency injection.
@@ -156,6 +160,7 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 | Retry | 4 attempts, about 1/2/4 s with jitter, `Retry-After` up to 120 s, 5 minute deadline for each call (the send, a status read, one upload) |
 | Per-request timeout | 30 s; an upload has 30 s plus its bytes at 256 KiB/s, at most 5 minutes |
 | Attachments per message | 20 (the published `maxItems`); sizes and lower counts are the server's to judge |
+| Uploads at once | 2 in one client, configurable up to 4; after a `429` without `Retry-After`, about 5, 10 and 20 s |
 
 ## Assumptions and Boundaries
 
@@ -169,7 +174,8 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - Library: `src/sdk/Rystem.CommunicationServices.Client` (`net10.0`, only `Microsoft.Extensions.Http`, no server reference). Tests: `tests/sdk/Client.Tests`, against a scripted server and against the real service with PostgreSQL. Package check: `tools/sdk/check-package.sh`, run in the `backend` job of CI. Guide: [docs/dotnet-sdk.md](../../docs/dotnet-sdk.md). Decisions: [ADR 0293](../../adr/0293-dotnet-client-sdk.md).
 - Server routes used: `POST /api/email/messages`, `GET /api/email/messages/{id}` and `.../events`, `POST /api/email/uploads`, `GET` and `DELETE /api/email/uploads/{id}` (`PublicEmailEndpoints.cs`, `UploadEndpoints.cs`, described by `openapi/email-v1.json` 1.0).
 - Idempotency is scoped to tenant and API key ([ADR 0042](../../adr/0042-durable-outbox-enqueue.md)) and kept until the message is deleted, 90 days after it finishes ([ADR 0047](../../adr/0047-outbox-retention.md)). Reusing a key after that creates a new message, and rotating the API key starts a new key space. A send with attachments is recognized by the description of the files, not by their upload IDs.
-- Every request from one source address counts against 30 a minute, uploads included.
+- Every request from one source address counts against 30 a minute, uploads included. The shipped edge also accepts 4 uploads at once from one address and answers the others `429` without a code or `Retry-After`.
+- The registration removes `Microsoft.Extensions.Http.Resilience` handlers from the client and turns automatic redirects off; the public constructors take options, or a handler and options.
 
 ### What the service answers
 
@@ -209,10 +215,10 @@ Every code the public routes used by the SDK can answer. A code the client does 
 
 | Story | Evidence |
 | --- | --- |
-| US-010-01 | `RequestTests`, `ResponseTests`, `HostContractTests` |
-| US-010-02 | `RetryTests`, `HostFaultTests` |
+| US-010-01 | `RequestTests`, `ResponseTests`, `HostContractTests`, `RedirectTests` |
+| US-010-02 | `RetryTests`, `HostFaultTests`, `PipelineTests` |
 | US-010-03 | `UploadTests`, `MemoryTests`, `AttachmentHostTests` |
-| US-010-04 | `WebhookTests` (vector, tampering, the server's signer) |
+| US-010-04 | `WebhookTests` (vector, tampering, the server's signer), `WebhookSampleTests` (the README sample) |
 | US-010-05 | `PublicApiTests`, `PackageSampleTests` through `tools/sdk/check-package.sh` |
 
 Open: a send, an attachment set and webhooks through a deployed service behind its real edge (T030, T031), and publication (T032).

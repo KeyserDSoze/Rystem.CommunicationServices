@@ -275,11 +275,16 @@ public sealed class UploadTests
     public async Task All_the_calls_of_a_client_share_the_places_of_uploads()
     {
         int running = 0, most = 0;
+        var four = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new FakeServer().Then(async (request, ct) =>
         {
             if (request.Uri.AbsolutePath != Uploads) return Accepted();
-            InterlockedMax(ref most, Interlocked.Increment(ref running));
-            await Task.Delay(30, ct);
+            var now = Interlocked.Increment(ref running);
+            InterlockedMax(ref most, now);
+            if (now == 4) four.TrySetResult();
+            await four.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            // Long enough for a fifth to arrive, if nothing held it back.
+            await Task.Delay(50, ct);
             Interlocked.Decrement(ref running);
             return Stored(request);
         });

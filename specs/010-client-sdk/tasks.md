@@ -52,6 +52,17 @@ Format, envelope and test vector: feature 003 [webhook request format](../003-ev
 - [x] T020 [US4] Add `Webhooks.cs`; update the public API snapshot.
 - [x] T021 [US4] Document raw-body capture in ASP.NET Core and event ID deduplication in `docs/dotnet-sdk.md`; record evidence.
 
+## Phase 7 — Independent review (2026-12-28)
+
+Each finding test first; evidence in `specs/evidenze.md`.
+
+- [x] T022 [US2] `PipelineTests.cs`: resilience handlers removed from the client, pipeline exceptions wrapped with key and doubt, resent bodies read again and kept in doubt.
+- [x] T023 [US1] Write the message to bytes before the first wait; rename the upload reads and deletes; number the error codes; correct what `MayHaveBeenAccepted` says.
+- [x] T024 [US3] Share at most four upload places per client, wait longer after the edge's 429, send international domains in ASCII form.
+- [x] T025 [US1] Follow no redirect with any reachable handler (`RedirectTests.cs`); refuse a second registration.
+- [x] T026 [US5] Pack without build paths; compile and run the webhook sample with a bounded body.
+- [ ] T027 [US3] Follow the server's new upload caps (statuses, codes, `Retry-After`) once they are on `main`.
+
 ## Deferred
 
 The mailbox API client gets its own stories and tasks after feature 008 publishes its API.

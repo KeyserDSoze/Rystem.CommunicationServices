@@ -12,9 +12,17 @@ Applications call the public API over REST. What is easy to get wrong there cost
 
 **Retries belong to the client, not to a handler.** A send has its idempotency key before the first attempt and its bytes are written once; every attempt is the same request. Network failures, timeouts, unreadable successes, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress` are retried, 4 times in 5 minutes, never sooner than `Retry-After`, and not at all when it is longer than the caller accepts. An error says `MayHaveBeenAccepted` when any attempt may have arrived without a definitive refusal; once true it stays true. A connection never made, a `4xx` other than `408`, and a `503` naming a check or store that did not answer are definitive. Nothing is sent again because of a delivery status.
 
-**Attachments are part of the send.** Every source is read once before anything is sent and streamed afterwards from a new stream, the digest checked before the last piece leaves. The upload key is `u.` + SHA-256 of the message key, a line feed and the position: a repeated operation, also after a restart, finds its finished uploads. `upload_unavailable` is answered by uploading once more under the same keys, `attachment_scan_required` once more under keys ending `.scan`. The service recognizes a message by its files, not their upload IDs, so neither makes a second message.
+**No second retry layer.** A handler that retries below the client hides attempts: a stored message can then be reported as not accepted. The registration removes the handlers of `Microsoft.Extensions.Http.Resilience` from this client after all other configuration, since applications add them to every client. For layers it cannot remove: a request whose body was written more than once stays in doubt, whatever else the pipeline throws is reported with the key and in doubt and is not retried, and every write of a body reads a new source.
 
-**Credentials.** Only `https`. The handlers the package creates follow no redirect; a redirect followed by a caller's handler is reported, recognized by the credential .NET removes when it follows one, so that a handler that only rewrites addresses is not mistaken. An operation keeps the API key it started with. Exception texts hold status and code only.
+**The message is what it was when the send was called.** It is written to bytes before the first wait; only the upload IDs are added afterwards.
+
+**Attachments are part of the send.** Every source is read once before anything is sent and streamed afterwards from a new stream for each write, the digest checked before the last piece leaves. The upload key is `u.` + SHA-256 of the message key, a line feed and the position: a repeated operation, also after a restart, finds its finished uploads. `upload_unavailable` is answered by uploading once more under the same keys, `attachment_scan_required` once more under keys ending `.scan`. The service recognizes a message by its files, not their upload IDs, so neither makes a second message.
+
+**Upload places.** One client has at most `UploadConcurrency` upload requests in progress, 2 by default and at most 4, what the shipped edge accepts from one address. Waiting for a place does not count against the operation's time. A `429` to an upload without `Retry-After` is waited for about 5, 10 and 20 seconds. The server's caps per organization and key, being added separately, are not reflected yet.
+
+**Credentials.** Only `https`. Automatic redirects are turned off on the handlers the package creates and on those it is given, in the registration and in the constructor that takes a handler. A redirect followed by a handler the client cannot reach is reported, recognized by the credential .NET removes when it follows one, so that a handler that only rewrites addresses is not mistaken. An operation keeps the API key it started with. One registration holds one key: a second one throws instead of replacing it. Exception texts hold status and code only.
+
+**Error codes keep their numbers.** A new one takes the next number, wherever it is listed.
 
 **Webhook failures look alike.** One exception and one text whatever was wrong.
 
@@ -26,6 +34,7 @@ Applications call the public API over REST. What is easy to get wrong there cost
 - A resilience library or handler for retries: it cannot tell what may have been accepted, and would wrap requests that must not be repeated.
 - Buffering a stream that cannot be read again: memory without a bound. The caller gives a source that can be asked again.
 - A queue or store in the client: an application that must survive a restart stores its idempotency key.
+- A constructor taking an `HttpClient`: its handler cannot be reached, so a client that follows redirects, the default, could not be stopped from handing a message to another host.
 
 ## Consequences
 
@@ -33,4 +42,5 @@ Applications call the public API over REST. What is easy to get wrong there cost
 - The derivation of upload keys is a compatibility promise between versions of the client.
 - The client refuses more than 20 attachments itself, the published `maxItems`; sizes and lower limits are the server's to judge.
 - A message with many files meets the request rate of its source (30 a minute) and waits.
-- With an `HttpClient` of the caller, its timeout, redirect setting and header logging are the caller's.
+- A resilience handler cannot be used with this client; timeouts and attempts are its options.
+- A handler given to the client has its redirect setting changed, also for whoever else uses it.

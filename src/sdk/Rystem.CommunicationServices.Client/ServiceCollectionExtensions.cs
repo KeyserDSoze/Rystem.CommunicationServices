@@ -10,12 +10,12 @@ public static class RystemEmailServiceCollectionExtensions
 {
     private const string ResilienceHandler = "Microsoft.Extensions.Http.Resilience.ResilienceHandler";
 
-    /// <summary>Registers one <see cref="IRystemEmailClient"/> and <see cref="IRystemUploadClient"/> over <see cref="IHttpClientFactory"/>. The returned
-    /// builder configures its <see cref="HttpClient"/>; automatic redirects are turned off on a replaced primary
-    /// handler too. The client
-    /// retries by itself: the handlers of <c>Microsoft.Extensions.Http.Resilience</c>, also those added to every client
-    /// of the application, are removed from it. Do not add another layer of retries. One client is registered, with one
-    /// API key; further clients are built with the constructors of <see cref="RystemEmailClient"/>.</summary>
+    /// <summary>Registers one <see cref="IRystemEmailClient"/> and <see cref="IRystemUploadClient"/> over
+    /// <see cref="IHttpClientFactory"/>. The returned builder configures its <see cref="HttpClient"/>; automatic
+    /// redirects are turned off on a replaced primary handler too. The client retries by itself: the handlers of
+    /// <c>Microsoft.Extensions.Http.Resilience</c>, also those added to every client of the application, are removed
+    /// from it. Do not add another layer of retries. One client is registered, with one API key; further clients are
+    /// built with the constructors of <see cref="RystemEmailClient"/>.</summary>
     /// <exception cref="InvalidOperationException">The client is registered already.</exception>
     public static IHttpClientBuilder AddRystemEmailClient(this IServiceCollection services, Action<RystemClientOptions> configure)
     {

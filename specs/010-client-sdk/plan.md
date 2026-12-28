@@ -55,13 +55,14 @@ public static class IdempotencyKey { public static string New(); }
 
 `EmailMessage` takes either inline content or an `EmailTemplate(Id, Version?, Variables)` with variables as a `JsonObject`; `SendReceipt.TemplateVersion` is set for templated sends. Attachments are `EmailAttachment.FromFile`, `FromBytes`, `FromStream` or `FromUpload`. The server computes replay over the canonical request, so a resend after a restart matches regardless of JSON member order.
 
-`RystemApiException` carries `StatusCode`, `ErrorCode` and `Code`, `RetryAfter`, `IdempotencyKey`, `MayHaveBeenAccepted`, `Variable` for template variable errors, `MaximumRecipients`, `Window` and, for attachments, `AttachmentIndex`; a cancelled send or upload throws `RystemOperationCanceledException`. Registration: `services.AddRystemEmailClient(o => { ... })`. The API key can come from a delegate so it can rotate; a new key starts a new idempotency space, so an operation keeps the key it started with.
+`RystemApiException` carries `StatusCode`, `ErrorCode` and `Code`, `RetryAfter`, `IdempotencyKey`, `MayHaveBeenAccepted`, `Variable` for template variable errors, `MaximumRecipients`, `Window` and, for attachments, `AttachmentIndex`; a cancelled send or upload throws `RystemOperationCanceledException`. Registration: `services.AddRystemEmailClient(o => { ... })`, once; without it, `new RystemEmailClient(options)` or `new RystemEmailClient(handler, options)`. The API key can come from a delegate so it can rotate; a new key starts a new idempotency space, so an operation keeps the key it started with.
 
 ### Retry and idempotency
 
 - The request body is serialized once and reused; attempts differ only in transport. A send that uploads again (a reference the service no longer accepts) writes it again with the new upload IDs under the same message key.
 - `MayHaveBeenAccepted` is true when any attempt may have reached the server without a definitive refusal.
-- Retry logic lives in the client, not in a `DelegatingHandler`, so it never wraps non-idempotent caller requests. Documentation warns against adding a second retry layer with different bodies.
+- Retry logic lives in the client, not in a `DelegatingHandler`, so it never wraps non-idempotent caller requests. The registration removes resilience handlers from the client; for other layers, a body written more than once keeps the doubt and their exceptions are wrapped with the key.
+- One client shares at most four upload places over all its calls.
 - Upload keys: `u.` + hex SHA-256 of message key, line feed, zero-based position, within the server's 128-character alphabet. After a restart the same operation reuses finished uploads; because the server fingerprint covers content, not upload IDs, re-uploading after expiry still returns the original message.
 
 ### Errors
@@ -74,7 +75,7 @@ Map by status first and `code` second; tolerate empty and non-JSON bodies; read 
 
 ### Versioning and packaging
 
-Version set in the project file, independent of the server. Deterministic build, SourceLink, `snupkg`, XML documentation (missing documentation is a warning, and warnings are errors), README and license file in the package, public API snapshot test. CI packs and installs it on validation tags; publishing is a manual, separately authorized step.
+Version set in the project file, independent of the server. Deterministic build without paths of the machine, SourceLink, `snupkg`, XML documentation (missing documentation is a warning, and warnings are errors), README and license file in the package, public API snapshot test. CI packs and installs it on validation tags; publishing is a manual, separately authorized step.
 
 ### Project paths
 
