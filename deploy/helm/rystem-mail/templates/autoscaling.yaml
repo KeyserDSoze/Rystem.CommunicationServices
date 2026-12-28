@@ -33,7 +33,7 @@ spec:
         aggregateFromKubeServiceEndpoints: "true"
         aggregationType: sum
         {{- else }}
-        valueLocation: rystem_delivery_backlog
+        valueLocation: {{ default "rystem_delivery_backlog" $workload.backlogMetric }}
         # Every replica reports the same backlog, so one answer is read.
         targetValue: {{ $service.backlogTarget | quote }}
         {{- end }}

@@ -79,7 +79,7 @@ run "economy_without_mail" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.capability) == 22
+    condition     = length(azurerm_user_assigned_identity.capability) == 23
     error_message = "One identity per database capability, so the grant files apply unchanged."
   }
 
@@ -224,6 +224,36 @@ run "keys_of_the_marketplace_are_not_granted_without_it" {
   assert {
     condition     = length(azurerm_role_assignment.secret) == 0 && !contains(keys(azurerm_federated_identity_credential.workload), "api/capability:PostgresMarketplace") && !output.deployment.marketplace
     error_message = "Switched off, nothing of the marketplace is usable."
+  }
+}
+
+run "webhooks_to_customers_applications" {
+  command = plan
+  variables {
+    webhooks         = true
+    existing_secrets = ["webhook-secret-key"]
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_federated_identity_credential.workload), "webhooks/capability:PostgresWebhookDispatch") && contains(keys(azurerm_federated_identity_credential.workload), "webhooks/capability:PostgresTenant") && !contains(keys(azurerm_federated_identity_credential.workload), "portal/capability:PostgresWebhookDispatch") && !contains(keys(azurerm_federated_identity_credential.workload), "dispatch/capability:PostgresWebhookDispatch")
+    error_message = "Only the sender may use the dispatch role."
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.secret) == 2 && contains(keys(azurerm_role_assignment.secret), "portal/webhook-secret-key") && contains(keys(azurerm_role_assignment.secret), "webhooks/webhook-secret-key") && output.deployment.webhooks
+    error_message = "The portal encrypts signing secrets and the sender reads them; nobody else does."
+  }
+}
+
+run "webhooks_off_grant_nothing" {
+  command = plan
+  variables {
+    existing_secrets = ["webhook-secret-key"]
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.secret) == 0 && !contains(keys(azurerm_federated_identity_credential.workload), "webhooks/capability:PostgresWebhookDispatch") && !output.deployment.webhooks
+    error_message = "Switched off, nothing of webhooks is usable."
   }
 }
 

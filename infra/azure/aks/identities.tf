@@ -23,6 +23,7 @@ locals {
     PostgresMailMaintenance         = "rystem_mail_maintenance"
     PostgresMailUser                = "rystem_mail_user"
     PostgresMarketplace             = "rystem_marketplace"
+    PostgresWebhookDispatch         = "rystem_webhook_dispatch"
   }
 
   # Which workload may act as which identity, and which identity may read which secret. Read by the contract
@@ -35,6 +36,7 @@ locals {
     mail        = var.mail
     direct      = var.direct_delivery
     marketplace = var.marketplace
+    webhooks    = var.webhooks
   }
   dns_providers = setunion(var.dns_providers, length(var.dns_provisioning_zone_ids) > 0 ? ["azure_dns"] : [])
 
@@ -48,7 +50,7 @@ locals {
     { "cert-manager/acme" = { namespace = "cert-manager", account = "cert-manager", identity = "acme" } }
   )
 
-  secret_readers = toset(concat(["portal", "api", "dispatch"], var.mail ? ["user", "mail"] : [], var.direct_delivery ? ["delivery"] : []))
+  secret_readers = toset(concat(["portal", "api", "dispatch"], var.mail ? ["user", "mail"] : [], var.direct_delivery ? ["delivery"] : [], var.webhooks ? ["webhooks"] : []))
 
   secret_grants = merge({}, [for reader, groups in local.model.secrets : {
     for secret in distinct(flatten([for flag, secrets in groups : secrets if local.flags[flag]])) :

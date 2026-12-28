@@ -177,6 +177,12 @@ variable "marketplace" {
   default     = false
 }
 
+variable "webhooks" {
+  description = "Send signed webhooks to customers' applications."
+  type        = bool
+  default     = false
+}
+
 variable "hostnames" {
   description = "Public names: portal and api; with mail also user, mx, imap and submission; egress for direct delivery."
   type        = map(string)

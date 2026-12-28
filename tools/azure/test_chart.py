@@ -36,7 +36,7 @@ CAPABILITIES = {
     "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
-    "PostgresMarketplace": "rystem_marketplace",
+    "PostgresMarketplace": "rystem_marketplace", "PostgresWebhookDispatch": "rystem_webhook_dispatch",
 }
 IDS = {name: guid(number) for number, name in enumerate(CAPABILITIES, 100)}
 IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav", "rspamd")
@@ -49,6 +49,10 @@ MARKETPLACE = {"enabled": True, "hubUrl": "https://hub.example.net", "entraClien
 
 def selling(**overrides):
     return values(**{"marketplace": MARKETPLACE, **overrides})
+
+
+def webhooked(**overrides):
+    return values(**{"webhooks": {"enabled": True}, **overrides})
 
 
 def values(mail=False, direct=False, **overrides):
@@ -68,7 +72,7 @@ def values(mail=False, direct=False, **overrides):
                 "owner": guid(2), "admin": guid(3), "seed": guid(4), "content": guid(5), "keyring": guid(6),
                 "dns": guid(7),
                 "secrets": {name: guid(number) for number, name in
-                            enumerate(("portal", "api", "user", "dispatch", "mail", "delivery"), 20)},
+                            enumerate(("portal", "api", "user", "dispatch", "mail", "delivery", "webhooks"), 20)},
             },
         },
         "database": {"host": "mail-pg.postgres.database.azure.com"},
@@ -764,6 +768,85 @@ class Marketplace(ChartTest):
         self.render(selling(mail=True, direct=True))
 
 
+class Webhooks(ChartTest):
+    """Signed webhooks to customers' applications (specification 003)."""
+
+    KEY = {"MailEvents__SecretKey": "webhook-secret-key"}
+
+    def settings(self, objects, name):
+        template = self.workloads(objects)[name]
+        env = self.env(self.containers(template)["application"])
+        reader = self.containers(template).get("secrets")
+        secrets = json.loads(self.env(reader)["SECRETS"])["env"] if reader else {}
+        return ({key: value for key, value in env.items() if key.startswith("MailEvents__")},
+                {key: value for key, value in secrets.items() if key.startswith("MailEvents__")},
+                "ConnectionStrings__PostgresWebhookDispatch" in env)
+
+    def internet_ports(self, policy):
+        return sorted(port["port"] for rule in policy["spec"]["egress"]
+                      if any(peer.get("ipBlock", {}).get("cidr") == "0.0.0.0/0" for peer in rule.get("to", []))
+                      for port in rule.get("ports", []))
+
+    def test_an_installation_sends_no_webhooks_unless_asked(self):
+        for document in (values(), values(mail=True, direct=True), values(webhooks={"enabled": False})):
+            objects = self.render(document)
+            self.assertNotIn("webhooks", self.of(objects, "Deployment"))
+            self.assertNotIn("webhooks", self.of(objects, "NetworkPolicy"))
+            for name, template in self.workloads(objects).items():
+                if name.startswith("db-") or name == "seed":
+                    continue
+                self.assertNotIn("MailEvents", json.dumps(template), name)
+
+    def test_the_portal_administers_and_one_worker_sends_each_with_its_own_part(self):
+        objects = self.render(webhooked(mail=True, direct=True))
+        self.assertEqual(({"MailEvents__WebhooksEnabled": "true", "MailEvents__SecretKeyId": "azure-1"},
+                          self.KEY, False), self.settings(objects, "portal"))
+        self.assertEqual(({"MailEvents__WebhookDispatchEnabled": "true", "MailEvents__SecretKeyId": "azure-1"},
+                          self.KEY, True), self.settings(objects, "webhooks"))
+        for name in ("api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery"):
+            self.assertEqual(({}, {}, False), self.settings(objects, name), name)
+        env = self.env(self.containers(self.workloads(objects)["webhooks"])["application"])
+        self.assertEqual("Webhooks", env["HostRuntime__Profile"])
+        self.assertEqual({"ConnectionStrings__Postgres", "ConnectionStrings__PostgresTenant",
+                          "ConnectionStrings__PostgresWebhookDispatch"},
+                         {name for name in env if name.startswith("ConnectionStrings__")})
+        self.assertIn("Username=rystem_webhook_dispatch;", env["ConnectionStrings__PostgresWebhookDispatch"])
+        self.assertNotIn("EmailDkim__Enabled", env)
+        self.assertNotIn("edge", self.containers(self.workloads(objects)["webhooks"]))
+        self.assertNotIn("webhooks", self.of(objects, "Service"))
+
+    def test_the_sender_reaches_https_ports_of_public_addresses_only_and_nothing_reaches_it(self):
+        policies = self.of(self.render(webhooked()), "NetworkPolicy")
+        self.assertEqual([443, 8443], self.internet_ports(policies["webhooks"]))
+        for rule in policies["webhooks"]["spec"]["egress"]:
+            for peer in rule.get("to", []):
+                if peer.get("ipBlock", {}).get("cidr") == "0.0.0.0/0":
+                    self.assertIn("10.0.0.0/8", peer["ipBlock"]["except"])
+        self.assertEqual([[{"protocol": "TCP", "port": 8080}]],
+                         [rule["ports"] for rule in policies["webhooks"]["spec"]["ingress"]])
+        for name, policy in policies.items():
+            if name not in ("webhooks", "default-deny", "cluster-dns"):
+                self.assertNotIn(8443, self.internet_ports(policy), name)
+
+    def test_the_sender_scales_on_its_own_backlog(self):
+        objects = self.render(webhooked())
+        scaled = {item["spec"]["scaleTargetRef"]["name"]: item for item in objects if item["kind"] == "ScaledObject"}
+        metadata = scaled["webhooks"]["spec"]["triggers"][0]["metadata"]
+        self.assertEqual(("rystem_webhook_backlog", "200",
+                          "http://webhooks-metrics.rystem.svc.cluster.local:8080/metrics/scaling"),
+                         (metadata["valueLocation"], metadata["targetValue"], metadata["url"]))
+        self.assertEqual("rystem_delivery_backlog",
+                         scaled["dispatch"]["spec"]["triggers"][0]["metadata"]["valueLocation"])
+        env = self.env(self.containers(self.workloads(objects)["webhooks"])["application"])
+        self.assertEqual("true", env["Scaling__MetricsEnabled"])
+
+    def test_the_connections_of_the_sender_are_budgeted(self):
+        document = webhooked(database={"maxConnections": 10000}, services={"webhooks": {"maxReplicas": 9}})
+        budget = self.of(self.render(document), "ConfigMap")["connection-budget"]["data"]
+        # 9 replicas and one more, 3 capabilities of 3 connections.
+        self.assertEqual("90", budget["webhooks"])
+
+
 class Certificates(ChartTest):
     def test_certificates_are_issued_by_dns_challenge_for_every_public_name(self):
         objects = self.render(values(mail=True))
@@ -800,10 +883,11 @@ class TerraformContract(ChartTest):
     """infra/azure/aks/federations.json: what Terraform lets each workload be and read."""
 
     def test_every_workload_uses_exactly_the_identities_and_secrets_terraform_grants(self):
-        for sells in (False, True):
-            with self.subTest(marketplace=sells):
-                self.assert_identities_match((selling if sells else values)(
-                    direct=True, features={"dnsProviders": ["azure_dns"]}), {"marketplace"} if sells else set())
+        for sells, hooks in ((False, False), (True, False), (False, True)):
+            with self.subTest(marketplace=sells, webhooks=hooks):
+                switched = ({"marketplace"} if sells else set()) | ({"webhooks"} if hooks else set())
+                self.assert_identities_match((selling if sells else webhooked if hooks else values)(
+                    direct=True, features={"dnsProviders": ["azure_dns"]}), switched)
 
     def assert_identities_match(self, document, switched_on):
         model = json.loads((ROOT / "infra/azure/aks/federations.json").read_text(encoding="utf-8"))
@@ -817,7 +901,9 @@ class TerraformContract(ChartTest):
             return {item for flag, items in groups.items() if flag in flags for item in items}
 
         pods = self.workloads(self.render(document))
-        self.assertEqual(set(pods) - {"clamav"}, set(model["federations"]))
+        # A workload of a feature that is off has no identity at all.
+        expected = {name for name, groups in model["federations"].items() if granted(groups)}
+        self.assertEqual(set(pods) - {"clamav"}, expected)
         for name, template in pods.items():
             if name == "clamav":
                 continue

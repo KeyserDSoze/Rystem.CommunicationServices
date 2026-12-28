@@ -16,6 +16,11 @@
 {{- $keda := list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $v.autoscaling.kedaNamespace)) "podSelector" (dict "matchLabels" (dict "app" "keda-operator"))) -}}
 {{- $egress := dict "portal" (concat $base (list $recursion $relay)) "api" $base "dispatch" (concat $base (list $relay)) "dns" (append $base $recursion) "retention" $base -}}
 {{- $ingress := dict "portal" (list 9443) "api" (list 9443) -}}
+{{- /* Customers' applications are at public addresses, on the two HTTPS ports webhooks may use. */}}
+{{- if $v.webhooks.enabled }}
+{{- $alternate := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "TCP" "port" 8443)) }}
+{{- $_ := set $egress "webhooks" (append $base $alternate) }}
+{{- end }}
 {{- if $mail }}
 {{- $_ := set $egress "user" $base }}
 {{- $_ := set $egress "mx" (concat $base (list $recursion $scanner)) }}
@@ -45,6 +50,7 @@
 {{- $metrics := dict "dispatch" 8080 }}
 {{- if $mail }}{{ $metrics = dict "dispatch" 8080 "mx" 8081 "imap" 8081 "submission" 8081 }}{{ end }}
 {{- if $direct }}{{ $_ := set $metrics "delivery" 8081 }}{{ end }}
+{{- if $v.webhooks.enabled }}{{ $_ := set $metrics "webhooks" 8080 }}{{ end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

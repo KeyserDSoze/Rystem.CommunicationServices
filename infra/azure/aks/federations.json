@@ -6,6 +6,9 @@
       "zones": ["dns"],
       "mail": ["capability:PostgresMailMaintenance", "content"]
     },
+    "webhooks": {
+      "webhooks": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresWebhookDispatch", "secrets:webhooks"]
+    },
     "api": {
       "": [
         "capability:Postgres", "capability:PostgresTenant", "capability:PostgresApiKeyIngress",
@@ -36,7 +39,8 @@
       "": ["backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "relay-credential-key"],
       "dns": ["dns-credential-key"],
       "mail": ["content-encryption-key"],
-      "marketplace": ["marketplace-entra-client-secret"]
+      "marketplace": ["marketplace-entra-client-secret"],
+      "webhooks": ["webhook-secret-key"]
     },
     "secrets:api": {
       "": ["backend-ca", "backend-pfx", "backend-pfx-password"],
@@ -49,6 +53,7 @@
       "marketplace": ["marketplace-hub-api-key"]
     },
     "secrets:mail": { "mail": ["content-encryption-key"] },
+    "secrets:webhooks": { "webhooks": ["webhook-secret-key"] },
     "secrets:delivery": { "direct": ["content-encryption-key", "dkim-wrapping-key"] },
     "owner": { "": ["initial-admin-password"] }
   }

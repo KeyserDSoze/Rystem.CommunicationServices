@@ -23,7 +23,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 import workload_identity
 
-WRAPPING_KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key")
+WRAPPING_KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key", "webhook-secret-key")
 # Encrypts stored mail; only with a mail server. A lost key means lost mail.
 CONTENT_KEY = "content-encryption-key"
 # Written in this order; the certificate comes last so that an interrupted run is detected.

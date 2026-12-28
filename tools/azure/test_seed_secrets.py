@@ -20,7 +20,7 @@ import seed_secrets
 
 NOW = datetime.datetime(2027, 1, 1, tzinfo=datetime.timezone.utc)
 HOST = "application.internal"
-KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key")
+KEYS = ("dkim-wrapping-key", "relay-credential-key", "dns-credential-key", "webhook-secret-key")
 TLS = ("backend-ca", "backend-pfx-password", "backend-pfx")
 
 
@@ -50,7 +50,7 @@ class SeedTests(unittest.TestCase):
         output = seed(vault)
         self.assertEqual(set(KEYS) | set(TLS), set(vault.secrets))
         values = [vault.secrets[name]["value"] for name in KEYS]
-        self.assertEqual(3, len(set(values)))
+        self.assertEqual(len(KEYS), len(set(values)))
         for value in values:
             self.assertEqual(44, len(value))
             self.assertEqual(32, len(base64.b64decode(value, validate=True)))

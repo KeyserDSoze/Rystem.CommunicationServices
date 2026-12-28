@@ -55,12 +55,12 @@ CAPABILITIES = {
     "PostgresDelivery": "rystem_delivery", "PostgresMailAccess": "rystem_mail_access",
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
-    "PostgresMarketplace": "rystem_marketplace",
+    "PostgresMarketplace": "rystem_marketplace", "PostgresWebhookDispatch": "rystem_webhook_dispatch",
 }
 # Encrypts stored mail; exists only with mail.
 CONTENT_SECRET = "content-encryption-key"
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
-           "relay-credential-key")
+           "relay-credential-key", "webhook-secret-key")
 PASSWORD_SECRET = "initial-admin-password"
 # Selling through the Licensing Hub: keys the operator brings, never generated here and never in the settings file.
 # Name in the vault: (environment variable, minimum length, prompt).
@@ -102,7 +102,7 @@ KEDA_DIGESTS = {
 }
 LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory"
 SERVICES = ("portal", "api", "user", "dispatch", "dns", "retention", "mx", "imap", "submission", "delivery", "clamav",
-            "rspamd")
+            "rspamd", "webhooks")
 SERVICE_KEYS = {"autoscaling": "autoscaling", "min_replicas": "minReplicas", "max_replicas": "maxReplicas",
                 "cpu_target": "cpuTarget", "connections_target": "connectionsTarget",
                 "backlog_target": "backlogTarget", "storage": "storage", "storage_class": "storageClass"}
@@ -125,6 +125,7 @@ SHAPE = {
     "content_filter": _shape("enabled", "url", "secret_header", "reject_score", "refuse_when_unavailable",
                              "overrides"),
     "marketplace": _shape("enabled", "hub_url", "entra_client_id", "webhook_key_header", "email_tag"),
+    "webhooks": _shape("enabled"),
     "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
                 "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
                 "user_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb")},
@@ -371,6 +372,7 @@ def load_settings(path):
     settings["marketplace"] = merge({"enabled": False, "hub_url": None, "entra_client_id": None,
                                      "webhook_key_header": "X-API-Key", "email_tag": "email_sent"},
                                     given.get("marketplace") or {})
+    settings["webhooks"] = merge({"enabled": True}, given.get("webhooks") or {})
     settings["content_filter"] = _content_filter(given.get("content_filter"))
 
     for key in ("subscription_id", "location", "name", "operator_ip_ranges", "acme_email", "dns_zone_id"):
@@ -391,7 +393,8 @@ def load_settings(path):
                        ("email_templates", settings.get("email_templates", False)),
                        ("mail.enabled", settings["mail"]["enabled"]),
                        ("mail.direct_delivery", settings["mail"]["direct_delivery"]),
-                       ("marketplace.enabled", settings["marketplace"]["enabled"])):
+                       ("marketplace.enabled", settings["marketplace"]["enabled"]),
+                       ("webhooks.enabled", settings["webhooks"]["enabled"])):
         if not isinstance(value, bool):
             raise InstallError(f"{key} is true or false, without quotes.")
     mail = settings["mail"]
@@ -435,6 +438,7 @@ def terraform_variables(settings, existing_secrets, reverse_dns):
         "postgres_max_connections": database.get("max_connections"),
         "mail": settings["mail"]["enabled"], "direct_delivery": settings["mail"]["direct_delivery"],
         "marketplace": settings["marketplace"]["enabled"],
+        "webhooks": settings["webhooks"]["enabled"],
         "hostnames": hostnames(settings), "dns_providers": settings.get("dns_providers") or [],
         "dns_provisioning_zone_ids": settings.get("dns_provisioning_zone_ids") or [],
         "log_daily_quota_gb": settings.get("log_daily_quota_gb"), "tags": settings.get("tags") or {},
@@ -462,6 +466,7 @@ def chart_values(settings, outputs, registry, digests):
         "marketplace": {"enabled": market["enabled"], "hubUrl": market["hub_url"] or "",
                         "webhookKeyHeader": market["webhook_key_header"],
                         "entraClientId": market["entra_client_id"] or "", "emailTag": market["email_tag"]},
+        "webhooks": {"enabled": settings["webhooks"]["enabled"]},
         "features": {"emailTemplates": settings.get("email_templates", False),
                      "spfInclude": settings.get("spf_include") or "", "dnsProviders": sorted(providers)},
         "certificates": {"issuer": {"email": settings["acme_email"],
@@ -492,7 +497,7 @@ def placeholder_outputs(settings):
             "loadBalancer": {"resourceGroup": "pending", "publicIpNames": {name: "pending" for name in names}},
             "identities": {"capabilities": {name: zero for name in CAPABILITIES}, "principals": {},
                            "owner": zero, "admin": zero, "seed": zero, "content": zero, "keyring": zero, "dns": zero,
-                           "secrets": {name: zero for name in (*names, "dispatch", "delivery")}},
+                           "secrets": {name: zero for name in (*names, "dispatch", "delivery", "webhooks")}},
         },
         "database": {"host": "pending.postgres.database.azure.com"},
         "certificates": {"issuer": {"acmeClientId": zero, "dnsZone": {

@@ -43,7 +43,7 @@ azure:
     content: ""
     keyring: ""
     dns: ""
-    secrets: {portal: "", api: "", user: "", dispatch: "", mail: "", delivery: ""}
+    secrets: {portal: "", api: "", user: "", dispatch: "", mail: "", delivery: "", webhooks: ""}
 
 database:
   host: ""
@@ -108,6 +108,10 @@ marketplace:
   # Consumption tag of the hub under which sent e-mail is reported.
   emailTag: email_sent
 
+# Signed webhooks that tell customers' applications what happens to their messages (docs/webhooks.md).
+webhooks:
+  enabled: false
+
 certificates:
   issuer:
     # ACME with DNS-01 in an Azure DNS zone, through cert-manager and workload identity.
@@ -153,6 +157,8 @@ services:
   imap: {autoscaling: true, minReplicas: 1, maxReplicas: 2, connectionsTarget: 500}
   submission: {autoscaling: true, minReplicas: 1, maxReplicas: 2, connectionsTarget: 100}
   delivery: {autoscaling: true, minReplicas: 1, maxReplicas: 2, backlogTarget: 500}
+  # backlogTarget: due webhook deliveries per replica.
+  webhooks: {autoscaling: true, minReplicas: 1, maxReplicas: 2, backlogTarget: 200}
   # Each replica holds the whole signature database in memory.
   clamav: {autoscaling: false, minReplicas: 1, maxReplicas: 1, cpuTarget: 80, storage: 4Gi, storageClass: ""}
   rspamd: {autoscaling: true, minReplicas: 1, maxReplicas: 2, cpuTarget: 80}
@@ -168,6 +174,7 @@ resources:
   imap: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1536Mi}}
   submission: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1536Mi}}
   delivery: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 1Gi}}
+  webhooks: {requests: {cpu: 50m, memory: 160Mi}, limits: {memory: 768Mi}}
   clamav: {requests: {cpu: 100m, memory: 2Gi}, limits: {memory: 4Gi}}
   rspamd: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1536Mi}}
   edge: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 192Mi}}

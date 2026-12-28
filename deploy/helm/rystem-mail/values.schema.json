@@ -322,6 +322,15 @@
         }
       }
     },
+    "webhooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "mail": {
       "type": "object",
       "additionalProperties": false,
@@ -862,6 +871,42 @@
             }
           }
         },
+        "webhooks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "autoscaling": {
+              "type": "boolean"
+            },
+            "minReplicas": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxReplicas": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cpuTarget": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "connectionsTarget": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "backlogTarget": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "storage": {
+              "type": "string"
+            },
+            "storageClass": {
+              "type": "string"
+            }
+          }
+        },
         "clamav": {
           "type": "object",
           "additionalProperties": false,
@@ -1049,6 +1094,18 @@
           }
         },
         "delivery": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "webhooks": {
           "type": "object",
           "additionalProperties": false,
           "properties": {

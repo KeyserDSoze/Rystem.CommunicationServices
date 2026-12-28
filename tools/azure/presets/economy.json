@@ -15,6 +15,7 @@
     "imap": {"autoscaling": true, "min_replicas": 1, "max_replicas": 2},
     "submission": {"autoscaling": true, "min_replicas": 1, "max_replicas": 2},
     "delivery": {"autoscaling": true, "min_replicas": 1, "max_replicas": 2},
+    "webhooks": {"autoscaling": true, "min_replicas": 1, "max_replicas": 2},
     "clamav": {"autoscaling": false, "min_replicas": 1, "max_replicas": 1},
     "rspamd": {"autoscaling": true, "min_replicas": 1, "max_replicas": 2}
   }

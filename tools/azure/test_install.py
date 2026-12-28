@@ -57,7 +57,7 @@ def helm_outputs(mail=False, direct=False):
                 "owner": guid(2), "admin": guid(3), "seed": guid(4), "keyring": guid(6),
                 "content": guid(5) if mail else "", "dns": "",
                 "secrets": {name: guid(20 + index) for index, name in enumerate(
-                    ["portal", "api", "dispatch", *(["user", "mail"] if mail else []),
+                    ["portal", "api", "dispatch", "webhooks", *(["user", "mail"] if mail else []),
                      *(["delivery"] if direct else [])])},
             },
         },
@@ -478,6 +478,37 @@ class ContentFilterSettings(Installation):
         self.install()
         self.assertTrue(built())
         self.assertIn("digest", self.cloud.releases[-1]["images"]["rspamd"])
+
+
+class WebhookSettings(Installation):
+    def settings_and_values(self):
+        settings = install.load_settings(self.settings)
+        return settings, install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io", {})
+
+    def test_webhooks_are_sent_unless_the_settings_say_otherwise(self):
+        settings, values = self.settings_and_values()
+        self.assertTrue(install.terraform_variables(settings, [], False)["webhooks"])
+        self.assertEqual({"enabled": True}, values["webhooks"])
+        self.assertEqual({"autoscaling": True, "minReplicas": 1, "maxReplicas": 2}, values["services"]["webhooks"])
+        self.write_settings(webhooks={"enabled": False})
+        settings, values = self.settings_and_values()
+        self.assertFalse(install.terraform_variables(settings, [], False)["webhooks"])
+        self.assertEqual({"enabled": False}, values["webhooks"])
+
+    def test_the_setting_is_a_switch_and_holds_no_key(self):
+        for given, expected in (({"enabled": "no"}, "webhooks.enabled"), ({"secret_key": "x" * 44}, "Unknown")):
+            self.write_settings(webhooks=given)
+            with self.assertRaisesRegex(install.InstallError, expected):
+                install.load_settings(self.settings)
+
+    def test_the_key_of_the_signing_secrets_is_created_with_the_other_keys_and_then_granted(self):
+        output = self.install()
+        first, second = self.cloud.applies
+        self.assertNotIn("webhook-secret-key", first["existing_secrets"])
+        self.assertIn("webhook-secret-key", second["existing_secrets"])
+        self.assertTrue(second["webhooks"])
+        self.assertNotIn("webhook-secret-key", self.asked)
+        self.assertTrue(self.cloud.releases[-1]["webhooks"]["enabled"], output)
 
 
 class SellingSettings(Installation):

@@ -39,6 +39,9 @@ MAIL_ROLES = {
 # Selling through the Licensing Hub (013), mapped by the Azure installation only (infra/azure/aks).
 MARKETPLACE_ROLES = {"PostgresMarketplace": "rystem_marketplace"}
 
+# Sending webhooks to customers' applications (003), mapped by the Azure installation only (infra/azure/aks).
+WEBHOOK_ROLES = {"PostgresWebhookDispatch": "rystem_webhook_dispatch"}
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:

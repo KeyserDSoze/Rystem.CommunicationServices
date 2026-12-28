@@ -23,6 +23,7 @@ output "deployment" {
     direct_delivery = var.direct_delivery
     reverse_dns     = var.reverse_dns
     marketplace     = var.marketplace
+    webhooks        = var.webhooks
   }
 }
 
