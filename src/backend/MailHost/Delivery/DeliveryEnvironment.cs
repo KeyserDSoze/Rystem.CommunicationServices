@@ -2,43 +2,10 @@ using System.Collections;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
-using MimeKit;
-using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.MailHost.Delivery;
-
-/// <summary>Signs one message at a time: the signer refuses work while busy, and a delivery host runs several
-/// attempts at once.</summary>
-public sealed class QueuedSigner(CurrentDkimSigner signer) : IOutboxDkimSigner, IDisposable
-{
-    private readonly SemaphoreSlim turn = new(1, 1);
-
-    public async Task<SignedOutboundEmail?> SignAsync(OutboxLease lease, OutboundEmail unsignedEmail, CancellationToken ct)
-    {
-        await turn.WaitAsync(ct);
-        try { return await signer.SignAsync(lease, unsignedEmail, ct); }
-        finally { turn.Release(); }
-    }
-
-    public async Task<bool> CanSignAsync(SigningSample sample, CancellationToken ct)
-    {
-        var from = "preflight@" + sample.DomainName;
-        using var message = new MimeMessage();
-        message.From.Add(new MailboxAddress(string.Empty, from));
-        message.To.Add(new MailboxAddress(string.Empty, from));
-        message.Subject = "Preflight";
-        message.Body = new TextPart("plain") { Text = "Preflight" };
-        using var bytes = new MemoryStream();
-        await message.WriteToAsync(bytes, ct);
-        await turn.WaitAsync(ct);
-        try { return await signer.TrySignAsync(sample.TenantId, sample.DomainId, from, bytes.ToArray(), ct) is not null; }
-        finally { turn.Release(); }
-    }
-
-    public void Dispose() => turn.Dispose();
-}
 
 /// <summary>Asks an HTTPS service that answers with the address it sees, from the local address being checked.</summary>
 public sealed class DeliveryPreflightEnvironment(Uri? egress, QueuedSigner signer) : IPreflightEnvironment

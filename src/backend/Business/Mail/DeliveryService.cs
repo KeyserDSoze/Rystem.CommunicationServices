@@ -21,7 +21,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null,
     IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null,
     ISubmittedContentReader? submitted = null, TimeSpan? handoffBudget = null, IContentStore? content = null,
-    IContentScanner? scanner = null)
+    IContentScanner? scanner = null, DeliveryShares? shares = null)
 {
     public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
@@ -41,10 +41,20 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         DeliveryLease? lease;
         using (var claim = Linked(PreparationBudget, stoppingToken))
         {
-            try { lease = await store.ClaimAsync(claimed ?? RelayKinds, claim.Token); }
+            try
+            {
+                lease = shares is null ? await store.ClaimAsync(claimed ?? RelayKinds, claim.Token)
+                    : await shares.ClaimAsync(store, claimed ?? RelayKinds, claim.Token);
+            }
             catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
         }
         if (lease is null) return DispatchCycleResult.Idle;
+        try { return await DeliverAsync(lease, stoppingToken); }
+        finally { shares?.Done(lease.Reference.TenantId); }
+    }
+
+    private async Task<DispatchCycleResult> DeliverAsync(DeliveryLease lease, CancellationToken stoppingToken)
+    {
         if (lease.Kind != TransportKind.Direct) return await AttemptAsync(lease, null, stoppingToken);
         if (direct is null || node is null)
             return await FinishAsync(lease, lease.Ordinals, RecipientState.Deferred, "not_configured");

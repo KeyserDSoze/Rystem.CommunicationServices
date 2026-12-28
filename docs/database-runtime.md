@@ -404,7 +404,7 @@ EmailSmtp__Port=<explicit port>
 EmailSmtp__Tls=StartTls
 ```
 
-ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 48 worker / schema 17 signing execute grants; no table access. Disabled by default; nothing of a message is offered to a relay before the confirmed handoff (the connection, TLS and authentication come first). One dispatch at a time per instance, 1s active / 5s idle / 30s recovery delay. See ADR 0058 and ADR 0261. With a relay credential key configured, the `EmailSmtp` settings are optional because every relay can be saved in the portal.
+ImplicitTls is the only alternative TLS mode. Username/Password are optional paired secret settings. The distinct roles must have only their schema 48 worker / schema 17 signing execute grants; no table access. Disabled by default; nothing of a message is offered to a relay before the confirmed handoff (the connection, TLS and authentication come first). `EmailOutbox__DispatchConcurrency` dispatches at once per instance (default 8), at most `EmailOutbox__DispatchPerOrganization` (default 2) of one organization, each with 1s active / 5s idle / 30s recovery delay (ADR 0282). See ADR 0058 and ADR 0261. With a relay credential key configured, the `EmailSmtp` settings are optional because every relay can be saved in the portal.
 
 ### Schema 36: feedback correlation (#95)
 

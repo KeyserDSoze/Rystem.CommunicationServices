@@ -56,6 +56,7 @@ docker compose --env-file <paths file> -f deploy/compose.delivery.yml up -d deli
 | `EmailDelivery__TranslatedEgress` | Instead of local addresses, for hosts behind a NAT gateway with one public address: [running several replicas](scaling.md#delivery-behind-a-nat-gateway). |
 | `EmailDelivery__DrainSeconds` | Time attempts in flight get on shutdown, 1–600, default 120. |
 | `EmailDelivery__MaxConcurrency` | Attempts in flight on this host, 1–32, default 4. |
+| `EmailDelivery__PerOrganizationConcurrency` | Of those, how many may be of one organization: 1 to `MaxConcurrency`, default `MaxConcurrency` − 1 (at least 1). |
 
 Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. On Kubernetes add `AzureIdentity__Mode=WorkloadIdentity` ([running several replicas](scaling.md#azure-identities-on-aks)); the [Azure installation](azure-install.md#outbound-port-25-and-direct-delivery) does this when `direct_delivery` is on.
 

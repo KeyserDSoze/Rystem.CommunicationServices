@@ -92,6 +92,50 @@ public sealed class DispatchReplicaTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_slow_relay_of_one_organization_does_not_keep_the_others_waiting()
+    {
+        // Takes the message and never answers.
+        await using var slow = new FakeSmtpPeer { Stall = PeerDrop.FinalReply };
+        await using var platform = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(platform);
+        await using var _ = lab;
+        await lab.SaveTenantRelayAsync(slow.Port);
+        var other = await lab.AddOrganizationAsync("other.test");
+        settings["EmailDelivery:CredentialKeyId"] = "relay-test-v1";
+        settings["EmailDelivery:CredentialKey"] = Convert.ToBase64String(Enumerable.Range(64, 32).Select(x => (byte)x).ToArray());
+        settings["EmailDelivery:LabAllowPrivateDestinations"] = "true";
+        settings["EmailOutbox:DrainSeconds"] = "1";
+        for (var i = 0; i < 5; i++) await lab.EnqueueAsync("slow-" + i, $"person{i}@example.org");
+        await using var host = Dispatcher(settings, platform);
+        using var client = host.CreateClient();
+        await UntilAsync(() => Task.FromResult(slow.Messages.Count >= 1));
+
+        await other.EnqueueAsync("quick", "someone@example.org");
+        var waited = Stopwatch.StartNew();
+        await UntilAsync(() => Task.FromResult(platform.Messages.Count == 1));
+
+        Assert.InRange(waited.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
+        // The slow organization has its two attempts and no more, however much it has queued.
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        Assert.Equal(2, slow.Messages.Count);
+    }
+
+    [Theory]
+    [InlineData("EmailOutbox:DispatchConcurrency", "0")]
+    [InlineData("EmailOutbox:DispatchConcurrency", "33")]
+    [InlineData("EmailOutbox:DispatchPerOrganization", "0")]
+    [InlineData("EmailOutbox:DispatchPerOrganization", "9")]
+    public async Task A_wrong_concurrency_stops_the_dispatcher(string key, string value)
+    {
+        await using var peer = new FakeSmtpPeer();
+        var (lab, settings) = await LabAsync(peer);
+        await using var _ = lab;
+        settings[key] = value;
+        await using var host = Dispatcher(settings, peer);
+        Assert.ThrowsAny<Exception>(() => host.CreateClient());
+    }
+
+    [Fact]
     public async Task Two_dispatching_replicas_send_every_message_once()
     {
         await using var peer = new FakeSmtpPeer();

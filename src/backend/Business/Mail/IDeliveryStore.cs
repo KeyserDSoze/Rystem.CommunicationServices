@@ -40,6 +40,9 @@ public sealed record RecipientResult(int Ordinal, RecipientState State, int? Cod
 public interface IDeliveryStore
 {
     Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct);
+    /// <summary>A claim that leaves these organizations' units where they are.</summary>
+    Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, IReadOnlyCollection<Guid> passedOver,
+        CancellationToken ct) => ClaimAsync(kinds, ct);
     /// <returns>Null when the lease no longer holds.</returns>
     Task<DeliveryRoute?> RouteAsync(DeliveryReference reference, CancellationToken ct);
     /// <summary>Records the scan of one attachment of the leased message.</summary>

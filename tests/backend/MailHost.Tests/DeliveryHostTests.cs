@@ -85,6 +85,8 @@ public sealed class DeliveryHostTests : IAsyncLifetime
     [InlineData("EmailDelivery:LocalAddresses", "0.0.0.0")]
     [InlineData("EmailDelivery:NodeName", "Not A Node")]
     [InlineData("EmailDelivery:MaxConcurrency", "0")]
+    [InlineData("EmailDelivery:PerOrganizationConcurrency", "0")]
+    [InlineData("EmailDelivery:PerOrganizationConcurrency", "5")]
     [InlineData("EmailDelivery:EgressCheckUrl", "http://echo.example/ip")]
     [InlineData("EmailDelivery:LabAllowPrivateDestinations", "true")]
     [InlineData("EmailDelivery:LabPort", "2525")]
@@ -214,6 +216,27 @@ public sealed class DeliveryHostTests : IAsyncLifetime
         await UntilAsync(async () => (await UnitsAsync(world)) == "pending:0:no_sending_address");
 
         Assert.Empty(world.Peer.Messages);
+    }
+
+    [Fact]
+    public async Task A_slow_relay_of_one_organization_leaves_a_worker_for_the_others()
+    {
+        await using var world = await WorldAsync();
+        await using var slow = new FakeSmtpPeer { Stall = PeerDrop.FinalReply };
+        await world.Lab.SaveTenantRelayAsync(slow.Port);
+        await world.Lab.SavePlatformRelayAsync(world.Peer.Port);
+        var other = await world.Lab.AddOrganizationAsync("other.test");
+        for (var i = 0; i < 6; i++) await world.Lab.EnqueueAsync("slow-" + i, $"person{i}@example.org");
+        await using var host = world.Host(true, "platform_relay,tenant_relay", ("EmailDelivery:DrainSeconds", "1"));
+        using var client = host.CreateClient();
+        // Three of the four workers of the host: its share.
+        await UntilAsync(() => Task.FromResult(slow.Messages.Count >= 3));
+
+        await other.EnqueueAsync("quick", "someone@example.net");
+        await UntilAsync(() => Task.FromResult(world.Peer.Messages.Count == 1));
+        await Task.Delay(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(3, slow.Messages.Count);
     }
 
     [Fact]

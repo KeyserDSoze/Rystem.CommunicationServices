@@ -8,6 +8,7 @@ using Rystem.CommunicationServices.Business.Mail;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
 using Rystem.CommunicationServices.Infrastructures.Administration;
+using Rystem.CommunicationServices.Infrastructures.Email;
 
 namespace Rystem.CommunicationServices.Infrastructures.Mail;
 
@@ -98,7 +99,11 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
             throw new InvalidOperationException("Delivery role requires only the restricted delivery functions and no table privileges.");
     }
 
-    public async Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct)
+    public Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds, CancellationToken ct) =>
+        ClaimAsync(kinds, [], ct);
+
+    public async Task<DeliveryLease?> ClaimAsync(IReadOnlyCollection<TransportKind> kinds,
+        IReadOnlyCollection<Guid> passedOver, CancellationToken ct)
     {
         EnsureValidated();
         DeliveryReference reference;
@@ -106,10 +111,14 @@ public sealed class PostgresDeliveryStore(NpgsqlDataSource dataSource)
         int[] ordinals;
         // The option is read apart from the claim, whose columns stay as they are; it is part of the fingerprint.
         (UnsubscribeRequest? Request, string? Link) unsubscribe = default;
-        await using (var command = source.CreateCommand("SELECT * FROM rystem_delivery_claim(@kinds)"))
+        // One batch is one transaction: what the claim is told holds for it alone.
+        await using (var command = source.CreateCommand(
+            "SELECT set_config('rystem.claim_skip', @skip, true); SELECT * FROM rystem_delivery_claim(@kinds)"))
         {
+            command.Parameters.AddWithValue("skip", string.Join(',', passedOver));
             command.Parameters.AddWithValue("kinds", NpgsqlDbType.Array | NpgsqlDbType.Integer, kinds.Select(x => (int)x).ToArray());
             await using var reader = await command.ExecuteReaderAsync(ct);
+            await ContentSql.PassSettingsAsync(reader, ct);
             if (!await reader.ReadAsync(ct)) return null;
             reference = new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3));
             ordinals = reader.GetFieldValue<int[]>(7);

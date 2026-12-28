@@ -225,6 +225,53 @@ internal sealed class DeliveryLab : IAsyncDisposable
         new(Store, new MimeKitEmailComposer(policy), signing ?? signer, transport, policy, TimeProvider.System, Credentials,
             new RelayDestinationRules(true, true), () => 0.5);
 
+    /// <summary>Another organization with its own domain, sender and key, delivering through the platform relay.</summary>
+    public async Task<Organization> AddOrganizationAsync(string domain)
+    {
+        var (tenant, admin, domainId, sender, keyId) =
+            (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var key = dkim.Generate(new DkimKeyIdentity(tenant, domainId, keyId, domain));
+        await ExecuteAsync($"""
+            INSERT INTO tenants(id,name) VALUES ('{tenant}','{domain}');
+            INSERT INTO administrators(tenant_id,id,username,password_hash,must_change_password,version)
+                VALUES ('{tenant}','{admin}','{domain}','unused',false,0);
+            INSERT INTO email_domains(tenant_id,id,name,txt_value,claimed,verified_until)
+                VALUES ('{tenant}','{domainId}','{domain}',repeat('y',84),true,clock_timestamp()+interval '1 hour');
+            INSERT INTO email_senders(tenant_id,id,domain_id,address) VALUES ('{tenant}','{sender}','{domainId}','sender@{domain}');
+            INSERT INTO email_transport_configurations(tenant_id,selected_kind) VALUES ('{tenant}',1);
+            """);
+        await using (var insert = source.CreateCommand("""
+            INSERT INTO email_dkim_keys(tenant_id,domain_id,id,public_key,wrapping_key_id,envelope,lifecycle_state,
+                publication_version,publication_verified_until,publication_domain_version)
+            VALUES (@tenant,@domain,@key,@public,@wrapping,@envelope,'active',0,clock_timestamp()+interval '1 hour',0)
+            """))
+        {
+            insert.Parameters.AddWithValue("tenant", tenant);
+            insert.Parameters.AddWithValue("domain", domainId);
+            insert.Parameters.AddWithValue("key", keyId);
+            insert.Parameters.AddWithValue("public", key.PublicKey.PublicKey);
+            insert.Parameters.AddWithValue("wrapping", key.WrappingKeyId);
+            insert.Parameters.AddWithValue("envelope", key.Envelope);
+            await insert.ExecuteNonQueryAsync();
+        }
+        var issued = await Keys.IssueAsync(new(tenant, admin, 0), "Delivery", 30,
+            [new("email.send", GrantTarget.Sender, sender)], Ct);
+        return new(this, tenant, sender, issued.Key!.Id, "sender@" + domain);
+    }
+
+    public sealed record Organization(DeliveryLab Lab, Guid TenantId, Guid SenderId, Guid ApiKey, string Address)
+    {
+        public async Task<Guid> EnqueueAsync(string idempotency, params string[] recipients)
+        {
+            var fence = (await new ApiKeySendAuthorizationService(Lab.authorization, Lab.policy).AuthorizeAsync(
+                new AuthenticatedApiKey(TenantId, ApiKey, DateTimeOffset.UtcNow.AddDays(1)), SenderId, Address, Ct))!;
+            var result = await Lab.outbox.EnqueueAsync(fence, EmailSubmission.TryCreate(SenderId, Address,
+                recipients.Length == 0 ? ["first@example.org"] : recipients, "Subject", "Body", null, idempotency)!, Ct);
+            Assert.Equal(OutboxEnqueueStatus.Enqueued, result.Status);
+            return result.MessageId!.Value;
+        }
+    }
+
     public IOutboxDkimSigner Signer => signer;
     public CurrentDkimSigner CurrentSigner => signer;
     /// <summary>A signer that can write large messages into this spool.</summary>

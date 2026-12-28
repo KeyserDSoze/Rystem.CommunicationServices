@@ -259,7 +259,8 @@ internal static class AdministrationMigration079
         END
         $function$;
 
-        -- As schema 73, and the lease of the claim allows for the content to be read, scanned and signed.
+        -- As schema 73, and the lease of the claim allows for the content to be read, scanned and signed. The caller
+        -- may name organizations to leave aside, in a setting of its transaction.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_delivery_claim(integer[])
             RETURNS TABLE (tenant_id uuid, message_id uuid, delivery_id uuid, lease_id uuid, lease_until timestamptz,
                 kind smallint, attempts integer, ordinals integer[], key_id uuid, sender_id uuid, domain_id uuid,
@@ -313,6 +314,9 @@ internal static class AdministrationMigration079
                     JOIN __SCHEMA__.email_outbox e ON e.tenant_id = d.tenant_id AND e.id = d.message_id
                     WHERE d.state = 'pending' AND d.kind = ANY($1) AND d.next_attempt_at <= clock_timestamp()
                         AND d.expires_at > clock_timestamp()
+                        -- Organizations whose share of the caller's attempts is taken (002).
+                        AND d.tenant_id <> ALL (COALESCE(string_to_array(NULLIF(
+                            current_setting('rystem.claim_skip', true), ''), ',')::uuid[], '{}'))
                         AND NOT EXISTS (SELECT 1 FROM __SCHEMA__.email_sending_controls c
                             WHERE c.tenant_id = d.tenant_id AND c.paused_at IS NOT NULL)
                     ORDER BY d.next_attempt_at, e.created_at, e.id LIMIT 1 FOR UPDATE OF e, d SKIP LOCKED;

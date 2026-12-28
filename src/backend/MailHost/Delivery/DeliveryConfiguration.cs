@@ -9,6 +9,8 @@ public sealed record DeliveryOptions(bool Enabled, IReadOnlyList<TransportKind> 
     IReadOnlyList<IPAddress> LocalAddresses, Uri? EgressCheckUrl, int MaxConcurrency, int Port, bool Lab)
 {
     public TimeSpan Drain { get; init; } = TimeSpan.FromMinutes(2);
+    /// <summary>How many of the attempts at once may be of one organization.</summary>
+    public int PerOrganization { get; init; } = 1;
 
     public static DeliveryOptions Read(IConfiguration configuration, IHostEnvironment environment)
     {
@@ -60,11 +62,16 @@ public sealed record DeliveryOptions(bool Enabled, IReadOnlyList<TransportKind> 
         var concurrency = configuration.GetValue("EmailDelivery:MaxConcurrency", 4);
         if (concurrency is < 1 or > 32 || port is < 1 or > 65535)
             throw new InvalidOperationException("EmailDelivery:MaxConcurrency is between 1 and 32.");
+        // By default one worker is left to the others when a single organization's relay is slow.
+        var share = configuration.GetValue("EmailDelivery:PerOrganizationConcurrency", Math.Max(1, concurrency - 1));
+        if (share < 1 || share > concurrency)
+            throw new InvalidOperationException(
+                "EmailDelivery:PerOrganizationConcurrency is between 1 and EmailDelivery:MaxConcurrency.");
         var drain = configuration.GetValue("EmailDelivery:DrainSeconds", 120);
         if (drain is < 1 or > 600)
             throw new InvalidOperationException("EmailDelivery:DrainSeconds is between 1 and 600.");
         return new(true, kinds, node, addresses, egress, concurrency, port, lab)
-            { Drain = TimeSpan.FromSeconds(drain) };
+            { Drain = TimeSpan.FromSeconds(drain), PerOrganization = share };
     }
 
     // "a,b" or a list.

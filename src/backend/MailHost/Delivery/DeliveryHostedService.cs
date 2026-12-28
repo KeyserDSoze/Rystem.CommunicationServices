@@ -31,6 +31,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     private readonly List<IAsyncDisposable> owned = [];
     private readonly List<Task> running = [];
     private QueuedSigner? signer;
+    private DeliveryShares? shares;
     private Prepared? prepared;
     private volatile bool healthy;
     private volatile bool takesDirect;
@@ -88,10 +89,11 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
         var transport = new Router(Relay(configuration, environment, trust), new DirectDeliveryTransport(lookup, network, trust));
         var credentials = EmailDeliveryConfiguration.CreateProtector(configuration);
         var node = new DeliveryNode(options.NodeName, options.LocalAddresses);
+        shares = new DeliveryShares(options.PerOrganization);
         DeliveryService Service(IReadOnlyCollection<TransportKind> kinds) => new(store, new MimeKitEmailComposer(policy, spool),
             signer, transport, policy, TimeProvider.System, credentials,
             EmailDeliveryConfiguration.Destinations(configuration, environment), null, store, node, kinds,
-            new PostgresSubmittedContentReader(store, content), content: content, scanner: scanner);
+            new PostgresSubmittedContentReader(store, content), content: content, scanner: scanner, shares: shares);
         var direct = options.Kinds.Contains(TransportKind.Direct);
         var delivery = Service(options.Kinds);
         // What it claims while another host can send direct mail and this one cannot.
@@ -133,6 +135,7 @@ public sealed class DeliveryHostedService(DeliveryOptions options, IServiceProvi
     public async ValueTask DisposeAsync()
     {
         signer?.Dispose();
+        shares?.Dispose();
         telemetry.Dispose();
         foreach (var item in owned) await item.DisposeAsync();
         stopping.Dispose();

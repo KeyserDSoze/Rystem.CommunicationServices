@@ -39,7 +39,7 @@ The figures carry no organization or address, so no credential is asked for. Let
 
 With KEDA, the backlog fits the `metrics-api` scaler (`format: prometheus`). Connections need the sum over the pods of the service: KEDA 2.20 or later (`aggregateFromKubeServiceEndpoints`, `aggregationType: sum`; up to 2.19 the sum also takes in other services of the namespace, [kedacore/keda#7641](https://github.com/kedacore/keda/issues/7641)), or Prometheus with an adapter.
 
-The web dispatcher sends one message at a time. For relay volume, run `delivery` replicas with `EmailDelivery:Kinds=platform_relay,tenant_relay` and `EmailDelivery:MaxConcurrency` (1–32).
+The web dispatcher sends `EmailOutbox:DispatchConcurrency` messages at once (default 8, 1–32), of which at most `EmailOutbox:DispatchPerOrganization` (default 2) of one organization, so that a slow relay of one does not keep the others waiting. A single organization that needs more raises it. For relay volume, run `delivery` replicas with `EmailDelivery:Kinds=platform_relay,tenant_relay` and `EmailDelivery:MaxConcurrency` (1–32), of which at most `EmailDelivery:PerOrganizationConcurrency` of one organization (default all but one). Both limits hold in each process, not across replicas.
 
 ## Database connections
 
