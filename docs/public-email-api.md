@@ -69,7 +69,7 @@ curl --fail-with-body https://mail.example.com/api/email/uploads \
 | 413 | `attachment_limit_exceeded` | larger than one file may be |
 | 415 | `unsupported_media_type` | the media type is not accepted |
 | 422 | `malware_detected`, `attachments_disabled` | the virus check found a threat (the bytes are removed); attachments are off |
-| 429 with `Retry-After` | `upload_concurrency_limit` | this key or its organization already has as many uploads in progress as it may; a `429` without a `code` is the request rate |
+| 429 with `Retry-After` | `upload_concurrency_limit` | this key or its organization already has as many uploads in progress as it may; a `429` without a `code` is the request rate, or too many uploads at once from one address |
 | 503 with `Retry-After` | `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | nothing usable was stored; repeat the whole upload with the same key |
 
 There is no partial upload: a failed one is sent again in full. `GET /api/email/uploads/{id}` returns `uploadId`, `state` (`receiving`, `ready`, `rejected`, `expired`, `deleted`), `length`, `sha256`, `scan` and `expiresAt`. `DELETE /api/email/uploads/{id}` answers `204`, also when repeated: no new message can name the file, and accepted messages keep it. An upload of another key or organization is `404`.
@@ -96,7 +96,7 @@ A message with files can end as `failed` with `attachment_rejected` (the check f
 
 ### Limits
 
-An organization holds at most 200 uploads and 1 GiB not yet used by a message, of which one API key may hold 100 and 512 MiB, and 10 GiB of stored files in all; past any of these an upload is answered `503 storage_capacity_exceeded`. A process takes 8 uploads at once, each within 5 minutes, of which one API key may hold 2 and one organization 4: a client that uploads the files of a message does so two at a time. A file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds; only the time spent waiting for the client counts. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
+An organization holds at most 200 uploads and 1 GiB not yet used by a message, of which one API key may hold 100 and 512 MiB, and 10 GiB of stored files in all; past any of these an upload is answered `503 storage_capacity_exceeded`. The public edge takes 4 uploads at once from one address and 16 in all, and 5 new ones a second from one address (20 in all) after short bursts; past these it answers `429` without a body and `Retry-After: 5`. Every `429` and `503` of an upload says in `Retry-After` how many seconds to wait. A process takes 8 uploads at once, each within 5 minutes, of which one API key may hold 2 and one organization 4: a client that uploads the files of a message does so two at a time. A file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds; only the time spent waiting for the client counts. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
 
 ## Unsubscribe
 

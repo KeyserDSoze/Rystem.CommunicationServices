@@ -19,7 +19,10 @@ public sealed class UploadHttpTests : PostgresHostFixture
 
     private static async Task RefusedAsync(AttachmentLab lab, HttpRequestMessage request, HttpStatusCode status, string? code)
     {
-        var (actual, body, _) = await lab.SendAsync(request);
+        var (actual, body, response) = await lab.SendAsync(request);
+        // A refusal that asks to come back says when.
+        if (actual is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+            Assert.NotNull(response.Headers.RetryAfter);
         Assert.True(status == actual && (code is null ? body.ValueKind == JsonValueKind.Undefined
                 : body.GetRawText() == $"{{\"code\":\"{code}\"}}"),
             $"expected {(int)status} {code}, got {(int)actual} {(body.ValueKind == JsonValueKind.Undefined ? "" : body.GetRawText())}");
@@ -287,6 +290,41 @@ public sealed class UploadHttpTests : PostgresHostFixture
         release.SetResult();
         Assert.All(await Task.WhenAll(held), x => Assert.Equal(HttpStatusCode.Created, x.Status));
         await lab.ReadyAsync(File, idempotency: "c");
+    }
+
+    [Fact]
+    public async Task A_refusal_without_a_reason_of_the_upload_says_when_to_come_back_too()
+    {
+        await using var lab = await LabAsync();
+        async Task<(HttpStatusCode, string?)> AnswerAsync(HttpRequestMessage request, HttpClient client)
+        {
+            var response = await client.SendAsync(request);
+            return (response.StatusCode, response.Headers.RetryAfter?.ToString());
+        }
+        // Every place is taken, and whoever holds one runs out of time.
+        var busy = lab.With(services => services.AddSingleton(new PublicEmailRequestBudget(
+            PublicEmailRequestBudget.MaximumConcurrentRequests, PublicEmailRequestBudget.MaximumDuration,
+            uploadCapacity: 1, uploadDuration: TimeSpan.FromSeconds(3))));
+        var release = new TaskCompletionSource();
+        var held = AnswerAsync(lab.Upload(File, body: new Unsized(File, File.Length, until: release.Task)), busy);
+        for (var i = 0; i < 100 && await lab.CountAsync("state='receiving'") == 0; i++) await Task.Delay(50);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "1"),
+            await AnswerAsync(lab.Upload(File, idempotency: "second"), busy));
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "1"), await held);
+        release.SetResult();
+        // The database gives out.
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "1"),
+            await AnswerAsync(lab.Upload(File, idempotency: "third"), lab.Faulty(UploadFault.AnswerLost)));
+        // More requests a minute than one address may make.
+        for (var i = 0; i < 31; i++)
+            await lab.Client.SendAsync(lab.Request(HttpMethod.Get, $"{AttachmentLab.Uploads}/{Guid.NewGuid()}"));
+        foreach (var request in new[]
+        {
+            lab.Upload(File, idempotency: "fourth"),
+            lab.Request(HttpMethod.Get, $"{AttachmentLab.Uploads}/{Guid.NewGuid()}"),
+            lab.Request(HttpMethod.Delete, $"{AttachmentLab.Uploads}/{Guid.NewGuid()}")
+        })
+            Assert.Equal((HttpStatusCode.TooManyRequests, "60"), await AnswerAsync(request, lab.Client));
     }
 
     [Theory]

@@ -211,6 +211,37 @@ require_headers 405 -X PUT "$uploads/$upload_id"
 for path in '/api/email/uploads/' '/api/email/uploads/a' "/api/email/uploads/$upload_id/a"; do
   test "$(request -o /dev/null -w '%{http_code}' -X POST -d x "$url$path")" = 404
 done
+# Every refusal of an upload says once when to try again, whether the edge or the application refused.
+# status, the Retry-After expected ("-" for none), headers of the answer
+retry_after() {
+  python3 - "$@" <<'PY'
+import sys
+status, expected, path = sys.argv[1:]
+lines = open(path).read().splitlines()
+start = [i for i, line in enumerate(lines) if line.startswith("HTTP/")][-1]
+found = [v.strip() for k, v in (line.split(":", 1) for line in lines[start + 1:] if ":" in line)
+         if k.strip().lower() == "retry-after"]
+if lines[start].split()[1] != status or found != ([] if expected == "-" else [expected]):
+    sys.exit(f"Upload refusal: expected {status} with Retry-After {expected}, got {lines[start]} with {found}")
+PY
+}
+for refusal in 429 503; do
+  upload -D "$work/refused" -o /dev/null -H "X-Mock-Status: $refusal" -d x "$uploads"
+  retry_after "$refusal" 5 "$work/refused"
+  upload -D "$work/refused" -o /dev/null -H "X-Mock-Status: $refusal" -H 'X-Mock-Retry-After: 60' -d x "$uploads"
+  retry_after "$refusal" 60 "$work/refused"
+done
+upload -D "$work/refused" -o /dev/null -d x "$uploads"
+retry_after 200 - "$work/refused"
+# Faster than the upload allowance of one address, one after the other: the edge refuses.
+for i in $(seq 1 40); do
+  upload -D "$work/rate-$i" -o /dev/null -w '%{http_code}' -d x "$uploads" > "$work/rated-$i"
+done
+refused=0
+for i in $(seq 1 40); do
+  if [ "$(cat "$work/rated-$i")" = 429 ]; then retry_after 429 5 "$work/rate-$i"; refused=$((refused + 1)); fi
+done
+test "$refused" -gt 0
 # Files take minutes to send: they have their own allowance, so they cannot starve sending and status.
 sleep 3
 head -c 2097152 /dev/zero > "$work/slow"
@@ -218,7 +249,9 @@ for i in 1 2 3 4; do
   upload -o /dev/null -w '%{http_code}' --limit-rate 512k --data-binary @"$work/slow" "$uploads" > "$work/slow-$i" &
 done
 sleep 1.5
-test "$(upload -o /dev/null -w '%{http_code}' -d x "$uploads")" = 429
+# More uploads at once than one address may have.
+upload -D "$work/refused" -o /dev/null -d x "$uploads"
+retry_after 429 5 "$work/refused"
 test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001")" = 200
 wait
 for i in 1 2 3 4; do test "$(cat "$work/slow-$i")" = 200; done

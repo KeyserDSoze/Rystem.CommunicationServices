@@ -33,7 +33,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "digest": self.headers.get("Rystem-Content-SHA256"),
             "length": int(self.headers.get("Content-Length", "0"))
         }).encode()
-        self.send_response(200)
+        # A refusal of the application, with or without saying when to try again.
+        self.send_response(int(self.headers.get("X-Mock-Status") or 200))
+        if self.headers.get("X-Mock-Retry-After"):
+            self.send_header("Retry-After", self.headers.get("X-Mock-Retry-After"))
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Set-Cookie", "synthetic=ignored")

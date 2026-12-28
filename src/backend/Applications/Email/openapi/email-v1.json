@@ -435,7 +435,7 @@
             }
           },
           "429": {
-            "description": "A rate limit was reached (no body), or this API key or its organization already has as many uploads in progress as it may (`upload_concurrency_limit`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
+            "description": "A rate limit was reached or too many uploads are in progress from this address (no body), or this API key or its organization already has as many uploads in progress as it may (`upload_concurrency_limit`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
             "headers": {
               "Retry-After": {
                 "$ref": "#/components/headers/RetryAfter"
@@ -453,7 +453,7 @@
             "$ref": "#/components/responses/Unexpected"
           },
           "503": {
-            "description": "Busy or deadline reached (no body), the scanner gave no verdict (`scanner_unavailable`), the content store cannot be used (`content_storage_unavailable`) or the organization's stored attachments reached their quota (`storage_capacity_exceeded`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
+            "description": "Busy or deadline reached (no body), the scanner gave no verdict (`scanner_unavailable`), the content store cannot be used (`content_storage_unavailable`) or the attachments of the organization or of this API key reached their quota (`storage_capacity_exceeded`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
             "headers": {
               "Retry-After": {
                 "$ref": "#/components/headers/RetryAfter"

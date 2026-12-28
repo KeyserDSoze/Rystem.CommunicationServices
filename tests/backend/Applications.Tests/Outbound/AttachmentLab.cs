@@ -146,11 +146,13 @@ internal sealed class AttachmentLab : IAsyncDisposable
     }
 
     /// <summary>A host whose database fails when an upload is completed.</summary>
-    public HttpClient Faulty(UploadFault fault)
+    public HttpClient Faulty(UploadFault fault) => With(services => services.AddSingleton<IUploadStore>(sp =>
+        new FaultyUploads(sp.GetRequiredService<PostgresUploadStore>(), fault)));
+
+    /// <summary>A host with some of its services replaced.</summary>
+    public HttpClient With(Action<IServiceCollection> replaced)
     {
-        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddSingleton<IUploadStore>(sp =>
-                new FaultyUploads(sp.GetRequiredService<PostgresUploadStore>(), fault))));
+        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(replaced));
         hosts.Add(host);
         return host.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
