@@ -953,3 +953,5 @@ CI for `5927f5c` (webhook review fixes) on tag `test-20261228-webhook-fixes`: `C
 | Tools | `tools/azure` 170 (Helm on `PATH`), `tools/containers` 74 with 10 skipped, `tools/openapi/validate.sh`, `run-edge-smoke.sh` passed. |
 | End to end | `tools/e2e/run-portal-e2e.sh` on the same code: 17 of 17 passed (7.9 minutes). |
 | Not run | Frontend typecheck, build and unit tests (no frontend file changed), the SMTP, scanner and Terraform labs and the other smoke scripts (nothing of theirs changed); CI (not pushed); no independent review of these fixes. |
+
+CI for `52df153` (attachments) on tag `test-20261228-attachments`: `CI` 52257343141, `Frontend CI` 52257343196 and `Azure Terraform validation` 52257343039 passed.
