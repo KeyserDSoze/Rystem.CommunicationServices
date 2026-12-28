@@ -77,6 +77,14 @@ Phases 1–3 are done (schema 68) and 4–9 too (schema 76); external acceptance
 - [x] T032 Verify tenant isolation and absence of payload, addresses, secrets and URLs in logs and metrics.
 - [x] T033 Write `docs/webhooks.md` (format, verification, ordering, deduplication, operations), update `docs/database-isolation.md` and add the webhook ADR.
 
+## Phase 10 — Findings of the independent review
+
+- [x] T037 Claim and count due deliveries through ranges of what is due, so that waiting ones slow nobody (`WebhookBacklogTests.cs`); send nothing of a suspended organization.
+- [x] T038 Refuse hidden delimiters and cluster or local names in addresses and Azure's platform address at sending and in the chart's network policy; record a status under 100 as a failure.
+- [x] T039 Refuse the installation's own names and addresses (`MailEvents:RefusedDestinations`), set by the chart and the installer.
+- [x] T040 Count tests, resends and replays per organization, bound replayed deliveries per day, keep nothing of dropped replays and let retention keep up.
+- [ ] T041 Start the sender with its own database login only; today it also holds `rystem_auth` and `rystem_tenant` (ADR 0281).
+
 ## External acceptance (real infrastructure; keep open until evidence is recorded)
 
 - [ ] T034 Deliver to a public HTTPS receiver from the target environment and verify signature, retry and clock synchronization.
