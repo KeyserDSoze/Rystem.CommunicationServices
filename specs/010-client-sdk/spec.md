@@ -2,20 +2,20 @@
 
 **Feature Directory**: `specs/010-client-sdk`
 **Created**: 2026-12-24
-**Status**: Draft. Not implemented. **Later: the whole feature comes after the MVP.**
+**Status**: Implemented on 2026-12-28 as `Rystem.CommunicationServices.Client` 0.1.0 (US-010-01 to 05) and verified locally. **Not published**: the license is not chosen (OQ-028). Not tried against a deployed service. It is not part of the MVP.
 **Input**: User-approved direction for Rystem's own REST API and client SDKs ([ADR 0250](../../adr/0250-expanded-email-platform-scope.md), [ADR 0252](../../adr/0252-in-house-mail-servers-and-platform-decisions.md)); product owner MVP priority of 2026-12-24
 
 Items marked **Proposed default (review)** are implementable as written and can be changed by the product owner.
 
 ## Release Scope
 
-None of this feature is part of the MVP. During the MVP, applications call the REST API, including templated send, directly using its OpenAPI description (001-FR-024). The MVP does not depend on the SDK, and the SDK changes no server contract.
+The SDK is not part of the MVP: the MVP does not depend on it, and applications may call the REST API directly using its OpenAPI description (001-FR-024). The SDK changed no server contract. The server delivered what every slice needs, so all of them are in 0.1.0.
 
-| Slice | Stories | Needs from the server | Order |
+| Slice | Stories | Server contract used | State |
 | --- | --- | --- | --- |
-| First release: inline and templated send, status, safe retries, package | US-010-01, US-010-02, US-010-05 | MVP send and status contract (001, 011) | 1 |
-| Attachments | US-010-03 | Staged upload and attachment references (001, Later) | 2 |
-| Webhook verification | US-010-04 | [Webhook request format](../003-events-webhooks/spec.md#webhook-request-format) (003); end-to-end acceptance needs 003 delivery | 3, independent of 2 |
+| Inline and templated send, status, events, safe retries, package | US-010-01, US-010-02, US-010-05 | Send, status and events routes of the public API (001, 002 unsubscribe, 003, 011) | Implemented |
+| Attachments | US-010-03 | Staged upload and attachment references (001, [ADR 0282](../../adr/0282-attachments.md)) | Implemented |
+| Webhook verification | US-010-04 | [Webhook request format](../003-events-webhooks/spec.md#webhook-request-format) (003) | Implemented against the vector and the server's signer; no delivery from a deployed service received |
 | Mailbox API client | — | Mailbox API (008) | Deferred, not specified |
 
 ## User Scenarios & Testing
@@ -35,6 +35,7 @@ As a .NET application developer, I want a typed client to send a message and rea
 3. **Given** a refused request, **when** the client fails, **then** the exception carries the HTTP status, stable code and retry delay, and contains no key, address or body.
 4. **Given** a server that returns a new state, failure or error value, **when** read by an older client, **then** it is reported as unknown with the raw value and does not throw a parsing error.
 5. **Given** a published template, **when** sending its ID and variables, **then** the client returns the template version used, and a variable error names the variable without its value.
+6. **Given** an accepted message, **when** its events are read, **then** they are typed, oldest first, with the cursor of the next page.
 
 ### User Story 2 — Retry without duplicate mail (Priority: P1) [US-010-02]
 
@@ -66,6 +67,8 @@ As a developer, I want to attach files from disk, memory or a stream and send in
 2. **Given** a failure part way, **when** the operation is repeated with the same message key and files, **then** finished uploads are reused and no second message is created.
 3. **Given** infected, oversized or disallowed content, or an unavailable scanner, **when** uploading, **then** the error names the attachment by position and nothing is sent.
 4. **Given** `upload_unavailable` for a reference the client just created, **when** sending, **then** the client uploads again once and retries with the same message key.
+5. **Given** `attachment_scan_required`, **when** sending, **then** the client uploads once more as new files, so that they are checked, and retries with the same message key.
+6. **Given** a file uploaded on its own, **when** messages name it, **then** nothing is uploaded again; it can be read and deleted.
 
 ### User Story 4 — Verify webhooks (Priority: P2) [US-010-04]
 
@@ -90,7 +93,7 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 
 **Acceptance Scenarios**
 
-1. **Given** a release build, **when** packed, **then** the package has XML documentation, README, license expression, SourceLink and a symbol package.
+1. **Given** a release build, **when** packed, **then** the package has XML documentation, README, a license file (saying that no license is granted until OQ-028 is settled), SourceLink and a symbol package.
 2. **Given** a change to the public surface, **when** tests run, **then** they fail until the change is deliberately approved.
 
 ### Edge Cases
@@ -100,19 +103,20 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - Cancellation during upload, send or backoff; `HttpClient` timeout versus caller cancellation.
 - Non-JSON error bodies from a proxy (HTML 502/413), unknown JSON members, oversized responses.
 - More than 30 requests per minute from one address (a message with many attachments) returning 429.
-- Server without attachment support: `404` on upload or `400`/`422` on send.
+- Server without attachments: `422 attachments_disabled` on upload, or `404` from a server older than the upload route.
+- A handler of the caller that rewrites the request address is not a followed redirect.
 - Clock skew during webhook verification.
 
 ## Requirements
 
 ### Functional Requirements
 
-- **010-FR-001**: The SDK MUST provide send and status operations matching the public API contract of feature 001, including text, HTML, To, Cc, Bcc and Reply-To, and the templated form of feature 011.
+- **010-FR-001**: The SDK MUST provide send, status and events operations matching the public API contract of features 001 and 003, including text, HTML, To, Cc, Bcc, Reply-To, the unsubscribe option of feature 002, attachments, and the templated form of feature 011.
 - **010-FR-002**: The SDK MUST authenticate with the API key, require HTTPS, not follow redirects, and never write the key, addresses, content or file names to logs, exception messages or `ToString()`.
 - **010-FR-003**: Every send MUST carry an idempotency key fixed before the first attempt: the caller's, or a random one generated once per operation and returned in results and exceptions. **Proposed default (review).**
 - **010-FR-004**: All retries of one operation MUST use the same key and byte-identical request content.
-- **010-FR-005**: Retries MUST apply only to network failures, timeouts, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress`, honoring `Retry-After`, with exponential backoff and jitter, at most 4 attempts and a configurable overall deadline. **Proposed default (review).**
-- **010-FR-006**: Failures MUST be typed, preserve stable server codes, state whether the operation may have been accepted, and tolerate unknown values.
+- **010-FR-005**: Retries MUST apply only to network failures, timeouts, unreadable successful answers, `408`, `429`, `500`, `502`, `503`, `504` and `409 upload_in_progress`, honoring `Retry-After`, with exponential backoff and jitter, at most 4 attempts and a configurable overall deadline. A `Retry-After` longer than the accepted one, or one that reaches past the deadline, MUST end the operation at once. **Proposed default (review).**
+- **010-FR-006**: Failures MUST be typed, preserve stable server codes, state whether the operation may have been accepted, and tolerate unknown values. A cancelled send or upload MUST say the same and carry its key.
 - **010-FR-007**: The SDK MUST NOT resend a message because of its delivery status.
 - **010-FR-008**: Attachment sending MUST stream content, compute SHA-256, derive each upload key deterministically from the message key and position, and bound upload concurrency (default 2). **Proposed default (review).**
 - **010-FR-009**: Attachment sources MUST be re-readable (file, bytes or stream factory); a single-use stream MUST be refused rather than buffered without limit.
@@ -121,6 +125,7 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 - **010-FR-012**: The package MUST follow semantic versioning, with `0.x` while server contracts may change, and state the server capabilities each version needs.
 - **010-FR-013**: The SDK MUST NOT reference server assemblies; wire types are its own and verified against the server's OpenAPI description and a running host.
 
+- **010-FR-015**: Uploading, reading and deleting a staged upload MUST also be available on their own, and a message MUST be able to name such an upload.
 - **010-FR-014**: A message MUST carry either inline content or a template reference (ID, optional version, JSON variables), never both; the receipt exposes the used template version and errors expose the variable name. Variables follow the same privacy rules as content.
 
 ### Key Entities
@@ -148,34 +153,68 @@ As a developer, I want a versioned NuGet package with documentation and debuggab
 | Target framework | `net10.0` (current long-term support, also usable from .NET 11) |
 | Dependencies | `Microsoft.Extensions.Http` only; no third-party resilience library |
 | Idempotency key | Optional from the caller, otherwise generated once per operation |
-| Retry | 4 attempts, about 1/2/4 s with jitter, `Retry-After` up to 120 s, 5 minute overall deadline for sends without attachments |
-| Per-request timeout | 30 s; uploads scale with size up to 5 minutes |
+| Retry | 4 attempts, about 1/2/4 s with jitter, `Retry-After` up to 120 s, 5 minute deadline for each call (the send, a status read, one upload) |
+| Per-request timeout | 30 s; an upload has 30 s plus its bytes at 256 KiB/s, at most 5 minutes |
+| Attachments per message | 20 (the published `maxItems`); sizes and lower counts are the server's to judge |
 
 ## Assumptions and Boundaries
 
 - Only the public API. No administration operations (domains, senders, keys, templates): the portal and admin API cover them with session authentication.
-- The `unsubscribe` send option (feature 002) is added when the public API description publishes it.
 - No ACS SDK compatibility. No other languages in this feature.
 - No MIME building, DKIM, SMTP, templating or client-side queue or persistence: a durable application stores its own idempotency key before calling.
-- Attachments, webhooks and mailbox access wait for features 001 (Later), 003 and 008. Template rendering happens only on the server.
+- Mailbox access waits for feature 008. Template rendering happens only on the server.
 
-## Existing Behavior and Gap
+## Existing Behavior
 
-- No SDK, client project or package exists: `Rystem.CommunicationServices.slnx` lists only backend and test projects, and `Directory.Build.props` sets `net11.0` for all of them.
-- [`docs/public-email-api.md`](../../docs/public-email-api.md) and `src/backend/Applications/Email/PublicEmailEndpoints.cs` define `POST /api/email/messages` and `GET /api/email/messages/{id}`, the `Idempotency-Key` header, states, failures and the 409 codes. Several errors (400, 403, 413, 429, 503) have no body today, so the client maps them by status.
-- `src/backend/Applications/Email/PublicEmailRequestBudget.cs` returns 503 on saturation or deadline and documents that the transaction may already have committed.
-- Credential format: `src/backend/Domains/Email/ApiKeyCredential.cs`.
-- Idempotency is scoped to tenant and API key ([ADR 0042](../../adr/0042-durable-outbox-enqueue.md)) and kept until the message is deleted, 90 days after it finishes ([ADR 0047](../../adr/0047-outbox-retention.md)). Reusing a key after that creates a new message, and rotating the API key starts a new key space.
-- No webhook delivery exists. The signature format and payload are specified, not implemented, in [feature 003](../003-events-webhooks/spec.md#webhook-request-format).
+- Library: `src/sdk/Rystem.CommunicationServices.Client` (`net10.0`, only `Microsoft.Extensions.Http`, no server reference). Tests: `tests/sdk/Client.Tests`, against a scripted server and against the real service with PostgreSQL. Package check: `tools/sdk/check-package.sh`, run in the `backend` job of CI. Guide: [docs/dotnet-sdk.md](../../docs/dotnet-sdk.md). Decisions: [ADR 0293](../../adr/0293-dotnet-client-sdk.md).
+- Server routes used: `POST /api/email/messages`, `GET /api/email/messages/{id}` and `.../events`, `POST /api/email/uploads`, `GET` and `DELETE /api/email/uploads/{id}` (`PublicEmailEndpoints.cs`, `UploadEndpoints.cs`, described by `openapi/email-v1.json` 1.0).
+- Idempotency is scoped to tenant and API key ([ADR 0042](../../adr/0042-durable-outbox-enqueue.md)) and kept until the message is deleted, 90 days after it finishes ([ADR 0047](../../adr/0047-outbox-retention.md)). Reusing a key after that creates a new message, and rotating the API key starts a new key space. A send with attachments is recognized by the description of the files, not by their upload IDs.
+- Every request from one source address counts against 30 a minute, uploads included.
+
+### What the service answers
+
+Every code the public routes used by the SDK can answer. A code the client does not know is `Unknown` with its text; a body without a code, or not JSON (a proxy), is judged by the status.
+
+| Status | `code` (other members) | Routes | Retried |
+| --- | --- | --- | --- |
+| 400 | none: invalid request, header or query, insecure transport or proxy address | all | no |
+| 400 | `invalid_unsubscribe` | send | no |
+| 400 | `invalid_template_variables`, `missing_template_variable` (`variable`), `invalid_template_variable` (`variable`), `template_rendered_too_large`, `template_rendered_empty`, `invalid_rendered_subject` | templated send | no |
+| 400 | `content_mismatch` | upload | no |
+| 401 | none: missing, invalid, revoked or expired key | all | no |
+| 403 | none: the key may not send from this sender | send, upload | no |
+| 403 | `sending_paused`, `subscription_inactive`, `service_archived`, `template_unavailable` | send | no |
+| 404 | none: unknown, or of another key; also a route that is not enabled | status, events, upload read and delete | no |
+| 409 | `idempotency_conflict` | send, upload | no |
+| 409 | `recipient_suppressed`, `recipient_unsubscribed`, `unsubscribe_unavailable`, `transport_not_configured`, `sender_domain_not_ready` | send | no |
+| 409 | `upload_unavailable` | send, upload | a send uploads again once |
+| 409 | `attachment_scan_required` | send | the send uploads again once |
+| 409 | `upload_in_progress` | upload | yes |
+| 411 | none: no `Content-Length` | upload | no |
+| 413 | none: request over 64 KiB | send | no |
+| 413 | `attachment_limit_exceeded` | upload | no |
+| 415 | none: not JSON | send | no |
+| 415 | `unsupported_media_type` | upload | no |
+| 422 | `too_many_recipients` (`maximum`), `content_rejected`, `attachment_limit_exceeded` | send | no |
+| 422 | `attachments_disabled` | send, upload, upload read and delete | no |
+| 422 | `malware_detected` | upload | no |
+| 429 + `Retry-After` | `sending_limit_reached` (`window`, `retryAfterSeconds`) | send | if the wait is accepted |
+| 429 + `Retry-After: 60` | none: request rate of the source, key or organization | all | yes |
+| 500 | none | all | yes |
+| 503 + `Retry-After: 60` | `content_check_unavailable` | send | yes |
+| 503 + `Retry-After: 60` | `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | upload | yes |
+| 503 + `Retry-After` 1 or 60 | none: busy, deadline, fault (the message may be committed), queue full or bounce hold | all | yes |
 
 ## Verification
 
 | Story | Evidence |
 | --- | --- |
-| US-010-01 | `tests/sdk/Client.Tests/` unit and host contract tests |
-| US-010-02 | Fault-injection tests against a real host |
-| US-010-03 | Upload and attachment contract and memory tests |
-| US-010-04 | Feature 003 vectors and tamper tests |
-| US-010-05 | Public API snapshot, pack and local-feed install test |
+| US-010-01 | `RequestTests`, `ResponseTests`, `HostContractTests` |
+| US-010-02 | `RetryTests`, `HostFaultTests` |
+| US-010-03 | `UploadTests`, `MemoryTests`, `AttachmentHostTests` |
+| US-010-04 | `WebhookTests` (vector, tampering, the server's signer) |
+| US-010-05 | `PublicApiTests`, `PackageSampleTests` through `tools/sdk/check-package.sh` |
 
-See [implementation plan](plan.md) and [tasks](tasks.md). Record evidence in `specs/evidenze.md`.
+Open: a send, an attachment set and webhooks through a deployed service behind its real edge (T030, T031), and publication (T032).
+
+See [implementation plan](plan.md) and [tasks](tasks.md). Evidence is in `specs/evidenze.md`.

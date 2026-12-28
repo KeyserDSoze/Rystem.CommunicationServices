@@ -75,7 +75,7 @@ Proposed values that development uses until the owner confirms or changes them; 
 | OQ-025 | Mail clients mostly allow OAuth only for built-in providers: are app passwords acceptable as the normal route? | 009 |
 | OQ-026 | May extracted message text be stored for search without field-level encryption? | 008 |
 | OQ-027 | Is a built-in spam score enough, or may an external engine be used? Which blocklists, and who reviews quarantine? | 004 |
-| OQ-028 | Publish the client SDK to NuGet, and under which license? | 010 |
+| OQ-028 | Publish the client SDK to NuGet, and under which license? Version 0.1.0 is built and not published; its `LICENSE.txt` grants nothing until this is settled. | 010 |
 
 ## Settled by a spec default or a decision
 

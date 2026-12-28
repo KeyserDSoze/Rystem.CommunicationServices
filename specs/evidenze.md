@@ -971,3 +971,19 @@ CI for `52df153` (attachments) on tag `test-20261228-attachments`: `CI` 52257343
 | SMTP labs | At `3be2a3c`, from temporary copies trusting the lab certificate through `SSL_CERT_FILE`: `run-tls-lab.sh` (11 tests, 10 wires verified) and `run-postfix-lab.sh` (9 tests) passed. |
 | End to end and tools | `tools/e2e/run-portal-e2e.sh` at `2dfadcd`: 17 of 17 passed (7.5 minutes). `tools/azure` 171. |
 | Not run | Mailpit, scanner, object store and Terraform labs and the smoke scripts (nothing of theirs changed); CI (not pushed); memory inside a memory-limited cluster; no independent review of these fixes. |
+
+## .NET client SDK (010 US-010-01 to 05, ADR 0293, #293), 2026-12-28
+
+| Item | Value |
+|---|---|
+| Revision | Commits `20ae954` to the commit of this record on branch `sdk-work`, from `52df153`, not pushed. No server code and no shared build setting changed: the solution gained the library and its tests, CI one step. |
+| Baseline | `dotnet build Rystem.CommunicationServices.slnx -c Release` at `52df153`: 0 warnings, 0 errors. The existing tests were not run. |
+| Built | `Rystem.CommunicationServices.Client` 0.1.0 (`net10.0`): send (inline, template, attachments, unsubscribe), status, events, retries, staged upload, read and delete, webhook verification, dependency injection, package with XML documentation, README, placeholder license, symbols and SourceLink ([ADR 0293](../adr/0293-dotnet-client-sdk.md), [guide](../docs/dotnet-sdk.md)). |
+| Red | Each before the code: skeleton, missing project and type, then the surface not approved; send and status, types missing, then 2 failed of 91 (an unreadable `200` counted as a refusal, and the surface); retries, 29 failed of 138; package, `README.md is not in the package`; attachments and webhooks, types missing; a handler that rewrites the address taken for a followed redirect, 1 failed. |
+| Not red first | Apart from the missing types, the behaviour tests of attachments and webhooks, the contract tests against the host and the memory test passed on their first run. The memory test was then run with each file deliberately buffered: 21,082,960 bytes of live memory, failed. |
+| Tests | `dotnet test tests/sdk/Client.Tests -c Release`, PostgreSQL 17 on tmpfs: 201 passed, 1 skipped (the package sample, run by the check below), 0 failed, three runs in a row. |
+| Server contract | Against the real service in process with its restricted database roles: send and refusals, states and failures, the OpenAPI members, codes, enumerations and upload headers, lost answers, throttling, a busy service, uploads, a stand-in virus scanner and content filter. Webhooks against the published vector and the server's signer. |
+| Memory (010-SC-004) | 50 MiB in five attachments added 243,464 bytes of live managed memory (bound 16 MiB), measured while a stand-in read the uploads. |
+| Package (010-SC-006) | `bash tools/sdk/check-package.sh`: pack, contents, repository commit, SourceLink, one dependency; installed from a local feed into a new `net10.0` project, the README sample built and, against the service on Kestrel over TLS, printed the accepted message as `Pending`. The sample process trusted the test certificate through `SSL_CERT_FILE`. |
+| Build | `dotnet build Rystem.CommunicationServices.slnx -c Release --no-incremental`: 0 warnings, 0 errors. `tools.azure.test_tag_only_workflows` 3 passed. |
+| Not tried | The existing backend, frontend and tool suites; CI (no tag pushed); a deployed service behind its edge, webhooks delivered by it, a real scanner; Windows or macOS; trimming or native compilation of an application; publication to NuGet. |

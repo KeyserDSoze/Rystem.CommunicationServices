@@ -19,7 +19,7 @@ The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-serve
 | [007 · Deployment](007-deployment/spec.md) | Azure, development stack, later Kubernetes and clouds. | Azure | Specified |
 | [008 · Mailboxes](008-mailboxes/spec.md) | Mailboxes, aliases, shared, catch-all, folders, quota, search, retention. | Yes (ADR 0267) | Specified |
 | [009 · IMAP, submission, authentication](009-imap-submission-auth/spec.md) | Mail client access with OIDC and app passwords. | Yes (ADR 0267) | App passwords, IMAP and submission implemented; OIDC and client discovery not |
-| [010 · .NET client SDK](010-client-sdk/spec.md) | Typed client with safe retries. | No | Specified |
+| [010 · .NET client SDK](010-client-sdk/spec.md) | Typed client with safe retries, attachments and webhook verification. | No | Implemented as 0.1.0, verified locally; not published, license open |
 | [011 · Email templates](011-email-templates/spec.md) | Versioned templates and variables in the send API. | Yes | Specified |
 | [012 · Portal security and onboarding](012-portal-security-onboarding/spec.md) | MFA, hardening, first-run guide and real end-to-end tests. | Yes | Specified |
 | [013 · Marketplace SaaS](013-marketplace-saas/spec.md) | Selling one installation on the Azure Marketplace through Licensing Hub. | No | First slice implemented; rehearsed locally, not against Microsoft |

@@ -189,13 +189,16 @@ public sealed class UploadTests
     public async Task Uploads_run_a_few_at_a_time_and_are_referred_to_in_the_order_given()
     {
         int running = 0, most = 0;
+        var together = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new FakeServer().Then(async (request, ct) =>
         {
             if (request.Uri.AbsolutePath != Uploads) return Accepted();
             var now = Interlocked.Increment(ref running);
             InterlockedMax(ref most, now);
-            // The first files take longest, so that they finish last.
-            await Task.Delay(request.Headers["Rystem-File-Name"] is "0" or "1" ? 80 : 10, ct);
+            if (now == 2) together.TrySetResult();
+            await together.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            // The first file takes longest, so that it finishes after later ones.
+            await Task.Delay(request.Headers["Rystem-File-Name"] == "0" ? 150 : 10, ct);
             Interlocked.Decrement(ref running);
             return Stored(request);
         });

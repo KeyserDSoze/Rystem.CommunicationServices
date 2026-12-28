@@ -34,7 +34,7 @@ dotnet add package Rystem.CommunicationServices.Client --source /path/to/feed
 | `MaxRetryAfter` | 120 s | a longer `Retry-After` is left to the caller |
 | `UploadConcurrency` | 2 | 1 to 8 |
 
-`AddRystemEmailClient` registers one client over `IHttpClientFactory` and returns its `IHttpClientBuilder`, for a proxy, a client certificate or a handler of yours. A replaced primary handler must not follow redirects, and no second layer of retries that changes the request should be added. The client writes no logs of its own; the logging of `IHttpClientFactory` shows method, address and status, with every header value redacted. Addresses contain message and upload identifiers, never recipients, content or keys.
+`AddRystemEmailClient` registers one client over `IHttpClientFactory` and returns its `IHttpClientBuilder`, for a proxy, a client certificate or a handler of yours. With an `HttpClient` you build yourself, redact `Authorization`, `Rystem-From` and `Rystem-File-Name` in its logging. A replaced primary handler must not follow redirects, and no second layer of retries that changes the request should be added. The client writes no logs of its own; the logging of `IHttpClientFactory` shows method, address and status, with every header value redacted. Addresses contain message and upload identifiers, never recipients, content or keys.
 
 ## Retries and doubt
 
