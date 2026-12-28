@@ -1033,3 +1033,5 @@ The owner chose MIT for the client library only. `tools/sdk/check-package.sh` fa
 ## Webhook backlog test measured the catalog (003-FR-014, #286), 2026-12-28
 
 `CI` 52330027253 (tag `test-20261228-edge-pace`, `444ac1a`) failed only in `WebhookBacklogTests`: "A claim read 2808 pages (force_generic_plan)"; the edge smoke and the portal journeys passed. Reproduced on PostgreSQL 17.11 with another session creating and dropping tables: 2,850 to 2,870 pages. With `auto_explain`, the statements on the deliveries stayed near 300 pages; the rest was in none of them: the server reading its catalog again to plan. The test now counts the pages of the deliveries and their indexes only (`pg_stat_get_xact_blocks_fetched`), with a bound of 1,000 instead of 2,000: 270 to 311 under that churn; the claim of `5392d7f`, put back for one run, reads 5,169 and fails. The webhook tests passed four times (135 each). The product did not change.
+
+CI for `ca8d4cc` on tag `test-20261228-backlog`: `CI` 52340678863, `Frontend CI` 52340677922 and `Azure Terraform validation` 52340678593 passed, at the first attempt.
