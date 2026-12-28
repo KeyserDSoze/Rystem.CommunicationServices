@@ -3,7 +3,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,20 +88,38 @@ internal sealed class AttachmentLab : IAsyncDisposable
         return lab;
     }
 
+    /// <summary>A host on a real loopback port, for what the in-memory server does not have: connections.</summary>
+    public int Listen()
+    {
+        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(
+            // The test talks plain HTTP on loopback; the TLS edge is not what is being measured.
+            services => services.AddSingleton<IStartupFilter, HttpsSchemeFilter>()));
+        hosts.Add(host);
+        host.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        host.StartServer();
+        return new Uri(host.Services.GetRequiredService<IServer>().Features
+            .Get<IServerAddressesFeature>()!.Addresses.Single()).Port;
+    }
+
     /// <summary>Another host over the same database and folder, as after a restart or with other settings.</summary>
     public HttpClient Start(params (string Key, string Value)[] changes)
     {
+        var host = Factory(changes);
+        hosts.Add(host);
+        return host.CreateClient(new WebApplicationFactoryClientOptions
+            { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+    }
+
+    private WebApplicationFactory<Program> Factory(params (string Key, string Value)[] changes)
+    {
         var values = new Dictionary<string, string>(settings);
         foreach (var (key, value) in changes) values[key] = value;
-        var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
             foreach (var (key, value) in values) builder.UseSetting(key, value);
             builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(logs));
         });
-        hosts.Add(host);
-        return host.CreateClient(new WebApplicationFactoryClientOptions
-            { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
     }
 
     public async Task<(Guid Id, string Secret)> IssueAsync(string name)
@@ -181,6 +202,15 @@ internal sealed class AttachmentLab : IAsyncDisposable
         NpgsqlConnection.ClearAllPools();
         await Mail.DisposeAsync();
         if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
+    }
+
+    private sealed class HttpsSchemeFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((http, inner) => { http.Request.Scheme = "https"; return inner(http); });
+            next(app);
+        };
     }
 
     private sealed class Recorder : ILoggerProvider, ILogger

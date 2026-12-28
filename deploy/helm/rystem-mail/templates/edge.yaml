@@ -12,7 +12,10 @@
 {{- $guard = printf "%sdeny all;\n        " $guard }}
 {{- end }}
 {{- /* The reviewed files of deploy/nginx, with the public name, TLS of cert-manager and the loopback backend. */}}
-{{- $conf = $conf | replace $source.include $proxy | replace $source.name $host }}
+{{- $conf = $conf | replace $source.include $proxy }}
+{{- /* Only the public API edge includes it. */}}
+{{- $conf = $conf | replace "include /etc/nginx/upload-proxy.conf;" ($root.Files.Get "files/nginx/upload-proxy.conf") }}
+{{- $conf = $conf | replace $source.name $host }}
 {{- $conf = $conf | replace "listen 8443 ssl default_server;" "listen 9443 ssl default_server;" }}
 {{- /* The variable path and the cache make NGINX read a renewed certificate without a restart. */}}
 {{- $conf = $conf | replace "ssl_certificate /tls/edge.crt;" "ssl_certificate $tls_directory/tls.crt;\n        ssl_certificate_cache max=4 inactive=1h valid=60s;" }}

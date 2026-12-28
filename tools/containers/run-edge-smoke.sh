@@ -35,6 +35,7 @@ start_edge() {
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
     --mount "type=bind,src=$root/deploy/nginx/nginx.conf,dst=/etc/nginx/nginx.conf,readonly" \
     --mount "type=bind,src=$root/deploy/nginx/email-proxy.conf,dst=/etc/nginx/email-proxy.conf,readonly" \
+    --mount "type=bind,src=$root/deploy/nginx/upload-proxy.conf,dst=/etc/nginx/upload-proxy.conf,readonly" \
     --mount "type=bind,src=$work/edge.crt,dst=/tls/edge.crt,readonly" \
     --mount "type=bind,src=$work/edge.key,dst=/tls/edge.key,readonly" \
     --mount "type=bind,src=$work/upstream-ca.crt,dst=/tls/upstream-ca.crt,readonly" \
@@ -46,10 +47,15 @@ request() {
   curl --noproxy '*' --silent --show-error --max-time 5 --cacert "$work/edge.crt" \
     --resolve mail.example.test:8443:172.30.236.10 "$@"
 }
-for i in $(seq 1 40); do
-  if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
-  sleep .5
-done
+# A proxied route: the edge and the synthetic backend are both listening. The pause lets the allowance refill.
+ready() {
+  for i in $(seq 1 60); do
+    if [ "$(request -o /dev/null -w '%{http_code}' "$url/api/email/openapi.json" 2>/dev/null)" = 200 ]; then break; fi
+    sleep .5
+  done
+  sleep 1
+}
+ready
 # HSTS and nosniff exactly once, whatever the upstream sends.
 check_headers() {
   python3 - "$1" "$2" <<'PY'
@@ -171,6 +177,52 @@ PY
 require_headers 200 "$url/api/email/messages/00000000-0000-0000-0000-000000000001"
 head -c 65537 /dev/zero > "$work/oversize"
 require_headers 413 --data-binary @"$work/oversize" "$url/api/email/messages"
+# Uploads: one file per request, up to 50 MiB, passed through without a copy. The edge's /tmp is smaller
+# than the largest file, so a buffered body could not be answered with 200.
+uploads="$url/api/email/uploads"
+upload_id=00000000-0000-0000-0000-000000000002
+upload() {
+  curl --noproxy '*' --silent --show-error --max-time 60 --cacert "$work/edge.crt" \
+    --resolve mail.example.test:8443:172.30.236.10 -H 'Content-Type: application/pdf' "$@"
+}
+sleep 3
+head -c 52428800 /dev/zero > "$work/file"
+test "$(upload -o "$work/upload.json" -w '%{http_code}' -H 'Authorization: Bearer synthetic' \
+  -H 'Idempotency-Key: synthetic' -H 'Rystem-Sender-Id: synthetic-sender' -H 'Rystem-From: a@example.test' \
+  -H 'Rystem-File-Name: caf%C3%A9.pdf' -H 'Rystem-Content-SHA256: synthetic-digest' \
+  -H 'X-Forwarded-For: 203.0.113.99' -H 'Cookie: synthetic=ignored' --data-binary @"$work/file" "$uploads")" = 200
+python3 - "$work/upload.json" <<'PY'
+import json, sys
+x=json.load(open(sys.argv[1]))
+assert x["path"] == "/api/email/uploads" and x["method"] == "POST" and x["length"] == 52428800
+assert x["host"] == "mail.example.test" and x["cookie"] is None and x["forwarded"] is None
+assert x["peer"] != "203.0.113.99" and x["authorization"] == "Bearer synthetic"
+assert x["idempotency"] == "synthetic" and x["senderId"] == "synthetic-sender"
+assert x["from"] == "a@example.test" and x["fileName"] == "caf%C3%A9.pdf" and x["digest"] == "synthetic-digest"
+PY
+head -c 1 /dev/zero >> "$work/file"
+test "$(upload -o /dev/null -w '%{http_code}' --data-binary @"$work/file" "$uploads")" = 413
+rm "$work/file"
+require_headers 405 "$uploads"
+require_headers 400 -d 'x' "$uploads?unused=1"
+require_headers 200 "$uploads/$upload_id"
+require_headers 200 -X DELETE "$uploads/$upload_id"
+require_headers 405 -X PUT "$uploads/$upload_id"
+for path in '/api/email/uploads/' '/api/email/uploads/a' "/api/email/uploads/$upload_id/a"; do
+  test "$(request -o /dev/null -w '%{http_code}' -X POST -d x "$url$path")" = 404
+done
+# Files take minutes to send: they have their own allowance, so they cannot starve sending and status.
+sleep 3
+head -c 2097152 /dev/zero > "$work/slow"
+for i in 1 2 3 4; do
+  upload -o /dev/null -w '%{http_code}' --limit-rate 512k --data-binary @"$work/slow" "$uploads" > "$work/slow-$i" &
+done
+sleep 1.5
+test "$(upload -o /dev/null -w '%{http_code}' -d x "$uploads")" = 429
+test "$(request -o /dev/null -w '%{http_code}' "$url/api/email/messages/00000000-0000-0000-0000-000000000001")" = 200
+wait
+for i in 1 2 3 4; do test "$(cat "$work/slow-$i")" = 200; done
+sleep 3
 # Fixed synthetic burst from the same runner. At least one request must be
 # rejected by edge admission; never use real API credentials.
 for i in $(seq 1 24); do
@@ -214,9 +266,6 @@ docker rm -f "$edge" >/dev/null
 # Present a different CA. Backend verification must fail, never silently downgrade.
 cp "$work/edge.crt" "$work/upstream-ca.crt"
 start_edge
-for i in $(seq 1 40); do
-  if request "$url/api/admin/profile" -o /dev/null 2>/dev/null; then break; fi
-  sleep .5
-done
+ready
 require_headers 502 -d '{}' "$url/api/email/messages"
 echo "Isolated HTTPS edge acceptance passed."

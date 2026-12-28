@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -129,6 +130,34 @@ public sealed class UploadHttpTests : PostgresHostFixture
         Assert.Empty(lab.Objects());
         Assert.Equal(0, await lab.CountAsync());
         Assert.Empty(lab.Clamd.Received);
+    }
+
+    [Fact]
+    public async Task A_refusal_reaches_a_client_that_is_still_sending_the_file()
+    {
+        await using var lab = await LabAsync();
+        var port = lab.Listen();
+        // Larger than the limit of every other route. A server that closes the connection while a proxy is still
+        // writing makes the proxy answer 502 instead of the refusal.
+        var body = new byte[1024 * 1024];
+        foreach (var (headers, status) in new[]
+        {
+            ("Content-Type: application/pdf", 401),
+            ($"Authorization: Bearer {lab.Secret}\r\nIdempotency-Key: k\r\nContent-Type: multipart/mixed", 415)
+        })
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            var stream = client.GetStream();
+            Task Write(string text) => stream.WriteAsync(Encoding.ASCII.GetBytes(text)).AsTask();
+            await Write($"POST {AttachmentLab.Uploads} HTTP/1.1\r\nHost: localhost\r\n{headers}\r\n"
+                + $"Content-Length: {body.Length}\r\n\r\n");
+            var reader = new StreamReader(stream, Encoding.ASCII);
+            Assert.StartsWith($"HTTP/1.1 {status} ", await reader.ReadLineAsync(), StringComparison.Ordinal);
+            await stream.WriteAsync(body);
+            await Write("GET /api/email/openapi.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            Assert.Contains("HTTP/1.1 200 ", await reader.ReadToEndAsync(), StringComparison.Ordinal);
+        }
     }
 
     private static string Rows(AttachmentLab lab, string state, int count, long length) => $"""

@@ -372,6 +372,11 @@ class Edge(ChartTest):
             self.assertNotIn("example.test", conf)
             self.assertNotIn("application:8443", conf)
             self.assertNotIn("deny all;", conf)
+            # One ConfigMap holds everything: no included file is left behind.
+            self.assertNotIn("-proxy.conf;", conf)
+        api = self.maps["api-edge"]["data"]["nginx.conf"]
+        self.assertIn("location = /api/email/uploads {", api)
+        self.assertIn("proxy_request_buffering off;", api)
 
 
 class Scaling(ChartTest):

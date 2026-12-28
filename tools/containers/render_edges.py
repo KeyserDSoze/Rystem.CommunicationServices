@@ -48,17 +48,20 @@ def render_pair(kind, host, target, tls_name, upstream_port):
         raise ValueError()
     placeholder="admin.example.test" if kind=="admin" else "mail.example.test"
     main_name="admin-nginx.conf" if kind=="admin" else "nginx.conf"
-    proxy_name=kind+"-proxy.conf"
+    proxy_names=("admin-proxy.conf",) if kind=="admin" else ("email-proxy.conf","upload-proxy.conf")
     main=(ROOT/main_name).read_text(encoding="ascii")
-    proxy=(ROOT/proxy_name).read_text(encoding="ascii")
     main=replace_once(main,"server_name "+placeholder+";","server_name "+host+";")
     main=replace_once(main,"if ($host != "+placeholder+")","if ($host != "+host+")")
-    proxy=replace_once(proxy,"proxy_set_header Host "+placeholder+";","proxy_set_header Host "+host+";")
-    proxy=replace_once(proxy,"proxy_ssl_name application.internal;","proxy_ssl_name "+tls_name+";")
-    proxy=replace_once(proxy,"proxy_pass https://application:8443;","proxy_pass https://"+target+":"+str(upstream_port)+";")
+    result={"nginx.conf":main}
+    for proxy_name in proxy_names:
+        proxy=(ROOT/proxy_name).read_text(encoding="ascii")
+        proxy=replace_once(proxy,"proxy_set_header Host "+placeholder+";","proxy_set_header Host "+host+";")
+        proxy=replace_once(proxy,"proxy_ssl_name application.internal;","proxy_ssl_name "+tls_name+";")
+        result[proxy_name]=replace_once(proxy,"proxy_pass https://application:8443;",
+            "proxy_pass https://"+target+":"+str(upstream_port)+";")
     # Keep path, method, header and TLS-verification policies byte-for-byte
-    # outside the exact five substitution sites.
-    return {"nginx.conf":main,proxy_name:proxy}
+    # outside the exact substitution sites.
+    return result
 
 def prepare(output,admin_host,email_host,admin_upstream,email_upstream,
             admin_tls,email_tls,admin_port=8443,email_port=8443):
@@ -117,8 +120,8 @@ def azure_secret_volume(configs):
     result=dict(configs)
     result["nginx.conf"]=replace_once(result["nginx.conf"],"/tls/edge.crt;","/tls/edge-crt;")
     result["nginx.conf"]=replace_once(result["nginx.conf"],"/tls/edge.key;","/tls/edge-key;")
-    proxy=next(name for name in result if name!="nginx.conf")
-    result[proxy]=replace_once(result[proxy],"/tls/upstream-ca.crt;","/tls/upstream-ca;")
+    for proxy in (name for name in result if name!="nginx.conf"):
+        result[proxy]=replace_once(result[proxy],"/tls/upstream-ca.crt;","/tls/upstream-ca;")
     return result
 
 if __name__=="__main__":

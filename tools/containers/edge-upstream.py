@@ -10,6 +10,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.respond()
+    def do_DELETE(self):
+        self.respond()
     def respond(self):
         body = json.dumps({
             "path": self.path, "method": self.command,
@@ -25,6 +27,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "apiKey": self.headers.get("X-API-Key"),
             "signature": self.headers.get("X-Agic-Signature"),
             "eventId": self.headers.get("X-Agic-Event-Id"),
+            "senderId": self.headers.get("Rystem-Sender-Id"),
+            "from": self.headers.get("Rystem-From"),
+            "fileName": self.headers.get("Rystem-File-Name"),
+            "digest": self.headers.get("Rystem-Content-SHA256"),
             "length": int(self.headers.get("Content-Length", "0"))
         }).encode()
         self.send_response(200)

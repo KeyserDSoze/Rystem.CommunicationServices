@@ -353,6 +353,7 @@ services:
     volumes:
       - ${RYSTEM_STATE:?}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/email-proxy.conf:/etc/nginx/email-proxy.conf:ro
+      - ./nginx/upload-proxy.conf:/etc/nginx/upload-proxy.conf:ro
       - ${RYSTEM_STATE:?}/tls/edge.crt:/tls/edge.crt:ro
       - ${RYSTEM_STATE:?}/tls/edge.key:/tls/edge.key:ro
       - ${RYSTEM_STATE:?}/tls/ca.crt:/tls/upstream-ca.crt:ro

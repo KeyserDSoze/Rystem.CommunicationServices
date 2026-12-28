@@ -22,9 +22,18 @@ public static class UploadEndpoints
 
     private static Task<IResult> UploadAsync(HttpContext http, ApiKeyIngress ingress,
         ApiKeySendAuthorizationService authorization, IConfiguration configuration, PublicEmailRequestBudget budget,
-        CancellationToken ct) =>
-        budget.RunAsync(http, ct, token => UploadCoreAsync(http, ingress, authorization, Service(http, configuration), token),
+        CancellationToken ct)
+    {
+        // This request only: every other route keeps the small limit. Set before anything can refuse, because a
+        // refusal often leaves while the file is still arriving: Kestrel discards the rest of a body within the
+        // limit, and otherwise closes the connection, which a proxy in front reports as 502.
+        if (http.Request.ContentLength is { } length && length <= AttachmentDescriptor.MaximumLength &&
+            http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = length;
+        return budget.RunAsync(http, ct,
+            token => UploadCoreAsync(http, ingress, authorization, Service(http, configuration), token),
             PublicEmailOperation.Upload);
+    }
 
     private static Task<IResult> ReadAsync(Guid id, HttpContext http, ApiKeyIngress ingress, IConfiguration configuration,
         PublicEmailRequestBudget budget, CancellationToken ct) =>
@@ -79,9 +88,6 @@ public static class UploadEndpoints
         if (AttachmentDescriptor.TryCreate(name, type, length, digest) is not { } file) return Results.BadRequest();
         var fence = await authorization.AuthorizeAsync(admitted.Identity, sender, from, ct);
         if (fence is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        // This request only: every other route keeps the small limit.
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = length;
         return Answer(http, await uploads.UploadAsync(fence, key!, file, http.Request.Body, ct));
     }
 

@@ -15,11 +15,12 @@ def render_configs(host, upstream, tls_name, upstream_port=10443):
     configs=azure_secret_volume(render_pair("email",host,upstream,tls_name,upstream_port))
     # ACA does not supply a stable, individually trusted proxy source address.
     # Do not claim original-client identity; use the actual backend peer bucket.
-    proxy=replace_once(configs["email-proxy.conf"],
-        "proxy_set_header X-Forwarded-For $remote_addr;",
-        'proxy_set_header X-Forwarded-For "";')
-    configs["email-proxy.conf"]=replace_once(proxy,"proxy_hide_header Cache-Control;",
-        "proxy_hide_header Cache-Control;\nproxy_hide_header X-Accel-Redirect;\nproxy_ignore_headers X-Accel-Redirect;")
+    for name in ("email-proxy.conf","upload-proxy.conf"):
+        proxy=replace_once(configs[name],
+            "proxy_set_header X-Forwarded-For $remote_addr;",
+            'proxy_set_header X-Forwarded-For "";')
+        configs[name]=replace_once(proxy,"proxy_hide_header Cache-Control;",
+            "proxy_hide_header Cache-Control;\nproxy_hide_header X-Accel-Redirect;\nproxy_ignore_headers X-Accel-Redirect;")
     return configs
 
 def context_files(image, host, upstream, tls_name, upstream_port=10443):
@@ -31,9 +32,10 @@ def context_files(image, host, upstream, tls_name, upstream_port=10443):
             "Dockerfile":"FROM "+image+"\n"
             "COPY --chown=0:0 nginx.conf /etc/nginx/nginx.conf\n"
             "COPY --chown=0:0 email-proxy.conf /etc/nginx/email-proxy.conf\n"
+            "COPY --chown=0:0 upload-proxy.conf /etc/nginx/upload-proxy.conf\n"
             "USER 101:101\nEXPOSE 8443\n"
             'ENTRYPOINT ["nginx","-g","daemon off;"]\n',
-            ".dockerignore":"*\n!Dockerfile\n!nginx.conf\n!email-proxy.conf\n"}
+            ".dockerignore":"*\n!Dockerfile\n!nginx.conf\n!email-proxy.conf\n!upload-proxy.conf\n"}
 
 def receipt_bytes(files,image,host,upstream,tls_name,upstream_port):
     receipt={"version":1,"baseImage":image,"host":host,"upstream":upstream,
