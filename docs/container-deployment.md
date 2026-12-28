@@ -190,7 +190,7 @@ docker compose --env-file /private/paths.env --env-file /private/scanner.env \
   -f deploy/compose.yml -f deploy/compose.scanner.yml up -d
 ```
 
-`scanner.env` holds `RYSTEM_CLAMAV_IMAGE`, built from `infra/azure/images/clamav.Dockerfile`, whose limits attachments rely on. The scanner needs about 2 GiB of memory, downloads its signatures from the ClamAV mirrors and publishes no port. This overlay has been checked as configuration only, never started.
+`scanner.env` holds `RYSTEM_CLAMAV_IMAGE`, built from `infra/azure/images/clamav.Dockerfile`, whose limits attachments rely on. The [scanner](malware-scanning.md) needs about 2 GiB of memory, downloads its signatures from the ClamAV mirrors and publishes no port. The scanner service has been started on its own on an isolated network; the overlay with the application has not.
 
 A delivery host that sends such messages (`deploy/compose.delivery.yml`) needs the same content storage and key, and the scanner named in its environment file (`ContentScanner__Clamd__Host`). It spools in a memory-backed folder of up to 1 GiB, of which only what is being sent is used.
 

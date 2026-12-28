@@ -62,11 +62,11 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 ## Consequences and limits
 
 - A message of 50 MiB of files is about 70 MiB on the wire. Many relays and receiving servers refuse it (`message_too_large` or a `5.3.4` answer).
-- With the scanner's limits (`MaxScanSize 200M`, `AlertExceedsMax yes`) a small archive that unpacks to more than that is reported as infected.
+- With the scanner's limits ([malware scanning](../docs/malware-scanning.md): `MaxScanSize 200M`, `AlertExceedsMax yes`) a small archive that unpacks to more than that is reported as infected.
 - A file found infected when the message is dispatched stays, encrypted, until the message's content is erased. Its upload is `rejected` and cannot be used again.
 - Database backups hold the wrapped data keys, so a deletion is complete only when the backups expire. Without the content key stored files cannot be read.
 - Every upload and send counts against the 30 requests a minute of one source: a message with 20 files takes 21 requests.
 - The concurrency and time bounds are per process, not for the installation.
 - The upload, dispatch and delivery pods hold the content key and reach the scanner; the portal learns only whether a scanner is configured; the cleanup pod can delete objects and has no key.
 - Upgrading needs the migration (schemas 77 to 79), the role scripts again and two new passwords, and application and workers restarted together.
-- Not built: resumable upload, inline images, downloads. Not tried against Azure Blob Storage, Amazon S3, a real relay with large messages or under load (tasks T110 to T114).
+- Not built: resumable upload, inline images, downloads. The content store and the scanner were tried against SeaweedFS, Azurite and a local clamd, not against Azure Blob Storage, Amazon S3, signature updates over time, a real relay with large messages or under load (tasks T110 to T114).
