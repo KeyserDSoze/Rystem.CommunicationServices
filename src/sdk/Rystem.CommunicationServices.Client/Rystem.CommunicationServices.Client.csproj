@@ -5,8 +5,26 @@
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+  <!-- The package. Its version is independent of the service: 0.x while the public API may change. -->
+  <PropertyGroup>
+    <PackageId>Rystem.CommunicationServices.Client</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>KeyserDSoze</Authors>
+    <Description>Send email through Rystem Communication Services: inline and templated messages, attachments, status and events, safe retries and webhook verification.</Description>
+    <PackageTags>email;rystem;transactional-email;webhooks</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- No license is granted until the owner chooses one (OQ-028); the file says so. -->
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <PackageProjectUrl>https://github.com/KeyserDSoze/Rystem.CommunicationServices</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
     <InternalsVisibleTo Include="Client.Tests" />
+    <None Include="README.md;LICENSE.txt" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

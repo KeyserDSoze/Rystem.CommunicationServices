@@ -1,0 +1,5 @@
+Rystem.CommunicationServices.Client
+Copyright (c) 2026 KeyserDSoze. All rights reserved.
+
+No license to use, copy, modify or distribute this package has been granted yet. The license is an open decision of
+the product owner (OQ-028) and is settled before the package is published.

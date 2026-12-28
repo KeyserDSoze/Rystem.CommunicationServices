@@ -1,0 +1,84 @@
+# Rystem.CommunicationServices.Client
+
+.NET client of the public email API of [Rystem Communication Services](https://github.com/KeyserDSoze/Rystem.CommunicationServices): send inline or templated messages, read their status and events, and retry safely without sending twice. It targets `net10.0` and depends only on `Microsoft.Extensions.Http`.
+
+## Send a message
+
+<!-- sample -->
+```csharp
+using Rystem.CommunicationServices.Client;
+
+using var client = new RystemEmailClient(new RystemClientOptions
+{
+    BaseAddress = new Uri(Environment.GetEnvironmentVariable("RYSTEM_URL")!),
+    ApiKey = Environment.GetEnvironmentVariable("RYSTEM_API_KEY")
+});
+
+var receipt = await client.SendAsync(new EmailMessage
+{
+    SenderId = Guid.Parse(Environment.GetEnvironmentVariable("RYSTEM_SENDER_ID")!),
+    From = Environment.GetEnvironmentVariable("RYSTEM_FROM")!,
+    To = ["someone@example.org"],
+    Subject = "Hello",
+    TextBody = "Sent with the Rystem email client."
+});
+
+var status = await client.GetStatusAsync(receipt.MessageId);
+Console.WriteLine($"{receipt.MessageId} {status.State}");
+```
+
+The sender ID and the API key are given by the administrator of your organization. The address must be `https`.
+
+With dependency injection:
+
+```csharp
+services.AddRystemEmailClient(options =>
+{
+    options.BaseAddress = new Uri("https://mail.example.com");
+    options.ApiKeyProvider = async cancellationToken => await secrets.ReadAsync("mail-key", cancellationToken);
+});
+// Then ask for IRystemEmailClient. It is one instance, safe to use from any thread.
+```
+
+## Templates and unsubscribe
+
+```csharp
+var receipt = await client.SendAsync(new EmailMessage
+{
+    SenderId = senderId,
+    From = "billing@example.com",
+    To = ["ada@example.org"],
+    Template = new EmailTemplate(templateId) { Variables = new JsonObject { ["name"] = "Ada" } },
+    Unsubscribe = EmailUnsubscribe.Hosted,
+    IdempotencyKey = "invoice-4711"
+});
+// receipt.TemplateVersion is the version that was rendered.
+```
+
+A message has either a subject with bodies or a template.
+
+## Never send twice
+
+- Every send has an idempotency key: yours, or a random one made for that call. All attempts carry the same key and the same bytes.
+- Network failures, timeouts, `408`, `429`, `500`, `502`, `503`, `504` are retried (4 attempts, about 1, 2 and 4 seconds apart, `Retry-After` honoured up to 120 seconds, within 5 minutes). Refusals such as `400`, `403`, `409` or `422` are not.
+- When a send fails or is cancelled and `MayHaveBeenAccepted` is true, send the same message again **with `IdempotencyKey`** of the exception: an accepted message is answered again, with `Duplicate` true.
+- If your application can restart, choose the key yourself and store it before sending.
+- The service forgets a key when it deletes the message, 90 days after it finished. Keys are scoped to the API key: after rotating it, a repeated key makes a new message.
+- A status of `Uncertain` means the message may have been delivered. The client never sends it again; a new key may deliver it twice.
+- Do not add another retry layer that changes the request.
+
+## Errors
+
+`RystemApiException` carries the HTTP status, the stable code (`ErrorCode`, and `Code` as written), `RetryAfter`, the idempotency key, `MayHaveBeenAccepted` and, where they apply, `Variable`, `MaximumRecipients` and `Window`. A cancelled send throws `RystemOperationCanceledException`, an `OperationCanceledException`. Neither text ever contains the API key, addresses, content or file names. Values a newer service adds are reported as `Unknown` with their text, not as errors.
+
+`AcceptedByTransport` means the next mail server took the message, not that it reached anyone. Follow the outcome with `GetStatusAsync`, `GetEventsAsync` or webhooks.
+
+## Server requirements
+
+Version 0.1 needs a service with the public send, status and events API, `GET /api/email/openapi.json` 1.0, and for templates and hosted unsubscribe links the matching settings of the installation. While the version is `0.x` a release may change its surface.
+
+## License
+
+No license has been granted yet; see `LICENSE.txt`.
+
+More: [the SDK guide](https://github.com/KeyserDSoze/Rystem.CommunicationServices/blob/main/docs/dotnet-sdk.md).
