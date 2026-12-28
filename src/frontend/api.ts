@@ -1854,3 +1854,23 @@ export async function replayWebhook(id:string,from:string,to:string):Promise<num
   if(!x||!whole(x.queued))throw new ApiFailure(0);
   return x.queued;
 }
+
+// The rules for files attached to messages (001). The ceilings come with them.
+export type MalwareScan="off"|"required";
+export interface AttachmentRules {malwareScan:MalwareScan;maxAttachmentsPerMessage:number;maxBytesPerAttachment:number;maxTotalBytesPerMessage:number}
+export interface AttachmentPolicy extends AttachmentRules {version:number;ceilings:{maxAttachmentsPerMessage:number;maxBytesPerMessage:number};
+  attachmentsConfigured:boolean;scannerConfigured:boolean}
+const attachmentPolicy="/api/admin/email/attachment-policy";
+export async function readAttachmentPolicy():Promise<AttachmentPolicy>{
+  const x=entry(await request(attachmentPolicy,"GET")),ceilings=entry(x.ceilings);
+  if(x.malwareScan!=="off"&&x.malwareScan!=="required"||typeof x.attachmentsConfigured!=="boolean"||typeof x.scannerConfigured!=="boolean")
+    throw new ApiFailure(0);
+  return {malwareScan:x.malwareScan,maxAttachmentsPerMessage:quantity(x.maxAttachmentsPerMessage),
+    maxBytesPerAttachment:quantity(x.maxBytesPerAttachment),maxTotalBytesPerMessage:quantity(x.maxTotalBytesPerMessage),
+    version:quantity(x.version),ceilings:{maxAttachmentsPerMessage:quantity(ceilings.maxAttachmentsPerMessage),
+      maxBytesPerMessage:quantity(ceilings.maxBytesPerMessage)},
+    attachmentsConfigured:x.attachmentsConfigured,scannerConfigured:x.scannerConfigured};
+}
+export async function saveAttachmentPolicy(rules:AttachmentRules,expectedVersion:number){
+  await request(attachmentPolicy,"POST",{...rules,expectedVersion},await token());
+}

@@ -112,7 +112,9 @@ GRANT EXECUTE ON FUNCTION rystem.rystem_webhook_list(uuid, uuid, bigint),
     rystem.rystem_webhook_rotate(uuid, uuid, bigint, uuid, uuid, text, bytea, integer, bigint),
     rystem.rystem_webhook_deliveries(uuid, uuid, bigint, uuid, text, uuid, integer),
     rystem.rystem_webhook_redeliver(uuid, uuid, bigint, uuid, uuid),
-    rystem.rystem_webhook_replay(uuid, uuid, bigint, uuid, timestamptz, timestamptz, text[], uuid)
+    rystem.rystem_webhook_replay(uuid, uuid, bigint, uuid, timestamptz, timestamptz, text[], uuid),
+    rystem.rystem_admin_attachment_policy(uuid, uuid, bigint),
+    rystem.rystem_admin_attachment_policy_save(uuid, uuid, bigint, bigint, text, integer, bigint, bigint)
     TO rystem_tenant;
 -- The organization's unsubscribe list.
 GRANT EXECUTE ON FUNCTION rystem.rystem_unsubscribe_list(uuid, uuid, bigint, text, text, integer),

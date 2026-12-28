@@ -51,6 +51,7 @@ public static class AdminEndpoints
         app.MapDeliveryPlatformEndpoints();
         app.MapSenderReadinessEndpoints();
         app.MapWebhookEndpoints();
+        app.MapAttachmentPolicyEndpoints();
         if (app.Configuration.GetValue<bool>(Mail.MailConfiguration.Enabled))
         {
             Mail.MailAdminEndpoints.MapMailAdminEndpoints(app);

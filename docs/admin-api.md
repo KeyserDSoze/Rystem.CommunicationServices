@@ -177,6 +177,10 @@ Specification 002 ([ADR 0261](../adr/0261-relay-delivery-units.md)). An organiza
 
 The platform relay saved in the portal replaces the deployment's `EmailSmtp` settings, with no fallback to them.
 
+## Attachments
+
+`GET` and `POST email/attachment-policy`: the organization's [attachment and scan policy](attachment-policy-administration.md) (specification 001).
+
 ## Unsubscribes
 
 Specification 002. `POST email/unsubscribes/list` takes `limit` (1–100, default 50) and `after` (`senderAddress` and `address`, as returned in `nextAfter`) and returns `entries` (`senderAddress`, `address`, `createdAt`) in that order. `POST email/unsubscribes/remove` takes `senderAddress` and `address`: `204`, or `404 not_found`. Both need CSRF; the removal is audited without the address.

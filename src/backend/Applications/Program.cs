@@ -250,6 +250,7 @@ builder.Services.AddSingleton<DomainRegistrationService>();
 builder.Services.AddSingleton<ISenderStore, PostgresSenderStore>();
 builder.Services.AddSingleton<ISenderGroupStore, PostgresSenderGroupStore>();
 builder.Services.AddEmailTemplates();
+builder.Services.AddEmailAttachments();
 builder.Services.AddSingleton<IApiKeyStore, PostgresApiKeyStore>();
 builder.Services.AddSingleton<IRecipientSuppressionStore, PostgresRecipientSuppressionStore>();
 builder.Services.AddSingleton<ISendingAdministrationStore, PostgresSendingAdministrationStore>();

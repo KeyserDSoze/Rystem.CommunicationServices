@@ -39,6 +39,7 @@ import { MarketplacePanel } from "./MarketplacePanel";
 import { ServiceContext, ServiceSelector } from "./services";
 import { ServicePanel } from "./ServicePanel";
 import { SendingPanel } from "./SendingPanel";
+import { AttachmentPolicyPanel } from "./AttachmentPolicyPanel";
 import { SendingPlatformPanel } from "./SendingPlatformPanel";
 import { WebhookPanel } from "./WebhookPanel";
 
@@ -239,6 +240,7 @@ function Portal() {
             {activeSection==="groups"&&<GroupPanel key={of("groups-")} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="keys"&&<KeyPanel key={of("keys-")} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="templates"&&<TemplatePanel key={of("templates-")} language={language} dark={dark} busy={busy} perform={perform} platform={open.isPlatformAdministrator} onSelect={navigate} onSignedOut={()=>{setSession(null);setError("sessionEnded");}}/>}
+            {activeSection==="attachments"&&<AttachmentPolicyPanel key={"attachments-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="suppressions"&&<SuppressionPanel key={"suppressions-"+open.tenantId} language={language} dark={dark} busy={busy} perform={perform}/>}
             {activeSection==="mailDomains"&&<MailDomainPanel key={of("mail-domains-")} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}
             {activeSection==="mailboxes"&&<MailboxPanel key={of("mailboxes-")} language={language} dark={dark} busy={busy} perform={perform} onSelect={navigate}/>}

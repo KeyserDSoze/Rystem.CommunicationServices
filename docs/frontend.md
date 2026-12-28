@@ -48,6 +48,10 @@ Signed in, the portal has a header (product, account and role, sign-out; languag
 
 The domain setup starts with a summary: what is still missing and the one next action, which is the only setup button besides *Check again*. The DNS step says *To complete* while SPF or DMARC is not published, although sending is not blocked. Records with problems come first; a published record is collapsed. *Copied* returns to *Copy* after two seconds. Covered by `tests/shell.spec.ts`, `tests/dns.spec.ts` and `tests/domain-setup.spec.ts`.
 
+## Attachments (001)
+
+`AttachmentPolicyPanel.tsx` reads and changes the [attachment and scan policy](attachment-policy-administration.md). Sizes are shown in MB of 1,048,576 bytes; a value that is not edited is sent back with its exact number of bytes. The page says when the deployment has attachments off, or no scanner while the check is required. Nothing is kept in the browser. Tests: `tests/attachment-policy.spec.ts` (intercepted).
+
 ## Development with live reload (012 Phase 2)
 
 The portal calls `/api` on its own origin, so development needs one address for both. Start a local backend on `http://127.0.0.1:8081` ([administrator API](admin-api.md)), then in `src/frontend`:
