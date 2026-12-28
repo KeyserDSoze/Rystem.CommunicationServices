@@ -14,12 +14,16 @@ public sealed partial class MarketplaceCycleTests
         VALUES ('{organization}',gen_random_uuid(),'email',{quantity},{instant})
         """);
 
-    private Task UsageAgoAsync(int minutes, int quantity) =>
-        UsageAtAsync($"clock_timestamp()-interval '{minutes} minutes'", quantity);
+    private readonly DateTimeOffset anchor = UsageClock.Anchor(DateTimeOffset.UtcNow);
 
+    private string Ago(int minutes) => $"'{anchor.UtcDateTime.AddMinutes(-minutes):O}'::timestamptz";
+
+    private Task UsageAgoAsync(int minutes, int quantity) => UsageAtAsync(Ago(minutes), quantity);
+
+    /// <summary>Without a time it stops now, after whatever usage is there.</summary>
     private Task StopAsync(string state, int minutesAgo = 0) => Execute($"""
-        UPDATE marketplace_subscriptions SET state='{state}', state_at=clock_timestamp()-interval '{minutesAgo} minutes',
-            status_due=NULL, confirm_due=NULL
+        UPDATE marketplace_subscriptions SET state='{state}',
+            state_at={(minutesAgo == 0 ? "clock_timestamp()" : Ago(minutesAgo))}, status_due=NULL, confirm_due=NULL
         """);
 
     private async Task DrainAsync()
@@ -83,7 +87,7 @@ public sealed partial class MarketplaceCycleTests
         await UsageAgoAsync(20, 3);
         await UsageAgoAsync(5, 4);
         await StopAsync("unsubscribed");
-        hub.Always(200, FakeHub.Reconciliation(endedAt: DateTimeOffset.UtcNow.AddMinutes(-10)));
+        hub.Always(200, FakeHub.Reconciliation(endedAt: anchor.AddMinutes(-10)));
         Assert.True(await cycles.ReadUsageAsync(Ct));
         hub.Always(202, Accepted);
 
@@ -126,7 +130,7 @@ public sealed partial class MarketplaceCycleTests
         // The hub cancelled earlier than the platform learnt it, between the second and the third.
         foreach (var (minutes, quantity) in new[] { (20, 1), (15, 2), (10, 4), (5, 8) }) await UsageAgoAsync(minutes, quantity);
         await StopAsync("unsubscribed");
-        HubTakesUsageBefore(DateTimeOffset.UtcNow.AddMinutes(-12));
+        HubTakesUsageBefore(anchor.AddMinutes(-12));
 
         await DrainAsync();
 
@@ -259,7 +263,7 @@ public sealed partial class MarketplaceCycleTests
         await ActivateAsync();
         await UsageAgoAsync(20, 3);
         await StopAsync("suspended", 10);
-        await Execute("UPDATE marketplace_subscriptions SET state='active', state_at=clock_timestamp()");
+        await Execute($"UPDATE marketplace_subscriptions SET state='active', state_at={Ago(5)}");
         await UsageAgoAsync(2, 4);
         hub.Always(202, Accepted);
 
