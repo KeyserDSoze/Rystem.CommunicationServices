@@ -57,6 +57,7 @@ docker compose --env-file <paths file> -f deploy/compose.delivery.yml up -d deli
 | `EmailDelivery__DrainSeconds` | Time attempts in flight get on shutdown, 1–600, default 120. |
 | `EmailDelivery__MaxConcurrency` | Attempts in flight on this host, 1–32, default 4. |
 | `EmailDelivery__PerOrganizationConcurrency` | Of those, how many may be of one organization: 1 to `MaxConcurrency`, default `MaxConcurrency` − 1 (at least 1). |
+| `EmailOutbox__SpoolSizeMiB` | What the spool folder of messages with files may hold, 144–1048576, default 1024, no more than its file system. A message with files waits for room there before it is read. |
 
 Instead of passwords the host can use an Azure managed identity: set `DatabaseAuthentication__Mode=AzureManagedIdentity` and `DatabaseAuthentication__ManagedIdentityClientIds__PostgresDelivery` and `__PostgresDkimSigning`, and leave the passwords out. On Kubernetes add `AzureIdentity__Mode=WorkloadIdentity` ([running several replicas](scaling.md#azure-identities-on-aks)); the [Azure installation](azure-install.md#outbound-port-25-and-direct-delivery) does this when `direct_delivery` is on.
 

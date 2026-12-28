@@ -488,6 +488,26 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task A_message_waits_for_room_on_disk_without_spending_an_attempt()
+    {
+        await using var lab = await LabAsync();
+        var id = await lab.ReadyAsync(Bytes("waits for room"), "room.txt", "text/plain", "room");
+        var message = await AcceptedAsync(lab, "files", Body(lab, id));
+        await using var peer = new FakeSmtpPeer();
+        await using var worker = await Worker.CreateAsync(lab, peer, TimeSpan.FromMilliseconds(200));
+        // Other attempts hold the whole spool.
+        using (await worker.Spool.ReserveAsync(long.MaxValue, Ct))
+            Assert.Equal(DispatchCycleResult.NotStarted, await worker.Service.RunOnceAsync(Ct));
+
+        Assert.Empty(peer.Messages);
+        var unit = await lab.Mail.UnitAsync(message);
+        Assert.Equal(("pending", 0), (unit.State, unit.Attempts));
+        await lab.Mail.MakeDueAsync();
+        Assert.Equal(DispatchCycleResult.AcceptedRecorded, await worker.Service.RunOnceAsync(Ct));
+        Assert.Single(peer.Messages);
+    }
+
+    [Fact]
     public async Task Stored_content_that_is_gone_never_leaves()
     {
         await using var lab = await LabAsync();
@@ -590,11 +610,13 @@ public sealed class AttachmentSendTests : PostgresHostFixture
     {
         private readonly string spool;
 
-        private Worker(DeliveryService service, string spool) => (Service, this.spool) = (service, spool);
+        private Worker(DeliveryService service, OutboundSpool room, string spool) =>
+            (Service, Spool, this.spool) = (service, room, spool);
 
         public DeliveryService Service { get; }
+        public OutboundSpool Spool { get; }
 
-        public static Task<Worker> CreateAsync(AttachmentLab lab, FakeSmtpPeer peer)
+        public static Task<Worker> CreateAsync(AttachmentLab lab, FakeSmtpPeer peer, TimeSpan? roomBudget = null)
         {
             var configuration = lab.Configuration;
             var content = ContentStorageConfiguration.Create(configuration, production: false)!;
@@ -605,8 +627,8 @@ public sealed class AttachmentSendTests : PostgresHostFixture
             var service = new DeliveryService(lab.Mail.Store, new MimeKitEmailComposer(lab.Mail.Policy, spool),
                 lab.Mail.SpooledSigner(spool), transport, lab.Mail.Policy, TimeProvider.System, lab.Mail.Credentials,
                 new RelayDestinationRules(true, true), () => 0.5, content: content,
-                scanner: ContentScannerConfiguration.Create(configuration));
-            return Task.FromResult(new Worker(service, folder));
+                scanner: ContentScannerConfiguration.Create(configuration), roomBudget: roomBudget);
+            return Task.FromResult(new Worker(service, spool, folder));
         }
 
         public ValueTask DisposeAsync()

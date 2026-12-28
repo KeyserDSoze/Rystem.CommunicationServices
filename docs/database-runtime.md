@@ -808,7 +808,10 @@ The two new logins have no table privilege. `rystem_content_retention` can do no
 | `ContentStorage:*` | [where content is kept and its key](content-storage.md), the same for every process that reads it |
 | `ContentScanner:Clamd:Host` and `Port`, or `SocketPath` | clamd, on the public API host, the dispatcher and the delivery hosts |
 | `ContentScanner:Clamd:TimeoutSeconds` | one scan, default 60 |
-| `EmailOutbox:SpoolDirectory` | an absolute private folder for messages with files while they are sent; default below the temporary folder. Allow 150 MiB for each message dispatched at once |
+| `EmailOutbox:SpoolDirectory` | an absolute private folder for messages with files while they are sent; default below the temporary folder |
+| `EmailOutbox:SpoolSizeMiB` | how much that folder may hold, 144–1048576, default 1024; no more than its file system. Set it where the process cannot see the limit, such as an `emptyDir` |
 | `ConnectionStrings:PostgresContentRetention` | the cleanup runs, every minute, wherever this is set, also with attachments off |
 
 A process that dispatches messages with files needs the content storage, its key, the spool and, unless every organization switched the check off, the scanner. Without content storage those messages wait for a process that has it.
+
+Each message with files reserves what it will take in the spool, up to 144 MiB for the largest (its unsigned and signed copies), before it is read. When what is in progress fills the folder, the next ones wait in turn for 30 seconds and are then put back for 30 seconds, without using up an attempt. So the concurrency settings never overflow the spool; a spool of 1024 MiB sends 7 messages of the largest size at once, and any number of small ones. A folder whose size allows less than 144 MiB stops the process at start.

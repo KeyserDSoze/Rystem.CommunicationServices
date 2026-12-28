@@ -21,7 +21,7 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     ITransportCredentialProtector? protector = null, RelayDestinationRules? destinations = null, Func<double>? jitter = null,
     IDirectRouteStore? direct = null, DeliveryNode? node = null, IReadOnlyCollection<TransportKind>? claimed = null,
     ISubmittedContentReader? submitted = null, TimeSpan? handoffBudget = null, IContentStore? content = null,
-    IContentScanner? scanner = null, DeliveryShares? shares = null)
+    IContentScanner? scanner = null, DeliveryShares? shares = null, TimeSpan? roomBudget = null)
 {
     public static readonly TimeSpan PreparationBudget = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan HandoffBudget = TimeSpan.FromSeconds(60);
@@ -34,6 +34,9 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     public static readonly IReadOnlyList<TransportKind> RelayKinds = [TransportKind.PlatformRelay, TransportKind.TenantRelay];
     private readonly RelayDestinationRules rules = destinations ?? new();
     private readonly Func<double> sample = jitter ?? Random.Shared.NextDouble;
+    private readonly TimeSpan roomWait = roomBudget ?? TimeSpan.FromSeconds(30);
+    // When the attempts in progress fill the spool, a unit is put back for this long.
+    private static readonly TimeSpan RoomDelay = TimeSpan.FromSeconds(30);
 
     public async Task<DispatchCycleResult> RunOnceAsync(CancellationToken stoppingToken)
     {
@@ -54,6 +57,22 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
     }
 
     private async Task<DispatchCycleResult> DeliverAsync(DeliveryLease lease, CancellationToken stoppingToken)
+    {
+        if (lease.Attachments.Count == 0) return await SendAsync(lease, stoppingToken);
+        // Room on disk for the files comes first: nothing of the attempt is used up while waiting for it.
+        IDisposable? room;
+        using (var waiting = Linked(roomWait, stoppingToken))
+        {
+            try { room = await composer.RoomAsync(lease.Attachments.Select(x => x.Descriptor).ToArray(), waiting.Token); }
+            catch (Exception)
+            {
+                return await ReleaseAsync(lease, stoppingToken.IsCancellationRequested ? TimeSpan.Zero : RoomDelay);
+            }
+        }
+        using (room) return await SendAsync(lease, stoppingToken);
+    }
+
+    private async Task<DispatchCycleResult> SendAsync(DeliveryLease lease, CancellationToken stoppingToken)
     {
         if (lease.Kind != TransportKind.Direct) return await AttemptAsync(lease, null, stoppingToken);
         if (direct is null || node is null)
@@ -356,12 +375,12 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
         catch (Exception) { return DispatchCycleResult.RecoveryRequired; }
     }
 
-    private async Task<DispatchCycleResult> ReleaseAsync(DeliveryLease lease)
+    private async Task<DispatchCycleResult> ReleaseAsync(DeliveryLease lease, TimeSpan delay = default)
     {
         using var deadline = new CancellationTokenSource(CompletionBudget);
         try
         {
-            return await store.ReleaseAsync(lease.Reference, TimeSpan.Zero, deadline.Token)
+            return await store.ReleaseAsync(lease.Reference, delay, deadline.Token)
                 ? DispatchCycleResult.NotStarted : DispatchCycleResult.RecoveryRequired;
         }
         catch (Exception) { return DispatchCycleResult.RecoveryRequired; }

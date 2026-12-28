@@ -150,6 +150,10 @@ public interface IEmailMimeComposer
 {
     OutboundEmail? Compose(OutboxLease lease,DateTimeOffset serverDate);
 
+    /// <summary>Waits for room to write and sign a message with these files; disposing the result gives it back.</summary>
+    Task<IDisposable?> RoomAsync(IReadOnlyList<AttachmentDescriptor> attachments,CancellationToken ct) =>
+        Task.FromResult<IDisposable?>(null);
+
     /// <summary>A message with attachments, whose content is read while it is written.</summary>
     Task<OutboundEmail?> ComposeAsync(OutboxLease lease,DateTimeOffset serverDate,
         IReadOnlyList<AttachmentContent> attachments,CancellationToken ct) =>

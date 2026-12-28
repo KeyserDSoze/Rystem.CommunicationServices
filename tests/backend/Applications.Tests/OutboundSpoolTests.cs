@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Configuration;
 using Rystem.CommunicationServices.Infrastructures.Email;
 using Xunit;
 
@@ -10,6 +11,7 @@ public sealed class OutboundSpoolTests : IDisposable
 {
     private readonly string folder = Path.Combine(Path.GetTempPath(), "rystem-spool-test-" + Guid.NewGuid().ToString("N"));
     private static CancellationToken Ct => CancellationToken.None;
+    private const long MiB = 1024 * 1024;
 
     public void Dispose()
     {
@@ -97,6 +99,50 @@ public sealed class OutboundSpoolTests : IDisposable
             throw new InvalidOperationException("synthetic");
         }, content.Length, Ct));
         Assert.Empty(Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public async Task Attempts_wait_their_turn_until_the_spool_has_room()
+    {
+        var spool = new OutboundSpool(folder, 10 * MiB);
+        var first = await spool.ReserveAsync(6 * MiB, Ct);
+        var second = spool.ReserveAsync(6 * MiB, Ct);
+        // Who came first is served first, so that a large message is not passed over for ever.
+        var third = spool.ReserveAsync(MiB, Ct);
+        await Task.Delay(100);
+        Assert.False(second.IsCompleted);
+        Assert.False(third.IsCompleted);
+        first.Dispose();
+        using var taken = await second.WaitAsync(TimeSpan.FromSeconds(5));
+        using var also = await third.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Waiting_for_room_ends_when_the_caller_stops_waiting()
+    {
+        var spool = new OutboundSpool(folder, 10 * MiB);
+        using var held = await spool.ReserveAsync(long.MaxValue, Ct);
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => spool.ReserveAsync(MiB, stop.Token));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("143")]
+    [InlineData("1048577")]
+    public void A_spool_too_small_for_the_largest_message_stops_the_process(string size)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["EmailOutbox:SpoolDirectory"] = folder, ["EmailOutbox:SpoolSizeMiB"] = size }).Build();
+        var refused = Assert.Throws<InvalidOperationException>(() => OutboundSpoolConfiguration.Create(configuration));
+        Assert.Contains("EmailOutbox:SpoolSizeMiB", refused.Message);
+    }
+
+    [Fact]
+    public void A_spool_holds_no_more_than_the_file_system_under_it()
+    {
+        var spool = new OutboundSpool(folder, long.MaxValue);
+        Assert.Equal(new DriveInfo(folder).TotalSize, spool.Capacity);
     }
 
     [Fact]

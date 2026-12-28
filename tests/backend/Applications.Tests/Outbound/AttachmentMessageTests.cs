@@ -28,6 +28,25 @@ public sealed class AttachmentMessageTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1, 3 * 1024 * 1024)]
+    [InlineData(20, 1)]
+    public async Task The_room_reserved_for_a_message_holds_it_written_and_signed(int count, int length)
+    {
+        var files = new List<DeliveryAttachment>();
+        for (var index = 0; index < count; index++)
+            files.Add(await lab.StoreAsync($"file {index} \u00e8 {new string('x', 200)}.bin", "application/octet-stream",
+                RandomNumberGenerator.GetBytes(length)));
+        var lease = lab.Lease(files);
+
+        using var unsigned = (await lab.Composer.ComposeAsync(lease, Date, lab.Sources(files), Ct))!;
+
+        // The signed copy adds its signature, and the spool the tag of every chunk of 64 KiB it encrypts.
+        var signed = unsigned.Length + 4096;
+        Assert.InRange(2 * (signed + (signed / 65536 + 1) * 16), 1,
+            MimeKitEmailComposer.RoomFor(files.Select(x => x.Descriptor).ToArray()));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("<p>Body text</p>")]
     public async Task The_attachments_follow_the_body_in_their_order_with_their_declared_names_and_types(string? html)

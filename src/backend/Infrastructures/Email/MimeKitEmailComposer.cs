@@ -20,6 +20,14 @@ public sealed class MimeKitEmailComposer(DomainAdmissionPolicy policy, OutboundS
             envelope.ReplyTo,submission,envelope.ListUnsubscribe,envelope.OneClick,serverDate,envelope.InternetMessageId));
     }
 
+    public async Task<IDisposable?> RoomAsync(IReadOnlyList<AttachmentDescriptor> attachments,CancellationToken ct) =>
+        spool is null ? null : await spool.ReserveAsync(RoomFor(attachments),ct);
+
+    // The unsigned and the signed copy are both there while the message is signed. Base64, with its line breaks, stays
+    // within seven fifths of the files, and the rest of the message within the size of a message without them.
+    internal static long RoomFor(IReadOnlyList<AttachmentDescriptor> attachments) => 2*Math.Min(
+        OutboundEmail.MaximumAttachmentMimeBytes,OutboundEmail.MaximumMimeBytes+attachments.Sum(x=>x.Length)*7/5);
+
     /// <summary>The same message with its files after the body, written into the spool and never held whole.</summary>
     public async Task<OutboundEmail?> ComposeAsync(OutboxLease lease,DateTimeOffset serverDate,
         IReadOnlyList<AttachmentContent> attachments,CancellationToken ct)

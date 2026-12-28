@@ -913,7 +913,7 @@ class Attachments(ChartTest):
         env = self.env(self.containers(template)["application"])
         reader = self.containers(template).get("secrets")
         secrets = json.loads(self.env(reader)["SECRETS"])["env"] if reader else {}
-        prefixes = ("EmailAttachments__", "ContentStorage__", "ContentScanner__", "EmailOutbox__SpoolDirectory")
+        prefixes = ("EmailAttachments__", "ContentStorage__", "ContentScanner__", "EmailOutbox__Spool")
         return ({key: value for key, value in env.items() if key.startswith(prefixes)},
                 set(secrets.values()) & {"content-encryption-key"},
                 {key.split("__")[1] for key in env if key.startswith("ConnectionStrings__")}
@@ -924,6 +924,8 @@ class Attachments(ChartTest):
                "ContentStorage__Azure__ManagedIdentityClientId": guid(5)}
     ENCRYPTED = {**STORAGE, "ContentStorage__Encryption__ActiveKeyId": "k1"}
     SCANNER = {"ContentScanner__Clamd__Host": "clamav"}
+    # As large as the volume it is on: a pod cannot read the size of an emptyDir.
+    SPOOL = {"EmailOutbox__SpoolDirectory": "/spool", "EmailOutbox__SpoolSizeMiB": "2048"}
     KEY = {"content-encryption-key"}
 
     def test_an_installation_takes_no_files_unless_asked(self):
@@ -945,7 +947,7 @@ class Attachments(ChartTest):
         self.assertIn("clamav", self.of(objects, "PodDisruptionBudget"))
         self.assertEqual(({"EmailAttachments__Enabled": "true", **self.ENCRYPTED, **self.SCANNER}, self.KEY,
                           {"PostgresEmailUpload"}), self.settings(objects, "api"))
-        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, "EmailOutbox__SpoolDirectory": "/spool"}, self.KEY, set()),
+        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, **self.SPOOL}, self.KEY, set()),
                          self.settings(objects, "dispatch"))
         # Cleanup only deletes: it is given the store and no key.
         self.assertEqual((self.STORAGE, set(), {"PostgresContentRetention"}), self.settings(objects, "retention"))
@@ -988,8 +990,7 @@ class Attachments(ChartTest):
     def test_direct_delivery_spools_and_scans_as_the_dispatcher_does(self):
         objects = self.render(attaching(direct=True))
         settings, secrets, _ = self.settings(objects, "delivery")
-        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, "EmailOutbox__SpoolDirectory": "/spool"}, self.KEY),
-                         (settings, secrets))
+        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, **self.SPOOL}, self.KEY), (settings, secrets))
         self.assertIn({"name": "spool", "emptyDir": {"sizeLimit": "2Gi"}},
                       self.workloads(objects)["delivery"]["spec"]["volumes"])
 

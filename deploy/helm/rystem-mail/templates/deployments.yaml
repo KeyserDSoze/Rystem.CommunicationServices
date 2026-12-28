@@ -206,7 +206,8 @@ spec:
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         {{- end }}
         {{- if $workload.spool }}
-        # Large messages are written and signed here, encrypted, at most 144 MiB for each one in progress.
+        # Large messages are written and signed here, encrypted, at most 144 MiB for each one in progress. The process
+        # is told this size (EmailOutbox__SpoolSizeMiB) and lets no more in at once than fits.
         - name: spool
           emptyDir: {sizeLimit: 2Gi}
         {{- end }}

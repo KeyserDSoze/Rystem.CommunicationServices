@@ -81,8 +81,9 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- end -}}
 {{- if $mail }}{{ $content = $encrypted }}{{ $contentSecret = $key }}{{ end -}}
 {{- $scanner := dict "ContentScanner__Clamd__Host" "clamav" -}}
-{{- /* What a sender of queued messages needs for the files: it spools large messages on its own disk. */ -}}
-{{- $sending := merge (dict "EmailOutbox__SpoolDirectory" "/spool") (deepCopy $encrypted) (deepCopy $scanner) -}}
+{{- /* What a sender of queued messages needs for the files: it spools large messages on its own disk. The size is that
+       of the volume, which the process cannot read. */ -}}
+{{- $sending := merge (dict "EmailOutbox__SpoolDirectory" "/spool" "EmailOutbox__SpoolSizeMiB" "2048") (deepCopy $encrypted) (deepCopy $scanner) -}}
 {{- $tls := dict "BackendTls__PfxBase64" "backend-pfx" "BackendTls__Password" "backend-pfx-password" -}}
 {{- $edgeEnv := dict "ASPNETCORE_HTTP_PORTS" "" "BackendTls__Mode" "ExplicitPfx" "BackendTls__Host" "application.internal" -}}
 {{- $templates := dict -}}

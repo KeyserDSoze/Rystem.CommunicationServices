@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Win32.SafeHandles;
 using Rystem.CommunicationServices.Business.Email;
@@ -8,21 +9,42 @@ namespace Rystem.CommunicationServices.Infrastructures.Email;
 
 /// <summary>Private temporary files for large messages (001-FR-015). Only ciphertext reaches the disk, under a key that
 /// exists in memory alone, and a finished file has no name any more: nothing survives the process. A file left by a crash
-/// while it was written is removed at the next start and could not be read anyway.</summary>
+/// while it was written is removed at the next start and could not be read anyway. Attempts reserve their room first,
+/// so that those made at once never fill the disk.</summary>
 public sealed class OutboundSpool
 {
     private const string Prefix = "spool-";
     private const int ChunkLength = 64 * 1024, TagLength = 16;
     private const UnixFileMode OwnerFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private readonly string folder;
+    // In KiB. Those who wait are served in turn, so that a large message is not passed over for ever.
+    private readonly ConcurrencyLimiter room;
+    private readonly int permits;
 
-    public OutboundSpool(string directory)
+    /// <summary>What the largest message takes while its unsigned and signed copies are both there.</summary>
+    public const long LargestAttempt = 2L * OutboundEmail.MaximumAttachmentMimeBytes;
+    public const long DefaultCapacity = 1024L * 1024 * 1024;
+
+    public OutboundSpool(string directory, long capacity = DefaultCapacity)
     {
         folder = Path.GetFullPath(directory);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
         else Directory.CreateDirectory(folder, OwnerFile | UnixFileMode.UserExecute);
         foreach (var leftover in Directory.EnumerateFiles(folder, Prefix + "*")) File.Delete(leftover);
+        // A folder on a smaller file system holds no more than that.
+        Capacity = Math.Min(capacity, new DriveInfo(folder).TotalSize);
+        permits = (int)Math.Min(int.MaxValue, Capacity / 1024);
+        room = new(new()
+        {
+            PermitLimit = permits, QueueLimit = int.MaxValue, QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+        });
     }
+
+    public long Capacity { get; }
+
+    /// <summary>Waits until the spool has room for this much, which is kept until the result is disposed.</summary>
+    public async Task<IDisposable> ReserveAsync(long bytes, CancellationToken ct) =>
+        await room.AcquireAsync((int)Math.Min(permits, (Math.Min(bytes, Capacity) + 1023) / 1024), ct);
 
     /// <exception cref="ArgumentException">More than <paramref name="maximumLength"/> bytes were written.</exception>
     public async Task<IOutboundMime> WriteAsync(Func<Stream, CancellationToken, Task> write, long maximumLength, CancellationToken ct)
@@ -259,9 +281,17 @@ public static class OutboundSpoolConfiguration
 {
     public static OutboundSpool Create(IConfiguration configuration)
     {
+        const long MiB = 1024 * 1024;
+        var size = configuration.GetValue("EmailOutbox:SpoolSizeMiB", OutboundSpool.DefaultCapacity / MiB);
+        var smallest = OutboundSpool.LargestAttempt / MiB;
+        if (size < smallest || size > MiB)
+            throw new InvalidOperationException($"EmailOutbox:SpoolSizeMiB is between {smallest} and {MiB}.");
         var path = configuration["EmailOutbox:SpoolDirectory"];
-        if (string.IsNullOrEmpty(path)) return new(Path.Combine(Path.GetTempPath(), "rystem-spool"));
-        return Path.IsPathFullyQualified(path) ? new(path)
-            : throw new InvalidOperationException("EmailOutbox:SpoolDirectory is an absolute folder.");
+        if (string.IsNullOrEmpty(path)) path = Path.Combine(Path.GetTempPath(), "rystem-spool");
+        else if (!Path.IsPathFullyQualified(path))
+            throw new InvalidOperationException("EmailOutbox:SpoolDirectory is an absolute folder.");
+        var spool = new OutboundSpool(path, size * MiB);
+        return spool.Capacity >= OutboundSpool.LargestAttempt ? spool : throw new InvalidOperationException(
+            $"The file system of EmailOutbox:SpoolDirectory holds less than the {smallest} MiB the largest message takes.");
     }
 }

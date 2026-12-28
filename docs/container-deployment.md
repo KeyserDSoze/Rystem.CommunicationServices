@@ -183,7 +183,7 @@ Before considering public ingress, use the [offline email edge release review](e
 
 [Attachments](public-email-api.md#attachments) are off unless the runtime environment file sets `EmailAttachments__Enabled=true`, `ContentStorage__*` with a content key, `ConnectionStrings__PostgresEmailUpload` and `ConnectionStrings__PostgresContentRetention` ([database runtime](database-runtime.md#schema-77-to-79-attachments-adr-0282)). With `Local` storage point `ContentStorage__Local__Path` at a folder of a backed-up volume, such as `/state/content`.
 
-`deploy/compose.yml` spools messages with files under `/state/spool`; allow 150 MiB for each message dispatched at once. The virus scanner that organizations require by default is added with an overlay:
+`deploy/compose.yml` spools messages with files under `/state/spool`, at most 1024 MiB of them (`EmailOutbox__SpoolSizeMiB`); keep that much free. The virus scanner that organizations require by default is added with an overlay:
 
 ```sh
 docker compose --env-file /private/paths.env --env-file /private/scanner.env \
@@ -192,7 +192,7 @@ docker compose --env-file /private/paths.env --env-file /private/scanner.env \
 
 `scanner.env` holds `RYSTEM_CLAMAV_IMAGE`, built from `infra/azure/images/clamav.Dockerfile`, whose limits attachments rely on. The [scanner](malware-scanning.md) needs about 2 GiB of memory, downloads its signatures from the ClamAV mirrors and publishes no port. The scanner service has been started on its own on an isolated network; the overlay with the application has not.
 
-A delivery host that sends such messages (`deploy/compose.delivery.yml`) needs the same content storage and key, and the scanner named in its environment file (`ContentScanner__Clamd__Host`). It spools in a memory-backed folder of up to 1 GiB, of which only what is being sent is used.
+A delivery host that sends such messages (`deploy/compose.delivery.yml`) needs the same content storage and key, and the scanner named in its environment file (`ContentScanner__Clamd__Host`). It spools in a memory-backed folder of up to 1 GiB, of which only what is being sent is used; a smaller folder lets fewer large messages be sent at once, and one below 144 MiB stops the host.
 
 ## Delivery host
 
