@@ -1,7 +1,272 @@
 namespace Rystem.CommunicationServices.Client
 {
-    public sealed class RystemEmailClient
+    public enum DeliveryReason
     {
-        public RystemEmailClient() { }
+        Unknown = 0,
+        MailboxUnknown = 1,
+        Rejected = 2,
+        DomainInvalid = 3,
+        NullMx = 4,
+        MessageTooLarge = 5,
+        Temporary = 6,
+        Throttled = 7,
+        DnsUnavailable = 8,
+        ConnectionFailed = 9,
+        TlsPolicy = 10,
+        Expired = 11,
+        AuthorizationDenied = 12,
+        RecipientSuppressed = 13,
+        TransportUnavailable = 14,
+        HandoffUnknown = 15,
+        Complaint = 16,
+        AttachmentRejected = 17,
+    }
+    public enum DeliveryTransport
+    {
+        Unknown = 0,
+        PlatformRelay = 1,
+        TenantRelay = 2,
+        Direct = 3,
+    }
+    public sealed class EmailEvent
+    {
+        public EmailEvent() { }
+        public int? Attempt { get; init; }
+        public string? EnhancedStatus { get; init; }
+        public required string Id { get; init; }
+        public bool? IsFinal { get; init; }
+        public System.Guid? MessageId { get; init; }
+        public System.DateTimeOffset OccurredAt { get; init; }
+        public string? RawReason { get; init; }
+        public string? RawTransport { get; init; }
+        public required string RawType { get; init; }
+        public Rystem.CommunicationServices.Client.DeliveryReason? Reason { get; init; }
+        public string? Recipient { get; init; }
+        public int? RecipientIndex { get; init; }
+        public int? Sequence { get; init; }
+        public int? SmtpCode { get; init; }
+        public string SpecVersion { get; init; }
+        public System.Guid TenantId { get; init; }
+        public Rystem.CommunicationServices.Client.DeliveryTransport? Transport { get; init; }
+        public Rystem.CommunicationServices.Client.EmailEventType Type { get; init; }
+    }
+    public sealed class EmailEventPage
+    {
+        public EmailEventPage() { }
+        public required System.Collections.Generic.IReadOnlyList<Rystem.CommunicationServices.Client.EmailEvent> Events { get; init; }
+        public int? NextAfter { get; init; }
+    }
+    public enum EmailEventType
+    {
+        Unknown = 0,
+        Accepted = 1,
+        Relayed = 2,
+        Delivered = 3,
+        Deferred = 4,
+        Bounced = 5,
+        Failed = 6,
+        Uncertain = 7,
+        Complained = 8,
+        WebhookTest = 9,
+    }
+    public sealed class EmailMessage
+    {
+        public EmailMessage() { }
+        public System.Collections.Generic.IReadOnlyList<string>? Bcc { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? Cc { get; init; }
+        public required string From { get; init; }
+        public string? HtmlBody { get; init; }
+        public string? IdempotencyKey { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? ReplyTo { get; init; }
+        public required System.Guid SenderId { get; init; }
+        public string? Subject { get; init; }
+        public Rystem.CommunicationServices.Client.EmailTemplate? Template { get; init; }
+        public string? TextBody { get; init; }
+        public required System.Collections.Generic.IReadOnlyList<string> To { get; init; }
+        public Rystem.CommunicationServices.Client.EmailUnsubscribe? Unsubscribe { get; init; }
+    }
+    public sealed class EmailTemplate
+    {
+        public EmailTemplate(System.Guid id) { }
+        public System.Guid Id { get; }
+        public System.Text.Json.Nodes.JsonObject? Variables { get; init; }
+        public int? Version { get; init; }
+    }
+    public sealed class EmailUnsubscribe
+    {
+        public bool IsHosted { get; }
+        public string? Mailto { get; }
+        public System.Uri? Url { get; }
+        public static Rystem.CommunicationServices.Client.EmailUnsubscribe Hosted { get; }
+        public static Rystem.CommunicationServices.Client.EmailUnsubscribe Custom(System.Uri? url = null, string? mailto = null) { }
+    }
+    public interface IRystemEmailClient
+    {
+        System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.EmailEventPage> GetEventsAsync(System.Guid messageId, int after = 0, int limit = 100, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.MessageStatus> GetStatusAsync(System.Guid messageId, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.SendReceipt> SendAsync(Rystem.CommunicationServices.Client.EmailMessage message, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public static class IdempotencyKey
+    {
+        public static string New() { }
+    }
+    public enum MessageFailure
+    {
+        Unknown = 0,
+        RetryExhausted = 1,
+        HandoffUnknown = 2,
+        AuthorizationDenied = 3,
+        PermanentFailure = 4,
+        RecipientSuppressed = 5,
+        Expired = 6,
+        AttachmentRejected = 7,
+        MessageTooLarge = 8,
+    }
+    public enum MessageState
+    {
+        Unknown = 0,
+        Pending = 1,
+        Leased = 2,
+        HandingOff = 3,
+        AcceptedByTransport = 4,
+        Failed = 5,
+        Uncertain = 6,
+    }
+    public sealed class MessageStatus
+    {
+        public MessageStatus() { }
+        public int AttemptCount { get; init; }
+        public System.DateTimeOffset? CompletedAt { get; init; }
+        public System.DateTimeOffset CreatedAt { get; init; }
+        public Rystem.CommunicationServices.Client.MessageFailure? Failure { get; init; }
+        public int HardBounces { get; init; }
+        public required System.Guid MessageId { get; init; }
+        public string? RawFailure { get; init; }
+        public required string RawState { get; init; }
+        public string? RawTransport { get; init; }
+        public System.Collections.Generic.IReadOnlyList<Rystem.CommunicationServices.Client.RecipientStatus> Recipients { get; init; }
+        public Rystem.CommunicationServices.Client.MessageState State { get; init; }
+        public int TemporaryBounces { get; init; }
+        public Rystem.CommunicationServices.Client.DeliveryTransport? Transport { get; init; }
+    }
+    public enum RecipientState
+    {
+        Unknown = 0,
+        Pending = 1,
+        Relayed = 2,
+        Delivered = 3,
+        Deferred = 4,
+        Bounced = 5,
+        Failed = 6,
+        Uncertain = 7,
+        Complained = 8,
+    }
+    public sealed class RecipientStatus
+    {
+        public RecipientStatus() { }
+        public int AttemptCount { get; init; }
+        public string? EnhancedStatus { get; init; }
+        public int Index { get; init; }
+        public string? RawReason { get; init; }
+        public required string RawState { get; init; }
+        public Rystem.CommunicationServices.Client.DeliveryReason? Reason { get; init; }
+        public int? SmtpCode { get; init; }
+        public Rystem.CommunicationServices.Client.RecipientState State { get; init; }
+        public System.DateTimeOffset UpdatedAt { get; init; }
+    }
+    public sealed class RystemApiException : System.Exception
+    {
+        public RystemApiException() { }
+        public RystemApiException(string message) { }
+        public RystemApiException(string message, System.Exception? innerException) { }
+        public string? Code { get; init; }
+        public Rystem.CommunicationServices.Client.RystemErrorCode ErrorCode { get; init; }
+        public string? IdempotencyKey { get; init; }
+        public int? MaximumRecipients { get; init; }
+        public bool MayHaveBeenAccepted { get; init; }
+        public string? RawWindow { get; init; }
+        public System.TimeSpan? RetryAfter { get; init; }
+        public System.Net.HttpStatusCode? StatusCode { get; init; }
+        public string? Variable { get; init; }
+        public Rystem.CommunicationServices.Client.SendingWindow? Window { get; init; }
+    }
+    public sealed class RystemClientOptions
+    {
+        public RystemClientOptions() { }
+        public string? ApiKey { get; set; }
+        public System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string>>? ApiKeyProvider { get; set; }
+        public System.Uri? BaseAddress { get; set; }
+        public int MaxAttempts { get; set; }
+        public System.TimeSpan MaxRetryAfter { get; set; }
+        public System.TimeSpan OperationTimeout { get; set; }
+        public System.TimeSpan RequestTimeout { get; set; }
+        public System.TimeProvider TimeProvider { get; set; }
+        public int UploadConcurrency { get; set; }
+        public System.TimeSpan UploadTimeout { get; set; }
+    }
+    public sealed class RystemEmailClient : Rystem.CommunicationServices.Client.IRystemEmailClient, System.IDisposable
+    {
+        public const string HttpClientName = "Rystem.CommunicationServices.Client";
+        public RystemEmailClient(Rystem.CommunicationServices.Client.RystemClientOptions options) { }
+        public RystemEmailClient(System.Net.Http.HttpClient httpClient, Rystem.CommunicationServices.Client.RystemClientOptions options) { }
+        public void Dispose() { }
+        public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.EmailEventPage> GetEventsAsync(System.Guid messageId, int after = 0, int limit = 100, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.MessageStatus> GetStatusAsync(System.Guid messageId, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.SendReceipt> SendAsync(Rystem.CommunicationServices.Client.EmailMessage message, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public static class RystemEmailServiceCollectionExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IHttpClientBuilder AddRystemEmailClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<Rystem.CommunicationServices.Client.RystemClientOptions> configure) { }
+    }
+    public enum RystemErrorCode
+    {
+        None = 0,
+        Unknown = 1,
+        InvalidUnsubscribe = 2,
+        InvalidTemplateVariables = 3,
+        MissingTemplateVariable = 4,
+        InvalidTemplateVariable = 5,
+        TemplateRenderedTooLarge = 6,
+        TemplateRenderedEmpty = 7,
+        InvalidRenderedSubject = 8,
+        ContentMismatch = 9,
+        TemplateUnavailable = 10,
+        SubscriptionInactive = 11,
+        ServiceArchived = 12,
+        SendingPaused = 13,
+        IdempotencyConflict = 14,
+        RecipientSuppressed = 15,
+        RecipientUnsubscribed = 16,
+        UnsubscribeUnavailable = 17,
+        TransportNotConfigured = 18,
+        SenderDomainNotReady = 19,
+        UploadUnavailable = 20,
+        AttachmentScanRequired = 21,
+        UploadInProgress = 22,
+        AttachmentLimitExceeded = 23,
+        UnsupportedMediaType = 24,
+        TooManyRecipients = 25,
+        ContentRejected = 26,
+        AttachmentsDisabled = 27,
+        MalwareDetected = 28,
+        SendingLimitReached = 29,
+        ContentCheckUnavailable = 30,
+        ScannerUnavailable = 31,
+        ContentStorageUnavailable = 32,
+        StorageCapacityExceeded = 33,
+    }
+    public sealed class SendReceipt
+    {
+        public SendReceipt() { }
+        public bool Duplicate { get; init; }
+        public required string IdempotencyKey { get; init; }
+        public required System.Guid MessageId { get; init; }
+        public int? TemplateVersion { get; init; }
+    }
+    public enum SendingWindow
+    {
+        Unknown = 0,
+        Hour = 1,
+        Day = 2,
     }
 }
