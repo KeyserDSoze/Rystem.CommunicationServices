@@ -41,9 +41,10 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     {
         ArgumentNullException.ThrowIfNull(message);
         var idempotencyKey = message.IdempotencyKey is { } chosen ? IdempotencyKey.Require(chosen) : IdempotencyKey.New();
-        // Everything that can be refused here is, before anything is sent.
+        // Everything that can be refused here is, before anything is sent. Nothing of the message is read after this,
+        // so the caller may reuse its lists and objects as soon as this method returns its task.
         var files = SourceFile.From(message.Attachments);
-        var body = RequestJson.Message(message, []);
+        var content = RequestJson.Message(message);
         var sender = files.Any(x => x.Attachment.UploadId is null) ? new UploadSender(message.SenderId, message.From) : null;
         var outcome = new Outcome();
         try
@@ -54,10 +55,9 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
             bool uploadedAgain = false, checkedAgain = false;
             while (true)
             {
-                if (files.Length > 0)
-                    body = RequestJson.Message(message,
-                        await UploadAllAsync(files, sender, idempotencyKey, suffix, apiKey, outcome, cancellationToken)
-                            .ConfigureAwait(false));
+                var body = files.Length == 0 ? content : RequestJson.WithUploads(content,
+                    await UploadAllAsync(files, sender, idempotencyKey, suffix, apiKey, outcome, cancellationToken)
+                        .ConfigureAwait(false));
                 try
                 {
                     return await transport.ExecuteAsync(new ServiceCall<SendReceipt>

@@ -4,14 +4,14 @@ using System.Text.Json;
 
 namespace Rystem.CommunicationServices.Client;
 
-/// <summary>The request as bytes. It is written once for an operation, so that every attempt sends the same ones.</summary>
+/// <summary>The request as bytes. The message is read once, when the send is called, so that every attempt sends the
+/// same ones whatever the application does with its lists and objects meanwhile.</summary>
 internal static class RequestJson
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    /// <param name="message">The message.</param>
-    /// <param name="uploads">The uploads of its attachments, in order.</param>
-    public static byte[] Message(EmailMessage message, IReadOnlyList<Guid> uploads)
+    /// <summary>The message without its attachments, which are not known before they are uploaded.</summary>
+    public static byte[] Message(EmailMessage message)
     {
         var inline = message.Subject is not null || message.TextBody is not null || message.HtmlBody is not null;
         if (message.Template is null == !inline || inline && (message.Subject is null || message.TextBody is null && message.HtmlBody is null))
@@ -48,21 +48,16 @@ internal static class RequestJson
             if (unsubscribe.Mailto is { } mailto) Member(json, "mailto", mailto);
             json.Append('}');
         }
-        if (uploads.Count > 0)
-        {
-            Name(json, "attachments").Append('[');
-            foreach (var upload in uploads)
-            {
-                if (json[^1] != '[') json.Append(',');
-                json.Append('{');
-                Member(json, "uploadId", upload.ToString("D"));
-                json.Append('}');
-            }
-            json.Append(']');
-        }
         json.Append('}');
         try { return StrictUtf8.GetBytes(json.ToString()); }
         catch (EncoderFallbackException) { throw new ArgumentException("The message contains text that is not valid Unicode.", nameof(message)); }
+    }
+
+    /// <summary>The same bytes naming the uploads of the attachments, in order.</summary>
+    public static byte[] WithUploads(byte[] message, IReadOnlyList<Guid> uploads)
+    {
+        var names = string.Join(",", uploads.Select(x => FormattableString.Invariant($$"""{"uploadId":"{{x:D}}"}""")));
+        return [.. message.AsSpan(0, message.Length - 1), .. Encoding.UTF8.GetBytes($$""","attachments":[{{names}}]}""")];
     }
 
     private static StringBuilder Name(StringBuilder json, string name)

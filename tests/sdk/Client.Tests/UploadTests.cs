@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -164,6 +165,34 @@ public sealed class UploadTests
         await clock.Run(server.Client(x => { x.MaxAttempts = 2; x.TimeProvider = clock; }).SendAsync(With("key-1", slow)));
         Assert.Equal(3, opened);
         Assert.Equal([Uploads, Messages], Paths(server));
+    }
+
+    [Fact]
+    public async Task The_message_is_what_it_was_when_the_send_was_called_whatever_is_reused_during_the_uploads()
+    {
+        List<string> to = ["first@example.org"], cc = ["first-cc@example.org"], bcc = ["first-bcc@example.org"],
+            replyTo = ["first-reply@example.org"];
+        var variables = new JsonObject { ["name"] = "First" };
+        // What a loop that reuses its lists does while the files of the previous message are still being uploaded.
+        var server = Service(request =>
+        {
+            if (request.Uri.AbsolutePath != Uploads) return null;
+            to[0] = cc[0] = bcc[0] = replyTo[0] = "next@example.org";
+            variables["name"] = "Next";
+            return null;
+        });
+        var message = FakeServer.Message();
+        await server.Client().SendAsync(new()
+        {
+            SenderId = message.SenderId, From = message.From, To = to, Cc = cc, Bcc = bcc, ReplyTo = replyTo,
+            Template = new(Guid.NewGuid()) { Variables = variables }, Attachments = [File()]
+        });
+
+        var sent = server.Requests[^1].Json;
+        Assert.Equal(["first@example.org", "first-cc@example.org", "first-bcc@example.org", "first-reply@example.org"],
+            new[] { "recipients", "cc", "bcc", "replyTo" }.Select(x => sent[x]![0]!.GetValue<string>()).ToArray());
+        Assert.Equal("First", sent["variables"]!["name"]!.GetValue<string>());
+        Assert.Single(sent["attachments"]!.AsArray());
     }
 
     [Fact]
