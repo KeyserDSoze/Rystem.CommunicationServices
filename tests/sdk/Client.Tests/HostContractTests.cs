@@ -223,6 +223,12 @@ public sealed class HostContractTests : IAsyncLifetime
             Template = new EmailTemplate(lab.TemplateId) { Version = 1, Variables = new JsonObject { ["order"] = 1, ["name"] = "Ada" } }
         });
 
+        await client.SendAsync(new EmailMessage
+        {
+            SenderId = lab.SenderId, From = ServiceLab.From, To = ["a@example.org"], Subject = "s", TextBody = "t",
+            Attachments = [EmailAttachment.FromBytes("a.txt", "a"u8.ToArray(), "text/plain")]
+        });
+
         using var http = new HttpClient(lab.Host.Server.CreateHandler()) { BaseAddress = new Uri("https://localhost/") };
         var document = JsonNode.Parse(await http.GetStringAsync("api/email/openapi.json"))!.AsObject();
         var schemas = document["components"]!["schemas"]!;
@@ -231,7 +237,8 @@ public sealed class HostContractTests : IAsyncLifetime
             .Where(x => x.Value!["type"]?.ToString() != "null").Select(x => x.Key).ToArray();
 
         var sent = recorded.Bodies.Where(x => x is not null).SelectMany(x => x!.AsObject().Select(member => member.Key)).Distinct().Order();
-        Assert.Equal(Members("SubmitRequest").Union(Members("TemplateSubmitRequest")).Except(["attachments"]).Order(), sent);
+        Assert.Equal(Members("SubmitRequest").Union(Members("TemplateSubmitRequest")).Order(), sent);
+        Assert.Equal(SourceFile.MaximumPerMessage, schemas["SubmitRequest"]!["properties"]!["attachments"]!["maxItems"]!.GetValue<int>());
         Assert.Equal(new[] { "custom", "hosted" }, Strings(schemas["Unsubscribe"]!["properties"]!["mode"]!["enum"]!));
 
         var codes = schemas.AsObject().Select(x => x.Value!["properties"]?["code"]?["enum"]).OfType<JsonNode>()
@@ -272,6 +279,19 @@ public sealed class HostContractTests : IAsyncLifetime
             {"events":[{"specVersion":"1","id":"evt_1","type":"{{{x}}}","occurredAt":"2026-12-28T10:00:00Z",
              "tenantId":"{{{Guid.NewGuid()}}}","data":{}}],"nextAfter":null}
             """).Client().GetEventsAsync(Guid.NewGuid())).Events[0].Type);
+        // The headers of an upload are the parameters the description requires, plus the content headers.
+        var parameters = document["paths"]!["/api/email/uploads"]!["post"]!["parameters"]!.AsArray()
+            .Select(x => x!["$ref"] is { } reference
+                ? document["components"]!["parameters"]![reference.ToString().Split('/')[^1]]! : x)
+            .Select(x => x["name"]!.ToString()).Order();
+        Assert.Equal(parameters, recorded.UploadHeaders.Where(x => x is "Idempotency-Key" || x.StartsWith("Rystem-", StringComparison.Ordinal)).Order());
+        var upload = schemas["UploadedFile"]!["properties"]!;
+        static Task<StagedUpload?> Upload(string state = "ready", string scan = "clean") => new FakeServer().Then(HttpStatusCode.OK, $$"""
+            {"uploadId":"{{Guid.NewGuid()}}","state":"{{state}}","length":1,"sha256":"00","scan":"{{scan}}",
+             "expiresAt":"2026-12-28T10:00:00Z"}
+            """).Client().GetAsync(Guid.NewGuid());
+        await Enumeration(upload["state"]!["enum"]!, async x => (await Upload(state: x))!.State);
+        await Enumeration(upload["scan"]!["enum"]!, async x => (await Upload(scan: x))!.Scan!.Value);
         await Enumeration(schemas["SendingLimitError"]!["properties"]!["window"]!["enum"]!, async x =>
             (await Assert.ThrowsAsync<RystemApiException>(() => new FakeServer()
                 .Then(HttpStatusCode.TooManyRequests, $$"""{"code":"sending_limit_reached","window":"{{x}}"}""")
@@ -281,11 +301,14 @@ public sealed class HostContractTests : IAsyncLifetime
     private sealed class Recording : DelegatingHandler
     {
         public List<JsonNode?> Bodies { get; } = [];
+        public string[] UploadHeaders { get; private set; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Content is { } content && content.Headers.ContentType?.MediaType == "application/json")
                 Bodies.Add(JsonNode.Parse(await content.ReadAsStringAsync(ct)));
+            if (request.RequestUri!.AbsolutePath == "/api/email/uploads")
+                UploadHeaders = request.Headers.Select(x => x.Key).ToArray();
             return await base.SendAsync(request, ct);
         }
     }

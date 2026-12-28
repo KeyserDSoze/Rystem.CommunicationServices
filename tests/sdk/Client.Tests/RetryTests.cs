@@ -32,17 +32,7 @@ public sealed class RetryTests
     private static readonly (HttpStatusCode, string?, string?) Accepted =
         (HttpStatusCode.Accepted, """{"messageId":"33333333-3333-4333-8333-333333333333","duplicate":true}""", null);
 
-    /// <summary>Lets the clock run while the client waits.</summary>
-    private async Task<T> Run<T>(Task<T> task)
-    {
-        for (var step = 0; !task.IsCompleted; step++)
-        {
-            Assert.True(step < 20_000, "The operation did not end.");
-            await Task.Delay(1);
-            clock.Advance(TimeSpan.FromMilliseconds(100));
-        }
-        return await task;
-    }
+    private Task<T> Run<T>(Task<T> task) => clock.Run(task);
 
     private TimeSpan[] Waits() => times.Skip(1).Zip(times, (next, before) => next - before).ToArray();
 

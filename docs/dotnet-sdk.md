@@ -52,6 +52,16 @@ Doubt is sticky: once one attempt of a send may have arrived, a later refusal do
 
 Sending again with the same idempotency key and the same content is safe while the service keeps the message (90 days after it finished) and with the same API key. After that, or after rotating the key, it is a new message. The client never sends a message again because its status is `uncertain` or `failed`.
 
+## Attachments
+
+1. The client reads every source once, before anything is sent: an empty or unreadable file stops the operation there.
+2. Each file is uploaded with `Expect: 100-continue`, at most `UploadConcurrency` at once, under the key `u.` + SHA-256 (hexadecimal) of the message key, a line feed and the position from 0. The body is streamed from a new stream and its digest checked before the last piece leaves.
+3. The message names the uploads in order. `upload_unavailable` makes the client upload once more with the same keys, `attachment_scan_required` once more with `.scan` appended to them; then the message is sent again with the same message key.
+
+The service fingerprints the files of a message (name, media type, length, digest), not their upload identifiers, so a send repeated after a restart, or after the uploads expired, is still answered as a duplicate. Upload keys depend only on the message key and the position: the same message key with other files is `idempotency_conflict`.
+
+One upload request has `RequestTimeout` plus the time of its bytes at 256 KiB a second, at most `UploadTimeout`.
+
 ## Checking a change
 
 ```bash

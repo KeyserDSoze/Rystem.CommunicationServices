@@ -1,6 +1,6 @@
 # Rystem.CommunicationServices.Client
 
-.NET client of the public email API of [Rystem Communication Services](https://github.com/KeyserDSoze/Rystem.CommunicationServices): send inline or templated messages, read their status and events, and retry safely without sending twice. It targets `net10.0` and depends only on `Microsoft.Extensions.Http`.
+.NET client of the public email API of [Rystem Communication Services](https://github.com/KeyserDSoze/Rystem.CommunicationServices): send inline or templated messages with attachments, read their status and events, and retry safely without sending twice. It targets `net10.0` and depends only on `Microsoft.Extensions.Http`.
 
 ## Send a message
 
@@ -57,6 +57,32 @@ var receipt = await client.SendAsync(new EmailMessage
 
 A message has either a subject with bodies or a template.
 
+## Attachments
+
+```csharp
+var receipt = await client.SendAsync(new EmailMessage
+{
+    SenderId = senderId,
+    From = "billing@example.com",
+    To = ["ada@example.org"],
+    Subject = "Your invoice",
+    TextBody = "The invoice is attached.",
+    IdempotencyKey = "invoice-4711",
+    Attachments =
+    [
+        EmailAttachment.FromFile("invoice.pdf", "application/pdf"),
+        EmailAttachment.FromBytes("terms.txt", terms, "text/plain"),
+        EmailAttachment.FromStream("lines.csv", cancellationToken => blob.OpenReadAsync(cancellationToken), "text/csv")
+    ]
+});
+```
+
+- Up to 20 files. Each is read once to measure it and then streamed to the service; the client does not hold it in memory. A source returns a new stream, from the start, every time it is asked; a file that changes meanwhile fails the send.
+- Upload keys follow from the message's idempotency key and the position of the file. Repeating the same send with the same key reuses the uploads that finished and gives one message.
+- A refused file (threat found, too large, type not accepted, attachments off) throws `RystemApiException` with `AttachmentIndex`; nothing is sent.
+- To upload once and send several times, use `IRystemUploadClient.UploadAsync` and then `EmailAttachment.FromUpload(uploadId)`. Such an upload expires, after 24 hours unless the service says otherwise.
+- Requests of one address are limited (30 a minute): a message with many files may wait for `Retry-After`.
+
 ## Never send twice
 
 - Every send has an idempotency key: yours, or a random one made for that call. All attempts carry the same key and the same bytes.
@@ -69,13 +95,13 @@ A message has either a subject with bodies or a template.
 
 ## Errors
 
-`RystemApiException` carries the HTTP status, the stable code (`ErrorCode`, and `Code` as written), `RetryAfter`, the idempotency key, `MayHaveBeenAccepted` and, where they apply, `Variable`, `MaximumRecipients` and `Window`. A cancelled send throws `RystemOperationCanceledException`, an `OperationCanceledException`. Neither text ever contains the API key, addresses, content or file names. Values a newer service adds are reported as `Unknown` with their text, not as errors.
+`RystemApiException` carries the HTTP status, the stable code (`ErrorCode`, and `Code` as written), `RetryAfter`, the idempotency key, `MayHaveBeenAccepted` and, where they apply, `Variable`, `MaximumRecipients`, `Window` and `AttachmentIndex`. A message the client cannot send as it is throws `ArgumentException`, and a source it cannot read throws its own exception, both without a retry. A cancelled send throws `RystemOperationCanceledException`, an `OperationCanceledException`. Neither text ever contains the API key, addresses, content or file names. Values a newer service adds are reported as `Unknown` with their text, not as errors.
 
 `AcceptedByTransport` means the next mail server took the message, not that it reached anyone. Follow the outcome with `GetStatusAsync`, `GetEventsAsync` or webhooks.
 
 ## Server requirements
 
-Version 0.1 needs a service with the public send, status and events API, `GET /api/email/openapi.json` 1.0, and for templates and hosted unsubscribe links the matching settings of the installation. While the version is `0.x` a release may change its surface.
+Version 0.1 needs a service with the public send, status and events API, `GET /api/email/openapi.json` 1.0; attachments need the upload route and attachments switched on in the installation, templates and hosted unsubscribe links their settings. While the version is `0.x` a release may change its surface.
 
 ## License
 

@@ -28,6 +28,18 @@ namespace Rystem.CommunicationServices.Client
         TenantRelay = 2,
         Direct = 3,
     }
+    public sealed class EmailAttachment
+    {
+        public string? FileName { get; }
+        public string? MediaType { get; }
+        public System.Guid? UploadId { get; }
+        public override string ToString() { }
+        public static Rystem.CommunicationServices.Client.EmailAttachment FromBytes(string fileName, System.ReadOnlyMemory<byte> content, string? mediaType = null) { }
+        public static Rystem.CommunicationServices.Client.EmailAttachment FromFile(string path, string? mediaType = null, string? fileName = null) { }
+        public static Rystem.CommunicationServices.Client.EmailAttachment FromStream(string fileName, System.Func<System.IO.Stream> open, string? mediaType = null) { }
+        public static Rystem.CommunicationServices.Client.EmailAttachment FromStream(string fileName, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<System.IO.Stream>> open, string? mediaType = null) { }
+        public static Rystem.CommunicationServices.Client.EmailAttachment FromUpload(System.Guid uploadId) { }
+    }
     public sealed class EmailEvent
     {
         public EmailEvent() { }
@@ -72,6 +84,7 @@ namespace Rystem.CommunicationServices.Client
     public sealed class EmailMessage
     {
         public EmailMessage() { }
+        public System.Collections.Generic.IReadOnlyList<Rystem.CommunicationServices.Client.EmailAttachment>? Attachments { get; init; }
         public System.Collections.Generic.IReadOnlyList<string>? Bcc { get; init; }
         public System.Collections.Generic.IReadOnlyList<string>? Cc { get; init; }
         public required string From { get; init; }
@@ -105,6 +118,12 @@ namespace Rystem.CommunicationServices.Client
         System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.EmailEventPage> GetEventsAsync(System.Guid messageId, int after = 0, int limit = 100, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.MessageStatus> GetStatusAsync(System.Guid messageId, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.SendReceipt> SendAsync(Rystem.CommunicationServices.Client.EmailMessage message, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public interface IRystemUploadClient
+    {
+        System.Threading.Tasks.Task DeleteAsync(System.Guid uploadId, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.StagedUpload?> GetAsync(System.Guid uploadId, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.StagedUpload> UploadAsync(Rystem.CommunicationServices.Client.UploadSender sender, Rystem.CommunicationServices.Client.EmailAttachment attachment, string idempotencyKey, System.Threading.CancellationToken cancellationToken = default);
     }
     public static class IdempotencyKey
     {
@@ -179,6 +198,7 @@ namespace Rystem.CommunicationServices.Client
         public RystemApiException() { }
         public RystemApiException(string message) { }
         public RystemApiException(string message, System.Exception? innerException) { }
+        public int? AttachmentIndex { get; init; }
         public string? Code { get; init; }
         public Rystem.CommunicationServices.Client.RystemErrorCode ErrorCode { get; init; }
         public string? IdempotencyKey { get; init; }
@@ -204,15 +224,18 @@ namespace Rystem.CommunicationServices.Client
         public int UploadConcurrency { get; set; }
         public System.TimeSpan UploadTimeout { get; set; }
     }
-    public sealed class RystemEmailClient : Rystem.CommunicationServices.Client.IRystemEmailClient, System.IDisposable
+    public sealed class RystemEmailClient : Rystem.CommunicationServices.Client.IRystemEmailClient, Rystem.CommunicationServices.Client.IRystemUploadClient, System.IDisposable
     {
         public const string HttpClientName = "Rystem.CommunicationServices.Client";
         public RystemEmailClient(Rystem.CommunicationServices.Client.RystemClientOptions options) { }
         public RystemEmailClient(System.Net.Http.HttpClient httpClient, Rystem.CommunicationServices.Client.RystemClientOptions options) { }
+        public System.Threading.Tasks.Task DeleteAsync(System.Guid uploadId, System.Threading.CancellationToken cancellationToken = default) { }
         public void Dispose() { }
+        public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.StagedUpload?> GetAsync(System.Guid uploadId, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.EmailEventPage> GetEventsAsync(System.Guid messageId, int after = 0, int limit = 100, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.MessageStatus> GetStatusAsync(System.Guid messageId, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.SendReceipt> SendAsync(Rystem.CommunicationServices.Client.EmailMessage message, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<Rystem.CommunicationServices.Client.StagedUpload> UploadAsync(Rystem.CommunicationServices.Client.UploadSender sender, Rystem.CommunicationServices.Client.EmailAttachment attachment, string idempotencyKey, System.Threading.CancellationToken cancellationToken = default) { }
     }
     public static class RystemEmailServiceCollectionExtensions
     {
@@ -261,6 +284,13 @@ namespace Rystem.CommunicationServices.Client
         public string? IdempotencyKey { get; init; }
         public bool MayHaveBeenAccepted { get; init; }
     }
+    public enum ScanVerdict
+    {
+        Unknown = 0,
+        Clean = 1,
+        NotScanned = 2,
+        Infected = 3,
+    }
     public sealed class SendReceipt
     {
         public SendReceipt() { }
@@ -274,5 +304,33 @@ namespace Rystem.CommunicationServices.Client
         Unknown = 0,
         Hour = 1,
         Day = 2,
+    }
+    public sealed class StagedUpload
+    {
+        public StagedUpload() { }
+        public bool Duplicate { get; init; }
+        public System.DateTimeOffset ExpiresAt { get; init; }
+        public long Length { get; init; }
+        public string? RawScan { get; init; }
+        public required string RawState { get; init; }
+        public Rystem.CommunicationServices.Client.ScanVerdict? Scan { get; init; }
+        public required string Sha256 { get; init; }
+        public Rystem.CommunicationServices.Client.UploadState State { get; init; }
+        public required System.Guid UploadId { get; init; }
+    }
+    public sealed class UploadSender
+    {
+        public UploadSender(System.Guid senderId, string from) { }
+        public string From { get; }
+        public System.Guid SenderId { get; }
+    }
+    public enum UploadState
+    {
+        Unknown = 0,
+        Receiving = 1,
+        Ready = 2,
+        Rejected = 3,
+        Expired = 4,
+        Deleted = 5,
     }
 }

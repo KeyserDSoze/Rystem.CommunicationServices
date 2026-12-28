@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
 
 namespace Rystem.CommunicationServices.Client.Tests;
 
@@ -77,4 +79,19 @@ internal sealed class FakeServer : HttpMessageHandler
         Subject = "Confidential subject",
         TextBody = "Confidential body"
     };
+}
+
+internal static class Clocks
+{
+    /// <summary>Lets the clock run while the client waits.</summary>
+    public static async Task<T> Run<T>(this FakeTimeProvider clock, Task<T> task)
+    {
+        for (var step = 0; !task.IsCompleted; step++)
+        {
+            Assert.True(step < 20_000, "The operation did not end.");
+            await Task.Delay(1);
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+        }
+        return await task;
+    }
 }

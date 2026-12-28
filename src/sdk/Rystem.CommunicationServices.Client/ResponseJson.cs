@@ -14,6 +14,39 @@ internal static class ResponseJson
         IdempotencyKey = idempotencyKey
     };
 
+    public static StagedUpload Upload(JsonElement root)
+    {
+        var state = Required(root, "state");
+        var scan = Text(root, "scan");
+        return new()
+        {
+            UploadId = root.GetProperty("uploadId").GetGuid(),
+            State = state switch
+            {
+                "receiving" => UploadState.Receiving,
+                "ready" => UploadState.Ready,
+                "rejected" => UploadState.Rejected,
+                "expired" => UploadState.Expired,
+                "deleted" => UploadState.Deleted,
+                _ => UploadState.Unknown
+            },
+            RawState = state,
+            Length = root.GetProperty("length").GetInt64(),
+            Sha256 = Required(root, "sha256"),
+            Scan = scan switch
+            {
+                null => null,
+                "clean" => ScanVerdict.Clean,
+                "not_scanned" => ScanVerdict.NotScanned,
+                "infected" => ScanVerdict.Infected,
+                _ => ScanVerdict.Unknown
+            },
+            RawScan = scan,
+            ExpiresAt = root.GetProperty("expiresAt").GetDateTimeOffset(),
+            Duplicate = root.TryGetProperty("duplicate", out var duplicate) && duplicate.GetBoolean()
+        };
+    }
+
     public static MessageStatus Status(JsonElement root)
     {
         var state = Required(root, "state");

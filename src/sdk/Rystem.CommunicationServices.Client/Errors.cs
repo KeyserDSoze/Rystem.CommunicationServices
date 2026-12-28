@@ -114,9 +114,9 @@ public sealed class RystemApiException : Exception
     /// <summary>The idempotency key of the send or upload. Repeat a send with it and the same content.</summary>
     public string? IdempotencyKey { get; init; }
 
-    /// <summary>For a send: true when some attempt may have reached the service without a definitive refusal, so the
-    /// message may be on its way. Sending it again with <see cref="IdempotencyKey"/> is safe; with a new key it may be
-    /// delivered twice.</summary>
+    /// <summary>True when some attempt may have reached the service without a definitive refusal. For a send the
+    /// message may then be on its way: sending it again with <see cref="IdempotencyKey"/> is safe, with a new key it may
+    /// be delivered twice. A send that failed while uploading a file has not been accepted.</summary>
     public bool MayHaveBeenAccepted { get; init; }
 
     /// <summary>The name of the template variable at fault, never its value.</summary>
@@ -131,19 +131,30 @@ public sealed class RystemApiException : Exception
     /// <summary>The window as the service wrote it.</summary>
     public string? RawWindow { get; init; }
 
+    /// <summary>The position, from 0, of the attachment whose upload failed.</summary>
+    public int? AttachmentIndex { get; init; }
+
     /// <summary>Whether the same request may succeed later.</summary>
     internal bool Transient { get; init; }
+
+    /// <summary>A failed upload as the send that needed it reports it.</summary>
+    internal RystemApiException ForAttachment(int position, string idempotencyKey, bool mayHaveBeenAccepted) =>
+        new(FormattableString.Invariant($"{Message} Attachment at position {position}."), this)
+        {
+            StatusCode = StatusCode, ErrorCode = ErrorCode, Code = Code, RetryAfter = RetryAfter,
+            IdempotencyKey = idempotencyKey, MayHaveBeenAccepted = mayHaveBeenAccepted, AttachmentIndex = position
+        };
 }
 
-/// <summary>The caller cancelled a send. It says whether the message may have been accepted meanwhile and which key
-/// sends it again without a duplicate.</summary>
+/// <summary>The caller cancelled a send or an upload. It says whether it may have been accepted meanwhile and which key
+/// repeats it without a duplicate.</summary>
 public sealed class RystemOperationCanceledException : OperationCanceledException
 {
     /// <summary>A cancellation without details.</summary>
     public RystemOperationCanceledException(CancellationToken cancellationToken = default)
-        : base("The send was cancelled.", cancellationToken) { }
+        : base("The operation was cancelled.", cancellationToken) { }
 
-    /// <summary>The idempotency key of the send.</summary>
+    /// <summary>The idempotency key of the operation.</summary>
     public string? IdempotencyKey { get; init; }
 
     /// <summary>True when some attempt may have reached the service without a definitive refusal.</summary>

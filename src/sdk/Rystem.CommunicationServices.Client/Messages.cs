@@ -36,6 +36,10 @@ public sealed class EmailMessage
     /// <summary>A published template instead of subject and bodies.</summary>
     public EmailTemplate? Template { get; init; }
 
+    /// <summary>Up to 20 files, in the order the message carries them. The client uploads them and then sends the
+    /// message; the organization decides how many and how large they may be.</summary>
+    public IReadOnlyList<EmailAttachment>? Attachments { get; init; }
+
     /// <summary>The <c>List-Unsubscribe</c> headers, when wanted.</summary>
     public EmailUnsubscribe? Unsubscribe { get; init; }
 

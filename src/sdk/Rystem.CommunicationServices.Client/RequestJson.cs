@@ -9,7 +9,9 @@ internal static class RequestJson
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    public static byte[] Message(EmailMessage message)
+    /// <param name="message">The message.</param>
+    /// <param name="uploads">The uploads of its attachments, in order.</param>
+    public static byte[] Message(EmailMessage message, IReadOnlyList<Guid> uploads)
     {
         var inline = message.Subject is not null || message.TextBody is not null || message.HtmlBody is not null;
         if (message.Template is null == !inline || inline && (message.Subject is null || message.TextBody is null && message.HtmlBody is null))
@@ -45,6 +47,18 @@ internal static class RequestJson
             if (unsubscribe.Url is { } url) Member(json, "url", url.AbsoluteUri);
             if (unsubscribe.Mailto is { } mailto) Member(json, "mailto", mailto);
             json.Append('}');
+        }
+        if (uploads.Count > 0)
+        {
+            Name(json, "attachments").Append('[');
+            foreach (var upload in uploads)
+            {
+                if (json[^1] != '[') json.Append(',');
+                json.Append('{');
+                Member(json, "uploadId", upload.ToString("D"));
+                json.Append('}');
+            }
+            json.Append(']');
         }
         json.Append('}');
         try { return StrictUtf8.GetBytes(json.ToString()); }

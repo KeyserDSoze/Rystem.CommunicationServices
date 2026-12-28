@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 
 namespace Rystem.CommunicationServices.Client;
@@ -13,8 +14,10 @@ internal sealed class ServiceCall<T>
     public required string ApiKey { get; init; }
     public string? IdempotencyKey { get; init; }
     /// <summary>The content of one attempt.</summary>
-    public Func<HttpContent>? Content { get; init; }
+    public Func<CancellationToken, ValueTask<HttpContent>>? Content { get; init; }
     public Action<HttpRequestHeaders>? Headers { get; init; }
+    /// <summary>Why the content of the last attempt could not be read; nothing the network did.</summary>
+    public Func<Exception?>? LocalFault { get; init; }
     public TimeSpan? Timeout { get; init; }
     public required Func<HttpStatusCode, bool> Succeeded { get; init; }
     /// <summary>Reads a successful answer; the element is undefined for an empty one.</summary>
@@ -67,7 +70,7 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
         request.Headers.Authorization = new("Bearer", call.ApiKey);
         if (call.IdempotencyKey is not null) request.Headers.Add("Idempotency-Key", call.IdempotencyKey);
         call.Headers?.Invoke(request.Headers);
-        request.Content = call.Content?.Invoke();
+        if (call.Content is not null) request.Content = await call.Content(ct).ConfigureAwait(false);
         var sent = request.RequestUri!;
         using var timeout = new CancellationTokenSource(limit > TimeSpan.Zero ? limit : TimeSpan.Zero, settings.Time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
@@ -86,6 +89,7 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
                     "The Rystem email client was redirected: the HttpClient it was given must not follow redirects.",
                     transient: false);
             var succeeded = call.Succeeded(response.StatusCode);
+            if (!succeeded && call.LocalFault?.Invoke() is { } unread) ExceptionDispatchInfo.Throw(unread);
             var body = await ReadAsync(response.Content, succeeded ? MaximumAnswerBytes : MaximumErrorBytes, linked.Token)
                 .ConfigureAwait(false);
             // A success nobody promised, such as the page of a portal, says nothing about what happened.
@@ -110,6 +114,11 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
                 throw Unreadable(call, outcome, status,
                     $"The Rystem email API answered {(int)response.StatusCode} with a response that cannot be read.");
             }
+        }
+        catch (Exception) when (call.LocalFault?.Invoke() is { } fault)
+        {
+            ExceptionDispatchInfo.Throw(fault);
+            throw;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
