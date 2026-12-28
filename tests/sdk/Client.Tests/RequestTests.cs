@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -258,6 +261,53 @@ public sealed class RequestTests
             Content = new StringContent($$"""{"messageId":"{{Guid.NewGuid()}}","duplicate":false}""")
         }));
         await Assert.ThrowsAsync<RystemApiException>(() => followed.Client().SendAsync(FakeServer.Message()));
+    }
+
+    [Fact]
+    public async Task A_redirect_followed_by_the_handler_of_the_caller_is_recognized()
+    {
+        using var certificate = TestCertificate.Create();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseKestrelHttpsConfiguration();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        builder.Logging.ClearProviders();
+        await using var app = builder.Build();
+        app.MapPost("/api/email/messages", () => Results.Redirect("/elsewhere", preserveMethod: true));
+        app.MapPost("/elsewhere", () => Results.Text(
+            $$"""{"messageId":"{{Guid.NewGuid()}}","duplicate":false}""", "application/json", statusCode: 202));
+        await app.StartAsync();
+        var port = new Uri(app.Urls.Single()).Port;
+        // Follows redirects, as a handler does unless told otherwise.
+        using var http = new HttpClient(new SocketsHttpHandler
+        {
+            SslOptions = { RemoteCertificateValidationCallback = (_, presented, _, _) => presented?.GetCertHashString() == certificate.GetCertHashString() }
+        });
+        var client = new RystemEmailClient(http, new RystemClientOptions
+        {
+            BaseAddress = new Uri($"https://localhost:{port}/"), ApiKey = FakeServer.Key, MaxAttempts = 1
+        });
+        var error = await Assert.ThrowsAsync<RystemApiException>(() => client.SendAsync(FakeServer.Message()));
+        Assert.Contains("redirected", error.Message, StringComparison.Ordinal);
+        Assert.True(error.MayHaveBeenAccepted);
+    }
+
+    [Fact]
+    public async Task A_handler_that_only_rewrites_the_address_is_not_taken_for_a_redirect()
+    {
+        var server = new FakeServer().Accepted();
+        using var http = new HttpClient(new Rewriting { InnerHandler = server });
+        var client = new RystemEmailClient(http, new RystemClientOptions { BaseAddress = FakeServer.Address, ApiKey = FakeServer.Key });
+        await client.SendAsync(FakeServer.Message());
+        Assert.Equal("instance-3.internal", server.Requests.Single().Uri.Host);
+    }
+
+    private sealed class Rewriting : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.RequestUri = new UriBuilder(request.RequestUri!) { Host = "instance-3.internal" }.Uri;
+            return base.SendAsync(request, ct);
+        }
     }
 
     [Fact]

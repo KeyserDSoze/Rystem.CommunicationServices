@@ -84,7 +84,8 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
                 .ConfigureAwait(false);
             status = response.StatusCode;
-            if (response.RequestMessage?.RequestUri is { } reached && reached != sent)
+            // .NET drops the credential when it follows a redirect; a handler that only rewrites the address keeps it.
+            if (response.RequestMessage is { Headers.Authorization: null } followed && followed.RequestUri != sent)
                 throw Unreadable(call, outcome, status,
                     "The Rystem email client was redirected: the HttpClient it was given must not follow redirects.",
                     transient: false);
