@@ -955,3 +955,19 @@ CI for `5927f5c` (webhook review fixes) on tag `test-20261228-webhook-fixes`: `C
 | Not run | Frontend typecheck, build and unit tests (no frontend file changed), the SMTP, scanner and Terraform labs and the other smoke scripts (nothing of theirs changed); CI (not pushed); no independent review of these fixes. |
 
 CI for `52df153` (attachments) on tag `test-20261228-attachments`: `CI` 52257343141, `Frontend CI` 52257343196 and `Azure Terraform validation` 52257343039 passed.
+
+## Delivery review fixes (002, ADR 0261 and 0282, #282), 2026-12-28
+
+| Item | Value |
+|---|---|
+| Revision | Commits `d39dae7` to the commit of this record, on `93f6efa`, not pushed. No schema change. |
+| Claim race | A claim's row larger than PostgreSQL's output buffer reached the client before the commit; the options and attachments read on a second connection came back empty and the message was failed for good. Now the claim is read and closed first, and a message that cannot be put together is never failed ([ADR 0261](../adr/0261-relay-delivery-units.md)). |
+| Red, then green | With a deferred trigger sleeping at the claim's commit: a large message with unsubscribe, a large message with a file, and two cases of a message that cannot be put together, 4 of 5 failed before the fix (the fifth, a claim whose commit fails gives nothing, already held). |
+| Same pattern elsewhere | All 143 data reader scopes and 125 transaction scopes of `src/backend` scanned for work done before the statement or transaction ends (webhooks, marketplace usage, inbound, submission, uploads, outbox, events, DNS, mail store), the reported lines read: only the delivery claim had it. |
+| Memory of 8 stored messages | Test harness with the real reader, signer and MailKit transport against a local peer, not the pod: 32 messages of 10 MiB, 8 at once, all accepted; peak working set 690 MiB with a 576 MiB heap limit and 989 MiB without one, about 350 and 600 MiB above the start. The idle application container of the local stack (portal, API and dispatcher together) used 70 to 171 MiB. Dispatcher limit 768 MiB → 1536 MiB (chart test red first). |
+| Waiting | Red first: a unit short of time in its claim was sent; a unit behind the signer was recorded `signing_unavailable` after 31 s; after a stop began 2 messages left from the application and 3 from the delivery host instead of 1; the claim lease the service counts on. |
+| Backend | `dotnet test`, Release, PostgreSQL 17 on tmpfs, `max_locks_per_transaction=256`, `max_connections=200`, `rspamd` from `deploy/rspamd` and DKIM fixtures. Whole solution at `ac2ecdf`: `Domains.Tests` 1493 passed, `MailHost.Tests` 588, `Applications.Tests` 2517 passed, 2 skipped, 1 failed: a test expected a damaged sender name to fail the message. Its expectation was changed (`2dfadcd`, test and ADR only) and `Applications.Tests` run again whole: 2518 passed, 2 skipped. |
+| Independent signature check | `verify-fixtures.py --attachments` on the fixtures of the last run, in the verify image without network: passed, the message of 71,749,265 bytes included. |
+| SMTP labs | At `3be2a3c`, from temporary copies trusting the lab certificate through `SSL_CERT_FILE`: `run-tls-lab.sh` (11 tests, 10 wires verified) and `run-postfix-lab.sh` (9 tests) passed. |
+| End to end and tools | `tools/e2e/run-portal-e2e.sh` at `2dfadcd`: 17 of 17 passed (7.5 minutes). `tools/azure` 171. |
+| Not run | Mailpit, scanner, object store and Terraform labs and the smoke scripts (nothing of theirs changed); CI (not pushed); memory inside a memory-limited cluster; no independent review of these fixes. |
