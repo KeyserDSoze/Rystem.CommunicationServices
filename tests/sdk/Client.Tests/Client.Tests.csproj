@@ -16,6 +16,10 @@
     <Compile Include="../../backend/Applications.Tests/Mail/FakeClamd.cs" Link="Shared/FakeClamd.cs" />
     <Compile Include="../../backend/Applications.Tests/Mail/FakeRspamd.cs" Link="Shared/FakeRspamd.cs" />
     <None Include="PublicApi.approved.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Read by the tests of what the package says and of how its sources are written. -->
+    <None Include="WebhookSample.cs" CopyToOutputDirectory="PreserveNewest" Link="WebhookSample.cs.txt" />
+    <None Include="../../../src/sdk/Rystem.CommunicationServices.Client/README.md" CopyToOutputDirectory="PreserveNewest" Link="PackageReadme.md" />
+    <None Include="../../../src/sdk/Rystem.CommunicationServices.Client/Errors.cs" CopyToOutputDirectory="PreserveNewest" Link="LibraryErrors.cs.txt" />
     <None Include="../../../src/sdk/Rystem.CommunicationServices.Client/Rystem.CommunicationServices.Client.csproj" CopyToOutputDirectory="PreserveNewest" Link="LibraryProject.xml" />
   </ItemGroup>
 </Project>

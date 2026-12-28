@@ -2,77 +2,78 @@ using System.Net;
 
 namespace Rystem.CommunicationServices.Client;
 
-/// <summary>The stable error codes of the public API.</summary>
+/// <summary>The stable error codes of the public API. A code keeps its number: a new one takes the next, wherever it
+/// is listed.</summary>
 public enum RystemErrorCode
 {
     /// <summary>The answer named no code.</summary>
-    None,
+    None = 0,
     /// <summary>A code this version does not know; see <see cref="RystemApiException.Code"/>.</summary>
-    Unknown,
+    Unknown = 1,
     /// <summary>400: the unsubscribe option is not valid.</summary>
-    InvalidUnsubscribe,
+    InvalidUnsubscribe = 2,
     /// <summary>400: the variables are not of an accepted shape or size.</summary>
-    InvalidTemplateVariables,
+    InvalidTemplateVariables = 3,
     /// <summary>400: a variable the template reads is missing; see <see cref="RystemApiException.Variable"/>.</summary>
-    MissingTemplateVariable,
+    MissingTemplateVariable = 4,
     /// <summary>400: a variable has an unacceptable value; see <see cref="RystemApiException.Variable"/>.</summary>
-    InvalidTemplateVariable,
+    InvalidTemplateVariable = 5,
     /// <summary>400: the rendered content exceeds the limits.</summary>
-    TemplateRenderedTooLarge,
+    TemplateRenderedTooLarge = 6,
     /// <summary>400: the template rendered no body.</summary>
-    TemplateRenderedEmpty,
+    TemplateRenderedEmpty = 7,
     /// <summary>400: the rendered subject is blank, too long or has control characters.</summary>
-    InvalidRenderedSubject,
+    InvalidRenderedSubject = 8,
     /// <summary>400 upload: the bytes received are not the announced ones.</summary>
-    ContentMismatch,
+    ContentMismatch = 9,
     /// <summary>403: the template or version may not be used, or templates are off.</summary>
-    TemplateUnavailable,
+    TemplateUnavailable = 10,
     /// <summary>403: the organization's Marketplace subscription is not active.</summary>
-    SubscriptionInactive,
+    SubscriptionInactive = 11,
     /// <summary>403: the service of the API key is archived.</summary>
-    ServiceArchived,
+    ServiceArchived = 12,
     /// <summary>403: the organization's sending is paused.</summary>
-    SendingPaused,
+    SendingPaused = 13,
     /// <summary>409: the idempotency key was used for something else.</summary>
-    IdempotencyConflict,
+    IdempotencyConflict = 14,
     /// <summary>409: a recipient is suppressed; the whole message is refused.</summary>
-    RecipientSuppressed,
+    RecipientSuppressed = 15,
     /// <summary>409: a recipient unsubscribed from this sender.</summary>
-    RecipientUnsubscribed,
+    RecipientUnsubscribed = 16,
     /// <summary>409: hosted unsubscribe links are not set up.</summary>
-    UnsubscribeUnavailable,
+    UnsubscribeUnavailable = 17,
     /// <summary>409: the organization has no usable delivery option.</summary>
-    TransportNotConfigured,
+    TransportNotConfigured = 18,
     /// <summary>409: the sender domain lacks a DNS record direct delivery needs.</summary>
-    SenderDomainNotReady,
+    SenderDomainNotReady = 19,
     /// <summary>409: an upload cannot be used (unknown, expired, deleted, not ready, or of another key or sender).</summary>
-    UploadUnavailable,
+    UploadUnavailable = 20,
     /// <summary>409: a file was not checked for viruses and now has to be.</summary>
-    AttachmentScanRequired,
+    AttachmentScanRequired = 21,
     /// <summary>409 upload: the same upload is still arriving.</summary>
-    UploadInProgress,
+    UploadInProgress = 22,
     /// <summary>413 upload or 422 send: more or larger files than the organization allows.</summary>
-    AttachmentLimitExceeded,
+    AttachmentLimitExceeded = 23,
     /// <summary>415 upload: the media type cannot be attached.</summary>
-    UnsupportedMediaType,
+    UnsupportedMediaType = 24,
     /// <summary>422: more recipients than one message may have; see <see cref="RystemApiException.MaximumRecipients"/>.</summary>
-    TooManyRecipients,
+    TooManyRecipients = 25,
     /// <summary>422: the content filter judged the message spam or abuse.</summary>
-    ContentRejected,
+    ContentRejected = 26,
     /// <summary>422: attachments are off.</summary>
-    AttachmentsDisabled,
+    AttachmentsDisabled = 27,
     /// <summary>422 upload: the virus check found a threat.</summary>
-    MalwareDetected,
+    MalwareDetected = 28,
     /// <summary>429: the sending allowance of the hour or day is used up; see <see cref="RystemApiException.Window"/>.</summary>
-    SendingLimitReached,
+    SendingLimitReached = 29,
     /// <summary>503: the content filter gave no verdict.</summary>
-    ContentCheckUnavailable,
+    ContentCheckUnavailable = 30,
     /// <summary>503 upload: the virus scanner gave no verdict.</summary>
-    ScannerUnavailable,
+    ScannerUnavailable = 31,
     /// <summary>503 upload: the content store cannot be used.</summary>
-    ContentStorageUnavailable,
+    ContentStorageUnavailable = 32,
     /// <summary>503 upload: the organization's stored attachments reached their quota.</summary>
-    StorageCapacityExceeded
+    StorageCapacityExceeded = 33
 }
 
 /// <summary>The window of a sending limit.</summary>
@@ -114,9 +115,10 @@ public sealed class RystemApiException : Exception
     /// <summary>The idempotency key of the send or upload. Repeat a send with it and the same content.</summary>
     public string? IdempotencyKey { get; init; }
 
-    /// <summary>True when some attempt may have reached the service without a definitive refusal. For a send the
-    /// message may then be on its way: sending it again with <see cref="IdempotencyKey"/> is safe, with a new key it may
-    /// be delivered twice. A send that failed while uploading a file has not been accepted.</summary>
+    /// <summary>True when some attempt of this call may have reached the service without a definitive refusal. For a send
+    /// the message may then be on its way: sending it again with <see cref="IdempotencyKey"/> is safe, with a new key it
+    /// may be delivered twice. It says nothing of an earlier call with the same key: false after a failed upload means
+    /// that this call submitted no message.</summary>
     public bool MayHaveBeenAccepted { get; init; }
 
     /// <summary>The name of the template variable at fault, never its value.</summary>
@@ -157,6 +159,7 @@ public sealed class RystemOperationCanceledException : OperationCanceledExceptio
     /// <summary>The idempotency key of the operation.</summary>
     public string? IdempotencyKey { get; init; }
 
-    /// <summary>True when some attempt may have reached the service without a definitive refusal.</summary>
+    /// <summary>True when some attempt of this call may have reached the service without a definitive refusal. It says
+    /// nothing of an earlier call with the same key.</summary>
     public bool MayHaveBeenAccepted { get; init; }
 }

@@ -505,6 +505,20 @@ public sealed class UploadTests
     }
 
     [Fact]
+    public async Task A_repeated_send_that_fails_at_an_upload_speaks_of_itself_not_of_the_earlier_one()
+    {
+        var down = false;
+        var server = Service(request => down && request.Uri.AbsolutePath == Uploads
+            ? FakeServer.Reply(HttpStatusCode.ServiceUnavailable) : null);
+        var client = server.Client();
+        await client.SendAsync(With("key-1", File()));
+        down = true;
+        var error = await Assert.ThrowsAsync<RystemApiException>(() => client.SendAsync(With("key-1", File())));
+        // The message of this key was accepted before, which this call cannot know.
+        Assert.Equal((false, "key-1", 0), (error.MayHaveBeenAccepted, error.IdempotencyKey, error.AttachmentIndex));
+    }
+
+    [Fact]
     public async Task A_cancelled_or_refused_upload_on_its_own_carries_its_own_key()
     {
         var sender = new UploadSender(Guid.NewGuid(), "a@example.org");

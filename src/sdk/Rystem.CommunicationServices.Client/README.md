@@ -108,9 +108,11 @@ var verifier = new RystemWebhookVerifier([currentSecret]); // add the previous o
 
 app.MapPost("/webhooks/rystem", async (HttpRequest request, CancellationToken cancellationToken) =>
 {
-    using var body = new MemoryStream();
-    await request.Body.CopyToAsync(body, cancellationToken);
-    if (!verifier.TryVerify(name => request.Headers[name], body.ToArray(), out var notification))
+    // Anyone can post to this address, so stop reading at a limit. The service sends at most 8 KiB.
+    var body = new byte[16 * 1024 + 1];
+    var length = await request.Body.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, cancellationToken);
+    if (length == body.Length) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    if (!verifier.TryVerify(name => request.Headers[name], body.AsMemory(0, length), out var notification))
         return Results.Unauthorized();
     // A delivery can arrive twice and out of order: act once on each notification.Id, order by notification.Sequence.
     await inbox.AddOnceAsync(notification, cancellationToken);
@@ -118,7 +120,7 @@ app.MapPost("/webhooks/rystem", async (HttpRequest request, CancellationToken ca
 });
 ```
 
-Keep the server's clock synchronized: a request more than 300 seconds off is refused. Limit the size of the request before reading it (the service sends at most 8 KiB), and answer quickly with a `2xx`.
+Keep the server's clock synchronized: a request more than 300 seconds off is refused. Keep the limit on what is read, whatever framework receives the request, and answer quickly with a `2xx`.
 
 ## Server requirements
 

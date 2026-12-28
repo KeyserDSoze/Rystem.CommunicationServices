@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using PublicApiGenerator;
 using Xunit;
@@ -20,6 +21,32 @@ public sealed class PublicApiTests
         if (received != approved) File.WriteAllText(target, received);
         Assert.True(received == approved, $"The public surface changed. Review {target} and, if intended, copy it over " +
             "tests/sdk/Client.Tests/PublicApi.approved.txt.");
+    }
+
+    private static string Output(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, file));
+
+    [Fact]
+    public void Every_error_code_has_its_number_written_so_that_a_new_one_moves_none()
+    {
+        var body = Regex.Match(Output("LibraryErrors.cs.txt"), @"public enum RystemErrorCode\s*\{(.*?)\n\}",
+            RegexOptions.Singleline).Groups[1].Value;
+        var members = body.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !x.StartsWith('/')).ToArray();
+        Assert.All(members, x => Assert.Matches(@"^\w+ = \d+,?$", x));
+        // No number twice and none left out: a new code takes the next one, wherever it is written.
+        Assert.Equal(Enumerable.Range(0, members.Length), Enum.GetValues<RystemErrorCode>().Select(x => (int)x));
+    }
+
+    [Theory]
+    [InlineData(nameof(RystemApiException))]
+    [InlineData(nameof(RystemOperationCanceledException))]
+    public void What_is_said_of_doubt_is_said_of_one_call_only(string type)
+    {
+        var text = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Rystem.CommunicationServices.Client.xml"))
+            .Descendants("member").Single(x => x.Attribute("name")!.Value ==
+                $"P:Rystem.CommunicationServices.Client.{type}.MayHaveBeenAccepted").Value;
+        Assert.Contains("this call", text, StringComparison.Ordinal);
+        Assert.Contains("earlier call", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("has not been accepted", text, StringComparison.Ordinal);
     }
 
     [Fact]
