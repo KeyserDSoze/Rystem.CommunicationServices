@@ -30,8 +30,10 @@ public sealed class RystemClientOptions
     /// <summary>The longest <c>Retry-After</c> that is waited for. A longer one is left to the caller. Default: 120 seconds.</summary>
     public TimeSpan MaxRetryAfter { get; set; } = TimeSpan.FromSeconds(120);
 
-    /// <summary>Uploads in progress at once, over all the calls of the client: 1 to 4, which is what the edge shipped
-    /// with the service accepts from one address. Others wait for their turn. Default: 2.</summary>
+    /// <summary>Uploads in progress at once, over all the calls of the client: 1 or 2, a higher number being taken as
+    /// 2, which is what the service accepts of one API key. It is also how many sends at once may have files uploaded
+    /// that their message has not named yet. Others wait for their turn. On a link slower than about 1 Mbit/s use 1, so
+    /// that no file is refused as too slow. Default: 2.</summary>
     public int UploadConcurrency { get; set; } = 2;
 
     /// <summary>The clock of timeouts and retry delays. Replace it to test without waiting.</summary>

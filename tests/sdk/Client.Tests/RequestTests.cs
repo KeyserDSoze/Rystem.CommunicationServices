@@ -194,8 +194,7 @@ public sealed class RequestTests
             Options(x => x.ApiKeyProvider = _ => new("other")), Options(x => x.MaxAttempts = 0),
             Options(x => x.MaxAttempts = 11), Options(x => x.RequestTimeout = TimeSpan.Zero),
             Options(x => x.UploadTimeout = TimeSpan.Zero), Options(x => x.OperationTimeout = TimeSpan.Zero),
-            Options(x => x.MaxRetryAfter = TimeSpan.FromSeconds(-1)), Options(x => x.UploadConcurrency = 0),
-            Options(x => x.UploadConcurrency = 9)
+            Options(x => x.MaxRetryAfter = TimeSpan.FromSeconds(-1)), Options(x => x.UploadConcurrency = 0)
         })
             Assert.ThrowsAny<ArgumentException>(() => new RystemEmailClient(options));
     }

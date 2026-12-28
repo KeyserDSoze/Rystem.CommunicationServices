@@ -132,7 +132,9 @@ public sealed class ResponseTests
         { 503, "content_check_unavailable", RystemErrorCode.ContentCheckUnavailable },
         { 503, "scanner_unavailable", RystemErrorCode.ScannerUnavailable },
         { 503, "content_storage_unavailable", RystemErrorCode.ContentStorageUnavailable },
-        { 503, "storage_capacity_exceeded", RystemErrorCode.StorageCapacityExceeded }
+        { 503, "storage_capacity_exceeded", RystemErrorCode.StorageCapacityExceeded },
+        { 429, "upload_concurrency_limit", RystemErrorCode.UploadConcurrencyLimit },
+        { 408, "upload_too_slow", RystemErrorCode.UploadTooSlow }
     };
 
     [Theory]

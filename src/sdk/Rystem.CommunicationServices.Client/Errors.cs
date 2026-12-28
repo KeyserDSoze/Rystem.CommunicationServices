@@ -72,8 +72,13 @@ public enum RystemErrorCode
     ScannerUnavailable = 31,
     /// <summary>503 upload: the content store cannot be used.</summary>
     ContentStorageUnavailable = 32,
-    /// <summary>503 upload: the organization's stored attachments reached their quota.</summary>
-    StorageCapacityExceeded = 33
+    /// <summary>503 upload: the stored attachments of the organization, or those of the API key that no message has used
+    /// yet, reached their quota.</summary>
+    StorageCapacityExceeded = 33,
+    /// <summary>429 upload: the API key or its organization has as many uploads in progress as it may.</summary>
+    UploadConcurrencyLimit = 34,
+    /// <summary>408 upload: the file arrived too slowly; nothing was stored.</summary>
+    UploadTooSlow = 35
 }
 
 /// <summary>The window of a sending limit.</summary>

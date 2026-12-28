@@ -277,6 +277,8 @@ namespace Rystem.CommunicationServices.Client
         ScannerUnavailable = 31,
         ContentStorageUnavailable = 32,
         StorageCapacityExceeded = 33,
+        UploadConcurrencyLimit = 34,
+        UploadTooSlow = 35,
     }
     public sealed class RystemOperationCanceledException : System.OperationCanceledException
     {

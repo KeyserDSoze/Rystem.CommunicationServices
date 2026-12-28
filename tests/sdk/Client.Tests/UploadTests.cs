@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -275,15 +276,15 @@ public sealed class UploadTests
     public async Task All_the_calls_of_a_client_share_the_places_of_uploads()
     {
         int running = 0, most = 0;
-        var four = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var two = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new FakeServer().Then(async (request, ct) =>
         {
             if (request.Uri.AbsolutePath != Uploads) return Accepted();
             var now = Interlocked.Increment(ref running);
             InterlockedMax(ref most, now);
-            if (now == 4) four.TrySetResult();
-            await four.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
-            // Long enough for a fifth to arrive, if nothing held it back.
+            if (now == 2) two.TrySetResult();
+            await two.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            // Long enough for a third to arrive, if nothing held it back.
             await Task.Delay(50, ct);
             Interlocked.Decrement(ref running);
             return Stored(request);
@@ -293,9 +294,33 @@ public sealed class UploadTests
         var sender = new UploadSender(Guid.NewGuid(), "a@example.org");
         await Task.WhenAll(client.SendAsync(With("one", files)), client.SendAsync(With("two", files)),
             client.UploadAsync(sender, File(), "own"), client.UploadAsync(sender, File(), "other"));
-        // The shipped edge refuses a fifth upload of one address.
-        Assert.Equal(4, most);
-        Assert.Throws<ArgumentOutOfRangeException>(() => server.Client(x => x.UploadConcurrency = 5));
+        // The service refuses a third upload of one key: more than two asked for are two.
+        Assert.Equal(2, most);
+        Assert.Throws<ArgumentOutOfRangeException>(() => server.Client(x => x.UploadConcurrency = 0));
+    }
+
+    [Fact]
+    public async Task Many_sends_do_not_fill_the_quota_of_files_no_message_has_used_yet()
+    {
+        var waiting = new ConcurrentDictionary<string, bool>();
+        var server = new FakeServer().Then(async (request, ct) =>
+        {
+            await Task.Delay(1, ct);
+            if (request.Uri.AbsolutePath != Uploads)
+            {
+                foreach (var reference in References(request)) waiting.TryRemove(reference, out _);
+                return Accepted();
+            }
+            // As the service does for one key, with 100 files; here ten.
+            if (waiting.Count >= 10) return Refused(HttpStatusCode.ServiceUnavailable, "storage_capacity_exceeded");
+            waiting[IdFor(request.Headers["Idempotency-Key"]).ToString()] = true;
+            return Stored(request);
+        });
+        var client = server.Client();
+        var receipts = await Task.WhenAll(Enumerable.Range(0, 30)
+            .Select(x => client.SendAsync(With($"key-{x}", File("a"), File("b"), File("c")))));
+        Assert.Equal(30, receipts.Length);
+        Assert.Empty(waiting);
     }
 
     [Fact]
@@ -343,23 +368,52 @@ public sealed class UploadTests
     }
 
     [Theory]
-    [InlineData(null, 4.0, 6.0)]
-    // What the service asks is what is waited.
-    [InlineData("2", 2.0, 2.0)]
-    public async Task An_upload_refused_for_want_of_a_place_is_waited_for_longer(string? retryAfter, double least, double most)
+    // The edge: no code, about when to come back. The application: the key or organization holds all its places.
+    [InlineData(null, "5", 5.0, 6.0, 8.0, 12.0)]
+    [InlineData("upload_concurrency_limit", "5", 5.0, 6.0, 8.0, 12.0)]
+    [InlineData(null, null, 4.0, 6.0, 8.0, 12.0)]
+    // The request rate of the source: what is asked is longer than any wait of the client.
+    [InlineData(null, "60", 60.0, 60.0, 60.0, 60.0)]
+    public async Task An_upload_refused_for_want_of_a_place_waits_longer_each_time(string? code, string? retryAfter,
+        double first, double firstAtMost, double second, double secondAtMost)
     {
-        var first = true;
+        var times = new List<DateTimeOffset>();
         var server = Service(request =>
         {
-            if (request.Uri.AbsolutePath != Uploads || !first) return null;
-            first = false;
-            // The edge answers so, without a code and without saying how long.
-            return retryAfter is null ? FakeServer.Reply(HttpStatusCode.TooManyRequests)
-                : FakeServer.Reply(HttpStatusCode.TooManyRequests, null, ("Retry-After", retryAfter));
+            if (request.Uri.AbsolutePath != Uploads) return null;
+            times.Add(clock.GetUtcNow());
+            if (times.Count == 3) return null;
+            var body = code is null ? null : $$"""{"code":"{{code}}"}""";
+            return retryAfter is null ? FakeServer.Reply(HttpStatusCode.TooManyRequests, body)
+                : FakeServer.Reply(HttpStatusCode.TooManyRequests, body, ("Retry-After", retryAfter));
         });
-        var start = clock.GetUtcNow();
         await clock.Run(server.Client(x => { x.MaxAttempts = 4; x.TimeProvider = clock; }).SendAsync(With("key-1", File())));
-        Assert.InRange((clock.GetUtcNow() - start).TotalSeconds, least, most);
+        Assert.InRange((times[1] - times[0]).TotalSeconds, first, firstAtMost);
+        Assert.InRange((times[2] - times[1]).TotalSeconds, second, secondAtMost);
+    }
+
+    [Theory]
+    [InlineData(408, "upload_too_slow", null, RystemErrorCode.UploadTooSlow, 2)]
+    [InlineData(503, "storage_capacity_exceeded", "60", RystemErrorCode.StorageCapacityExceeded, 2)]
+    [InlineData(503, "content_storage_unavailable", "60", RystemErrorCode.ContentStorageUnavailable, 4)]
+    [InlineData(503, "scanner_unavailable", "60", RystemErrorCode.ScannerUnavailable, 4)]
+    [InlineData(429, "upload_concurrency_limit", "5", RystemErrorCode.UploadConcurrencyLimit, 4)]
+    [InlineData(429, null, "5", RystemErrorCode.None, 4)]
+    public async Task How_often_a_refused_upload_is_tried_depends_on_what_refused_it(int status, string? code,
+        string? retryAfter, RystemErrorCode expected, int attempts)
+    {
+        var server = new FakeServer().Then((_, _) =>
+        {
+            var body = code is null ? null : $$"""{"code":"{{code}}"}""";
+            return Task.FromResult(retryAfter is null ? FakeServer.Reply((HttpStatusCode)status, body)
+                : FakeServer.Reply((HttpStatusCode)status, body, ("Retry-After", retryAfter)));
+        });
+        var client = server.Client(x => { x.MaxAttempts = 4; x.TimeProvider = clock; });
+        var error = await Assert.ThrowsAsync<RystemApiException>(() => clock.Run(client.UploadAsync(
+            new(Guid.NewGuid(), "a@example.org"), File(), "own")));
+        Assert.Equal((expected, attempts, "own"), (error.ErrorCode, server.Requests.Count, error.IdempotencyKey));
+        // Nothing of these stored the file, except where a 503 names no cause.
+        Assert.False(error.MayHaveBeenAccepted);
     }
 
     [Fact]
@@ -533,9 +587,11 @@ public sealed class UploadTests
     }
 
     [Theory]
-    [InlineData(300, 34.0)]
-    [InlineData(32, 32.0)]
-    public async Task An_upload_has_time_according_to_its_size_up_to_the_longest_allowed(int longest, double expected)
+    [InlineData(1, 300, 46.0)]
+    [InlineData(1, 32, 32.0)]
+    [InlineData(50, 300, 300.0)]
+    public async Task An_upload_has_the_time_the_service_gives_its_size_up_to_the_longest_allowed(int mebibytes, int longest,
+        double expected)
     {
         var server = new FakeServer().Then(async (_, ct) =>
         {
@@ -543,9 +599,14 @@ public sealed class UploadTests
             throw new InvalidOperationException("unreachable");
         });
         var start = clock.GetUtcNow();
-        var client = server.Client(x => { x.UploadTimeout = TimeSpan.FromSeconds(longest); x.TimeProvider = clock; });
+        var client = server.Client(x =>
+        {
+            x.UploadTimeout = TimeSpan.FromSeconds(longest);
+            x.OperationTimeout = TimeSpan.FromHours(1);
+            x.TimeProvider = clock;
+        });
         await Assert.ThrowsAsync<RystemApiException>(() => clock.Run(client.UploadAsync(
-            new(Guid.NewGuid(), "a@example.org"), EmailAttachment.FromBytes("a", new byte[1024 * 1024]), "k")));
+            new(Guid.NewGuid(), "a@example.org"), EmailAttachment.FromBytes("a", new byte[mebibytes * 1024 * 1024]), "k")));
         Assert.Equal(expected, (clock.GetUtcNow() - start).TotalSeconds, 0.01);
     }
 

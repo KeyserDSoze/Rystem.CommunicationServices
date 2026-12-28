@@ -254,6 +254,8 @@ internal static class ResponseJson
         "scanner_unavailable" => RystemErrorCode.ScannerUnavailable,
         "content_storage_unavailable" => RystemErrorCode.ContentStorageUnavailable,
         "storage_capacity_exceeded" => RystemErrorCode.StorageCapacityExceeded,
+        "upload_concurrency_limit" => RystemErrorCode.UploadConcurrencyLimit,
+        "upload_too_slow" => RystemErrorCode.UploadTooSlow,
         _ => RystemErrorCode.Unknown
     };
 }

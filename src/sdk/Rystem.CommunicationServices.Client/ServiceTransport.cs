@@ -21,7 +21,8 @@ internal sealed class ServiceCall<T>
     public TimeSpan? Timeout { get; init; }
     /// <summary>The places the attempts of this kind of call share, across the client.</summary>
     public SemaphoreSlim? Places { get; init; }
-    /// <summary>About how long to wait first after a 429 that does not say how long.</summary>
+    /// <summary>About how long to wait first for a place, after a 429 that gives no reason or says all are taken; the
+    /// wait doubles with every attempt and is never shorter than what the answer asks.</summary>
     public TimeSpan BusyDelay { get; init; } = TimeSpan.FromSeconds(1);
     public required Func<HttpStatusCode, bool> Succeeded { get; init; }
     /// <summary>Reads a successful answer; the element is undefined for an empty one.</summary>
@@ -81,6 +82,7 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
     public async Task<T> ExecuteAsync<T>(ServiceCall<T> call, Outcome outcome, CancellationToken ct)
     {
         var started = settings.Time.GetTimestamp();
+        var secondChanceUsed = false;
         for (var attempt = 1; ; attempt++)
         {
             if (call.Places is { } places)
@@ -104,8 +106,16 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
             catch (RystemApiException error) when (error.Transient && attempt < settings.MaxAttempts)
             {
                 if (error.RetryAfter > settings.MaxRetryAfter) throw;
-                var delay = Backoff(attempt) *
-                    (error is { StatusCode: HttpStatusCode.TooManyRequests, RetryAfter: null } ? call.BusyDelay.TotalSeconds : 1);
+                // Worth one more try only: a file too slow once may have met a passing stall, and a full quota may be
+                // freed by the files other sends are about to use. When that is not so, it stays so for long.
+                if (error.ErrorCode is RystemErrorCode.UploadTooSlow or RystemErrorCode.StorageCapacityExceeded)
+                {
+                    if (secondChanceUsed) throw;
+                    secondChanceUsed = true;
+                }
+                var delay = Backoff(attempt) * (error.StatusCode == HttpStatusCode.TooManyRequests &&
+                    error.ErrorCode is RystemErrorCode.None or RystemErrorCode.UploadConcurrencyLimit
+                        ? call.BusyDelay.TotalSeconds : 1);
                 if (error.RetryAfter is { } asked && asked > delay) delay = asked;
                 if (settings.Time.GetElapsedTime(started) + delay >= settings.OperationTimeout) throw;
                 await Task.Delay(delay, settings.Time, ct).ConfigureAwait(false);
@@ -220,7 +230,8 @@ internal sealed class ServiceTransport(HttpClient http, ClientSettings settings)
     private static bool MayHaveActed(RystemApiException refusal) =>
         refusal.StatusCode is HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError &&
         refusal.ErrorCode is not (RystemErrorCode.ContentCheckUnavailable or RystemErrorCode.ScannerUnavailable
-            or RystemErrorCode.ContentStorageUnavailable or RystemErrorCode.StorageCapacityExceeded);
+            or RystemErrorCode.ContentStorageUnavailable or RystemErrorCode.StorageCapacityExceeded
+            or RystemErrorCode.UploadTooSlow);
 
     private static RystemApiException Complete<T>(RystemApiException refusal, ServiceCall<T> call, Outcome outcome) =>
         new(refusal.Message)

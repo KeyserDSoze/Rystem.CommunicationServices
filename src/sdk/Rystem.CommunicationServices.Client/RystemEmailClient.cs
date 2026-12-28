@@ -14,12 +14,13 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     private readonly ServiceTransport transport;
     private readonly HttpClient? owned;
     private readonly SemaphoreSlim uploadPlaces;
+    private readonly SemaphoreSlim sendsWithFiles;
 
     /// <summary>A client with a connection of its own, which follows no redirect.</summary>
     public RystemEmailClient(RystemClientOptions options)
     {
         settings = ClientSettings.From(options);
-        uploadPlaces = new(settings.UploadConcurrency);
+        (uploadPlaces, sendsWithFiles) = (new(settings.UploadConcurrency), new(settings.UploadConcurrency));
         owned = new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
         transport = new(owned, settings);
     }
@@ -33,7 +34,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         ArgumentNullException.ThrowIfNull(handler);
         settings = ClientSettings.From(options);
         FollowNoRedirect(handler);
-        uploadPlaces = new(settings.UploadConcurrency);
+        (uploadPlaces, sendsWithFiles) = (new(settings.UploadConcurrency), new(settings.UploadConcurrency));
         owned = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         transport = new(owned, settings);
     }
@@ -42,7 +43,7 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
     internal RystemEmailClient(HttpClient httpClient, RystemClientOptions options)
     {
         settings = ClientSettings.From(options);
-        uploadPlaces = new(settings.UploadConcurrency);
+        (uploadPlaces, sendsWithFiles) = (new(settings.UploadConcurrency), new(settings.UploadConcurrency));
         transport = new(httpClient, settings);
     }
 
@@ -79,9 +80,17 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         var content = RequestJson.Message(message);
         var sender = files.Any(x => x.Attachment.UploadId is null) ? new UploadSender(message.SenderId, message.From) : null;
         var outcome = new Outcome();
+        var turn = false;
         try
         {
             foreach (var file in files) await file.MeasureAsync(cancellationToken).ConfigureAwait(false);
+            // An uploaded file counts against a quota of the API key until a message names it. Only a few sends have
+            // files up at once, so that they finish one after another instead of filling the quota with none complete.
+            if (sender is not null)
+            {
+                await sendsWithFiles.WaitAsync(cancellationToken).ConfigureAwait(false);
+                turn = true;
+            }
             var apiKey = await settings.KeyAsync(cancellationToken).ConfigureAwait(false);
             var suffix = "";
             bool uploadedAgain = false, checkedAgain = false;
@@ -116,6 +125,10 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
             {
                 IdempotencyKey = idempotencyKey, MayHaveBeenAccepted = outcome.MayHaveBeenAccepted
             };
+        }
+        finally
+        {
+            if (turn) sendsWithFiles.Release();
         }
     }
 
@@ -152,14 +165,13 @@ public sealed class RystemEmailClient : IRystemEmailClient, IRystemUploadClient,
         Outcome outcome, CancellationToken ct)
     {
         AttachmentContent? content = null;
-        // More time for more bytes, at no less than 256 KiB a second, up to the longest the caller allows.
-        var scaled = settings.RequestTimeout + TimeSpan.FromSeconds(file.Length / (256d * 1024));
+        // More time for more bytes, at the lowest rate the service takes, up to the longest the caller allows.
+        var scaled = settings.RequestTimeout + TimeSpan.FromSeconds(file.Length / (64d * 1024));
         return transport.ExecuteAsync(new ServiceCall<StagedUpload>
         {
             Method = HttpMethod.Post, Path = Uploads, ApiKey = apiKey, IdempotencyKey = idempotencyKey,
             Timeout = scaled < settings.UploadTimeout ? scaled : settings.UploadTimeout,
-            // The edge accepts few uploads of one address at once and refuses the others without a Retry-After; a
-            // place frees only when a file has arrived.
+            // The service and its edge accept few uploads at once; a place frees only when a file has arrived.
             Places = uploadPlaces, BusyDelay = TimeSpan.FromSeconds(5),
             Headers = headers =>
             {
