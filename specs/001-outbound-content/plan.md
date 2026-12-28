@@ -120,7 +120,7 @@ Configuration `ContentStorage:Mode` = `S3Compatible` | `AzureManagedIdentity` | 
 4. Mark `ready` with verdict and envelope. On any failure the database is asked first whether the row is still a failed attempt; only then is the object deleted and the row released, so a completion whose answer was lost keeps its file (infected keeps a `rejected` row until expiry).
 5. A `receiving` row older than 15 minutes is abandoned and reclaimable.
 
-The route has its own request budget (8 concurrent, 5 minutes), sets `IHttpMaxRequestBodySizeFeature` per request and leaves the global 64 KiB limit unchanged. NGINX gets one upload location with `proxy_request_buffering off`, `client_max_body_size 51m` and longer timeouts, so payload is not spooled by the edge.
+The route has its own request budget (8 concurrent, 4 for an organization and 2 for a key, 5 minutes, a lowest rate), sets `IHttpMaxRequestBodySizeFeature` per request and leaves the global 64 KiB limit unchanged. NGINX gets one upload location with `proxy_request_buffering off`, `client_max_body_size 51m` and longer timeouts, so payload is not spooled by the edge.
 
 ### Data model
 
@@ -163,12 +163,12 @@ MVP changes to these components are limited to the accepted MIME shapes, Cc, Rep
 - `OutboundEnvelope` carries To, Cc, Reply-To and the full envelope recipient list.
 - `OutboundEmail` replaces the `byte[]` with a re-openable, length-known MIME source; maximum 75,497,472 bytes. The same constant bounds the DKIM signer.
 - The composer builds `multipart/mixed` (body part or `multipart/alternative`, then attachments in order) with `MimeContent` over content streams, RFC 2231 file names and base64.
-- The worker writes unsigned then signed MIME into an ephemeral spool (`EmailOutbox:SpoolDirectory`, private, encrypted with a per-process random key in the same chunked format, seekable), parses with `MimeMessage.Load(stream, persistent: true)`, and deletes files in `finally` and at startup. This is scratch space, not a queue.
+- The worker writes unsigned then signed MIME into an ephemeral spool (`EmailOutbox:SpoolDirectory`, private, encrypted with a per-process random key in the same chunked format, seekable), parses with `MimeMessage.Load(stream, persistent: true)`, and deletes files in `finally` and at startup. An attempt reserves its room in the spool before it reads anything (at most 144 MiB, within `EmailOutbox:SpoolSizeMiB`), so concurrency never overflows it. This is scratch space, not a queue.
 - The transport validates the exact allowed MIME tree and header set (single text, alternative, or mixed; no `Bcc`), compares a streaming hash of the re-serialized message, checks the advertised `SIZE` and returns a new definitive outcome `RejectedTooLarge` before `MAIL FROM`. Feature 002 adds `IDeliveryTransport` for direct delivery; it must report the same definitive too-large refusal as `message_too_large`.
 
 ### Timing (Later)
 
-With `b = content_bytes`: claim lease `120 s + b/262144 s`; preparation budget `30 s + b/1 MiB s`; handoff lease `120 s + b/131072 s`; dispatch handoff budget and transport timeout `60 s + mimeLength/262144 s`, capped at 600 s and always shorter than the handoff lease. Values are computed in SQL for leases and in Business for budgets and covered by tests at 0 and the maximum. Shutdown during a long transfer yields `uncertain`, as today.
+With `b = content_bytes`: claim lease `120 s + b/262144 s`; preparation budget `30 s + b/1 MiB s`; handoff lease `120 s + b/131072 s`; dispatch handoff budget and transport timeout `60 s + mimeLength/262144 s`, capped at 600 s and always shorter than the handoff lease. Values are computed in SQL for leases and in Business for budgets and covered by tests at 0 and the maximum. Shutdown during a long transfer yields `uncertain`, as today. A process makes several attempts at once, with a share for each organization, and only a claim that asks for messages with files is given them (ADR 0282).
 
 ### Worker failure mapping (Later)
 
@@ -176,7 +176,7 @@ With `b = content_bytes`: claim lease `120 s + b/262144 s`; preparation budget `
 | --- | --- |
 | Content store or spool unavailable, scanner `Unavailable` | Retry (existing 5 attempts) |
 | Content missing, tampered or unknown KEK ID | Retry for unknown KEK; `permanent_failure` for missing or tampered |
-| `Infected` at dispatch | `attachment_rejected` |
+| `Infected` at dispatch, now or recorded before | `attachment_rejected`; an infected verdict is never overwritten |
 | Relay `SIZE` too small | `message_too_large` |
 
 A scan at dispatch happens only when policy became `required` after acceptance of unscanned content.

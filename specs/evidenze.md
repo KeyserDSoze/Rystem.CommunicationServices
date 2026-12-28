@@ -938,3 +938,13 @@ CI for `5392d7f` (signed webhooks) on tag `test-20261228-webhooks`: `Frontend CI
 | Not tried | Azure Blob Storage, Amazon S3 or another real object store (T110); signature updates, stale signatures and many scans at once (T111); large messages through a real relay (T112); a real backup and restore (T113); load (T114); any AKS or other cluster (chart only rendered and tested); the Compose scanner overlay together with the application; upgrade of a real database; `az acr build`; the DNSSEC and DSN collector labs (not affected); independent review; CI. |
 
 CI for `5927f5c` (webhook review fixes) on tag `test-20261228-webhook-fixes`: `CI` 52220762268, `Frontend CI` 52220762078 and `Azure Terraform validation` 52220762106 passed.
+
+## Attachments after the independent security review (001, ADR 0282, #282), 2026-12-28
+
+| Item | Value |
+|---|---|
+| Revision | Commits `c2cca9a` to the commit of this record, on `52df153`, not pushed or tagged. Schemas 77 to 79 corrected in place: nothing is deployed. |
+| Built | The nine findings of the review and one of the client SDK review; per finding in [ADR 0282](../adr/0282-attachments.md#after-the-independent-security-review). |
+| Red, then green | 1 (file deleted after a lost completion answer): `RetryRecorded` instead of accepted, and the object deleted with the database gone. 2 (upload places): a third upload of a key answered 201, a trickling client was still being received after 10 s, a silent one got 400 once the Kestrel rate was off, unit tests did not compile. 3 (one slow relay): state not reached in 40 s, and 6 option cases. 4 (infected turned clean): `sent` instead of `attachment_rejected`, `clean` instead of `infected`. 5 (old workers): the claim of the release before took a message with a file. 6 (Azure failures): `AggregateException` escaped. 7 (leftover files): the old temporary file stayed, in both cleanups. 8 (spool): a message was sent with the spool full, three sizes too small were accepted, two reservations did not wait, a spool counted on more than its file system holds, 2 chart tests. 9 (key share): 201 instead of `storage_capacity_exceeded`, 2 of 2. `Retry-After`: the edge smoke, for an upstream 429 without the header, for the edge's rate limit and for its connection limit. |
+| Not red first | The application already sent `Retry-After` on every 429 and 503 of an upload: its test passed as written. The check that the reserved room holds a message written and signed is a guard of the estimate, not of a finding. |
+| Final verification | FINAL_VERIFICATION |
