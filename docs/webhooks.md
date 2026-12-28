@@ -62,7 +62,7 @@ RYSTEM_WEBHOOK_SECRET=whsec_… python3 tools/webhooks/verify-signature.py \
   --id evt_… --timestamp 1798113600 --signature 'v1,…' < body
 ```
 
-The format is compatible with the symmetric `v1` scheme of [Standard Webhooks](https://www.standardwebhooks.com/).
+The format is compatible with the symmetric `v1` scheme of [Standard Webhooks](https://www.standardwebhooks.com/). In .NET, `RystemWebhookVerifier` of the [client SDK](dotnet-sdk.md#webhooks) does steps 2 to 5.
 
 ## Answering, retries and order
 

@@ -62,6 +62,14 @@ The service fingerprints the files of a message (name, media type, length, diges
 
 One upload request has `RequestTimeout` plus the time of its bytes at 256 KiB a second, at most `UploadTimeout`.
 
+## Webhooks
+
+`RystemWebhookVerifier` implements the [webhook request format](../specs/003-events-webhooks/spec.md#webhook-request-format): the three headers once each, `webhook-timestamp` within 300 seconds (configurable), an HMAC-SHA256 `v1` entry for one of the secrets compared in constant time, `specVersion` 1 and the body `id` equal to `webhook-id`. Every failure is the same `RystemWebhookVerificationException`. It needs no web framework: the headers are read through a function.
+
+The request body must be the received bytes. In ASP.NET Core read `request.Body` as in the [package README](../src/sdk/Rystem.CommunicationServices.Client/README.md#webhooks), without model binding, and limit its size (`RequestSizeLimit` or `MaxRequestBodySize`). Remember `EmailEvent.Id` and act on each event once: a delivery is retried for about three days, and an administrator can send events of the last 30 days again. `Recipient` is personal data: it is present only for an endpoint that asked for it.
+
+The same types come from `GetEventsAsync`, so the two can fill one inbox.
+
 ## Checking a change
 
 ```bash

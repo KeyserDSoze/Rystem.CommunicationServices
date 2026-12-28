@@ -1,6 +1,6 @@
 # Rystem.CommunicationServices.Client
 
-.NET client of the public email API of [Rystem Communication Services](https://github.com/KeyserDSoze/Rystem.CommunicationServices): send inline or templated messages with attachments, read their status and events, and retry safely without sending twice. It targets `net10.0` and depends only on `Microsoft.Extensions.Http`.
+.NET client of the public email API of [Rystem Communication Services](https://github.com/KeyserDSoze/Rystem.CommunicationServices): send inline or templated messages with attachments, read their status and events, verify webhooks, and retry safely without sending twice. It targets `net10.0` and depends only on `Microsoft.Extensions.Http`.
 
 ## Send a message
 
@@ -99,9 +99,30 @@ var receipt = await client.SendAsync(new EmailMessage
 
 `AcceptedByTransport` means the next mail server took the message, not that it reached anyone. Follow the outcome with `GetStatusAsync`, `GetEventsAsync` or webhooks.
 
+## Webhooks
+
+The verifier checks the signature and the age of a request and returns its event. Give it the body exactly as it arrived.
+
+```csharp
+var verifier = new RystemWebhookVerifier([currentSecret]); // add the previous one during a rotation
+
+app.MapPost("/webhooks/rystem", async (HttpRequest request, CancellationToken cancellationToken) =>
+{
+    using var body = new MemoryStream();
+    await request.Body.CopyToAsync(body, cancellationToken);
+    if (!verifier.TryVerify(name => request.Headers[name], body.ToArray(), out var notification))
+        return Results.Unauthorized();
+    // A delivery can arrive twice and out of order: act once on each notification.Id, order by notification.Sequence.
+    await inbox.AddOnceAsync(notification, cancellationToken);
+    return Results.NoContent();
+});
+```
+
+Keep the server's clock synchronized: a request more than 300 seconds off is refused. Limit the size of the request before reading it (the service sends at most 8 KiB), and answer quickly with a `2xx`.
+
 ## Server requirements
 
-Version 0.1 needs a service with the public send, status and events API, `GET /api/email/openapi.json` 1.0; attachments need the upload route and attachments switched on in the installation, templates and hosted unsubscribe links their settings. While the version is `0.x` a release may change its surface.
+Version 0.1 needs a service with the public send, status and events API, `GET /api/email/openapi.json` 1.0; attachments need the upload route and attachments switched on in the installation, templates and hosted unsubscribe links their settings, and webhooks an installation with webhooks on and the request format with `specVersion` `1`. While the version is `0.x` a release may change its surface.
 
 ## License
 

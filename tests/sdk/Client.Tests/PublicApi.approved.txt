@@ -284,6 +284,16 @@ namespace Rystem.CommunicationServices.Client
         public string? IdempotencyKey { get; init; }
         public bool MayHaveBeenAccepted { get; init; }
     }
+    public sealed class RystemWebhookVerificationException : System.Exception
+    {
+        public RystemWebhookVerificationException() { }
+    }
+    public sealed class RystemWebhookVerifier
+    {
+        public RystemWebhookVerifier(System.Collections.Generic.IEnumerable<string> secrets, System.TimeSpan? tolerance = default, System.TimeProvider? timeProvider = null) { }
+        public bool TryVerify(System.Func<string, System.Collections.Generic.IEnumerable<string?>> header, System.ReadOnlyMemory<byte> body, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Rystem.CommunicationServices.Client.EmailEvent? verified) { }
+        public Rystem.CommunicationServices.Client.EmailEvent Verify(System.Func<string, System.Collections.Generic.IEnumerable<string?>> header, System.ReadOnlyMemory<byte> body) { }
+    }
     public enum ScanVerdict
     {
         Unknown = 0,
