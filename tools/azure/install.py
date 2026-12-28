@@ -56,8 +56,9 @@ CAPABILITIES = {
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
     "PostgresMarketplace": "rystem_marketplace", "PostgresWebhookDispatch": "rystem_webhook_dispatch",
+    "PostgresEmailUpload": "rystem_email_upload", "PostgresContentRetention": "rystem_content_retention",
 }
-# Encrypts stored mail; exists only with mail.
+# Encrypts stored mail and attachments; exists only with one of them.
 CONTENT_SECRET = "content-encryption-key"
 SECRETS = ("backend-ca", "backend-pfx", "backend-pfx-password", "dkim-wrapping-key", "dns-credential-key",
            "relay-credential-key", "webhook-secret-key")
@@ -126,6 +127,7 @@ SHAPE = {
                              "overrides"),
     "marketplace": _shape("enabled", "hub_url", "entra_client_id", "webhook_key_header", "email_tag"),
     "webhooks": _shape("enabled"),
+    "attachments": _shape("enabled", "accept"),
     "cluster": {**_shape("kubernetes_version", "sku_tier", "zones"),
                 "system_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb"),
                 "user_pool": _shape("vm_size", "min_count", "max_count", "os_disk_size_gb")},
@@ -168,7 +170,7 @@ IMAGES = {
                      {name: f"deploy/rspamd/{name}" for name in ("local.d", "lua.local.d", "disabled-modules",
                                                                  "rspamd.conf.local.override")}),
 }
-# Built only for an installation with mail.
+# Built only for an installation with mail; the scanner also for one with attachments.
 MAIL_IMAGES = ("mailhost", "clamav")
 CHART_IMAGES = {"application": "application", "mailhost": "mailhost", "portal_edge": "portalEdge",
                 "api_edge": "apiEdge", "resolver": "resolver", "database": "database", "seed": "tools",
@@ -373,6 +375,7 @@ def load_settings(path):
                                      "webhook_key_header": "X-API-Key", "email_tag": "email_sent"},
                                     given.get("marketplace") or {})
     settings["webhooks"] = merge({"enabled": True}, given.get("webhooks") or {})
+    settings["attachments"] = merge({"enabled": False, "accept": True}, given.get("attachments") or {})
     settings["content_filter"] = _content_filter(given.get("content_filter"))
 
     for key in ("subscription_id", "location", "name", "operator_ip_ranges", "acme_email", "dns_zone_id"):
@@ -394,7 +397,9 @@ def load_settings(path):
                        ("mail.enabled", settings["mail"]["enabled"]),
                        ("mail.direct_delivery", settings["mail"]["direct_delivery"]),
                        ("marketplace.enabled", settings["marketplace"]["enabled"]),
-                       ("webhooks.enabled", settings["webhooks"]["enabled"])):
+                       ("webhooks.enabled", settings["webhooks"]["enabled"]),
+                       ("attachments.enabled", settings["attachments"]["enabled"]),
+                       ("attachments.accept", settings["attachments"]["accept"])):
         if not isinstance(value, bool):
             raise InstallError(f"{key} is true or false, without quotes.")
     mail = settings["mail"]
@@ -439,6 +444,7 @@ def terraform_variables(settings, existing_secrets, reverse_dns):
         "mail": settings["mail"]["enabled"], "direct_delivery": settings["mail"]["direct_delivery"],
         "marketplace": settings["marketplace"]["enabled"],
         "webhooks": settings["webhooks"]["enabled"],
+        "attachments": settings["attachments"]["enabled"],
         "hostnames": hostnames(settings), "dns_providers": settings.get("dns_providers") or [],
         "dns_provisioning_zone_ids": settings.get("dns_provisioning_zone_ids") or [],
         "log_daily_quota_gb": settings.get("log_daily_quota_gb"), "tags": settings.get("tags") or {},
@@ -474,6 +480,7 @@ def chart_values(settings, outputs, registry, digests, own=()):
                         "webhookKeyHeader": market["webhook_key_header"],
                         "entraClientId": market["entra_client_id"] or "", "emailTag": market["email_tag"]},
         "webhooks": {"enabled": settings["webhooks"]["enabled"], "refusedDestinations": list(own)},
+        "attachments": dict(settings["attachments"]),
         "features": {"emailTemplates": settings.get("email_templates", False),
                      "spfInclude": settings.get("spf_include") or "", "dnsProviders": sorted(providers)},
         "certificates": {"issuer": {"email": settings["acme_email"],
@@ -525,7 +532,7 @@ def database_changes(old, new):
 class Installer:
     def __init__(self, settings, run=execute, password=ask_password, confirm=ask_confirmation, sleep=time.sleep,
                  probe=reachable, stage=stage_contexts, local_build=False, assume_yes=False, which=shutil.which,
-                 resolve=resolve_ipv4, remove_mail=False, key=ask_key):
+                 resolve=resolve_ipv4, remove_mail=False, key=ask_key, remove_attachments=False):
         self.settings_file = Path(settings).resolve()
         self.run = run
         self.password = password
@@ -538,6 +545,7 @@ class Installer:
         self.which = which
         self.resolve = resolve
         self.remove_mail = remove_mail
+        self.remove_attachments = remove_attachments
         self.key = key
 
     # Commands ------------------------------------------------------------------------------------------------
@@ -753,7 +761,8 @@ class Installer:
         with tempfile.TemporaryDirectory() as directory:
             contexts = None
             for key, image in IMAGES.items():
-                if key in MAIL_IMAGES and not self.settings["mail"]["enabled"]:
+                if key in MAIL_IMAGES and not self.settings["mail"]["enabled"] and not (
+                        key == "clamav" and self.settings["attachments"]["enabled"]):
                     continue
                 if key == "rspamd" and not filter_installed(self.settings):
                     continue
@@ -953,6 +962,9 @@ class Installer:
                   f"app registration the redirect URI https://{hosts['portal']}/api/admin/auth/entra/callback. "
                   "See docs/marketplace.md.")
         if not self.settings["mail"]["enabled"]:
+            if self.settings["attachments"]["enabled"]:
+                print("\nBack up the content encryption key of the key vault: without it stored attachments cannot "
+                      "be read.")
             return
         print(f"\nMail server {hosts['mx']} ({addresses['mail']}), IMAP {hosts['imap']}:993, "
               f"SMTP {hosts['submission']}:465 or 587. Page of mail users: https://{hosts['user']}\n"
@@ -996,6 +1008,11 @@ class Installer:
                 "This installation runs mail and the settings switch it off. Put mail back, or pass --remove-mail to "
                 "remove the mail hosts and their public address. Remove the MX records first; stored mail and its "
                 "key stay.")
+        if deployment.get("attachments") and not self.settings["attachments"]["enabled"] and not self.remove_attachments:
+            raise InstallError(
+                "This installation takes attachments and the settings switch them off. Set attachments.accept to "
+                "false instead: no new file is taken, queued messages leave and stored files are removed. Once no "
+                "message with files is waiting, pass --remove-attachments; the content and its key stay.")
         reverse_dns = bool(deployment.get("reverse_dns")) and mail["direct_delivery"]
         existing = self.existing_secrets(previous["vault_id"]) if previous.get("vault_id") else []
         if deployment.get("mail") and not mail["enabled"]:
@@ -1058,10 +1075,12 @@ def main(argv=None):
                         help="build with the local Docker instead of the registry build service")
     parser.add_argument("--remove-mail", action="store_true",
                         help="remove the mail hosts of this installation (with mail switched off in the settings)")
+    parser.add_argument("--remove-attachments", action="store_true",
+                        help="remove the scanner and storage access for attachments (with them switched off in the settings)")
     args = parser.parse_args(argv)
     try:
         Installer(args.settings, local_build=args.local_build, assume_yes=args.yes,
-                  remove_mail=args.remove_mail).install()
+                  remove_mail=args.remove_mail, remove_attachments=args.remove_attachments).install()
     except InstallError as error:
         print(error, file=sys.stderr)
         return 1

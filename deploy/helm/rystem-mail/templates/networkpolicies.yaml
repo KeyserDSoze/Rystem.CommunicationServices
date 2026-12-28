@@ -27,7 +27,6 @@
 {{- $_ := set $egress "mx" (concat $base (list $recursion $scanner)) }}
 {{- $_ := set $egress "imap" (append $base $scanner) }}
 {{- $_ := set $egress "submission" (append $base $scanner) }}
-{{- $_ := set $egress "clamav" (list $https) }}
 {{- $_ := set $ingress "user" (list 9443) }}
 {{- $_ := set $ingress "mx" (list 2525) }}
 {{- $_ := set $ingress "imap" (list 9930) }}
@@ -37,6 +36,17 @@
 {{- $port25 := dict "to" (list (dict "ipBlock" $internet)) "ports" (list (dict "protocol" "TCP" "port" 25)) }}
 {{- $_ := set $egress "delivery" (concat $base (list $recursion $port25)) }}
 {{- end }}
+{{- /* Who may have content scanned: the mail hosts that receive it, and with attachments whoever takes or sends them. */}}
+{{- $scanning := list }}
+{{- if $mail }}{{ $scanning = list "mx" "imap" "submission" }}{{ end }}
+{{- if $v.attachments.enabled }}
+{{- $files := list "api" "dispatch" }}
+{{- if $direct }}{{ $files = append $files "delivery" }}{{ end }}
+{{- range $role := $files }}{{ $_ := set $egress $role (append (index $egress $role) $scanner) }}{{ end }}
+{{- $scanning = concat $files $scanning }}
+{{- end }}
+{{- /* The scanner updates its signatures. */}}
+{{- if $scanning }}{{ $_ := set $egress "clamav" (list $https) }}{{ end }}
 {{- /* The content filter answers the pods that accept mail, and reaches nothing. */}}
 {{- $accepting := list "portal" "api" }}
 {{- if $mail }}{{ $accepting = append $accepting "submission" }}{{ end }}
@@ -98,7 +108,7 @@ spec:
     {{- end }}
     {{- if eq $name "clamav" }}
     - from:
-        {{- range $role := list "mx" "imap" "submission" }}
+        {{- range $role := $scanning }}
         - podSelector: {matchLabels: {app.kubernetes.io/name: {{ $role }}}}
         {{- end }}
       ports:

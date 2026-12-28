@@ -15,16 +15,21 @@
         "capability:PostgresApiKeyAuthentication", "capability:PostgresApiKeySendAuthorization",
         "capability:PostgresEmailOutbox", "capability:PostgresOutboxStatus", "secrets:api"
       ],
-      "marketplace": ["capability:PostgresMarketplace"]
+      "marketplace": ["capability:PostgresMarketplace"],
+      "attachments": ["capability:PostgresEmailUpload", "content"]
     },
     "user": { "mail": ["capability:PostgresMailUser", "secrets:user", "content"] },
     "dispatch": {
       "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxWorker", "capability:PostgresDkimSigning", "secrets:dispatch"],
       "mail": ["content"],
-      "marketplace": ["capability:PostgresMarketplace"]
+      "marketplace": ["capability:PostgresMarketplace"],
+      "attachments": ["content"]
     },
     "dns": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresDnsWorker"] },
-    "retention": { "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxRetention"] },
+    "retention": {
+      "": ["capability:Postgres", "capability:PostgresTenant", "capability:PostgresOutboxRetention"],
+      "attachments": ["capability:PostgresContentRetention", "content"]
+    },
     "mx": { "mail": ["capability:PostgresMx", "secrets:mail", "content"] },
     "imap": { "mail": ["capability:PostgresMailAuth", "capability:PostgresMailAccess", "secrets:mail", "content"] },
     "submission": { "mail": ["capability:PostgresMailAuth", "capability:PostgresMailSubmit", "secrets:mail", "content"] },
@@ -44,13 +49,15 @@
     },
     "secrets:api": {
       "": ["backend-ca", "backend-pfx", "backend-pfx-password"],
-      "marketplace": ["marketplace-webhook-key", "marketplace-signing-secret"]
+      "marketplace": ["marketplace-webhook-key", "marketplace-signing-secret"],
+      "attachments": ["content-encryption-key"]
     },
     "secrets:user": { "mail": ["backend-ca", "backend-pfx", "backend-pfx-password", "content-encryption-key"] },
     "secrets:dispatch": {
       "": ["dkim-wrapping-key", "relay-credential-key"],
       "mail": ["content-encryption-key"],
-      "marketplace": ["marketplace-hub-api-key"]
+      "marketplace": ["marketplace-hub-api-key"],
+      "attachments": ["content-encryption-key"]
     },
     "secrets:mail": { "mail": ["content-encryption-key"] },
     "secrets:webhooks": { "webhooks": ["webhook-secret-key"] },

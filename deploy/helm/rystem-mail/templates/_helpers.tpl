@@ -23,6 +23,8 @@ PostgresMailMaintenance: rystem_mail_maintenance
 PostgresMailUser: rystem_mail_user
 PostgresMarketplace: rystem_marketplace
 PostgresWebhookDispatch: rystem_webhook_dispatch
+PostgresEmailUpload: rystem_email_upload
+PostgresContentRetention: rystem_content_retention
 {{- end }}
 
 {{- define "rystem.image" -}}
@@ -63,12 +65,24 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $azure := $v.azure -}}
 {{- $ids := $azure.identities -}}
 {{- $root := . -}}
+{{- /* Files sent with the public API (001): content storage and the scanner, with mail or without. */ -}}
+{{- $attach := $v.attachments.enabled -}}
+{{- $accept := toString (and $attach $v.attachments.accept) -}}
+{{- /* Where content is, what is needed to read and write it, and what mail is given of it. */ -}}
+{{- $store := dict -}}
+{{- $encrypted := dict -}}
+{{- $key := dict -}}
 {{- $content := dict -}}
 {{- $contentSecret := dict -}}
-{{- if $mail -}}
-{{- $content = dict "ContentStorage__Mode" "AzureManagedIdentity" "ContentStorage__Azure__ContainerUri" (printf "https://%s.blob.core.windows.net/%s" $azure.storageAccount $azure.contentContainer) "ContentStorage__Azure__ManagedIdentityClientId" $ids.content "ContentStorage__Encryption__ActiveKeyId" "k1" -}}
-{{- $contentSecret = dict "ContentStorage__Encryption__Keys__k1" "content-encryption-key" -}}
+{{- if or $mail $attach -}}
+{{- $store = dict "ContentStorage__Mode" "AzureManagedIdentity" "ContentStorage__Azure__ContainerUri" (printf "https://%s.blob.core.windows.net/%s" $azure.storageAccount $azure.contentContainer) "ContentStorage__Azure__ManagedIdentityClientId" $ids.content -}}
+{{- $encrypted = merge (dict "ContentStorage__Encryption__ActiveKeyId" "k1") (deepCopy $store) -}}
+{{- $key = dict "ContentStorage__Encryption__Keys__k1" "content-encryption-key" -}}
 {{- end -}}
+{{- if $mail }}{{ $content = $encrypted }}{{ $contentSecret = $key }}{{ end -}}
+{{- $scanner := dict "ContentScanner__Clamd__Host" "clamav" -}}
+{{- /* What a sender of queued messages needs for the files: it spools large messages on its own disk. */ -}}
+{{- $sending := merge (dict "EmailOutbox__SpoolDirectory" "/spool") (deepCopy $encrypted) (deepCopy $scanner) -}}
 {{- $tls := dict "BackendTls__PfxBase64" "backend-pfx" "BackendTls__Password" "backend-pfx-password" -}}
 {{- $edgeEnv := dict "ASPNETCORE_HTTP_PORTS" "" "BackendTls__Mode" "ExplicitPfx" "BackendTls__Host" "application.internal" -}}
 {{- $templates := dict -}}
@@ -94,6 +108,7 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $env := dict "Administration__TrustedProxyAddress" "127.0.0.1" "EmailDkim__Enabled" "true" "EmailDkim__WrappingKeyId" "azure-1" "EmailDelivery__CredentialKeyId" "azure-1" "Portal__PublicApiBaseUrl" (printf "https://%s" (include "rystem.host" (dict "root" $root "name" "api"))) "DataProtection__Mode" "AzureBlobKeyVault" "DataProtection__ApplicationName" "rystem-communication-services" "DataProtection__VerifyOnStartup" "true" "DataProtection__Azure__Account" $azure.storageAccount "DataProtection__Azure__Container" $azure.dataProtectionContainer "DataProtection__Azure__VaultName" $azure.keyVaultName "DataProtection__Azure__KeyName" "data-protection" "DataProtection__Azure__KeyVersion" $azure.dataProtectionKeyVersion "DataProtection__Azure__ManagedIdentityClientId" $ids.keyring -}}
 {{- $env = merge $env (deepCopy $edgeEnv) (deepCopy $templates) (deepCopy $content) (deepCopy $filter) -}}
 {{- if $v.features.spfInclude }}{{ $_ := set $env "MailPlatform__SpfInclude" $v.features.spfInclude }}{{ end -}}
+{{- if $attach }}{{ $env = merge $env (dict "EmailAttachments__Enabled" $accept) (deepCopy $scanner) }}{{ end -}}
 {{- if $mail -}}
 {{- $env = merge $env (dict "Mail__Enabled" "true" "Mail__MaintenanceEnabled" "true" "MailPlatform__MxHostName" (include "rystem.host" (dict "root" $root "name" "mx")) "MailPlatform__ImapHostName" (include "rystem.host" (dict "root" $root "name" "imap")) "MailPlatform__SubmissionHostName" (include "rystem.host" (dict "root" $root "name" "submission")) "MailUser__PublicUrl" (printf "https://%s" (include "rystem.host" (dict "root" $root "name" "user")))) -}}
 {{- end -}}
@@ -132,6 +147,11 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $secretEnv "Marketplace__WebhookKey" "marketplace-webhook-key" -}}
 {{- $_ := set $secretEnv "Marketplace__SigningSecret" "marketplace-signing-secret" -}}
 {{- end -}}
+{{- if $attach -}}
+{{- $env = merge $env (dict "EmailAttachments__Enabled" $accept) (deepCopy $encrypted) (deepCopy $scanner) -}}
+{{- $capabilities = append $capabilities "PostgresEmailUpload" -}}
+{{- $secretEnv = merge $secretEnv (deepCopy $key) -}}
+{{- end -}}
 {{- $_ := set $model "api" (dict "image" "application" "profile" "EmailApi" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict "backend-ca" "backend-ca") "reader" $ids.secrets.api "edge" "apiEdge" "secretRefs" $filterSecrets) -}}
 
 {{- /* Settings page of mail users. */ -}}
@@ -151,9 +171,19 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- $_ := set $secretEnv "Marketplace__HubApiKey" "marketplace-hub-api-key" -}}
 {{- $_ := set $env "Marketplace__Tags__Email" $v.marketplace.emailTag -}}
 {{- end -}}
-{{- $_ := set $model "dispatch" (dict "image" "application" "profile" "Dispatch" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict) "reader" $ids.secrets.dispatch "drain" 120 "metricsPort" 8080) -}}
+{{- if $attach -}}
+{{- $env = merge $env (deepCopy $sending) -}}
+{{- $secretEnv = merge $secretEnv (deepCopy $key) -}}
+{{- end -}}
+{{- $_ := set $model "dispatch" (dict "image" "application" "profile" "Dispatch" "capabilities" $capabilities "env" $env "secretEnv" $secretEnv "secretFiles" (dict) "reader" $ids.secrets.dispatch "drain" 120 "metricsPort" 8080 "spool" $attach) -}}
 {{- $_ := set $model "dns" (dict "image" "application" "profile" "DnsRefresh" "capabilities" (list "Postgres" "PostgresTenant" "PostgresDnsWorker") "env" (dict "EmailDns__RefreshEnabled" "true" "EmailDns__RefreshDkim" "true") "secretEnv" (dict) "secretFiles" (dict) "unbound" true) -}}
-{{- $_ := set $model "retention" (dict "image" "application" "profile" "Retention" "capabilities" (list "Postgres" "PostgresTenant" "PostgresOutboxRetention") "env" (dict "EmailOutbox__RetentionEnabled" "true") "secretEnv" (dict) "secretFiles" (dict)) -}}
+{{- $env = dict "EmailOutbox__RetentionEnabled" "true" -}}
+{{- $capabilities = list "Postgres" "PostgresTenant" "PostgresOutboxRetention" -}}
+{{- if $attach -}}
+{{- $env = merge $env (deepCopy $store) -}}
+{{- $capabilities = append $capabilities "PostgresContentRetention" -}}
+{{- end -}}
+{{- $_ := set $model "retention" (dict "image" "application" "profile" "Retention" "capabilities" $capabilities "env" $env "secretEnv" (dict) "secretFiles" (dict)) -}}
 
 {{- if $webhooks -}}
 {{- $_ := set $model "webhooks" (dict "image" "application" "profile" "Webhooks" "capabilities" (list "Postgres" "PostgresTenant" "PostgresWebhookDispatch") "env" (dict "MailEvents__WebhookDispatchEnabled" "true" "MailEvents__SecretKeyId" "azure-1" "MailEvents__RefusedDestinations" $refused "Scaling__MetricsEnabled" "true") "secretEnv" (dict "MailEvents__SecretKey" "webhook-secret-key") "secretFiles" (dict) "reader" $ids.secrets.webhooks "metricsPort" 8080 "backlogMetric" "rystem_webhook_backlog") -}}
@@ -174,7 +204,8 @@ DatabaseAuthentication__Mode: AzureManagedIdentity
 {{- end -}}
 {{- if $direct -}}
 {{- $env := merge (dict "MailHost__Role" "delivery" "ASPNETCORE_URLS" "http://0.0.0.0:8081" "Scaling__MetricsEnabled" "true" "EmailDelivery__Enabled" "true" "EmailDelivery__Kinds" "direct" "EmailDelivery__TranslatedEgress" "true" "EmailDelivery__EgressCheckUrl" (required "mail.egressCheckUrl is required for direct delivery" $v.mail.egressCheckUrl) "EmailDkim__Enabled" "true" "EmailDkim__WrappingKeyId" "azure-1") (deepCopy $content) -}}
-{{- $_ := set $model "delivery" (dict "image" "mailhost" "capabilities" (list "PostgresDelivery" "PostgresDkimSigning") "env" $env "secretEnv" (merge (dict "EmailDkim__WrappingKeyBase64" "dkim-wrapping-key") (deepCopy $contentSecret)) "secretFiles" (dict) "reader" $ids.secrets.delivery "unbound" true "drain" 120 "metricsPort" 8081 "mailHost" true) -}}
+{{- if $attach }}{{ $env = merge $env (deepCopy $sending) }}{{ end -}}
+{{- $_ := set $model "delivery" (dict "image" "mailhost" "capabilities" (list "PostgresDelivery" "PostgresDkimSigning") "env" $env "secretEnv" (merge (dict "EmailDkim__WrappingKeyBase64" "dkim-wrapping-key") (deepCopy $contentSecret)) "secretFiles" (dict) "reader" $ids.secrets.delivery "unbound" true "drain" 120 "metricsPort" 8081 "mailHost" true "spool" $attach) -}}
 {{- end -}}
 {{- end -}}
 {{- toYaml $model -}}

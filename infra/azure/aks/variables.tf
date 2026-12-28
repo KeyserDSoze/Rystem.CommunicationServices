@@ -171,6 +171,12 @@ variable "direct_delivery" {
   }
 }
 
+variable "attachments" {
+  description = "Files sent with the public API: content storage and the identities that reach it."
+  type        = bool
+  default     = false
+}
+
 variable "marketplace" {
   description = "Sell the installation on the Azure Marketplace through the Licensing Hub."
   type        = bool

@@ -58,7 +58,7 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if and $v.mail.enabled $v.services.clamav.autoscaling }}
+{{- if and (or $v.mail.enabled $v.attachments.enabled) $v.services.clamav.autoscaling }}
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

@@ -42,6 +42,9 @@ MARKETPLACE_ROLES = {"PostgresMarketplace": "rystem_marketplace"}
 # Sending webhooks to customers' applications (003), mapped by the Azure installation only (infra/azure/aks).
 WEBHOOK_ROLES = {"PostgresWebhookDispatch": "rystem_webhook_dispatch"}
 
+# Attachments of the public API (001): taking files and removing them, mapped by the Azure installation only.
+ATTACHMENT_ROLES = {"PostgresEmailUpload": "rystem_email_upload", "PostgresContentRetention": "rystem_content_retention"}
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:

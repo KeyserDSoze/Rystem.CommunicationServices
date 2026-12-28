@@ -79,7 +79,7 @@ run "economy_without_mail" {
   }
 
   assert {
-    condition     = length(azurerm_user_assigned_identity.capability) == 23
+    condition     = length(azurerm_user_assigned_identity.capability) == 25
     error_message = "One identity per database capability, so the grant files apply unchanged."
   }
 
@@ -96,6 +96,11 @@ run "economy_without_mail" {
   assert {
     condition     = !contains(keys(azurerm_federated_identity_credential.workload), "mx/content") && !contains(keys(azurerm_user_assigned_identity.secrets), "mail")
     error_message = "Nothing of mail exists without mail."
+  }
+
+  assert {
+    condition     = length(azurerm_user_assigned_identity.content) == 0 && !contains(keys(azurerm_federated_identity_credential.workload), "api/capability:PostgresEmailUpload") && !contains(keys(azurerm_federated_identity_credential.workload), "retention/capability:PostgresContentRetention") && !output.deployment.attachments
+    error_message = "Nothing of attachments exists unless asked."
   }
 
   assert {
@@ -254,6 +259,29 @@ run "webhooks_off_grant_nothing" {
   assert {
     condition     = length(azurerm_role_assignment.secret) == 0 && !contains(keys(azurerm_federated_identity_credential.workload), "webhooks/capability:PostgresWebhookDispatch") && !output.deployment.webhooks
     error_message = "Switched off, nothing of webhooks is usable."
+  }
+}
+
+run "attachments_without_mail" {
+  command = plan
+  variables {
+    attachments      = true
+    existing_secrets = ["content-encryption-key"]
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_federated_identity_credential.workload), "api/capability:PostgresEmailUpload") && contains(keys(azurerm_federated_identity_credential.workload), "api/content") && contains(keys(azurerm_federated_identity_credential.workload), "dispatch/content") && contains(keys(azurerm_federated_identity_credential.workload), "retention/content") && contains(keys(azurerm_federated_identity_credential.workload), "retention/capability:PostgresContentRetention") && length(azurerm_role_assignment.content) == 1
+    error_message = "The API takes files, the dispatcher reads them and cleanup removes them."
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.secret) == 2 && contains(keys(azurerm_role_assignment.secret), "api/content-encryption-key") && contains(keys(azurerm_role_assignment.secret), "dispatch/content-encryption-key")
+    error_message = "Cleanup deletes content without reading it, and nothing else reads the key."
+  }
+
+  assert {
+    condition     = !contains(keys(azurerm_federated_identity_credential.workload), "mx/content") && !contains(keys(azurerm_federated_identity_credential.workload), "portal/content") && output.helm_values.azure.identities.content != "" && output.deployment.attachments
+    error_message = "Attachments bring no mail workload, and the installer learns that they are on."
   }
 }
 

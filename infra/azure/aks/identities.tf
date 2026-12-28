@@ -24,6 +24,8 @@ locals {
     PostgresMailUser                = "rystem_mail_user"
     PostgresMarketplace             = "rystem_marketplace"
     PostgresWebhookDispatch         = "rystem_webhook_dispatch"
+    PostgresEmailUpload             = "rystem_email_upload"
+    PostgresContentRetention        = "rystem_content_retention"
   }
 
   # Which workload may act as which identity, and which identity may read which secret. Read by the contract
@@ -37,7 +39,10 @@ locals {
     direct      = var.direct_delivery
     marketplace = var.marketplace
     webhooks    = var.webhooks
+    attachments = var.attachments
   }
+  # Stored content: the mail of mail servers, and the files sent with the public API.
+  content       = var.mail || var.attachments
   dns_providers = setunion(var.dns_providers, length(var.dns_provisioning_zone_ids) > 0 ? ["azure_dns"] : [])
 
   workload_identities = { for workload, groups in local.model.federations : workload => distinct(flatten([
@@ -104,7 +109,7 @@ resource "azurerm_user_assigned_identity" "keyring" {
 }
 
 resource "azurerm_user_assigned_identity" "content" {
-  count               = var.mail ? 1 : 0
+  count               = local.content ? 1 : 0
   name                = "${var.name}-content"
   location            = azurerm_resource_group.this.location
   resource_group_name = azurerm_resource_group.this.name
@@ -170,7 +175,7 @@ resource "azurerm_role_assignment" "keyring_key" {
 }
 
 resource "azurerm_role_assignment" "content" {
-  count                            = var.mail ? 1 : 0
+  count                            = local.content ? 1 : 0
   scope                            = azurerm_storage_container.content.id
   role_definition_name             = "Storage Blob Data Contributor"
   principal_id                     = azurerm_user_assigned_identity.content[0].principal_id

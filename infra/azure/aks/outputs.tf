@@ -25,6 +25,7 @@ output "deployment" {
     reverse_dns     = var.reverse_dns
     marketplace     = var.marketplace
     webhooks        = var.webhooks
+    attachments     = var.attachments
   }
 }
 
@@ -62,7 +63,7 @@ output "helm_values" {
         admin   = azurerm_user_assigned_identity.job["admin"].client_id
         seed    = azurerm_user_assigned_identity.job["seed"].client_id
         keyring = azurerm_user_assigned_identity.keyring.client_id
-        content = var.mail ? azurerm_user_assigned_identity.content[0].client_id : ""
+        content = local.content ? azurerm_user_assigned_identity.content[0].client_id : ""
         dns     = length(var.dns_provisioning_zone_ids) > 0 ? azurerm_user_assigned_identity.dns[0].client_id : ""
         secrets = { for name, identity in azurerm_user_assigned_identity.secrets : name => identity.client_id }
       }

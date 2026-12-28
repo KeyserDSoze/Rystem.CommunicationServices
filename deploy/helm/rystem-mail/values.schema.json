@@ -353,6 +353,18 @@
         }
       }
     },
+    "attachments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "accept": {
+          "type": "boolean"
+        }
+      }
+    },
     "contentFilter": {
       "type": "object",
       "additionalProperties": false,

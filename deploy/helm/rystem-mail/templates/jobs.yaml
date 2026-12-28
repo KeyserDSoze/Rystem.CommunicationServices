@@ -55,7 +55,7 @@ spec:
             - {name: VAULT_URI, value: {{ required "azure.keyVaultUri is required" $v.azure.keyVaultUri | quote }}}
             - {name: AZURE_CLIENT_ID, value: {{ required "azure.identities.seed is required" $ids.seed | quote }}}
             - {name: BACKEND_TLS_HOST, value: application.internal}
-            {{- if $v.mail.enabled }}
+            {{- if or $v.mail.enabled $v.attachments.enabled }}
             - {name: CONTENT_ENCRYPTION_KEY, value: create}
             {{- end }}
           {{- else if eq $step "db-migrate" }}

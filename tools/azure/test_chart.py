@@ -37,6 +37,7 @@ CAPABILITIES = {
     "PostgresMailAuth": "rystem_mail_auth", "PostgresMailSubmit": "rystem_mail_submit",
     "PostgresMailMaintenance": "rystem_mail_maintenance", "PostgresMailUser": "rystem_mail_user",
     "PostgresMarketplace": "rystem_marketplace", "PostgresWebhookDispatch": "rystem_webhook_dispatch",
+    "PostgresEmailUpload": "rystem_email_upload", "PostgresContentRetention": "rystem_content_retention",
 }
 IDS = {name: guid(number) for number, name in enumerate(CAPABILITIES, 100)}
 IMAGES = ("application", "mailhost", "portalEdge", "apiEdge", "resolver", "database", "tools", "clamav", "rspamd")
@@ -53,6 +54,10 @@ def selling(**overrides):
 
 def webhooked(**overrides):
     return values(**{"webhooks": {"enabled": True}, **overrides})
+
+
+def attaching(**overrides):
+    return values(**{"attachments": {"enabled": True}, **overrides})
 
 
 def values(mail=False, direct=False, **overrides):
@@ -899,23 +904,121 @@ class Certificates(ChartTest):
         self.assertEqual("ClusterIssuer", self.of(objects, "Certificate")["api"]["spec"]["issuerRef"]["kind"])
 
 
+class Attachments(ChartTest):
+    """Files sent with the public API (specification 001, user stories 2 and 4)."""
+
+    def settings(self, objects, name):
+        """What the workload is told about attachments, the secrets it reads and its database capabilities."""
+        template = self.workloads(objects)[name]
+        env = self.env(self.containers(template)["application"])
+        reader = self.containers(template).get("secrets")
+        secrets = json.loads(self.env(reader)["SECRETS"])["env"] if reader else {}
+        prefixes = ("EmailAttachments__", "ContentStorage__", "ContentScanner__", "EmailOutbox__SpoolDirectory")
+        return ({key: value for key, value in env.items() if key.startswith(prefixes)},
+                set(secrets.values()) & {"content-encryption-key"},
+                {key.split("__")[1] for key in env if key.startswith("ConnectionStrings__")}
+                & {"PostgresEmailUpload", "PostgresContentRetention"})
+
+    STORAGE = {"ContentStorage__Mode": "AzureManagedIdentity",
+               "ContentStorage__Azure__ContainerUri": "https://mailstorage.blob.core.windows.net/mail-content",
+               "ContentStorage__Azure__ManagedIdentityClientId": guid(5)}
+    ENCRYPTED = {**STORAGE, "ContentStorage__Encryption__ActiveKeyId": "k1"}
+    SCANNER = {"ContentScanner__Clamd__Host": "clamav"}
+    KEY = {"content-encryption-key"}
+
+    def test_an_installation_takes_no_files_unless_asked(self):
+        for document in (values(), values(attachments={"enabled": False, "accept": True})):
+            objects = self.render(document)
+            self.assertEqual({}, self.of(objects, "StatefulSet"))
+            for name in ("portal", "api", "dispatch", "retention"):
+                self.assertEqual(({}, set(), set()), self.settings(objects, name), name)
+        # Mail alone changes nothing of the public API.
+        objects = self.render(values(mail=True))
+        self.assertEqual(({}, set(), set()), self.settings(objects, "api"))
+        self.assertEqual(({}, set(), set()), self.settings(objects, "retention"))
+
+    def test_attachments_bring_storage_the_scanner_and_cleanup_without_mail(self):
+        objects = self.render(attaching())
+        self.assertEqual(WEB, set(self.of(objects, "Deployment")))
+        self.assertEqual({"clamav"}, set(self.of(objects, "StatefulSet")))
+        self.assertIn("clamav", self.of(objects, "Service"))
+        self.assertIn("clamav", self.of(objects, "PodDisruptionBudget"))
+        self.assertEqual(({"EmailAttachments__Enabled": "true", **self.ENCRYPTED, **self.SCANNER}, self.KEY,
+                          {"PostgresEmailUpload"}), self.settings(objects, "api"))
+        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, "EmailOutbox__SpoolDirectory": "/spool"}, self.KEY, set()),
+                         self.settings(objects, "dispatch"))
+        # Cleanup only deletes: it is given the store and no key.
+        self.assertEqual((self.STORAGE, set(), {"PostgresContentRetention"}), self.settings(objects, "retention"))
+        # The portal shows whether attachments and a scanner are set; it neither scans nor stores.
+        self.assertEqual(({"EmailAttachments__Enabled": "true", **self.SCANNER}, set(), set()),
+                         self.settings(objects, "portal"))
+        dispatch = self.workloads(objects)["dispatch"]
+        self.assertIn({"name": "spool", "emptyDir": {"sizeLimit": "2Gi"}}, dispatch["spec"]["volumes"])
+        self.assertIn({"name": "spool", "mountPath": "/spool"},
+                      self.containers(dispatch)["application"]["volumeMounts"])
+        seed = self.containers(self.workloads(objects)["seed"])["seed"]
+        self.assertEqual("create", self.env(seed)["CONTENT_ENCRYPTION_KEY"])
+        grants = self.of(objects, "ConfigMap")["database-grants"]["data"]["grants.sql"]
+        self.assertIn("TO rystem_email_upload;", grants)
+        self.assertIn("TO rystem_content_retention;", grants)
+
+    def test_refusing_new_files_keeps_what_accepted_ones_need(self):
+        accepting, refusing = self.render(attaching()), self.render(attaching(attachments={"enabled": True, "accept": False}))
+        for name in ("api", "portal"):
+            settings, secrets, capabilities = self.settings(accepting, name)
+            self.assertEqual(({**settings, "EmailAttachments__Enabled": "false"}, secrets, capabilities),
+                             self.settings(refusing, name), name)
+        for name in ("dispatch", "retention"):
+            self.assertEqual(self.settings(accepting, name), self.settings(refusing, name), name)
+        self.assertIn("clamav", self.of(refusing, "StatefulSet"))
+
+    def test_only_the_pods_that_scan_reach_the_scanner(self):
+        for document, scanning in ((attaching(), {"api", "dispatch"}),
+                                   (attaching(mail=True, direct=True),
+                                    {"api", "dispatch", "delivery", "mx", "imap", "submission"})):
+            policies = self.of(self.render(document), "NetworkPolicy")
+            clamd = [{"protocol": "TCP", "port": 3310}]
+            reaching = {name for name, policy in policies.items()
+                        for rule in policy["spec"].get("egress", []) if rule.get("ports") == clamd}
+            self.assertEqual(scanning, reaching)
+            admitted = [rule for rule in policies["clamav"]["spec"]["ingress"] if rule["ports"] == clamd]
+            self.assertEqual(scanning, {peer["podSelector"]["matchLabels"]["app.kubernetes.io/name"]
+                                        for rule in admitted for peer in rule["from"]})
+
+    def test_direct_delivery_spools_and_scans_as_the_dispatcher_does(self):
+        objects = self.render(attaching(direct=True))
+        settings, secrets, _ = self.settings(objects, "delivery")
+        self.assertEqual(({**self.ENCRYPTED, **self.SCANNER, "EmailOutbox__SpoolDirectory": "/spool"}, self.KEY),
+                         (settings, secrets))
+        self.assertIn({"name": "spool", "emptyDir": {"sizeLimit": "2Gi"}},
+                      self.workloads(objects)["delivery"]["spec"]["volumes"])
+
+    def test_the_extra_connections_are_budgeted(self):
+        services = {"api": {"maxReplicas": 9}}
+        budget = self.of(self.render(attaching(database={"maxConnections": 10000}, services=services)),
+                         "ConfigMap")["connection-budget"]["data"]
+        # 9 replicas and one more, 8 capabilities of 3 connections.
+        self.assertEqual("240", budget["api"])
+
+
 class TerraformContract(ChartTest):
     """infra/azure/aks/federations.json: what Terraform lets each workload be and read."""
 
     def test_every_workload_uses_exactly_the_identities_and_secrets_terraform_grants(self):
-        for sells, hooks in ((False, False), (True, False), (False, True)):
-            with self.subTest(marketplace=sells, webhooks=hooks):
-                switched = ({"marketplace"} if sells else set()) | ({"webhooks"} if hooks else set())
-                self.assert_identities_match((selling if sells else webhooked if hooks else values)(
-                    direct=True, features={"dnsProviders": ["azure_dns"]}), switched)
+        for builder, switched in ((values, set()), (selling, {"marketplace"}), (webhooked, {"webhooks"}),
+                                  (attaching, {"attachments"})):
+            with self.subTest(switched=switched):
+                self.assert_identities_match(builder(direct=True, features={"dnsProviders": ["azure_dns"]}), switched)
+        with self.subTest("attachments without mail"):
+            self.assert_identities_match(attaching(), {"attachments"}, mail=False)
 
-    def assert_identities_match(self, document, switched_on):
+    def assert_identities_match(self, document, switched_on, mail=True):
         model = json.loads((ROOT / "infra/azure/aks/federations.json").read_text(encoding="utf-8"))
         ids = document["azure"]["identities"]
         names = {client: f"capability:{name}" for name, client in ids["capabilities"].items()}
         names.update({client: f"secrets:{name}" for name, client in ids["secrets"].items()})
         names.update({ids[name]: name for name in ("owner", "admin", "seed", "content", "keyring", "dns")})
-        flags = {"", "mail", "direct", "dns", "zones"} | switched_on
+        flags = ({"", "mail", "direct", "dns", "zones"} if mail else {""}) | switched_on
 
         def granted(groups):
             return {item for flag, items in groups.items() if flag in flags for item in items}

@@ -69,6 +69,14 @@ mail:
   directDelivery: false
   egressCheckUrl: ""
 
+# Files sent with the public API (docs/public-email-api.md): content storage, the virus scanner (services.clamav) and
+# cleanup, with or without mail.
+attachments:
+  enabled: false
+  # false: new files and messages with attachments are refused, while the accepted ones still leave and stored files
+  # are still removed. Once files were accepted, switch this off rather than enabled.
+  accept: true
+
 # Outgoing mail is judged for spam and abuse before it is accepted: docs/content-filtering.md.
 contentFilter:
   enabled: false

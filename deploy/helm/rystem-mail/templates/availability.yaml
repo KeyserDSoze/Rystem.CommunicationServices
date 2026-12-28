@@ -1,7 +1,7 @@
 {{- $root := . -}}
 {{- $model := include "rystem.model" . | fromYaml -}}
 {{- $names := keys $model | sortAlpha }}
-{{- if .Values.mail.enabled }}{{ $names = append $names "clamav" }}{{ end }}
+{{- if or .Values.mail.enabled .Values.attachments.enabled }}{{ $names = append $names "clamav" }}{{ end }}
 {{- if and .Values.contentFilter.enabled (not .Values.contentFilter.url) }}{{ $names = append $names "rspamd" }}{{ end }}
 {{- range $name := $names }}
 ---

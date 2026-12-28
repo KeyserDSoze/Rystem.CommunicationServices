@@ -145,6 +145,9 @@ spec:
             {{- if $secrets }}
             - {name: secrets, mountPath: /run/secrets, readOnly: true}
             {{- end }}
+            {{- if $workload.spool }}
+            - {name: spool, mountPath: /spool}
+            {{- end }}
             {{- if $workload.ports }}
             - {name: buffer, mountPath: /buffer}
             - {name: certificates, mountPath: /certificates, readOnly: true}
@@ -201,6 +204,11 @@ spec:
         {{- if $secrets }}
         - name: secrets
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- end }}
+        {{- if $workload.spool }}
+        # Large messages are written and signed here, encrypted, at most 144 MiB for each one in progress.
+        - name: spool
+          emptyDir: {sizeLimit: 2Gi}
         {{- end }}
         {{- if $workload.edge }}
         - name: edge

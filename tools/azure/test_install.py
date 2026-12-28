@@ -92,6 +92,7 @@ class Cloud:
         self.job_failure = False
         self.mail = False
         self.direct = False
+        self.attachments = False
         self.cluster_secrets = {}
         self.secret_writes = 0
 
@@ -159,7 +160,8 @@ class Cloud:
             self.applies.append(variables)
             self.events.append("apply")
             self.mail, self.direct = variables.get("mail", False), variables.get("direct_delivery", False)
-            self.deployment = {"mail": self.mail, "direct_delivery": self.direct,
+            self.attachments = variables.get("attachments", False)
+            self.deployment = {"mail": self.mail, "direct_delivery": self.direct, "attachments": self.attachments,
                                "reverse_dns": variables.get("reverse_dns", False)}
             state = next(a for a in args if a.startswith("-state=")).split("=", 1)[1]
             Path(state).write_text("{}", encoding="utf-8")
@@ -222,7 +224,7 @@ class Cloud:
             if "kind: Job" in text:
                 self.events.append("seed")
                 self.secrets.update(install.SECRETS)
-                if self.mail:
+                if self.mail or self.attachments:
                     self.secrets.add(install.CONTENT_SECRET)
         if "wait" in args and "job/seed" in args and self.job_failure:
             raise install.CommandError("kubectl", "timed out waiting for the condition")
@@ -611,6 +613,50 @@ class SellingInstallation(Installation):
         self.assertNotIn("/api/marketplace/webhook", output)
 
 
+class AttachmentSettings(Installation):
+    """Files sent with the public API (specification 001): off unless the settings say otherwise."""
+
+    def test_nothing_of_attachments_is_installed_unless_asked(self):
+        settings = install.load_settings(self.settings)
+        self.assertEqual({"enabled": False, "accept": True}, settings["attachments"])
+        self.assertFalse(install.terraform_variables(settings, [], False)["attachments"])
+        values = install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io", {})
+        self.assertEqual({"enabled": False, "accept": True}, values["attachments"])
+        self.install()
+        self.assertFalse(any("clamav" in image for image in self.cloud.images))
+
+    def test_the_chart_and_terraform_follow_the_settings(self):
+        self.write_settings(attachments={"enabled": True, "accept": False})
+        settings = install.load_settings(self.settings)
+        self.assertTrue(install.terraform_variables(settings, [], False)["attachments"])
+        values = install.chart_values(settings, helm_outputs(), "mailacr.azurecr.io", {})
+        self.assertEqual({"enabled": True, "accept": False}, values["attachments"])
+        for given, expected in (({"enabled": "yes"}, "attachments.enabled"), ({"accept": 1}, "attachments.accept"),
+                                ({"maximum": 1}, "Unknown")):
+            self.write_settings(attachments=given)
+            with self.assertRaisesRegex(install.InstallError, expected):
+                install.load_settings(self.settings)
+
+    def test_the_scanner_and_the_content_key_come_with_them_without_mail(self):
+        self.write_settings(attachments={"enabled": True})
+        output = self.install()
+        self.assertTrue(any("clamav" in image for image in self.cloud.images))
+        self.assertFalse(any("mailhost" in image for image in self.cloud.images))
+        self.assertIn(install.CONTENT_SECRET, self.cloud.applies[-1]["existing_secrets"])
+        self.assertIn("content encryption key", output)
+
+    def test_they_are_removed_only_when_the_operator_says_so(self):
+        self.write_settings(attachments={"enabled": True})
+        self.install()
+        self.write_settings()
+        applies = len(self.cloud.applies)
+        with self.assertRaisesRegex(install.InstallError, "attachments.accept"):
+            self.install()
+        self.assertEqual(applies, len(self.cloud.applies))
+        self.install(remove_attachments=True)
+        self.assertFalse(self.cloud.applies[-1]["attachments"])
+
+
 @unittest.skipUnless(os.environ.get("REQUIRE_HELM") == "1" or HELM, "needs helm")
 class ChartAcceptsTheValues(Installation):
     def test_both_presets_with_and_without_mail_render_and_fit_their_database(self):
@@ -621,6 +667,7 @@ class ChartAcceptsTheValues(Installation):
                     self.write_settings(preset=preset, mail={"enabled": mail, "direct_delivery": direct,
                                                              "egress_check_url": "https://ip.example.net"},
                                         **({"marketplace": MARKETPLACE} if sells else {}),
+                                        **({"attachments": {"enabled": True}} if sells or not mail else {}),
                                         # The filter is on by default; one case runs without it.
                                         **({} if mail or sells else {"content_filter": {"enabled": False}}))
                     settings = install.load_settings(self.settings)
