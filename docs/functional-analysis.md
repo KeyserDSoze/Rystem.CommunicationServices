@@ -61,7 +61,7 @@ The current code has DKIM key lifecycle and signing primitives, direct backend T
 4. The service composes and signs MIME, applies rate and abuse controls, and records the transport result.
 5. The client can poll message status and can receive configured webhook events.
 
-The HTML part contract is defined in ADR 0251. To/Cc/Bcc semantics, attachment encoding/storage, attachment limits and related validation errors remain open. The contract must preserve the distinction between *accepted by transport* and *delivered to recipient*. Ambiguous SMTP handoff must be represented explicitly; automatic retry or transport switching must not silently create duplicate messages.
+The HTML part contract is defined in ADR 0251. To/Cc/Bcc semantics are defined in ADR 0253; attachment upload, storage, limits and errors in [ADR 0282](../adr/0282-attachments.md). The contract must preserve the distinction between *accepted by transport* and *delivered to recipient*. Ambiguous SMTP handoff must be represented explicitly; automatic retry or transport switching must not silently create duplicate messages.
 
 ### 3.4 Delivery events and webhooks
 
@@ -106,7 +106,7 @@ The current repository has Docker packaging and a substantial Azure Terraform fo
 | Multi-tenancy and administration | Organization and tenant administration, database isolation controls, sender and API-key administration. | Extend the functional model to mailbox users, inbound domains and mailbox authorization. |
 | Domain and DNS | DNS ownership proof, periodic refresh, SPF/DMARC diagnostics and DKIM publication verification. | Automated tenant DNS writes, provider-specific authorization and inbound MX lifecycle. |
 | DKIM | Protected key lifecycle, rotation/revocation, DNS publication checks and signing integrated with dispatch. | Production key custody, deployment acceptance and operational lifecycle evidence. |
-| Outbound API | Opt-in REST submission and metadata-only status, idempotency, durable outbox and suppression; plain-text and HTML alternatives. | Attachments and Cc/Bcc decisions. |
+| Outbound API | Opt-in REST submission and metadata-only status, idempotency, durable outbox and suppression; plain-text and HTML alternatives, Cc/Bcc and attachments. | Acceptance of large messages with real relays and storage services. |
 | Delivery | MailKit transport to a configured authenticated TLS relay; isolated Postfix acceptance labs. | Production relay acceptance and production direct-MX adapter/operations. |
 | Feedback | Trusted DSN parsing, private collector channel, bounce and suppression handling. | General inbound email. |
 | TLS | Backend TLS configuration and reviewed certificate staging/renewal helpers. | Complete ACME issuance, scheduling, activation, monitoring and rollback. |

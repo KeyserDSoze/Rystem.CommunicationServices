@@ -10,7 +10,7 @@ The first release (MVP) is defined in [ADR 0252](../adr/0252-in-house-mail-serve
 
 | Specification | Scope | In the MVP | Status |
 |---|---|---|---|
-| [001 · Outbound content](001-outbound-content/spec.md) | HTML, Cc, Bcc, Reply-To, display name, OpenAPI; later attachments. | Yes, except attachments | HTML implemented; rest specified |
+| [001 · Outbound content](001-outbound-content/spec.md) | HTML, Cc, Bcc, Reply-To, display name, OpenAPI; later attachments. | Yes, except attachments | HTML, addressing and attachments implemented; local evidence only, not enabled anywhere |
 | [002 · Tenant delivery](002-tenant-delivery/spec.md) | Relay or direct-MX per tenant, return path, unsubscribe, message list, test send, bounces. | Yes | Relay, direct delivery, bounces, spam complaints, message list and unsubscribe headers implemented; external acceptance not (no real provider report seen) |
 | [003 · Events and webhooks](003-events-webhooks/spec.md) | Event outbox and status polling; later signed webhooks. | Events and polling | Events, polling and signed webhooks implemented; verified locally, not against a public receiver |
 | [004 · Inbound SMTP](004-inbound-smtp/spec.md) | Bounce listener; later the full mail server. | Yes, full server (ADR 0267) | Specified |

@@ -107,54 +107,54 @@ Implemented and verified locally on 2026-12-24; evidence in `specs/evidenze.md`.
 
 - [x] T047 [US2] Add `tests/backend/Applications.Tests/ContentStoreContractTests.cs`: streaming round trip at 0 bytes (refused), 1 byte, chunk boundaries and 50 MiB with a non-seekable source; offset reads; maximum exceeded; duplicate key; idempotent delete; redacted errors. As `Mail/ContentStoreTests.cs`.
 - [x] T048 [US2] Add `tests/backend/Applications.Tests/ContentEncryptionTests.cs`: no plaintext in stored bytes; tamper, truncation, reordering, cross-tenant substitution, unknown key ID and retired key reads. In `Mail/ContentStoreTests.cs`.
-- [ ] T049 [P] [US2] Add `S3ContentBackendTests.cs`, `AzureBlobContentBackendTests.cs` and `ContentStorageConfigurationTests.cs` in `tests/backend/Applications.Tests/`: multipart abort, conditional create, HTTPS only, explicit mode, Local refused in Production. Open: Azure and configuration are tested; S3 is not built.
+- [x] T049 [P] [US2] Add `S3ContentBackendTests.cs`, `AzureBlobContentBackendTests.cs` and `ContentStorageConfigurationTests.cs` in `tests/backend/Applications.Tests/`: multipart abort, conditional create, HTTPS only, explicit mode, Local refused in Production. S3 in `Mail/S3ContentBackendTests.cs`; Azure and configuration in `Mail/ContentStoreTests.cs`; both against real servers in `Mail/ContentBackendLabTests.cs`.
 
 ### Implementation
 
 - [x] T050 [US2] Add `src/backend/Business/Mail/IContentStore.cs` (port, reference, redacted exceptions).
 - [x] T051 [US2] Add `ContentEncryption.cs`, `IContentObjectBackend.cs`, `EncryptedContentStore.cs` and `LocalContentBackend.cs` in `src/backend/Infrastructures/Storage/`. The local backend is in `ContentBackends.cs`.
-- [ ] T052 [P] [US2] Add `S3ContentBackend.cs` and `AzureBlobContentBackend.cs` in `src/backend/Infrastructures/Storage/`. Open: Azure is in `ContentBackends.cs`; S3 is not built.
+- [x] T052 [P] [US2] Add `S3ContentBackend.cs` and `AzureBlobContentBackend.cs` in `src/backend/Infrastructures/Storage/`. Azure is in `ContentBackends.cs`.
 - [x] T053 [US2] Add `src/backend/Applications/Storage/ContentStorageConfiguration.cs` (disabled unless configured). As `ContentStorageConfiguration` in `Infrastructures/Storage/EncryptedContentStore.cs`.
-- [ ] T054 [US2] Add `tools/content/run-object-store-lab.sh` running the contract tests against a local S3-compatible server and Azurite; write `docs/content-storage.md` and record evidence. Open: no lab; `docs/mailboxes.md` describes the settings.
+- [x] T054 [US2] Add `tools/content/run-object-store-lab.sh` running the contract tests against a local S3-compatible server and Azurite; write `docs/content-storage.md` and record evidence. Against SeaweedFS and Azurite; not Amazon S3 or Azure (T110).
 
 ## Phase 9 — Later: attachment ADR and scanner [US2]
 
-- [ ] T005b Write the attachment ADR (next free number in `adr/`): upload contract, encryption, scanner policy, fingerprint v3, lifecycle, sizes and timing.
+- [x] T005b Write the attachment ADR (next free number in `adr/`): upload contract, encryption, scanner policy, fingerprint v3, lifecycle, sizes and timing. As `adr/0282-attachments.md`, which lists the differences from this plan.
 - [x] T055 [US2] Add failing `tests/backend/Applications.Tests/ClamdContentScannerTests.cs` against a fake clamd socket: framing, OK, FOUND, limits exceeded, size error, garbage, oversized reply, timeout, refused connection, cancellation. As `Mail/ClamdContentScannerTests.cs`.
-- [ ] T056 [US2] Add `src/backend/Business/Mail/IContentScanner.cs`, `src/backend/Infrastructures/Scanning/ClamdContentScanner.cs` and `src/backend/Applications/Email/EmailAttachmentsConfiguration.cs` (scanner and `EmailAttachments:Enabled` settings). Open: the port and clamd adapter exist; `EmailAttachments` settings belong to attachment sending.
-- [ ] T057 [US2] Add `tools/content/run-clamav-lab.sh` with reviewed `clamd.conf` limits and an environment-gated EICAR, 50 MiB file and 72 MiB message tests in `ClamdContentScannerTests.cs` with `StreamMaxLength` and `MaxFileSize` at least 80M; write `docs/malware-scanning.md` and record evidence. Open: no lab against a real clamd.
+- [x] T056 [US2] Add `src/backend/Business/Mail/IContentScanner.cs`, `src/backend/Infrastructures/Scanning/ClamdContentScanner.cs` and `src/backend/Applications/Email/EmailAttachmentsConfiguration.cs` (scanner and `EmailAttachments:Enabled` settings). The configuration is in `EmailAttachmentsConfiguration.cs`.
+- [x] T057 [US2] Add `tools/content/run-clamav-lab.sh` with reviewed `clamd.conf` limits and an environment-gated EICAR, 50 MiB file and 72 MiB message tests in `ClamdContentScannerTests.cs` with `StreamMaxLength` and `MaxFileSize` at least 80M; write `docs/malware-scanning.md` and record evidence. The limits are those of `infra/azure/images/clamav.Dockerfile`; the signatures are the ones in the image (T111 for updates).
 
 ## Phase 10 — Later: tenant attachment policy [US4]
 
 ### Tests first
 
-- [ ] T058 [US4] Add `tests/backend/Domains.Tests/AttachmentPolicyTests.cs`: defaults, ceilings, per-file ≤ total, disable with zero.
-- [ ] T059 [US4] Add `tests/backend/Applications.Tests/AttachmentPolicyHttpTests.cs` (extract the shared PostgreSQL host fixture from `AdminHttpTests.cs` into `PostgresHostFixture.cs`): session, CSRF, forced password change, tenant isolation, version conflict, audit, restricted roles.
-- [ ] T060 [P] [US4] Add `src/frontend/tests/attachment-policy.spec.ts` (load, edit, validation, conflict, `en`/`it`, unavailable scanner notice, nothing in browser storage) and extend `src/frontend/tests/navigation.spec.ts`.
+- [x] T058 [US4] Add `tests/backend/Domains.Tests/AttachmentPolicyTests.cs`: defaults, ceilings, per-file ≤ total, disable with zero. As `Mail/AttachmentPolicyTests.cs`.
+- [x] T059 [US4] Add `tests/backend/Applications.Tests/AttachmentPolicyHttpTests.cs` (extract the shared PostgreSQL host fixture from `AdminHttpTests.cs` into `PostgresHostFixture.cs`): session, CSRF, forced password change, tenant isolation, version conflict, audit, restricted roles. As `Outbound/AttachmentPolicyHttpTests.cs`; the shared fixture is `PostgresHostFixture`, with `Outbound/AdminSessions.cs`.
+- [x] T060 [P] [US4] Add `src/frontend/tests/attachment-policy.spec.ts` (load, edit, validation, conflict, `en`/`it`, unavailable scanner notice, nothing in browser storage) and extend `src/frontend/tests/navigation.spec.ts`.
 
 ### Implementation
 
-- [ ] T061 [US4] Add `src/backend/Domains/Mail/AttachmentPolicy.cs`, `src/backend/Business/Email/AttachmentPolicyService.cs` and `IAttachmentPolicyStore.cs`.
-- [ ] T062 [US4] Add the policy and audit migration (RLS), `src/backend/Infrastructures/Email/PostgresAttachmentPolicyStore.cs`, and update `TenantDatabase.cs` and `RuntimeDatabaseGuard.cs` lists.
-- [ ] T063 [US4] Add `src/backend/Applications/Email/AttachmentPolicyEndpoints.cs` and map it in `src/backend/Applications/Administration/AdminEndpoints.cs`.
-- [ ] T064 [US4] Add `src/frontend/AttachmentPolicyPanel.tsx` and update `api.ts`, `App.tsx`, `PortalNavigation.tsx` and `i18n.ts`.
-- [ ] T065 [US4] Write `docs/attachment-policy-administration.md`, update `docs/database-runtime.md` and `docs/frontend.md`; record evidence.
+- [x] T061 [US4] Add `src/backend/Domains/Mail/AttachmentPolicy.cs`, `src/backend/Business/Email/AttachmentPolicyService.cs` and `IAttachmentPolicyStore.cs`.
+- [x] T062 [US4] Add the policy and audit migration (RLS), `src/backend/Infrastructures/Email/PostgresAttachmentPolicyStore.cs`, and update `TenantDatabase.cs` and `RuntimeDatabaseGuard.cs` lists.
+- [x] T063 [US4] Add `src/backend/Applications/Email/AttachmentPolicyEndpoints.cs` and map it in `src/backend/Applications/Administration/AdminEndpoints.cs`.
+- [x] T064 [US4] Add `src/frontend/AttachmentPolicyPanel.tsx` and update `api.ts`, `App.tsx`, `PortalNavigation.tsx` and `i18n.ts`.
+- [x] T065 [US4] Write `docs/attachment-policy-administration.md`, update `docs/database-runtime.md` and `docs/frontend.md`; record evidence.
 
 ## Phase 11 — Later: staged upload API [US2]
 
 ### Tests first
 
-- [ ] T066 [US2] Add `tests/backend/Domains.Tests/AttachmentDescriptorTests.cs`: file name and media type rules, NFC, descriptor digest vectors.
-- [ ] T067 [US2] Add `tests/backend/Applications.Tests/UploadHttpTests.cs`: authentication and authorization before body read, header validation, 411/413/415, length and digest mismatch, duplicate, conflict, concurrent upload, scan outcomes under both policies, scanner and store outage leaving nothing usable, quotas, request budget, GET/DELETE scoping, disabled capability, no payload or file name in logs (001-FR-003, 001-FR-008, 001-FR-010, 001-FR-017).
-- [ ] T068 [US2] Add `tests/backend/Applications.Tests/ContentRetentionTests.cs`: expired, rejected, deleted and abandoned uploads removed idempotently; crash between object write and row completion; delete failure retried; dedicated role only.
+- [x] T066 [US2] Add `tests/backend/Domains.Tests/AttachmentDescriptorTests.cs`: file name and media type rules, NFC, descriptor digest vectors. As `Mail/AttachmentDescriptorTests.cs`.
+- [x] T067 [US2] Add `tests/backend/Applications.Tests/UploadHttpTests.cs`: authentication and authorization before body read, header validation, 411/413/415, length and digest mismatch, duplicate, conflict, concurrent upload, scan outcomes under both policies, scanner and store outage leaving nothing usable, quotas, request budget, GET/DELETE scoping, disabled capability, no payload or file name in logs (001-FR-003, 001-FR-008, 001-FR-010, 001-FR-017). As `Outbound/UploadHttpTests.cs`; the upload lane of the request budget in `PublicEmailRequestBudgetTests.cs`.
+- [x] T068 [US2] Add `tests/backend/Applications.Tests/ContentRetentionTests.cs`: expired, rejected, deleted and abandoned uploads removed idempotently; crash between object write and row completion; delete failure retried; dedicated role only. As `Outbound/ContentRetentionTests.cs`.
 
 ### Implementation
 
-- [ ] T069 [US2] Add `src/backend/Domains/Mail/AttachmentDescriptor.cs`.
-- [ ] T070 [US2] Add `src/backend/Business/Email/UploadService.cs`, `IUploadStore.cs` and `ContentRetentionService.cs`.
-- [ ] T071 [US2] Add the `email_uploads` migration and functions, `PostgresUploadStore.cs` and `PostgresContentRetentionStore.cs` in `src/backend/Infrastructures/Email/`, with exact-grant guards, and update `TenantDatabase.cs`/`RuntimeDatabaseGuard.cs`.
-- [ ] T072 [US2] Add `src/backend/Applications/Email/UploadEndpoints.cs` and `ContentRetentionHostedService.cs`; wire them in `EmailAttachmentsConfiguration.cs` and `src/backend/Applications/Program.cs`; extend `PublicEmailRequestBudget.cs` with a separate upload lane and new outcomes.
-- [ ] T073 [US2] Add the upload location in `deploy/nginx/nginx.conf` with `deploy/nginx/upload-proxy.conf`, extend `tools/containers/run-edge-smoke.sh`, and update `docs/public-email-api.md`, `docs/database-runtime.md` and the upload operations in `email-v1.json` (with `OpenApiContractTests.cs`); record evidence.
+- [x] T069 [US2] Add `src/backend/Domains/Mail/AttachmentDescriptor.cs`.
+- [x] T070 [US2] Add `src/backend/Business/Email/UploadService.cs`, `IUploadStore.cs` and `ContentRetentionService.cs`. Retention is in `ContentRetention.cs`.
+- [x] T071 [US2] Add the `email_uploads` migration and functions, `PostgresUploadStore.cs` and `PostgresContentRetentionStore.cs` in `src/backend/Infrastructures/Email/`, with exact-grant guards, and update `TenantDatabase.cs`/`RuntimeDatabaseGuard.cs`.
+- [x] T072 [US2] Add `src/backend/Applications/Email/UploadEndpoints.cs` and `ContentRetentionHostedService.cs`; wire them in `EmailAttachmentsConfiguration.cs` and `src/backend/Applications/Program.cs`; extend `PublicEmailRequestBudget.cs` with a separate upload lane and new outcomes.
+- [x] T073 [US2] Add the upload location in `deploy/nginx/nginx.conf` with `deploy/nginx/upload-proxy.conf`, extend `tools/containers/run-edge-smoke.sh`, and update `docs/public-email-api.md`, `docs/database-runtime.md` and the upload operations in `email-v1.json` (with `OpenApiContractTests.cs`); record evidence.
 
 ## Phase 12 — Later: large-message pipeline [US2]
 
@@ -162,44 +162,44 @@ No public route accepts attachments in this phase.
 
 ### Tests first
 
-- [ ] T074 [US2] Extend `MimeKitEmailComposerTests.cs`: `multipart/mixed` shapes, order, RFC 2231 names, exact bytes from a streamed source, MIME ceiling.
-- [ ] T075 [US2] Add `tests/backend/Applications.Tests/OutboundSpoolTests.cs`: private permissions, no plaintext on disk, seek, deletion on success/failure, startup purge, full disk.
-- [ ] T076 [US2] Extend `DkimMimeSignerTests.cs` with a 50 MiB, 20-part message verified independently with dkimpy, and tampered attachment failure.
-- [ ] T077 [US2] Extend `MailKitEmailTransportTests.cs`: allowed tree, altered or extra part refused, `SIZE` too small gives `RejectedTooLarge` with no content sent, size-based timeout.
-- [ ] T078 [US2] Add `tests/backend/Applications.Tests/LargeMessageDispatchTests.cs`: 001-SC-006 memory bound and size-scaled budgets at 0 and maximum.
+- [x] T074 [US2] Extend `MimeKitEmailComposerTests.cs`: `multipart/mixed` shapes, order, RFC 2231 names, exact bytes from a streamed source, MIME ceiling. As `Outbound/AttachmentMessageTests.cs`. The MIME ceiling is enforced by the spool and tested there: accepted input cannot reach it.
+- [x] T075 [US2] Add `tests/backend/Applications.Tests/OutboundSpoolTests.cs`: private permissions, no plaintext on disk, seek, deletion on success/failure, startup purge, full disk. A spool that cannot be written is in `Mail/AttachmentDispatchTests.cs`: the message waits.
+- [x] T076 [US2] Extend `DkimMimeSignerTests.cs` with a 50 MiB, 20-part message verified independently with dkimpy, and tampered attachment failure. As `Mail/LargeMessageDispatchTests.cs`, checked by `tools/dkim/verify-fixtures.py --attachments`.
+- [x] T077 [US2] Extend `MailKitEmailTransportTests.cs`: allowed tree, altered or extra part refused, `SIZE` too small gives `RejectedTooLarge` with no content sent, size-based timeout. In `Outbound/AttachmentMessageTests.cs`; the time by size in `Mail/DeliveryServiceTests.cs`.
+- [x] T078 [US2] Add `tests/backend/Applications.Tests/LargeMessageDispatchTests.cs`: 001-SC-006 memory bound and size-scaled budgets at 0 and maximum. As `Mail/LargeMessageDispatchTests.cs`; budgets in `Mail/DeliveryServiceTests.cs` and `Outbound/AttachmentSendTests.cs`.
 
 ### Implementation
 
-- [ ] T079 [US2] Change `OutboundEmail` to a re-openable MIME source and add `RejectedTooLarge` in `src/backend/Business/Email/EmailTransport.cs`; adapt existing callers and tests.
-- [ ] T080 [US2] Add `src/backend/Infrastructures/Email/OutboundSpool.cs`; stream in `MimeKitEmailComposer.cs`.
-- [ ] T081 [US2] Stream signing and raise the bound in `DkimMimeSigner.cs` and `CurrentDkimSigner.cs`.
-- [ ] T082 [US2] Stream validation and add the `SIZE` check in `MailKitEmailTransport.cs`.
-- [ ] T083 [US2] Apply size-scaled budgets and the new outcome in `src/backend/Business/Email/OutboxDispatchService.cs`; run all dispatch regressions and record evidence.
+- [x] T079 [US2] Change `OutboundEmail` to a re-openable MIME source and add `RejectedTooLarge` in `src/backend/Business/Email/EmailTransport.cs`; adapt existing callers and tests.
+- [x] T080 [US2] Add `src/backend/Infrastructures/Email/OutboundSpool.cs`; stream in `MimeKitEmailComposer.cs`.
+- [x] T081 [US2] Stream signing and raise the bound in `DkimMimeSigner.cs` and `CurrentDkimSigner.cs`.
+- [x] T082 [US2] Stream validation and add the `SIZE` check in `MailKitEmailTransport.cs`.
+- [x] T083 [US2] Apply size-scaled budgets and the new outcome in `src/backend/Business/Email/OutboxDispatchService.cs`; run all dispatch regressions and record evidence. The dispatch service is `Business/Mail/DeliveryService.cs`.
 
 ## Phase 13 — Later: send with attachments [US2]
 
 ### Tests first
 
-- [ ] T084 [US2] Extend `EmailSubmissionTests.cs`: v3 vectors with attachments; name, type, order and byte changes change the digest; upload ID alone does not.
-- [ ] T085 [US2] Add `tests/backend/Applications.Tests/AttachmentSendTests.cs`: transactional enqueue, every `upload_unavailable` case indistinct, limits after policy change, `attachment_scan_required`, replay after expiry and after payload purge, concurrent retries, no partial rows on rejection, retained-bytes quota.
-- [ ] T086 [US2] In the same file: restart between accept and dispatch preserves bytes; store outage retries; missing/tampered object fails; policy tightened after accept scans before handoff; unavailable scanner never hands off; begin refuses unscanned attachments in SQL.
-- [ ] T087 [US2] Extend `ContentRetentionTests.cs`: referenced content survives expiry and DELETE until payload purge; rows removed after message deletion; enqueue/retention race.
+- [x] T084 [US2] Extend `EmailSubmissionTests.cs`: v3 vectors with attachments; name, type, order and byte changes change the digest; upload ID alone does not. In `tests/backend/Domains.Tests/EmailSubmissionTests.cs`.
+- [x] T085 [US2] Add `tests/backend/Applications.Tests/AttachmentSendTests.cs`: transactional enqueue, every `upload_unavailable` case indistinct, limits after policy change, `attachment_scan_required`, replay after expiry and after payload purge, concurrent retries, no partial rows on rejection, retained-bytes quota. As `Outbound/AttachmentSendTests.cs`.
+- [x] T086 [US2] In the same file: restart between accept and dispatch preserves bytes; store outage retries; missing/tampered object fails; policy tightened after accept scans before handoff; unavailable scanner never hands off; begin refuses unscanned attachments in SQL. Missing or altered content waits and is tried again instead of failing (ADR 0282); also `Mail/AttachmentDispatchTests.cs`.
+- [x] T087 [US2] Extend `ContentRetentionTests.cs`: referenced content survives expiry and DELETE until payload purge; rows removed after message deletion; enqueue/retention race.
 
 ### Implementation
 
-- [ ] T088 [US2] Resolve upload descriptors in `src/backend/Business/Email/EmailOutboxService.cs` and complete `EmailSubmission.cs`.
-- [ ] T089 [US2] Add the migration for `email_outbox_attachments`, `content_bytes`, extended enqueue/claim/begin/complete/retention, scaled leases and new failure codes; update `PostgresEmailOutboxStore.cs`, `PostgresOutboxWorkerStore.cs`, `PostgresOutboxStatusStore.cs` and guards.
-- [ ] T090 [US2] Hydrate attachments and scan-on-demand in `OutboxDispatchService.cs` and `src/backend/Applications/Email/OutboxDispatchHostedService.cs`.
-- [ ] T091 [US2] Accept `attachments`, map new error codes and status values in `src/backend/Applications/Email/PublicEmailEndpoints.cs` and update `email-v1.json` with its contract tests.
-- [ ] T092 [US2] Update `docs/public-email-api.md`, `docs/email-submission.md`, `docs/content-storage.md` and `docs/database-runtime.md`; record evidence.
+- [x] T088 [US2] Resolve upload descriptors in `src/backend/Business/Email/EmailOutboxService.cs` and complete `EmailSubmission.cs`.
+- [x] T089 [US2] Add the migration for `email_outbox_attachments`, `content_bytes`, extended enqueue/claim/begin/complete/retention, scaled leases and new failure codes; update `PostgresEmailOutboxStore.cs`, `PostgresOutboxWorkerStore.cs`, `PostgresOutboxStatusStore.cs` and guards.
+- [x] T090 [US2] Hydrate attachments and scan-on-demand in `OutboxDispatchService.cs` and `src/backend/Applications/Email/OutboxDispatchHostedService.cs`. In `Business/Mail/DeliveryService.cs`.
+- [x] T091 [US2] Accept `attachments`, map new error codes and status values in `src/backend/Applications/Email/PublicEmailEndpoints.cs` and update `email-v1.json` with its contract tests.
+- [x] T092 [US2] Update `docs/public-email-api.md`, `docs/email-submission.md`, `docs/content-storage.md` and `docs/database-runtime.md`; record evidence.
 
 ## Phase 14 — Later: packaging and local acceptance
 
-- [ ] T093 Add scratch spool volume, optional scanner service and content storage settings to `deploy/compose.yml` and `deploy/Dockerfile` as needed; update `tools/containers/check-compose.sh`, `run-smoke.sh` and `docs/container-deployment.md`.
-- [ ] T094 Add the object store and clamd labs to `.github/workflows/ci.yml` (tag-only triggers unchanged).
-- [ ] T095 Run an end-to-end local acceptance (HTTPS upload, send, restart, TLS relay capture, independent DKIM check, retention) and record it in `specs/evidenze.md`.
-- [ ] T096 Update `docs/backup-recovery.md` with KEK, object and database backup/restore order and verify it with synthetic data.
-- [ ] T097 Verify tenant isolation, denied access and absence of payload, names, addresses and secrets in logs and telemetry across all new paths.
+- [x] T093 Add scratch spool volume, optional scanner service and content storage settings to `deploy/compose.yml` and `deploy/Dockerfile` as needed; update `tools/containers/check-compose.sh`, `run-smoke.sh` and `docs/container-deployment.md`. The scanner is in `deploy/compose.scanner.yml`; `run-smoke.sh` covers the DSN collector and needed no change.
+- [x] T094 Add the object store and clamd labs to `.github/workflows/ci.yml` (tag-only triggers unchanged).
+- [x] T095 Run an end-to-end local acceptance (HTTPS upload, send, restart, TLS relay capture, independent DKIM check, retention) and record it in `specs/evidenze.md`. `src/frontend/e2e/attachments.spec.ts`.
+- [x] T096 Update `docs/backup-recovery.md` with KEK, object and database backup/restore order and verify it with synthetic data. `src/frontend/e2e/restore.spec.ts`; a real restore drill is T113.
+- [x] T097 Verify tenant isolation, denied access and absence of payload, names, addresses and secrets in logs and telemetry across all new paths.
 
 ### External acceptance (Later, needs real infrastructure; do not close from local labs)
 
