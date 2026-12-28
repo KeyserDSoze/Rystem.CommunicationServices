@@ -439,7 +439,7 @@ internal static class AdministrationMigration076
             END
             $function$;
 
-        -- lease in seconds, how many. Takes turns between organizations, at most four at once to one endpoint,
+        -- lease in seconds, how many. Takes turns between active organizations, at most four at once to one endpoint,
         -- and new events before replayed ones. A lease that ends without a result is claimed again.
         CREATE OR REPLACE FUNCTION __SCHEMA__.rystem_webhook_claim(integer, integer)
             RETURNS TABLE (tenant_id uuid, delivery_id uuid, lease_token uuid, endpoint_id uuid, url text, attempt integer,
@@ -469,6 +469,8 @@ internal static class AdministrationMigration076
                             row_number() OVER (PARTITION BY w.tenant_id ORDER BY q.position, q.replayed, q.next_attempt_at)
                                 + COALESCE((SELECT sum(x.amount) FROM running x WHERE x.tenant_id = w.tenant_id), 0) AS turn
                         FROM __SCHEMA__.email_webhook_endpoints w
+                        -- Nothing is sent for a suspended organization; it waits.
+                        JOIN __SCHEMA__.tenants t ON t.id = w.tenant_id AND t.active
                         LEFT JOIN running r ON r.tenant_id = w.tenant_id AND r.endpoint_id = w.id
                         CROSS JOIN LATERAL (
                             SELECT c.tenant_id, c.id, c.replayed, c.next_attempt_at,
@@ -606,6 +608,7 @@ internal static class AdministrationMigration076
             AS $function$
             SELECT count(*) FROM (
                 (SELECT 1 FROM __SCHEMA__.email_webhook_endpoints w
+                    JOIN __SCHEMA__.tenants t ON t.id = w.tenant_id AND t.active
                     CROSS JOIN LATERAL (
                         (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
                             WHERE w.state = 'active' AND d.tenant_id = w.tenant_id AND d.endpoint_id = w.id
@@ -626,6 +629,7 @@ internal static class AdministrationMigration076
                 UNION ALL
                 (SELECT 1 FROM __SCHEMA__.email_webhook_deliveries d
                     JOIN __SCHEMA__.email_webhook_endpoints w ON w.tenant_id = d.tenant_id AND w.id = d.endpoint_id
+                    JOIN __SCHEMA__.tenants t ON t.id = w.tenant_id AND t.active
                     WHERE d.state = 'in_progress' AND (w.state = 'active' OR w.state = 'pending' AND d.event_type = 'webhook.test'))
                 LIMIT 100000) due
             $function$;

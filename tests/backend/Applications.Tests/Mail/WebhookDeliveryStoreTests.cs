@@ -101,6 +101,28 @@ public sealed class WebhookDeliveryStoreTests : PostgresHostFixture
     }
 
     [Fact]
+    public async Task Nothing_of_a_suspended_organization_is_sent_or_counted_until_it_is_active_again()
+    {
+        await using var hooks = await LabAsync();
+        var (suspended, _) = await hooks.EndpointAsync();
+        var other = await hooks.OtherOrganizationAsync();
+        var (quiet, _) = await hooks.EndpointAsync(actor: other);
+        for (var i = 0; i < 6; i++) await hooks.EventAsync();
+        // Some are on their way when the organization is suspended.
+        Assert.Equal(2, (await ClaimAsync(hooks, 2)).Count);
+        await hooks.EventAsync(tenant: other.TenantId);
+        Task SetAsync(bool active) => hooks.Lab.ExecuteAsync($"UPDATE tenants SET active={active} WHERE id='{hooks.Lab.TenantId}'");
+        await SetAsync(false);
+
+        Assert.Equal(1, await hooks.Deliveries.BacklogAsync(Ct));
+        Assert.Equal(quiet, Assert.Single(await ClaimAsync(hooks)).EndpointId);
+
+        await SetAsync(true);
+        // Two more of the four one webhook is sent at once.
+        Assert.Equal([suspended, suspended], (await ClaimAsync(hooks)).Select(x => x.EndpointId));
+    }
+
+    [Fact]
     public async Task A_lease_that_ends_is_claimed_again_and_the_late_answer_is_ignored()
     {
         await using var hooks = await LabAsync();
