@@ -3,7 +3,7 @@
   "info": {
     "title": "Rystem Communication Services public email API",
     "version": "1.0.0",
-    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nSending limits: the organization may send only so many recipients (to, cc and bcc) in any hour and in any 24 hours, and so many in one message. A message that does not fit is refused whole and counts nothing: 429 `sending_limit_reached` with `window` (`hour` or `day`), `retryAfterSeconds` and `Retry-After`; 422 `too_many_recipients` with `maximum`, which waiting does not change. 403 `sending_paused` means the platform paused the organization's sending; only the platform operator releases it. A repeat of an accepted request is still answered and counted once.\n\nContent filter: where the deployment runs one, the message is checked for spam and abuse before it is accepted, after a template is rendered. A refused message is answered 422 `content_rejected`; it is not stored, counted or billed, and neither the content nor the rules are answered. A repeat of an accepted request is not checked again. When the filter cannot answer, the message is accepted, unless the deployment refuses it with 503 `content_check_unavailable`.\n\nAttachments: where the deployment enables them, upload each file first with `POST /api/email/uploads`, one request per file of at most 52428800 bytes; an organization may lower this and may turn attachments off. An organization that requires scanning never gets a ready upload without a clean result. A staged file expires after 24 hours unless the deployment set 1 to 72. Each process receives 8 uploads at a time, each within 5 minutes; an organization holds at most 200 files and 1 GiB not yet attached to a message, and 10 GiB of stored attachments in all.\n\nTemplates: instead of subject and bodies a request may name a published template with `templateId` and its `variables`, when the deployment enables templates. The message is rendered once, at acceptance; a later change of the template does not change it. A replay with the same key returns the original message and `templateVersion` whatever happened to the template. Template variables are not stored.\n\nUnsubscribe: an optional `unsubscribe` member adds the List-Unsubscribe headers. `{\"mode\":\"hosted\"}` issues a link served by this platform, with one-click unsubscribe (RFC 8058), and requires exactly one recipient and no cc or bcc; `{\"mode\":\"custom\"}` uses your own `url`, `mailto` or both. A recipient who used a hosted link is refused with `recipient_unsubscribed` for later messages of that sender that carry the option. A template may show the same link with `{{@unsubscribeUrl}}`.\n\nErrors and retries: 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content), `recipient_suppressed` (the whole message is refused until an administrator releases the address), `recipient_unsubscribed` (only for a request with `unsubscribe`, until an administrator removes the entry), `unsubscribe_unavailable` (hosted links are not set up on this platform), `transport_not_configured` or `sender_domain_not_ready` (the organization delivers directly and the sender domain lacks a required DNS record). An invalid `unsubscribe` member is 400 `invalid_unsubscribe`. A template request is also refused with a body by 400 and 403. 403 `subscription_inactive` means the organization bought the service on the Azure Marketplace and its subscription is pending, suspended or cancelled: nothing was accepted. 403 `service_archived` means the administrator archived the service the key belongs to: nothing was accepted, and a repeat of an already accepted request is still answered. Other 400 and 403 responses have no body. Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
+    "description": "Submit email for asynchronous delivery and read its status.\n\nAuthentication: send exactly one `Authorization: Bearer <API key>` header over HTTPS. Keys are issued by the tenant administrator and are authorized for specific senders.\n\nIdempotency: every submission carries an `Idempotency-Key`, scoped to the API key. Repeating a key with the same content returns the original message with `duplicate: true`; a different content, list or list order is `409 idempotency_conflict`. Content stays replayable while the message record exists: with retention enabled, payloads are purged 30 days and records deleted 90 days after completion, after which the key is new again. The sender display name is configured by the administrator, is not a request member and is not part of idempotency.\n\nLimits: request body 65536 bytes; 20 addresses across recipients, cc and bcc; 5 replyTo addresses; subject 200 UTF-8 bytes; textBody and htmlBody 32768 UTF-8 bytes each after CRLF is normalized to LF. Per minute: 30 requests per client source, 600 authentications overall, 60 new messages per API key and 200 per tenant. Each process handles 32 concurrent requests with a 20 second deadline, and a tenant holds at most 10000 message records. A deployment edge may apply stricter limits.\n\nSending limits: the organization may send only so many recipients (to, cc and bcc) in any hour and in any 24 hours, and so many in one message. A message that does not fit is refused whole and counts nothing: 429 `sending_limit_reached` with `window` (`hour` or `day`), `retryAfterSeconds` and `Retry-After`; 422 `too_many_recipients` with `maximum`, which waiting does not change. 403 `sending_paused` means the platform paused the organization's sending; only the platform operator releases it. A repeat of an accepted request is still answered and counted once.\n\nContent filter: where the deployment runs one, the message is checked for spam and abuse before it is accepted, after a template is rendered. A refused message is answered 422 `content_rejected`; it is not stored, counted or billed, and neither the content nor the rules are answered. A repeat of an accepted request is not checked again. When the filter cannot answer, the message is accepted, unless the deployment refuses it with 503 `content_check_unavailable`.\n\nAttachments: where the deployment enables them, upload each file first with `POST /api/email/uploads`, one request per file of at most 52428800 bytes; an organization may lower this and may turn attachments off. An organization that requires scanning never gets a ready upload without a clean result. A staged file expires after 24 hours unless the deployment set 1 to 72. Each process receives 8 uploads at a time, each within 5 minutes, of which one API key may hold 2 and one organization 4 (429 `upload_concurrency_limit`); a file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds (408 `upload_too_slow`). an organization holds at most 200 files and 1 GiB not yet attached to a message, and 10 GiB of stored attachments in all.\n\nTemplates: instead of subject and bodies a request may name a published template with `templateId` and its `variables`, when the deployment enables templates. The message is rendered once, at acceptance; a later change of the template does not change it. A replay with the same key returns the original message and `templateVersion` whatever happened to the template. Template variables are not stored.\n\nUnsubscribe: an optional `unsubscribe` member adds the List-Unsubscribe headers. `{\"mode\":\"hosted\"}` issues a link served by this platform, with one-click unsubscribe (RFC 8058), and requires exactly one recipient and no cc or bcc; `{\"mode\":\"custom\"}` uses your own `url`, `mailto` or both. A recipient who used a hosted link is refused with `recipient_unsubscribed` for later messages of that sender that carry the option. A template may show the same link with `{{@unsubscribeUrl}}`.\n\nErrors and retries: 409 has a body, `{\"code\": ...}`: `idempotency_conflict` (use a new key for new content), `recipient_suppressed` (the whole message is refused until an administrator releases the address), `recipient_unsubscribed` (only for a request with `unsubscribe`, until an administrator removes the entry), `unsubscribe_unavailable` (hosted links are not set up on this platform), `transport_not_configured` or `sender_domain_not_ready` (the organization delivers directly and the sender domain lacks a required DNS record). An invalid `unsubscribe` member is 400 `invalid_unsubscribe`. A template request is also refused with a body by 400 and 403. 403 `subscription_inactive` means the organization bought the service on the Azure Marketplace and its subscription is pending, suspended or cancelled: nothing was accepted. 403 `service_archived` means the administrator archived the service the key belongs to: nothing was accepted, and a repeat of an already accepted request is still answered. Other 400 and 403 responses have no body. Do not retry 400, 401, 403, 404, 409, 413 or 415 unchanged. Retry 429 and 503 after `Retry-After` seconds, and 408 once the file can be sent fast enough, and 500, 503, timeouts and lost connections with the same Idempotency-Key and identical content, because the message may already have been accepted.\n\nAcceptance is not delivery: `accepted_by_transport` means the next SMTP hop accepted the message. A message ending as `uncertain` may have been delivered; do not resubmit it automatically."
   },
   "security": [
     {
@@ -381,6 +381,16 @@
           "403": {
             "description": "The API key may not send from this sender and address now."
           },
+          "408": {
+            "description": "The file arrived too slowly (`upload_too_slow`): below 64 KiB a second, or nothing for 15 seconds. Nothing was stored; repeat the whole request with the same Idempotency-Key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSlowError"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The key was used for another file (`idempotency_conflict`), the same upload is still being received (`upload_in_progress`), or it was removed while it was received (`upload_unavailable`).",
             "content": {
@@ -425,7 +435,19 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/Throttled"
+            "description": "A rate limit was reached (no body), or this API key or its organization already has as many uploads in progress as it may (`upload_concurrency_limit`). Retry after `Retry-After` seconds with the same Idempotency-Key.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadBusyError"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/Unexpected"
@@ -1858,6 +1880,36 @@
               "scanner_unavailable",
               "content_storage_unavailable",
               "storage_capacity_exceeded"
+            ]
+          }
+        }
+      },
+      "UploadSlowError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "upload_too_slow"
+            ]
+          }
+        }
+      },
+      "UploadBusyError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "upload_concurrency_limit"
             ]
           }
         }

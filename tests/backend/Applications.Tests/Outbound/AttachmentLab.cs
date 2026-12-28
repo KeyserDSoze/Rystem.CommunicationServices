@@ -121,11 +121,14 @@ internal sealed class AttachmentLab : IAsyncDisposable
     }
 
     /// <summary>A host on a real loopback port, for what the in-memory server does not have: connections.</summary>
-    public int Listen()
+    public int Listen(Action<IServiceCollection>? replaced = null)
     {
-        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(
+        var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
             // The test talks plain HTTP on loopback; the TLS edge is not what is being measured.
-            services => services.AddSingleton<IStartupFilter, HttpsSchemeFilter>()));
+            services.AddSingleton<IStartupFilter, HttpsSchemeFilter>();
+            replaced?.Invoke(services);
+        }));
         hosts.Add(host);
         host.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
         host.StartServer();

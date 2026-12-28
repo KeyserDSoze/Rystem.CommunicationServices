@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Domains.Email;
 using Rystem.CommunicationServices.Domains.Mail;
@@ -32,7 +33,7 @@ public static class UploadEndpoints
             http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             limit.MaxRequestBodySize = length;
         return budget.RunAsync(http, ct,
-            token => UploadCoreAsync(http, ingress, authorization, Service(http, configuration), token),
+            token => UploadCoreAsync(http, ingress, authorization, Service(http, configuration), budget, token),
             PublicEmailOperation.Upload);
     }
 
@@ -68,12 +69,19 @@ public static class UploadEndpoints
         EmailAttachmentsConfiguration.Enabled(configuration) ? http.RequestServices.GetRequiredService<UploadService>() : null;
 
     private static async Task<IResult> UploadCoreAsync(HttpContext http, ApiKeyIngress ingress,
-        ApiKeySendAuthorizationService authorization, UploadService? uploads, CancellationToken ct)
+        ApiKeySendAuthorizationService authorization, UploadService? uploads, PublicEmailRequestBudget budget,
+        CancellationToken ct)
     {
         var admitted = await ingress.AuthenticateAsync(http, ct);
         if (admitted.Status != ApiKeyIngressStatus.Authenticated || admitted.Identity is null)
             return PublicEmailEndpoints.IngressFailure(http, admitted.Status);
         if (uploads is null) return Disabled();
+        using var place = budget.TryUpload(admitted.Identity.TenantId, admitted.Identity.KeyId);
+        if (place is null)
+        {
+            http.Response.Headers.RetryAfter = "5";
+            return Refused(StatusCodes.Status429TooManyRequests, "upload_concurrency_limit");
+        }
         var key = Header(http, "Idempotency-Key");
         if (!EmailSubmission.IsValidIdempotencyKey(key)) return Results.BadRequest();
         if (AttachmentDescriptor.NormalizeMediaType(Header(http, "Content-Type")) is not { } type)
@@ -89,7 +97,13 @@ public static class UploadEndpoints
         if (AttachmentDescriptor.TryCreate(name, type, length, digest) is not { } file) return Results.BadRequest();
         var fence = await authorization.AuthorizeAsync(admitted.Identity, sender, from, ct);
         if (fence is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        return Answer(http, await uploads.UploadAsync(fence, key!, file, http.Request.Body, ct));
+        // The rate asked for here is stricter than the server's own, whose refusal carries no code.
+        if (http.Features.Get<IHttpMinRequestBodyDataRateFeature>() is { } serverRate) serverRate.MinDataRate = null;
+        await using var body = new PacedUploadBody(http.Request.Body, budget.Pace);
+        var result = await uploads.UploadAsync(fence, key!, file, body, ct);
+        if (!body.TooSlow) return Answer(http, result);
+        http.Response.Headers.Connection = "close";
+        return Refused(StatusCodes.Status408RequestTimeout, "upload_too_slow");
     }
 
     private static IResult Answer(HttpContext http, UploadResult result)

@@ -791,6 +791,29 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             using (var throttled = Upload("throttled")) await Observe("post", uploads, await target.SendAsync(throttled),
                 HttpStatusCode.TooManyRequests);
             await Read("delete", target, file, HttpStatusCode.NoContent);
+            // As many uploads as a key may have are still arriving.
+            var arriving = new TaskCompletionSource();
+            var holding = new List<Task<HttpResponseMessage>>();
+            for (var i = 1; i <= PublicEmailRequestBudget.MaximumConcurrentUploadsPerKey; i++)
+            {
+                await Execute("DELETE FROM email_api_key_ingress_budget");
+                holding.Add(target.SendAsync(Upload("holding-" + i, content: new Held(bytes, arriving.Task))));
+                for (var wait = 0; wait < 100 && await Count("email_uploads WHERE state='receiving'") < i; wait++)
+                    await Task.Delay(50);
+            }
+            await Posted(target, Upload("one-too-many"), HttpStatusCode.TooManyRequests);
+            arriving.SetResult();
+            foreach (var response in await Task.WhenAll(holding)) response.Dispose();
+            // A file that stops arriving.
+            await using (var impatient = PublicHost(services => services.AddSingleton(new PublicEmailRequestBudget(1,
+                TimeSpan.FromSeconds(10), uploadPace: new(1, TimeSpan.FromMilliseconds(200)))),
+                changes: Attachments(clamd.Port)))
+            {
+                using var waiting = Client(impatient);
+                var never = new TaskCompletionSource();
+                await Posted(waiting, Upload("stalled", content: new Held(bytes, never.Task)), HttpStatusCode.RequestTimeout);
+                never.SetCanceled();
+            }
             await using (var expired = PublicHost(services => services.AddSingleton(new PublicEmailRequestBudget(1,
                 TimeSpan.FromTicks(1), uploadDuration: TimeSpan.FromTicks(1))), changes: Attachments(clamd.Port)))
             {
@@ -801,12 +824,14 @@ public sealed class OpenApiContractTests : IAsyncLifetime
             }
         }
 
-        async Task<bool> Receiving()
+        async Task<bool> Receiving() => await Count("email_uploads WHERE state='receiving'") > 0;
+
+        async Task<long> Count(string from)
         {
             await using var db = new NpgsqlConnection(ScopedConnection);
             await db.OpenAsync();
-            await using var command = new NpgsqlCommand("SELECT count(*) > 0 FROM email_uploads WHERE state='receiving'", db);
-            return (bool)(await command.ExecuteScalarAsync())!;
+            await using var command = new NpgsqlCommand("SELECT count(*) FROM " + from, db);
+            return (long)(await command.ExecuteScalarAsync())!;
         }
     }
 

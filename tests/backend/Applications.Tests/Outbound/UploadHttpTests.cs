@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Rystem.CommunicationServices.Applications.Email;
 using Xunit;
 
 namespace Rystem.CommunicationServices.Tests.Outbound;
@@ -253,6 +255,73 @@ public sealed class UploadHttpTests : PostgresHostFixture
             Assert.Equal(0, await lab.CountAsync("state <> 'deleted'"));
         }
         finally { System.IO.File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task One_key_and_one_organization_cannot_take_every_upload_place()
+    {
+        await using var lab = await LabAsync();
+        var (_, second) = await lab.IssueAsync("Second");
+        var (_, third) = await lab.IssueAsync("Third");
+        var release = new TaskCompletionSource();
+        var held = new List<Task<(HttpStatusCode Status, JsonElement Body, HttpResponseMessage Response)>>();
+        async Task HoldAsync(string idempotency, string? secret = null)
+        {
+            held.Add(lab.SendAsync(lab.Upload(File, idempotency: idempotency, secret: secret,
+                body: new Unsized(File, File.Length, until: release.Task))));
+            for (var i = 0; i < 100 && await lab.CountAsync("state='receiving'") < held.Count; i++) await Task.Delay(50);
+            Assert.Equal(held.Count, await lab.CountAsync("state='receiving'"));
+        }
+
+        await HoldAsync("a");
+        await HoldAsync("b");
+        var (status, body, response) = await lab.SendAsync(lab.Upload(File, idempotency: "c"));
+        Assert.Equal(((HttpStatusCode)429, "{\"code\":\"upload_concurrency_limit\"}", "5"),
+            (status, body.ValueKind == JsonValueKind.Undefined ? "" : body.GetRawText(), response.Headers.RetryAfter?.ToString()));
+        await HoldAsync("d", second);
+        await HoldAsync("e", second);
+        await RefusedAsync(lab, lab.Upload(File, idempotency: "f", secret: third), (HttpStatusCode)429,
+            "upload_concurrency_limit");
+        Assert.Equal(4, await lab.CountAsync());
+
+        release.SetResult();
+        Assert.All(await Task.WhenAll(held), x => Assert.Equal(HttpStatusCode.Created, x.Status));
+        await lab.ReadyAsync(File, idempotency: "c");
+    }
+
+    [Theory]
+    [InlineData(false, 1)] // trickles at half the lowest rate
+    [InlineData(true, 8)]  // says nothing: the server of its own would cut in earlier, without a code
+    public async Task A_caller_that_sends_too_slowly_is_refused_and_leaves_nothing_behind(bool silent, int patience)
+    {
+        await using var lab = await LabAsync();
+        var port = lab.Listen(services => services.AddSingleton(new PublicEmailRequestBudget(
+            PublicEmailRequestBudget.MaximumConcurrentRequests, PublicEmailRequestBudget.MaximumDuration,
+            uploadPace: new(1024, TimeSpan.FromSeconds(patience)))));
+        var content = new byte[100_000];
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port);
+        var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"POST {AttachmentLab.Uploads} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {lab.Secret}\r\n"
+            + $"Idempotency-Key: slow\r\nRystem-Sender-Id: {lab.Mail.SenderId}\r\nRystem-From: sender@mail.test\r\n"
+            + $"Rystem-File-Name: slow.bin\r\nRystem-Content-SHA256: {AttachmentLab.Sha256(content)}\r\n"
+            + $"Content-Type: application/octet-stream\r\nContent-Length: {content.Length}\r\n\r\n"));
+        // A good start buys no long silence. Then half the lowest rate, above what the server itself would cut off.
+        if (!silent) await stream.WriteAsync(content.AsMemory(0, 10_000));
+        var reader = new StreamReader(stream, Encoding.ASCII);
+        var answer = reader.ReadLineAsync();
+        for (var i = 0; i < 75 && !answer.IsCompleted; i++)
+        {
+            if (!silent) await stream.WriteAsync(content.AsMemory(0, 100));
+            await Task.WhenAny(answer, Task.Delay(200));
+        }
+        Assert.True(answer.IsCompleted, "Still receiving after fifteen seconds.");
+        Assert.StartsWith("HTTP/1.1 408 ", await answer, StringComparison.Ordinal);
+        Assert.Contains("{\"code\":\"upload_too_slow\"}", await reader.ReadToEndAsync(), StringComparison.Ordinal);
+        for (var i = 0; i < 100 && await lab.CountAsync() > 0; i++) await Task.Delay(50);
+        Assert.Equal(0, await lab.CountAsync());
+        Assert.Empty(lab.Objects());
     }
 
     /// <summary>A body whose announced length is chosen by the test, and that can stop or fail on the way.</summary>

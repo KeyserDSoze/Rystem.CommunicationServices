@@ -63,11 +63,13 @@ curl --fail-with-body https://mail.example.com/api/email/uploads \
 | --- | --- | --- |
 | 400 | `content_mismatch` or none | the body does not have the announced length or digest, or a header is invalid |
 | 403 | — | the key may not send from this sender |
+| 408 | `upload_too_slow` | the file arrived below 64 KiB a second, or nothing for 15 seconds; nothing was stored, repeat the whole upload with the same key |
 | 409 | `idempotency_conflict`, `upload_in_progress`, `upload_unavailable` | another file under this key; the same upload is still arriving; it was deleted while arriving |
 | 411 | — | no `Content-Length` |
 | 413 | `attachment_limit_exceeded` | larger than one file may be |
 | 415 | `unsupported_media_type` | the media type is not accepted |
 | 422 | `malware_detected`, `attachments_disabled` | the virus check found a threat (the bytes are removed); attachments are off |
+| 429 with `Retry-After` | `upload_concurrency_limit` | this key or its organization already has as many uploads in progress as it may; a `429` without a `code` is the request rate |
 | 503 with `Retry-After` | `scanner_unavailable`, `content_storage_unavailable`, `storage_capacity_exceeded` | nothing usable was stored; repeat the whole upload with the same key |
 
 There is no partial upload: a failed one is sent again in full. `GET /api/email/uploads/{id}` returns `uploadId`, `state` (`receiving`, `ready`, `rejected`, `expired`, `deleted`), `length`, `sha256`, `scan` and `expiresAt`. `DELETE /api/email/uploads/{id}` answers `204`, also when repeated: no new message can name the file, and accepted messages keep it. An upload of another key or organization is `404`.
@@ -94,7 +96,7 @@ A message with files can end as `failed` with `attachment_rejected` (the check f
 
 ### Limits
 
-An organization holds at most 200 uploads and 1 GiB not yet used by a message, and 10 GiB of stored files in all. A process takes 8 uploads at once, each within 5 minutes. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
+An organization holds at most 200 uploads and 1 GiB not yet used by a message, and 10 GiB of stored files in all. A process takes 8 uploads at once, each within 5 minutes, of which one API key may hold 2 and one organization 4: a client that uploads the files of a message does so two at a time. A file must arrive at 64 KiB a second or more, with no silence longer than 15 seconds; only the time spent waiting for the client counts. Every upload and send also counts against the request rate of its source (30 a minute): a message with 20 files takes 21 requests. Attachments do not change what is billed: accepted recipients.
 
 ## Unsubscribe
 
@@ -183,7 +185,7 @@ By default forwarding headers remain ignored. Optionally set `EmailPublicApi__Tr
 
 ### Local request work bound (#161)
 
-Uploads have a limit of their own ([above](#limits): 8 at once, 5 minutes). Each application process accepts at most 32 concurrent other public email API operations; excess requests return no-store 503 with Retry-After: 1 before database admission or body reading. Each accepted operation receives a linked cooperative 20-second deadline. A locally canceled operation returns 503; client disconnect cancellation propagates. Work that ignores cancellation retains its slot until completion. This is separate from durable per-peer and per-key quotas, not a distributed concurrency limit. On 503 or connection loss, retry submission with the exact same idempotency key and payload; a prior transaction may already have committed. Keep upstream limits and do not assume cancellation rolls back committed work.
+Uploads have limits of their own ([above](#limits): 8 at once, 2 for a key and 4 for an organization, 5 minutes, a lowest rate). Each application process accepts at most 32 concurrent other public email API operations; excess requests return no-store 503 with Retry-After: 1 before database admission or body reading. Each accepted operation receives a linked cooperative 20-second deadline. A locally canceled operation returns 503; client disconnect cancellation propagates. Work that ignores cancellation retains its slot until completion. This is separate from durable per-peer and per-key quotas, not a distributed concurrency limit. On 503 or connection loss, retry submission with the exact same idempotency key and payload; a prior transaction may already have committed. Keep upstream limits and do not assume cancellation rolls back committed work.
 
 ### Aggregate operational telemetry (#165)
 

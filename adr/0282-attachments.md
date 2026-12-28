@@ -14,7 +14,7 @@ The send API carried text and HTML. Files of up to 50 MiB change its size class:
 
 **Scanning is the tenant's policy and never silently skipped.** `required` is the default. A file is scanned when it is uploaded; a scanner that cannot be reached refuses the upload (`503 scanner_unavailable`). A message accepted while the policy was `off` is scanned before it leaves if the policy became `required` meanwhile, and the handoff is refused in SQL while a verdict is missing. An infected file fails the message as `attachment_rejected`.
 
-**Bounds per organization.** 200 files and 1 GiB staged but not sent, 10 GiB retained, 8 uploads at once per process, 5 minutes for one upload, 15 minutes before a half-received upload is given up. An upload can be referred to for 24 hours (platform setting, 1 to 72).
+**Bounds per organization.** 200 files and 1 GiB staged but not sent, 10 GiB retained, 8 uploads at once per process (4 for an organization, 2 for a key), 64 KiB a second at least and 5 minutes for one upload, 15 minutes before a half-received upload is given up. An upload can be referred to for 24 hours (platform setting, 1 to 72).
 
 **The content filter judges what the message says, not the bytes.** It gets text, HTML, subject, sender name and one empty part for every attachment with its name and type ([ADR 0280](0280-content-filtering-of-outgoing-mail.md)). The bytes go to the virus scanner. So an attachment never makes a message skip the check, and 50 MiB never reach rspamd, which would run out of memory or time on them. A refused message is not stored, counted or billed, as before.
 
@@ -57,6 +57,7 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 | Finding | Decision |
 | --- | --- |
 | A completion that committed while its answer was lost led to the file of a ready upload being deleted. | A failed upload removes its file only after the database has said the record is a failed attempt (`rystem_api_key_upload_release` answers 1). With the database unreachable, file and record stay for the cleanup. |
+| The 8 upload places of a process were shared by everyone and a slow body held one for 5 minutes, so one API key could block all uploads. | After authentication a key holds at most 2 places and an organization 4 (`429 upload_concurrency_limit`, `Retry-After: 5`). The body has a lowest rate, 64 KiB a second with 15 seconds of patience, counting only the time spent waiting for the caller and banking at most that patience, so bytes sent ahead buy no long silence (`408 upload_too_slow`). Kestrel's own rate, a cumulative average that answers without a code, is turned off on this route once the file is being read. Two organizations together can still hold all 8 places of a process, for as long as they keep sending at the rate. |
 
 ## Rejected
 
