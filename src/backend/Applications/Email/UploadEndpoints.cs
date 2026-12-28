@@ -15,9 +15,10 @@ public static class UploadEndpoints
 
     public static void MapUploadEndpoints(this WebApplication app)
     {
-        app.MapPost(Route, UploadAsync).AllowAnonymous();
-        app.MapGet(Route + "/{id:guid}", ReadAsync).AllowAnonymous();
-        app.MapDelete(Route + "/{id:guid}", DeleteAsync).AllowAnonymous();
+        // Written out: the route contract of the edges (tools/containers) reads them.
+        app.MapPost("/api/email/uploads", UploadAsync).AllowAnonymous();
+        app.MapGet("/api/email/uploads/{id:guid}", ReadAsync).AllowAnonymous();
+        app.MapDelete("/api/email/uploads/{id:guid}", DeleteAsync).AllowAnonymous();
     }
 
     private static Task<IResult> UploadAsync(HttpContext http, ApiKeyIngress ingress,
