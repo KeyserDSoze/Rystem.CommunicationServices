@@ -274,8 +274,8 @@ public sealed class DeliveryService(IDeliveryStore store, IEmailMimeComposer com
                     : DirectSessionBudget + OutboundEmail.ExtraSendTime(current.Email.Length));
             else if (OutboundEmail.ExtraSendTime(current.Email.Length) is var extra && extra > TimeSpan.Zero)
                 handoff.CancelAfter(budget + extra);
-            // The session keeps its usual time: only the way to the fence was shortened.
-            else if (fence < budget) handoff.CancelAfter(budget - clock.GetElapsedTime(started));
+            // Only the way to the fence was shortened: the session gets its usual time.
+            else if (fence < budget) handoff.CancelAfter(budget);
             return new(begun.FeedbackToken, begun.Ordinals.Select(x => recipients[x - 1]).ToArray());
         }
 
