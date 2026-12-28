@@ -910,3 +910,5 @@ CI for `04cdba2` (complaint ingestion fixes) on tag `test-20261227-complaint-fix
 | Tools | `tools/azure` 160, `helm lint`, `tools/containers` 73 with 10 skipped, `tools/e2e` 76, `tools/webhooks` 7, Terraform AKS tests 10 of 10, `run-admin-edge-smoke.sh`. |
 | End to end | `tools/e2e/run-portal-e2e.sh`. First run: 6 passed, **1 failed**, 8 not run: the portal's test message could not be signed (DKIM not ready) on its first attempt and the retry came after the journey's 60 s wait. Second run: 15 of 15 passed (6.8 minutes). |
 | Not tried | As above: no public receiver, deployed egress rules, key custody or rotation, cluster, upgrade of a real database, other compose smoke scripts, new independent review or CI. |
+
+CI for `5392d7f` (signed webhooks) on tag `test-20261228-webhooks`: `Frontend CI` 52196576784 and `Azure Terraform validation` 52196576781 passed; `CI` 52196576799 passed on a rerun of two jobs that had failed once (a test runner crash after a passing test in the Postfix lab, and the DNS publication journey).
