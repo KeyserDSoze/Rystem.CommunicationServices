@@ -43,6 +43,7 @@ public sealed class EncryptedContentStore(IContentObjectBackend backend, Content
     }
 
     public Task DeleteAsync(ContentKey key, CancellationToken ct) => backend.DeleteAsync(Name(key), ct);
+    public Task RemoveLeftoversAsync(TimeSpan olderThan, CancellationToken ct) => backend.RemoveLeftoversAsync(olderThan, ct);
 
     private static async Task<int> FillAsync(Stream source, Memory<byte> buffer, CancellationToken ct)
     {
@@ -282,6 +283,7 @@ public static class ContentStorageConfiguration
     private sealed class Deleter(IContentObjectBackend backend) : IContentDeleter
     {
         public Task DeleteAsync(ContentKey key, CancellationToken ct) => backend.DeleteAsync(EncryptedContentStore.Name(key), ct);
+        public Task RemoveLeftoversAsync(TimeSpan olderThan, CancellationToken ct) => backend.RemoveLeftoversAsync(olderThan, ct);
     }
 
     private static ContentKeys Keys(IConfiguration configuration)

@@ -3,7 +3,9 @@ using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.Configuration;
+using Rystem.CommunicationServices.Business.Email;
 using Rystem.CommunicationServices.Business.Mail;
+using Rystem.CommunicationServices.Business.Mail.Mailboxes;
 using Rystem.CommunicationServices.Infrastructures.Storage;
 using Xunit;
 
@@ -246,6 +248,53 @@ public sealed class ContentStoreTests : IDisposable
         public override int Read(byte[] buffer, int offset, int count) => throw failure;
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => throw failure;
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => throw failure;
+    }
+
+    private sealed class NothingToRemove : IContentRetentionStore, IMailMaintenanceStore
+    {
+        public Task<IReadOnlyList<ContentKey>> ClaimAsync(int batch, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ContentKey>>([]);
+        public Task ConfirmAsync(ContentKey key, CancellationToken ct) => Task.CompletedTask;
+        public Task<int> ExpireAsync(int limit, CancellationToken ct) => Task.FromResult(0);
+        public Task<IReadOnlyList<PurgeableContent>> ClaimContentAsync(int limit, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<PurgeableContent>>([]);
+        public Task<bool> ForgetContentAsync(PurgeableContent content, CancellationToken ct) => Task.FromResult(true);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cleanup_removes_what_a_killed_process_left_of_a_write(bool mail)
+    {
+        var store = Store();
+        var key = Key();
+        await store.PutAsync(key, new MemoryStream(new byte[10]), 10, Ct);
+        string Left(string name, TimeSpan age)
+        {
+            var path = File(key with { ContentId = Guid.NewGuid() }) + name;
+            System.IO.File.WriteAllText(path, "partial ciphertext");
+            System.IO.File.SetLastWriteTimeUtc(path, DateTime.UtcNow - age);
+            return path;
+        }
+        var old = Left(".tmp-" + Guid.NewGuid().ToString("N"), TimeSpan.FromHours(2));
+        // A write that may still be going on, and a stored object, however old.
+        var recent = Left(".tmp-" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(10));
+        System.IO.File.SetLastWriteTimeUtc(File(key), DateTime.UtcNow - TimeSpan.FromDays(30));
+
+        if (mail) await new MailMaintenanceService(new NothingToRemove(), store).RunAsync(Ct);
+        else await new ContentRetentionService(new NothingToRemove(), store).RunCycleAsync(Ct);
+
+        Assert.False(System.IO.File.Exists(old));
+        Assert.True(System.IO.File.Exists(recent));
+        Assert.True(System.IO.File.Exists(File(key)));
+    }
+
+    [Fact]
+    public async Task A_folder_that_holds_nothing_yet_has_nothing_left_over()
+    {
+        var empty = new LocalContentBackend(Path.Combine(root, "not-there"));
+        await new ContentRetentionService(new NothingToRemove(), new EncryptedContentStore(empty,
+            new ContentKeys("k1", new Dictionary<string, byte[]> { ["k1"] = KeyOne }))).RunCycleAsync(Ct);
     }
 
     [Fact]

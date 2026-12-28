@@ -15,6 +15,13 @@ public interface IContentDeleter
 {
     /// <summary>Idempotent.</summary>
     Task DeleteAsync(ContentKey key, CancellationToken ct);
+
+    /// <summary>What has not been written to for this long belongs to a write that will never finish.</summary>
+    static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(1);
+
+    /// <summary>Removes what such writes left behind. Only a folder keeps it: object stores discard unfinished writes by
+    /// their own rules.</summary>
+    Task RemoveLeftoversAsync(TimeSpan olderThan, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>Immutable, tenant-scoped, encrypted content in object storage (001). The caller records the object

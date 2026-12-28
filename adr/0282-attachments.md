@@ -62,6 +62,7 @@ A relay that announces a smaller `SIZE` refuses the message before any content i
 | An `infected` verdict turned `clean` when another queued message scanned the same upload again, and that mail left. | An infected verdict is never overwritten, and a message with infected content fails as `attachment_rejected` without another scan. |
 | Workers of the release before, still running while an upgrade turned attachments on, claimed such messages and failed them for good. | `rystem_delivery_claim` gives a message with files only to a caller that asks, in a setting of its transaction (`rystem.claim_files`). Earlier workers do not ask: their claim, function and grants are unchanged and the message waits for a new worker. |
 | Azure storage failures that are not a `RequestFailedException` (retries used up, no token, network) escaped: an upload stayed `receiving` and the cleanup stopped. | Every such failure, also one in the middle of a download, is `ContentUnavailableException`, as with S3: `503 content_storage_unavailable` for an upload, a later attempt for cleanup and delivery. |
+| A process killed while writing to the local content folder left its `.tmp-*` file for good. | The attachment cleanup and the mail maintenance remove temporary files not written to for an hour. S3 and Azure discard unfinished writes by their own rules. |
 
 ## Rejected
 

@@ -39,6 +39,9 @@ public sealed class MailMaintenanceService(IMailMaintenanceStore store, IContent
             }
             if (claimed.Count < ContentBatch) break;
         }
+        // Tried again at the next pass.
+        try { await content.RemoveLeftoversAsync(IContentDeleter.LeftoverAge, ct); }
+        catch (ContentUnavailableException) { }
         return (entries, objects);
     }
 }

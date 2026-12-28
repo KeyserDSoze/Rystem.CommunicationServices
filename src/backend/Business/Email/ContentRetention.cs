@@ -36,6 +36,8 @@ public sealed class ContentRetentionService(IContentRetentionStore store, IConte
             }
             if (claimed.Count < BatchSize) break;
         }
+        try { await content.RemoveLeftoversAsync(IContentDeleter.LeftoverAge, ct); }
+        catch (ContentUnavailableException) { failed++; }
         return new(deleted, failed);
     }
 }

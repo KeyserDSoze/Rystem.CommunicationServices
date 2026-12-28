@@ -16,6 +16,8 @@ public interface IContentObjectBackend
     /// <returns>Null when there is no such object.</returns>
     Task<Stream?> OpenAsync(string name, long offset, CancellationToken ct);
     Task DeleteAsync(string name, CancellationToken ct);
+    /// <summary>Removes unfinished writes not touched for this long, where the store does not do it itself.</summary>
+    Task RemoveLeftoversAsync(TimeSpan olderThan, CancellationToken ct) => Task.CompletedTask;
 }
 
 /// <summary>A private folder, shared by every process that reads or writes mail (same volume). For development and
@@ -76,6 +78,23 @@ public sealed class LocalContentBackend : IContentObjectBackend
     public Task DeleteAsync(string name, CancellationToken ct)
     {
         try { File.Delete(Path.Combine(root, name)); }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new ContentUnavailableException(); }
+        return Task.CompletedTask;
+    }
+
+    // A process killed while writing leaves its temporary file, which no record names.
+    public Task RemoveLeftoversAsync(TimeSpan olderThan, CancellationToken ct)
+    {
+        var before = DateTime.UtcNow - olderThan;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*.tmp-*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (File.GetLastWriteTimeUtc(path) < before) File.Delete(path);
+            }
+        }
         catch (DirectoryNotFoundException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new ContentUnavailableException(); }
         return Task.CompletedTask;
