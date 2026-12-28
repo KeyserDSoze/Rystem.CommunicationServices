@@ -6,12 +6,12 @@ using Xunit.Abstractions;
 
 namespace Rystem.CommunicationServices.Tests.Mail;
 
-/// <summary>What one organization has waiting costs the others nothing (003-FR-014). The bound is on the pages a
-/// call reads, not on its time, so that it says the same on every machine.</summary>
+/// <summary>What one organization has waiting costs the others nothing (003-FR-014). The bound is on the pages of the
+/// waiting deliveries a call reads, not on its time, so that it says the same on every machine.</summary>
 [Collection("DKIM signing")]
 public sealed class WebhookBacklogTests(ITestOutputHelper output) : PostgresHostFixture
 {
-    private const int Waiting = 50_000, Pages = 2_000;
+    private const int Waiting = 50_000, Pages = 1_000;
     private static CancellationToken Ct => CancellationToken.None;
 
     [Fact]
@@ -71,11 +71,26 @@ public sealed class WebhookBacklogTests(ITestOutputHelper output) : PostgresHost
 
     private static async Task<(long Pages, long Rows, double Milliseconds)> ExplainAsync(NpgsqlConnection connection, string sql)
     {
-        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, connection);
+        // Within one transaction, so that the counters are those of this call alone.
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        var before = await FetchedAsync(connection);
+        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, connection, transaction);
         using var document = JsonDocument.Parse((string)(await command.ExecuteScalarAsync(Ct))!);
-        var plan = document.RootElement[0].GetProperty("Plan");
-        return (plan.GetProperty("Shared Hit Blocks").GetInt64() + plan.GetProperty("Shared Read Blocks").GetInt64(),
-            (long)plan.GetProperty("Actual Rows").GetDouble(),
+        var pages = await FetchedAsync(connection) - before;
+        await transaction.CommitAsync(Ct);
+        return (pages, (long)document.RootElement[0].GetProperty("Plan").GetProperty("Actual Rows").GetDouble(),
             document.RootElement[0].GetProperty("Execution Time").GetDouble());
+    }
+
+    /// <summary>Pages of the deliveries and of their indexes asked for. What the server reads of its own catalog to
+    /// plan a call depends on whatever else it is doing, and is not counted.</summary>
+    private static async Task<long> FetchedAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT sum(pg_stat_get_xact_blocks_fetched(r.id))::bigint FROM (
+                SELECT 'email_webhook_deliveries'::regclass::oid AS id
+                UNION ALL SELECT indexrelid FROM pg_index WHERE indrelid='email_webhook_deliveries'::regclass) r
+            """, connection);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
     }
 }
