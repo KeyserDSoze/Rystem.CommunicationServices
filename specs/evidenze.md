@@ -1039,3 +1039,7 @@ CI for `ca8d4cc` on tag `test-20261228-backlog`: `CI` 52340678863, `Frontend CI`
 ## Outbound port 25 from AKS on a real subscription (007, #290), 2026-12-29
 
 A temporary one-node AKS cluster (Kubernetes 1.36.6, managed NAT gateway, Sweden Central) in a Dev/Test subscription of the company; a pod connected over IPv4. `gmail-smtp-in.l.google.com:25` and `outlook-com.olc.protection.outlook.com:25` timed out; `smtp.office365.com:587` answered. **Port 25 is blocked there.** Azure offers the diagnostic `Port25BlockedInsights` for a virtual network; it was not run, so whether the subscription qualifies and whether a NAT gateway passes port 25 once unblocked are still unknown. The cluster and its resource groups were deleted; `Microsoft.ContainerService` stays registered in that subscription. Nothing of the platform was installed.
+
+## Outbound port 25 unblocked and tried from AKS (007, #290), 2026-12-29
+
+In the same Dev/Test subscription the diagnostic `Port25BlockedInsights`, run through `Microsoft.Help` on an empty virtual network at the owner's request, answered "SMTP Outbound Traffic Qualified and Automatically Enabled On TCP Port 25". Then a new temporary AKS cluster (managed NAT gateway, Sweden Central) reached port 25 of `gmail-smtp-in.l.google.com`, `outlook-com.olc.protection.outlook.com` and a Microsoft 365 domain: each greeted and answered `EHLO`. No mail was sent, so acceptance and spam placement are unknown; the NAT gateway was the managed one, not the one of `infra/azure/aks`. The cluster and its resource groups were deleted.

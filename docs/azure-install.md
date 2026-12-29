@@ -279,7 +279,9 @@ After installing:
 
 Azure [blocks outbound TCP 25](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity) on most subscription types: it is open on Enterprise Agreement and MCA-E subscriptions, can be unblocked on Enterprise Dev/Test, and is blocked on all others (pay-as-you-go included).
 
-> **Also check the NAT gateway.** Outgoing connections of this installation leave through a NAT gateway. Microsoft's documents do not agree on whether it passes port 25 at all, and we have not tried it. Test a connection to port 25 from a pod on your subscription before relying on direct delivery. The relay path needs no port 25.
+To have it unblocked on a subscription that qualifies, open any of its virtual networks in the Azure portal, then **Diagnose and solve problems** → **Cannot send email (SMTP-Port 25)**. The answer is immediate and covers every virtual machine of the subscription: new ones at once, running ones after they are stopped and started.
+
+> **Test it before you rely on it.** Outgoing connections of this installation leave through a NAT gateway. From a temporary AKS cluster behind one, in a Dev/Test subscription unblocked this way, port 25 of Gmail and Outlook answered (2026-12-29). Try the same on your subscription. The relay path needs no port 25.
 
 - **Blocked:** receiving, IMAP and sending from mail programs work. Mail leaves through the mail relay you save in the portal. Leave `direct_delivery` off.
 - **Open:** set
@@ -387,7 +389,7 @@ Terraform destroy is deliberately blocked for the database, vault and storage. T
 
 ## Known limits
 
-- Nothing has run on AKS: identities, private endpoints, the load balancer keeping client addresses, Let's Encrypt, reverse DNS and port 25 must be checked on the first real installation.
+- The platform has not run on AKS: identities, private endpoints, the load balancer keeping client addresses, Let's Encrypt, reverse DNS and sending on port 25 must be checked on the first real installation.
 - One node in the economy preset: a node failure or upgrade stops everything until it is back. Microsoft recommends at least two nodes for a system pool.
 - No alerts yet, and Terraform state is local. Watch pods, certificates and the database yourself.
 - One region, locally redundant storage and backups.
